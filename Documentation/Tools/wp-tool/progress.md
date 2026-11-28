@@ -14,7 +14,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #407 T1 | in review | [#417](https://github.com/SVT-WP2/SVTSW/pull/417), into `406-shared-wp-core` (then `405-wp-tool`) | `WPTool/` 0.1.0: the frame, `ShowStatus`, `Shutdown` |
 | #408 T2 | in review | [#418](https://github.com/SVT-WP2/SVTSW/pull/418), into `407-wp-tool-engine` (then `405-wp-tool`) | `WPTool/`: the driver layer, the simulator, the connection and its lock, the separation check, `Initialize`, `Disconnect`, `LocalMode` |
 | #409 T3 | in review | [#419](https://github.com/SVT-WP2/SVTSW/pull/419), into `408-wp-tool-driver` (then `405-wp-tool`) | `WPTool/`: the 15 commands of the project, the alignment, the die and the contact; the orientation check, the contact check, the project check of a die move; the open project in the facts |
-| #410 T4 | not started | | |
+| #410 T4 | in review | [#420](https://github.com/SVT-WP2/SVTSW/pull/420), into `409-wp-tool-project` (then `405-wp-tool`) | `WPTool/`: the 7 XY commands (`MoveChuckXY`, the four corner moves, `MoveChuckXYPrecise`, `GetChuckXY`), the precise move on the driver layer (`wptool/moves.py`), the precheck of a request (`run` checks the rules of every step before step 1), the eight flows as `run` files (`WPTool/examples/flows/`) |
 | #411 T5 | not started | | |
 | #412 T6 | not started | | needs the ITS3 owners |
 | #413 T7 | not started | | |
@@ -266,7 +266,100 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   `test_flow_t3.py` (the flow of the ticket through the engine with the facts of each step, typed in `wptool shell
   --mock`, as a `run` file, the same replies through `call`, `run` and `serve`, and no module of `WPAgent/` nor a
   Kafka library loaded after the flow). Helpers: `tests/machine_steps.py`.
-
+- **#410: the branch is cut from `409-wp-tool-project`, and its pull request goes into it**: #416 to #419 were not
+  merged yet.
+- **#410, the task of #409 (the check of a whole `run` file): a precheck in the command spec.** `@command(...,
+  precheck=<function>)` (`CommandSpec.precheck`, `wptool/registry.py`). The function gets only the converted parameters,
+  as keywords, and **no context**, so it cannot reach the machine: the registry refuses one that takes anything else
+  (`_check_precheck`). `wptool.engine.validate` runs it right after `check_params`, so: `run` refuses a file with such a
+  step before step 1 (exit code 2), `call` refuses the request before it connects, and the engine refuses it before the
+  connection check and the separation check (400 also at contact, where it was the 409 of the separation check, and
+  400 without a connection, where it was 503). A fault of a precheck that is not a `ToolError` is 500 in every mode
+  (`run` and `call` catch only `ToolError`); Ctrl+C in it stays Ctrl+C. The prechecks: `MoveChuckRowColumn` (col and
+  row together, or a label with `projectName`, a label that the die map knows: `wptool/commands/die.py::die_request`),
+  `OpenProject` (an empty name, the orientation check), `InitProbing` (empty names, the orientation check),
+  `MoveChuckXYPrecise` (the absolute targets). The commands run the same rules again before their first machine call.
+  So that a label line and a log line come once: the precheck reads the die map with `label_to_die(..., quiet=True)`
+  (the line that the die maps print is dropped there; the move prints it) and calls `orientation.check(...,
+  quiet=True)` (no "not checked" log line there). Tests of #409 changed with it: `test_die_move.py::
+  test_each_refusal_is_400_and_sends_nothing`, `test_an_unknown_label_is_400_and_sends_nothing`,
+  `test_orientation.py::test_open_project_with_a_mismatch_sends_nothing` (nothing is sent now, not even the position
+  query), `test_flow_t3.py::test_call_run_and_serve_give_the_same_reply` (`run` ends with 2 for such a request; `call`
+  and `serve` give the same 400). New: `tests/test_precheck.py`.
+- **#410, the text parameters:** none of the 7 commands has a free text parameter; `position` is one of three fixed
+  words (a choice), so no `sentio_text` is needed. The last guard of the driver layer (#409) covers them anyway.
+- **#410, `position`:** the choices are taken as written, not in any case (WPAgent and the shared driver compare
+  exactly; `relative` is 400). The order of the choices is the ticket's: `Zero`, `Relative`, `Center` for
+  `MoveChuckXY` (the driver layer's `REFERENCES`), `Relative`, `Zero`, `Center` for `MoveChuckXYPrecise`
+  (`wptool.moves.REFERENCES`).
+- **#410, MoveChuckXYPrecise, more than the ticket:** (1) one absolute target without the other is 400 (`abs_target_x
+  and abs_target_y come together: give both, or neither`; WPAgent ignores a lone one, line 142); (2)
+  `precise_move` itself raises `ValueError` before any machine call for an unknown reference, an absolute target with
+  `Zero` or `Center`, a lone absolute target, and a negative `max_iterations` or `correction_settle_s` (a guard for a
+  later caller; the command's checks come first); (3) a position read that is not a finite number (NaN, inf) stops the
+  loop with `MachineError` (500) before the next move: the library formats the numbers of `move_chuck_xy` with
+  `str.format`, so a NaN would reach SENTIO as `nan`; (4) the reply also has `target` `{x, y}` (the result also has
+  `start` and `precision_um`); (5) `Center` (one plain move, no read after it, as WPAgent) gives `x`, `y`, `error`,
+  `target` and `reached` as `null` and `iterations` 0; (6) at most 100 for `max_iterations` (the review of #420, below;
+  the ticket gives no maximum). The log lines of the loop are WPAgent's prints, at INFO, without the emoji.
+- **#410, GetChuckXY:** a position that is not a finite number is 500 `SENTIO gave a chuck position that is not a finite
+  number: ...` (a NaN would make the data of the reply fail as JSON).
+- **#410, the four corner moves are written out** as four functions (each names its WPAgent lines; a test reads them),
+  with the offsets as constants `TOP_LEFT_UM`, `TOP_RIGHT_UM`, `BOTTOM_LEFT_UM`, `BOTTOM_RIGHT_UM` of
+  `wptool/commands/xy.py`. The signs are those of the handlers (`WPTestingActions.py` lines 1756-1757, 1783-1784,
+  1809-1810, 1835-1836), the same as the ticket.
+- **#410, the flow files:** the labels of the two dies are BAM05 and BAM12 (ER2 babyMOSAIX), SEG1 and SEG3 (ER2
+  MOSAIX), BAM04 and BAM12 (ER2B babyMOSAIX), SEG0 and SEG4 (thinned). `InitProbing` carries the orientations too. The
+  first comment also says the D20 rule. `WPTool/.gitignore` ignores `examples/config-WPMIT.yaml`, the copy with the real
+  address.
+- **#410, the tests:** the XY moves are in the tables of `tests/test_t3_commands.py` too (`MOVES`, `FAILURES`, the 503
+  without a connection), as #409 asked: so the success path, the 409 at contact and the independence of each request
+  (D10) cover them. `tests/test_xy_commands.py`: every XY move against every position that the separation check refuses
+  (`In Contact`, `In Hover`, `In Default` in `Probing`, after a Z move) and an error of the query, relative moves from
+  three start positions, twice in a row. `tests/test_production_flows.py` checks the facts after each step against a
+  small model of the simulator (`Expected`), the commands of each file, its first comment, and that a flow stops at the
+  first error (a failed `RunPTPA`, a refused contact: no step after it, the machine given back). The ITS3 order is in a
+  helper, `tests/its3_steps.py`: the dies BAM00 (-3, 0) and SEG1 (0, 1) of `ITS3TestAgent/run_list.csv`, with
+  `re_enable_ptpa` and PTPA (both `SetPTPA`), `user` and `waferAgentName` on every request, the offset `[0,
+  23474.965]` of the config `ER2B_Pad` with the BAM project (as the ticket says; only `ER2B_Pad` sends it in
+  production), and `move_error_um = (1.5, -2.0)` during the precise moves (one correction each). More than the ticket:
+  no XY move of the order is sent at contact, and the undo without its `MoveChuckSeparation` is 409.
+- **#410, the review of #420: two limits of the precise move that WPAgent does not have (a behaviour that changes on
+  purpose).** (1) `max_iterations` at most `MAX_ITERATIONS = 100` (`wptool/moves.py`; the most that WPAgent's own
+  sequences ask for, `WPAgent/sequencer/DebugWaferGrid.yaml` line 97): 400 `Invalid value for 'max_iterations': 101 is
+  above the maximum 100`, and a `ValueError` in `precise_move`. (2) No correction larger than `MAX_CORRECTION_UM = 50`
+  µm on an axis: before it would send one, the loop raises `CorrectionTooLarge` (a `ToolError`, 500) with `Precise move
+  stopped before correction #<n>: (<cx>, <cy>) µm is larger than the limit of 50 µm on an axis, so the stage did not
+  follow. The chuck is at x=..., y=... (target x=..., y=...); the correction was not sent.` Why: WPAgent's loop has no
+  limit on a correction. A stage that does not follow gets 2e, 3e, 3e; one that moves the wrong way gets corrections
+  that keep growing (10, 35, 70 µm for an error of 5 µm, `tests/test_moves.py`); after a first move that did not happen,
+  the first correction is twice the whole move (46.9 mm for the offset of the ITS3 config `ER2B_Pad`). A normal first
+  correction is about 11 µm in x and 21 µm in y (twice the drift of one move that WPAgent's comment gives). The run on
+  WPMIT confirms the 50 µm (the checklist below).
+- **#410, the review of #420: every coordinate that the precise move sends is rounded to 1 nm** (`SENT_DECIMALS = 3`,
+  `wptool.moves.sent`), and -0.0 is sent as 0.0: the first move, every correction, the `Center` move. The library writes
+  the numbers with `str.format`, so the float rest on an axis that is on its target (3.6e-12) was sent as
+  `move_chuck_xy R, -3.637978807091713e-12, ...`. The target is still the one of the values of the request (as WPAgent);
+  the coupling is learned from what was sent.
+- **#410, the review of #420: `examples/flows/ITS3-order-WPMIT.yaml`**, the ITS3 order with the values of the WPMIT
+  checklist (the dies BAM00 and SEG1 by col and row as the script sends them, `MoveChuckXY x=15 y=0`, the precise offset
+  `x=0 y=10` and its undo, the orientations `West`/`West` that #412 adds to the script), from `Initialize` and
+  `MoveChuckSeparation` to `Disconnect`, 43 steps, each numbered in a comment. It is not one of the eight production
+  flows (`tests/test_production_flows.py` keeps them apart): its tests compare it with `tests/its3_steps.py`, check the
+  numbers, and run it on the simulator.
+- **#410, the review of #420: git ignores every config and log of `WPTool/`** (`WPTool/.gitignore`): `[cC]onfig-*.yaml`,
+  `.yml`, `.json` and `*.log` in any folder, but `!/examples/config-mock.yaml` and `!/examples/config-WPMIT.example.yaml`.
+  `tests/test_production_flows.py::test_git_ignores_every_config_but_the_two_examples` asks `git -c core.ignorecase=false
+  check-ignore --no-index` (case-sensitive as on Linux; `--no-index` also for the tracked examples); it is skipped
+  outside a git work tree (a `git archive` copy).
+- **#410, the review of #420, tests:** the order of a correction (the move, the wait, the read); the two limits; the
+  rounding (no exponent form, no -0.0); the reply's `x`, `y` are the read position, not the target (a case within the
+  precision with an error left); a SENTIO timeout in the middle of the loop (503, no correction, the connection closed);
+  Ctrl+C in the settle wait (`run` ends with 130, no more moves, `local_mode` and the close); Ctrl+C behind another
+  error of a precheck; the registry refuses a positional precheck; the "not checked" line of the orientation check is
+  logged once; `tests/its3_steps.py` against an order written out in `tests/test_its3_order.py` and against the
+  script, its configs and run lists (skipped without `ITS3TestAgent/`); `test_flow_t3.py` writes its expected precheck
+  refusals itself (`PRECHECKED`) instead of asking `validate`.
 ## Findings for later tickets
 
 Anything a later ticket needs: a helper that exists, a name that was chosen, a trap in the code, a test fixture to
@@ -452,7 +545,34 @@ reuse.
   `SimulatedProber` replaced on the instance is used through every link (the link asks the simulator by name), which
   the tests use to fail the n-th call of a method (`tests/test_init_probing.py`). `wptool.commands.common` imports
   `wptool.engine` inside its function (`raise_interruption`): the engine imports the commands.
-
+- **#410, for #411 (the client):** `tests/its3_steps.py` has the ITS3 order as steps (`ORDER`, `INIT`, `chip()`,
+  `SWITCH_TO_SEG`, `CLEANUP`, `run_order`): the compat test can run the same list through `wptool.compat`. A precise
+  move that does not reach its precision is 500 with WPAgent's text, and the chuck has moved: the script stores the
+  offset before the call and relies on that (`its3_test_agent.py` lines 296-299). `MoveChuckXY` needs `position` now
+  (WPAgent never applied its schema): the script sends it. An `Error` reply carries no facts: a host that keeps a view
+  sends `ShowStatus` after it.
+- **#410, for #413 (and any later command):** a rule of the request that needs no machine goes into
+  `@command(..., precheck=<function of the parameters>)`; then `run` sees it before step 1 and the engine before the
+  separation check (`tests/test_precheck.py::test_the_commands_with_a_precheck` lists the commands that have one: add
+  the new one there). `MoveChuckZ`, `MoveChuckSafePosition`, `SetChuckOvertravel`, `DisableOvertravel` have
+  `moves_chuck=True`: add them to `test_the_moves_are_those_of_the_plan` and `MOVES` of `tests/test_t3_commands.py`.
+  After `move_chuck_z` the simulator reports `In Default` in `Probing`, which the separation check refuses: every XY move
+  after a Z move is 409 (`tests/test_xy_commands.py`, "z moved").
+- **#410, traps:** `run_file` in the test process has no log file (the handlers are set by `cli.main`): read the machine
+  calls with `caplog` (`tests/test_production_flows.py::_calls`). `inspect.getsource` of a command function made by a
+  factory has no line numbers of its own: the handler-naming tests need the function written out. A docstring that
+  writes `prober.prober` fails `test_driver_layer.py::test_no_command_reaches_the_sentio_library_object` (only
+  `` `.prober` `` in backticks passes).
+- **#410, the precise move on a stage that does not follow the corrections** (a limit of the stage): the learned
+  coupling makes the corrections grow (with an error e: 2e, then 3e, 3e; `tests/test_moves.py::
+  test_not_reached_after_every_correction`). That is WPAgent's algorithm; since the review of #420 the limit of 50 µm
+  a correction stops such a loop before it sends a larger one (see "Changes to the tickets").
+- **#410, the review of #420, for #411 and #412:** `tests/its3_steps.py` is the reference order, now checked against the
+  script (`tests/test_its3_order.py`). A precise move can now also end with the 500 `Precise move stopped before
+  correction ...`: the first move was sent, and the stage did not follow it as expected, so where the chuck is is not
+  the start plus the offset. The ITS3 script stores the offset before the call and undoes `-dx, -dy` later
+  (`its3_test_agent.py` lines 295-317): after such a stop the undo may move the chuck away from where it should be.
+  #412 (with the ITS3 owners) should read the position (`GetChuckXY`) before the undo, or stop the run.
 ## Facts
 
 Learned from the SENTIO library, from WPMIT, or from the code, with where it comes from.
@@ -529,7 +649,24 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
 - **To check on WPMIT (#409):** what `get_project Name` answers (the name with or without `.trex`; what before any
   project, or after SENTIO's start); that the work area after `MoveChuckWide` is `Probing` (the contact check,
   `CONTACT_AREAS` of `wptool/checks/contact.py`); how long `InitProbing` takes, step by step (its progress events).
-
+- **The XY move of `sentio-prober-control` 24.4.0** (`Sentio/ProberSentio.py`, read on 28 Nov 2026, #410):
+  `move_chuck_xy(ref, x, y)` sends `move_chuck_xy <ref>, <x>, <y>` with `str.format` of the numbers and returns the
+  (x, y) of the answer; `get_chuck_xy(site, ref)` sends `get_chuck_xy Wafer, Z`. `ChuckXYReference.toSentioAbbr()`:
+  `Zero` Z, `Home` H, `Relative` R, `Center` C, `User` U; the shared driver (and so the tool) supports only Zero,
+  Relative, Center.
+- The shared driver's methods `move_chuck_top_left()`, `move_chuck_top_right()`, `move_chuck_bottom_left()`,
+  `move_chuck_bottom_right()` (`Shared/svt-wp-core/svt_wp_core/drivers/WPSentioProber.py` lines 100-122) move to the
+  `Center` reference plus (+-20, +-15); WPAgent's handlers do not call them, they send `move_chuck_xy(+-15.0, +-10.0,
+  "Relative")` (`WPTestingActions.py` lines 1746-1847). The tool does what the handlers do (#410).
+- WPAgent's `max_iterations` of the precise move: 3 by default, 10 in the contacting commands
+  (`WPContactingActions.py` lines 97, 126) and the precise die move, 100 in `WPAgent/sequencer/DebugWaferGrid.yaml`.
+- On the simulator a constant error of every XY move (`move_error_um`) is corrected by the first correction: twice the
+  error, as WPAgent's comment says (the coupling of the axes is one copy of the error). WPAgent's comment gives the
+  coupling of the real stage as about X -5.6 um, Y -10.4 um per move (`WPImagingActions.py` lines 103-106); the run on
+  WPMIT shows it in the log of the loop (`Precise move, learned coupling: ...`).
+- **git and the ignore rules (#410, the review of #420):** `git check-ignore` answers for a tracked file only with
+  `--no-index`; a Windows checkout has `core.ignorecase=true`, so `config-*.yaml` would also match `Config-...` there but
+  not on Linux: the rules use `[cC]onfig-*`. A `!` rule with a `/` in it is anchored to the folder of the `.gitignore`.
 ## The run on WPMIT
 
 The checklist is in the plan ("Done when"). Write here, step by step, what SENTIO reported for the Z hint and the work
@@ -550,3 +687,59 @@ area, and what was corrected in the simulator and in the separation check becaus
   reported by a camera name (`OffAxisCamera`), and WPAgent's mock reports `WideFieldCamera` after `move_chuck_wide`.
   If SENTIO reports another name, every contact is refused with 409: safe, but the first flow stops there. Correct
   the constant only from that run.
+- **The checklist for the run on WPMIT (#410, the plan's "Done when"; rewritten after the review of #420).** Once from
+  Windows and once from Linux, with the tool of this branch (`pip install -r requirements.txt` in `WPTool/`), from
+  `WPTool/examples`, starting after a `MoveChuckHome`. **A step marked "only if" is sent only when the reply before it
+  shows the state that it names. Otherwise do not send it: stop, and write down what SENTIO reported.** The values that
+  make the refusals below work (the Z hint at contact, the work area after each move) are what this run confirms.
+  0. Before anything: stop every WPAgent listener of WPMIT, the service and any DEV listener (D20). Check that the
+     mounted wafer and probe card fit the projects of the files (`..._NotchW_ArrowW`: the wafer and the probe card
+     West): the `West`/`West` in the files is only what the orientation check compares with the project name, not what
+     is mounted. Other orientations: stop (these files need other projects). Copy `config-WPMIT.example.yaml` to
+     `config-WPMIT.yaml` and put the real address there (git ignores it).
+  1. **When a run or a command stops in the middle** (an `ERROR` reply, Ctrl+C, a timeout, the tool ended): the chuck
+     may be at contact. Read the facts of the last reply (or in a new `wptool shell --config config-WPMIT.yaml`:
+     `Initialize`, `ShowStatus`), send `MoveChuckSeparation` first, and only then look at what happened. Leave the shell
+     before any `wptool run` (the lock answers 409 to a second tool on this computer).
+  2. `wptool shell --config config-WPMIT.yaml`: `Initialize`, `ShowStatus`. Write down `facts.chuckZPositionState` and
+     `facts.cameraMountPoint` (the state after the `MoveChuckHome` of the last run). If the first move below is refused
+     by the separation check, write down the pair, send `MoveChuckSeparation`, and go on.
+  3. The flow of the plan, by hand in this shell; write down the Z hint and the work area of every reply:
+     `MoveChuckSeparation`; `OpenProject projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West
+     probeCardOrientation=West`; `InitProbing projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW
+     alignmentProject=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West` (note how
+     long it takes, step by step); `MoveChuckRowColumn label=BAM05 projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW`;
+     `SetPTPA enable=true`; `RunPTPA` (note its time); `MoveChuckWide`: the area must be `Probing` (`CONTACT_AREAS` of
+     the contact check; another name: write it down and stop, every contact would be refused); `MoveChuckContact`.
+     - **Only if** the facts of the `MoveChuckContact` reply show `In Contact` and `Probing`: `MoveChuckXY x=15 y=0
+       position=Relative`. It **must be refused** (409, the separation check); `ShowStatus` after it must show the same
+       x and y. If it is not refused: `MoveChuckSeparation` at once, stop the run, and report it (a bug of the
+       separation check).
+     - `MoveChuckSeparation`, `MoveChuckOffAxis`.
+     - **Only if** the facts of the `MoveChuckOffAxis` reply show `OffAxisCamera`: `MoveChuckContact`. It **must be
+       refused** (409, the contact check). If it is not refused: `MoveChuckSeparation` at once, stop, report.
+     - `MoveChuckHome`, `Disconnect`, then `exit`: leave the shell before the next step.
+  4. A flow file with the "+ TopRight" move: `wptool run flows/ER2-BAM-PTPA-TopRight.yaml --config config-WPMIT.yaml`.
+     Compare the facts of `MoveChuckTopRight` with those of the `MoveChuckWide` before it: x must change by about
+     -15 µm and y by about -10 µm, within the stage's own drift of one move (about 6 µm in x and 11 µm in y: WPAgent's
+     comment, `WPAgent/actions/WPImagingActions.py` lines 103-106). Write down the differences, and check on SENTIO's
+     screen that the chuck went to the corner meant.
+  5. The ITS3 order: `wptool run flows/ITS3-order-WPMIT.yaml --config config-WPMIT.yaml` (it starts with `Initialize`
+     and `MoveChuckSeparation`; its 43 steps are numbered in the file). Write down:
+     - step 18, `MoveChuckXY x=15 y=0 position=Relative`: x changes by about +15 µm and y stays, within the drift above;
+     - step 19, `MoveChuckXYPrecise x=0 y=10 position=Relative`: `iterations`, `error`, and the lines `Precise move,
+       correction #...` and `Precise move, learned coupling ...` of `wptool.log`. Every correction must stay well below
+       the limit of 50 µm (`MAX_CORRECTION_UM` of `wptool/moves.py`): write down the largest, so that the limit can be
+       confirmed or corrected. A 500 `Precision not reached` is a result, not a refusal: the chuck has moved by about
+       10 µm. Write down the residual, and go on as the first comment of the file says: no contact for this chip, then
+       in the shell `Initialize`, `ShowStatus` and the steps from 21 on, one by one (the undo, step 23, must still be
+       sent). A 500 `Precise move stopped before correction ...` means that the stage did not follow: stop,
+       `MoveChuckSeparation`, write down the text and `ShowStatus`;
+     - step 23, the undo `MoveChuckXYPrecise x=0 y=-10`: the chuck is back where it was before step 19, within the
+       precision;
+     - no other refusal may come in this order.
+  6. After the run, in a shell: `Initialize`, `GetChuckXY`: it must give the x and y of `ShowStatus`.
+  7. The record: the Z hint and the work area after every step (`facts.chuckZPositionState`, `facts.cameraMountPoint`).
+     Correct the simulator's tables and `ALLOWED` of the separation check only from it. The result is a comment on #405:
+     the repository and its issues are public, and the output of the tool and `wptool.log` name the real address of
+     WPMIT. Replace it with `192.0.2.10` everywhere before posting, and post no host name and no person's name.

@@ -21,10 +21,13 @@ The tool is built ticket by ticket (the plan, "Tickets and order"):
 | #411 | the Python client (`wptool.client`, `wptool.compat`) |
 | #413 | the settings and heights |
 
-Today the tool has 20 commands: `Initialize`, `Disconnect`, `LocalMode`, `ShowStatus`, `Shutdown` (#407, #408), and
+Today the tool has 27 commands: `Initialize`, `Disconnect`, `LocalMode`, `ShowStatus`, `Shutdown` (#407, #408),
 the 15 commands of the project, the alignment, the die and the contact (#409): `OpenProject`, `InitProbing`,
 `AlignWafer`, `FindHome`, `MoveChuckCenter`, `AutoFocus`, `MoveChuckOffAxis`, `MoveChuckRowColumn`, `SetPTPA`,
-`RunPTPA`, `MoveChuckWide`, `MoveChuckContact`, `MoveChuckSeparation`, `MoveChuckHome`, `GetChuckPosition`. Every other
+`RunPTPA`, `MoveChuckWide`, `MoveChuckContact`, `MoveChuckSeparation`, `MoveChuckHome`, `GetChuckPosition`, and the 7
+XY commands (#410): `MoveChuckXY`, `MoveChuckTopLeft`, `MoveChuckTopRight`, `MoveChuckBottomLeft`,
+`MoveChuckBottomRight`, `MoveChuckXYPrecise`, `GetChuckXY`. The eight production flows are script files of `run`
+(see "Production flows"). Every other
 command of WPAgent is either a later ticket of this plan, a command of step 2 (it stays in WPAgent for now), or
 dropped. The tool says so when it is asked for one:
 
@@ -125,7 +128,7 @@ MoveChuckXY {"x": 100, "y": -50, "position": "Relative"}
   `call`, and the JSON and YAML script and config files. Nothing takes "the last one".
 - The command name is taken as it is written: only the splitting of a line at its spaces removes spaces.
 
-(`MoveChuckXY` above shows the syntax: it comes with #410.)
+(`MoveChuckXY` is one of the XY moves of #410, below.)
 
 ### shell
 
@@ -192,9 +195,11 @@ A step is a command line, as in the shell, or a map with `command` and `params`:
 
 - In YAML, a step written as a line that contains `: ` (for example the JSON form) must be in quotes, as the last
   step above, or YAML reads it as a map.
-- **Before the first step runs**, the tool checks every step: its form, that the command is a command of the tool, and
-  its parameters. A file that fails stops before anything is sent to the machine, with exit code 2 and the number of
-  the step. So a typo in step 30 does not stop a flow in the middle, at contact.
+- **Before the first step runs**, the tool checks every step: its form, that the command is a command of the tool, its
+  parameters, and the rules of the request that need no machine (#410): a die label that the die map of its project
+  knows, `col` with `row`, the orientation check, an absolute target of the precise move only with `Relative`. A file
+  that fails stops before anything is sent to the machine, with exit code 2 and the number of the step. So a typo in
+  step 30 does not stop a flow in the middle, at contact.
 - Then each step runs as a request of its own, and the tool prints `[<n>/<total>] <command>` and the reply.
 - The first step that fails ends the run: the tool gives the machine back and ends with exit code 1. A step
   `Shutdown` ends the run with exit code 0.
@@ -398,7 +403,7 @@ runs first.
 
 | Command | Level | Moves | Parameters | Machine calls | Reply `data` besides `message` and `facts` |
 |---|---|---|---|---|---|
-| `OpenProject` | User | yes (SENTIO restores the project's heights) | `projectName` (required), `waferOrientation`, `probeCardOrientation` | the orientation check, `open_project`, `get_contact_height` | `projectName`, `orientationChecked`, `contactHeight` (what SENTIO reports; not kept) |
+| `OpenProject` | User | yes (SENTIO restores the project's heights) | `projectName` (required), `waferOrientation`, `probeCardOrientation` | `open_project`, `get_contact_height` (the orientation check before, without the machine) | `projectName`, `orientationChecked`, `contactHeight` (what SENTIO reports; not kept) |
 | `InitProbing` | User | no: its first call is `go_to_separation` | `projectName`, `alignmentProject` (both required), `align_die_col` (default -1), `align_die_row` (default 1), `waferOrientation`, `probeCardOrientation` | see below | `projectName`, `alignmentProject`, `alignDie` `{col, row}`, `orientationChecked` |
 | `AlignWafer` | Developer | yes | `align_die_col`, `align_die_row` (required), `subsite` (default 0) | `align_wafer` | — |
 | `FindHome` | Developer | yes | none | `get_chuck_xy`, `get_contact_height`, `find_home`, `get_chuck_xy`, `get_contact_height` | `before`, `after` `{x, y, contactHeight}`, `correction` `{dx, dy, dz}` |
@@ -473,7 +478,8 @@ families align on the babyMOSAIX project):
 ### The orientation check (D11)
 
 `OpenProject` and `InitProbing` (for `projectName`; the alignment project is opened only to align) check the
-orientations that the request carries, before any machine call of their own:
+orientations that the request carries, before any machine call: it is a rule of the request (#410), so it runs before
+the separation check of the engine, and `run` checks it for every step of a file before step 1:
 
 - The project name gives the expected orientations: the new form `..._Notch<E|W|N|S>_Arrow<E|W|N|S>` (wafer, then
   probe card), else the old form with `East`, `West`, `North` or `South` anywhere in the name (both the same).
@@ -497,7 +503,9 @@ Nothing switches it off. The run on WPMIT confirms the area name (`CONTACT_AREAS
 ### The die move and its project check
 
 - `col` and `row` together, or `label`; not both, and not neither (400). A lone `col` or `row` is 400, also next to a
-  `label`. An empty `label` counts as not given.
+  `label`. An empty `label` counts as not given. These rules and the label below are rules of the request (#410):
+  they ask nothing of the machine, so a wrong request is 400 before the separation check, also at contact, and `run`
+  refuses a file with such a step before step 1.
 - A `label` needs `projectName` (400 without). The label (a label, an alias or an SVT serial number of the map files
   of the shared package) is turned into (col, row) by the die map of the project's wafer type, the part of its name
   before the first `_` (`ER2_...` uses `WPMapConversion_ER2.json`, `ER2B_...` `WPMapConversion_ER2B.json`). An
@@ -535,12 +543,139 @@ wptool> Disconnect
 
 (The replies of the other lines, and the JSON of each reply, are left out here.)
 
+## XY moves and the precise move (#410)
+
+The XY moves that the ITS3 script and the "+ TopRight" flows use, the closed-loop precise move, and the query of the
+XY position. Each sends the machine calls of its WPAgent handler, then reads the machine facts (not `GetChuckXY`); the
+engine gives the machine back after it. Every move has the separation check first: an XY move at contact drags the
+needles over the wafer.
+
+| Command | Level | Moves | Parameters | Machine calls | Reply `data` besides `message` and `facts` |
+|---|---|---|---|---|---|
+| `MoveChuckXY` | Developer | yes | `x`, `y` (µm), `position` (`Zero`, `Relative` or `Center`): all three required | `move_chuck_xy(x, y, position)` | — |
+| `MoveChuckTopLeft` | Developer | yes | none | `move_chuck_xy(15, -10, Relative)` | — |
+| `MoveChuckTopRight` | Developer | yes | none | `move_chuck_xy(-15, -10, Relative)` | — |
+| `MoveChuckBottomLeft` | Developer | yes | none | `move_chuck_xy(15, 10, Relative)` | — |
+| `MoveChuckBottomRight` | Developer | yes | none | `move_chuck_xy(-15, 10, Relative)` | — |
+| `MoveChuckXYPrecise` | Developer | yes | see below | the loop below | `x`, `y`, `error` `{x, y}`, `iterations`, `reached`, `target` `{x, y}` |
+| `GetChuckXY` | Developer | no (a query: `changesMachine` false) | none | `get_chuck_xy` (the `Zero` reference) | `x`, `y` in µm; no facts |
+
+- `Zero` sets the position, `Relative` adds to it, `Center` is SENTIO's center plus (x, y). The reference goes to
+  SENTIO as it is: a relative move stays relative. The names are taken as written (`relative` is 400).
+- WPAgent never applies its schema of `MoveChuckXY` (behaviour change 2 of the plan); the tool does: without
+  `position` it is 400. The ITS3 script sends `x=15.0 y=0.0 position=Relative`.
+- The offsets of the four corner moves are constants of WPAgent's handlers. The shared SENTIO driver also has methods
+  `move_chuck_top_left()` and so on, with other values and the `Center` reference: neither WPAgent nor the tool uses
+  them.
+- `GetChuckXY` does not write WPAgent's CSV file: `log_file` and `label` are unknown parameters (400). A position that
+  is not a finite number is 500.
+- None of these commands has a free text parameter: nothing of the request goes to SENTIO as text but `position`, one
+  of three fixed words.
+
+### The precise move
+
+`MoveChuckXYPrecise` is the closed loop of WPAgent (`WPAgent/actions/WPImagingActions.py` lines 88-259), written new in
+`wptool/moves.py` on the driver layer: it calls only `get_chuck_xy()` and `move_chuck_xy()`, so it also works on the
+simulator (it fails on WPAgent's mock, which has no SENTIO library object).
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `x`, `y` | number, required | | the move (`Relative`) or the position (`Zero`, `Center`), µm |
+| `position` | `Relative`, `Zero`, `Center` | `Relative` | |
+| `abs_target_x`, `abs_target_y` | number | none | an absolute target (µm, `Zero` reference): both, and only with `Relative`, else 400 |
+| `precision_um` | number | 1.0 | the error allowed on each axis; at least 0.10 is used (the encoder step) |
+| `max_iterations` | integer, 0 to 100 | 3 | the most corrections after the first move (101 or more is 400) |
+| `correction_settle_s` | number, at least 0 | 0.2 | the wait after each correction, in seconds |
+
+1. Read the position (the start). The target is the start plus (x, y) for `Relative`, (x, y) for `Zero`, or the
+   absolute target when it is given (then the first move goes from the start to it).
+2. The first move, with `position`. Then read, compare with the target, and while the error on an axis is above the
+   precision and corrections are left, send a relative correction and read again. The first correction is twice the
+   error (the coupling of the axes is not known yet: the probe of WPAgent); after it the coupling of one correction
+   move is known (`error before - command - error after`), and every later correction is `error - coupling`.
+3. `Center` is one plain move, without the loop (as WPAgent): `x`, `y`, `error`, `target` and `reached` are `null`, and
+   the message is `Moved (unsupported reference 'Center', no loop)`.
+
+**Not reached:** the reply is 500 with WPAgent's text, `Precision not reached after <n> corrections: residual=(<ex>,
+<ey>) µm  (tolerance=<precision> µm)`. **The chuck has moved** (the ITS3 script relies on it); an `Error` reply carries
+no facts, so send `ShowStatus` (or `GetChuckXY`) to see where it is. The next command runs as after any failure.
+
+**Two limits that WPAgent does not have:** at most 100 corrections (`MAX_ITERATIONS`, the most that WPAgent's own
+sequences ask for), and **no correction larger than 50 µm on an axis** (`MAX_CORRECTION_UM` in `wptool/moves.py`). A
+larger correction means that the stage did not follow: it did not make the first move (the first correction would be
+twice the whole move: 46.9 mm for the offset of the ITS3 config `ER2B_Pad`), it moves the wrong way (the corrections
+would keep growing), or it is at a limit. The loop then stops before it sends that correction, with 500 `Precise move
+stopped before correction #<n>: (<cx>, <cy>) µm is larger than the limit of 50 µm on an axis, so the stage did not
+follow. The chuck is at x=..., y=... (target x=..., y=...); the correction was not sent.` A normal first correction
+is about 11 µm in x and 21 µm in y (twice the drift of one move that WPAgent's comment gives, X -5.6 µm, Y -10.4 µm);
+the run on WPMIT confirms the limit.
+
+Every coordinate that the precise move sends is rounded to 1 nm (0.001 µm), and -0.0 is sent as 0.0: the SENTIO
+library writes the numbers into the command line as Python writes them, so the rest of a float subtraction on an axis
+that is on its target (3.6e-12) would be sent in the exponent form. The target is still the one of the request.
+
+Also different from WPAgent, on purpose: an absolute target with `Zero` or `Center` is 400 (WPAgent sends the relative
+correction with that reference, which moves to the wrong place), one absolute target without the other is 400
+(WPAgent ignores it), and a position read that is not a finite number stops the loop with 500 before the next move.
+The loop keeps nothing between requests (D10): the coupling it learns is for that one request.
+
+## Production flows
+
+The eight measurement flows of #404 (the plan, "Production flows") are script files of `run` in
+[examples/flows/](examples/flows/), with two dies each (the files have no loops, D6):
+
+| Files | Project | Alignment |
+|---|---|---|
+| `ER2-BAM-PTPA.yaml`, `ER2-BAM-PTPA-TopRight.yaml` | `ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` | `InitProbing` (on itself) |
+| `ER2-SEG-PTPA.yaml`, `ER2-SEG-PTPA-TopRight.yaml` | `ER2_MOSAIX_Vertical_V0_NotchW_ArrowW` | `InitProbing` (on the babyMOSAIX project) |
+| `ER2B-BAM-PTPA.yaml`, `ER2B-BAM-PTPA-TopRight.yaml` | `ER2B_babyMOSAIX_Vertical_V0_NotchW_ArrowW` | `AlignWafer align_die_col=-1 align_die_row=1`, `FindHome` |
+| `ER2-thinned-PTPA.yaml`, `ER2-thinned-PTPA-TopRight.yaml` | `ER2_MOSAIX_Thinned_L2_Vertical_V0_NotchW_ArrowW` | `MoveChuckOffAxis`, `InitProbing` (on the babyMOSAIX project) |
+
+Each goes from `Initialize` to `Disconnect`: `MoveChuckSeparation` first (the chuck may be anywhere after the last run,
+and the separation check would refuse the first move), `OpenProject` with the orientations, the alignment, then for
+each die `MoveChuckRowColumn label=... projectName=...`, `SetPTPA enable=true`, `RunPTPA`, `MoveChuckWide`, (in the
+"+ TopRight" files `MoveChuckTopRight`), `MoveChuckContact`, the tests of the die (a comment), `MoveChuckSeparation`;
+at the end `MoveChuckOffAxis`, `MoveChuckHome`, `Disconnect`. Every command carries its values (D10). #404 says "Next
+die: repeat from step 5"; the plan reads it as a loop from `MoveChuckRowColumn` in every flow, to be confirmed with the
+author of #404.
+
+The orientations in the files are `West`/`West`, which fit these projects: set the ones that are mounted. On the
+simulator (from `WPTool/examples`):
+
+```sh
+wptool run flows/ER2-BAM-PTPA.yaml --config config-mock.yaml --mock
+```
+
+On the prober WPMIT: copy `config-WPMIT.example.yaml` to `config-WPMIT.yaml`, put the real address of SENTIO there,
+and run the flow (with no `wptool shell` open on this computer: the lock of a second tool answers 409):
+
+```sh
+wptool run flows/ER2-BAM-PTPA.yaml --config config-WPMIT.yaml
+```
+
+**The real address never goes into the repository** (it is public): git ignores every `config-*.yaml` (`.yml`, `.json`,
+also `Config-...`) and every `*.log` of `WPTool/`, in any folder, except the two committed examples. The output of the
+tool and its log name the address: replace it with `192.0.2.10` before you paste them anywhere public (an issue, a pull
+request).
+
+`examples/flows/ITS3-order-WPMIT.yaml` is not a production flow: it is the command order of the ITS3 script for the run
+on WPMIT (one BAM chip with the precise offset `x=0 y=10` and its undo, the switch to the SEG project, one SEG chip,
+the cleanup), with its steps numbered. The checklist of that run is in
+[progress.md](../Documentation/Tools/wp-tool/progress.md), "The run on WPMIT".
+
+**One computer drives one machine (D20).** Before a flow runs on WPMIT, stop every WPAgent listener of WPMIT (the
+service, and any DEV listener): WPAgent opens a TCP connection to SENTIO every 5 seconds even when it is not
+initialized. The tool refuses a second `wptool` on the same computer (the lock), but it cannot see a WPAgent, nor a
+tool on another computer. `run` checks every step before step 1 and stops at the first step that fails; the machine
+is given back after every step.
+
 ## The simulator (`--mock`)
 
 `--mock` makes the machine a simulator in every mode (`wptool/simulator.py`): no TCP connection, no lock, and
 `machine.address` of the config is not used. It follows the SENTIO driver (D19):
 
-- `Zero` sets the chuck position, `Relative` adds to it, `Center` is the center (0, 0) plus (x, y).
+- `Zero` sets the chuck position, `Relative` adds to it, `Center` is the center (0, 0) plus (x, y). A test can make
+  every XY move miss by a fixed error (`move_error_um`), so that the precise move corrects.
 - It starts separated in the off-axis area (`OffAxisCamera`, Z hint `In Default`, as WPMIT reports there); after
   `move_chuck_wide`, `move_chuck_center` and `move_chuck_home` the area is `Probing` and the hint `In Separation`; at
   contact `In Contact`. These values are in one table at the top of `wptool/simulator.py`, so that the run on WPMIT

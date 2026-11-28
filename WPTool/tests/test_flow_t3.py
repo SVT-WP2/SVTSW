@@ -175,14 +175,22 @@ CASES = [
     ("RunPTPA", {}),
     ("GetChuckPosition", {}),
 ]
+# The cases that the precheck of their command refuses (#410), with the text: run stops before step 1 (exit code 2).
+PRECHECKED = {
+    1: "Wafer orientation mismatch: Project 'ER2_MOSAIX_Vertical_V0_NotchW_ArrowW' requires wafer in West orientation, but "
+       "wafer is loaded in East orientation. Please reload wafer with correct orientation.",
+    5: "A label needs projectName: the die map is the one of the project's wafer type, and the tool remembers no open "
+       "project",
+}
 
 
 def _words(params):
     return [f"{key}={value}" for key, value in params.items()]
 
 
-@pytest.mark.parametrize("command, params", CASES, ids=[f"{c}{p or ''}" for c, p in CASES])
-def test_call_run_and_serve_give_the_same_reply(tmp_path, log_file, serve_tool, command, params):
+@pytest.mark.parametrize("case", range(len(CASES)), ids=[f"{c}{p or ''}" for c, p in CASES])
+def test_call_run_and_serve_give_the_same_reply(tmp_path, log_file, serve_tool, case):
+    command, params = CASES[case]
     config = write_config(tmp_path / "config.json", log_file)
     called = run_tool(["call", "--mock", "--config", str(config), command, *_words(params)], cwd=tmp_path)
     assert called.returncode in (0, 1), called.stderr
@@ -191,7 +199,9 @@ def test_call_run_and_serve_give_the_same_reply(tmp_path, log_file, serve_tool, 
     steps = tmp_path / "steps.json"
     steps.write_text(json.dumps(["Initialize", {"command": command, "params": params}]), encoding="utf-8")
     ran = run_tool(["run", str(steps), "--mock", "--config", str(config)], cwd=tmp_path)
-    assert ran.returncode in (0, 1), ran.stderr
+    # A request that its precheck refuses (#410) stops run before step 1: exit code 2, no step runs.
+    prechecked = PRECHECKED.get(case)
+    assert ran.returncode == 2 if prechecked else ran.returncode in (0, 1), ran.stderr
 
     serve = serve_tool("--mock", config=config)
     serve.read()
@@ -207,7 +217,13 @@ def test_call_run_and_serve_give_the_same_reply(tmp_path, log_file, serve_tool, 
     assert from_call == from_serve, command
     # run prints the reply for people: its message or error is the same.
     text = ran.stdout.decode("utf-8", "replace")
-    if from_serve["status"] == "Success":
+    if prechecked:
+        assert from_serve["error"] == {"code": 400, "message": prechecked}
+        assert f"run: step 2 ({json.dumps({'command': command, 'params': params})}): {from_serve['error']['message']}" in (
+            ran.stderr.decode("utf-8", "replace")
+        )
+        assert "[1/2]" not in text
+    elif from_serve["status"] == "Success":
         assert f"OK {from_serve['data']['message']}" in text
     else:
         assert f"ERROR {from_serve['error']['code']}: {from_serve['error']['message']}" in text

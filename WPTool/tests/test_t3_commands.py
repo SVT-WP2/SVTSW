@@ -98,6 +98,49 @@ MOVES = [
     ),
     ("MoveChuckWide", {}, [("move_chuck_wide", ())], {}, "Probe station is in wide position"),
     ("MoveChuckHome", {}, [("move_chuck_home", ())], {}, "Chuck moved home"),
+    # The XY moves of #410: the reference goes to the machine as it is given.
+    (
+        "MoveChuckXY",
+        {"x": 15, "y": 0, "position": "Relative"},
+        [("move_chuck_xy", (15.0, 0.0, "Relative"))],
+        {},
+        "Moved chuck to x=15.0, y=0.0",
+    ),
+    (
+        "MoveChuckXY",
+        {"x": "-250.5", "y": 40, "position": "Zero"},
+        [("move_chuck_xy", (-250.5, 40.0, "Zero"))],
+        {},
+        "Moved chuck to x=-250.5, y=40.0",
+    ),
+    ("MoveChuckXY", {"x": 1, "y": 2, "position": "Center"}, [("move_chuck_xy", (1.0, 2.0, "Center"))], {}, "Moved chuck to x=1.0, y=2.0"),
+    ("MoveChuckTopLeft", {}, [("move_chuck_xy", (15.0, -10.0, "Relative"))], {}, "Moved chuck to Top Left corner"),
+    ("MoveChuckTopRight", {}, [("move_chuck_xy", (-15.0, -10.0, "Relative"))], {}, "Moved chuck to Top Right corner"),
+    ("MoveChuckBottomLeft", {}, [("move_chuck_xy", (15.0, 10.0, "Relative"))], {}, "Chuck moved to bottom-left"),
+    ("MoveChuckBottomRight", {}, [("move_chuck_xy", (-15.0, 10.0, "Relative"))], {}, "Chuck moved to bottom-right"),
+    (
+        "MoveChuckXYPrecise",
+        {"x": 0, "y": 10},
+        # The start read, the first move, the read that finds it within the precision.
+        [("get_chuck_xy", ()), ("move_chuck_xy", (0.0, 10.0, "Relative")), ("get_chuck_xy", ())],
+        {
+            "x": X,
+            "y": Y + 10,
+            "error": {"x": 0.0, "y": 0.0},
+            "iterations": 0,
+            "reached": True,
+            "target": {"x": X, "y": Y + 10},
+        },
+        "x=1000.00, y=-1990.00, err=(+0.00,+0.00) µm, iter=0",
+    ),
+    (
+        "MoveChuckXYPrecise",
+        {"x": 1, "y": 2, "position": "Center"},
+        # Center: the start read and one plain move, no loop (WPImagingActions.py lines 163-166).
+        [("get_chuck_xy", ()), ("move_chuck_xy", (1.0, 2.0, "Center"))],
+        {"x": None, "y": None, "error": None, "iterations": 0, "reached": None, "target": None},
+        "Moved (unsupported reference 'Center', no loop)",
+    ),
 ]
 MOVE_IDS = [f"{m[0]}{m[1] or ''}" for m in MOVES]
 MOVES_COMMANDS = sorted({m[0] for m in MOVES})
@@ -208,8 +251,9 @@ def test_a_label_move_at_contact_is_409_too(engine):
 def test_the_moves_are_those_of_the_plan():
     moving = sorted(name for name, spec in REGISTRY.items() if spec.moves_chuck and not name.startswith("_"))
     assert moving == MOVES_COMMANDS == [
-        "AlignWafer", "AutoFocus", "FindHome", "MoveChuckCenter", "MoveChuckHome", "MoveChuckOffAxis",
-        "MoveChuckRowColumn", "MoveChuckWide", "OpenProject", "RunPTPA", "SetPTPA",
+        "AlignWafer", "AutoFocus", "FindHome", "MoveChuckBottomLeft", "MoveChuckBottomRight", "MoveChuckCenter",
+        "MoveChuckHome", "MoveChuckOffAxis", "MoveChuckRowColumn", "MoveChuckTopLeft", "MoveChuckTopRight",
+        "MoveChuckWide", "MoveChuckXY", "MoveChuckXYPrecise", "OpenProject", "RunPTPA", "SetPTPA",
     ]
 
 
@@ -248,6 +292,10 @@ FAILURES = [
     ("MoveChuckWide", {}, "move_chuck_wide"),
     ("MoveChuckHome", {}, "move_chuck_home"),
     ("MoveChuckSeparation", {}, "go_to_separation"),
+    ("MoveChuckXY", {"x": 15, "y": 0, "position": "Relative"}, "move_chuck_xy"),
+    ("MoveChuckTopRight", {}, "move_chuck_xy"),
+    ("MoveChuckXYPrecise", {"x": 0, "y": 10}, "move_chuck_xy"),
+    ("MoveChuckXYPrecise", {"x": 0, "y": 10}, "get_chuck_xy"),
 ]
 
 
@@ -324,6 +372,8 @@ def _minimal(command):
         "AlignWafer": {"align_die_col": -1, "align_die_row": 1},
         "MoveChuckRowColumn": {"col": 0, "row": 0},
         "SetPTPA": {"enable": True},
+        "MoveChuckXY": {"x": 15, "y": 0, "position": "Relative"},
+        "MoveChuckXYPrecise": {"x": 0, "y": 10},
     }.get(command, {})
 
 

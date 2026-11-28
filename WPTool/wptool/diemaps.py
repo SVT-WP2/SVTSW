@@ -14,6 +14,8 @@ cannot change): `serve` and `call` send stdout to the error output (#407).
 
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 
 from wptool.connection import INSTALL_TEXT
@@ -24,8 +26,11 @@ from wptool.replies import bad_request, failed
 _WAFER_TYPE = re.compile(r"[A-Za-z0-9]+")
 
 
-def label_to_die(label: str, project_name: str) -> tuple[int, int]:
-    """(col, row) of the die `label` in the project `project_name`. Raises `ToolError` 400, or 500 without the package."""
+def label_to_die(label: str, project_name: str, quiet: bool = False) -> tuple[int, int]:
+    """(col, row) of the die `label` in the project `project_name`. Raises `ToolError` 400, or 500 without the package.
+
+    `quiet`: the line that the die maps print for the label is dropped (the precheck of a die move, #410: the move
+    itself prints it once)."""
     wafer_type = project_name.strip().split("_", 1)[0]
     if not _WAFER_TYPE.fullmatch(wafer_type):
         raise bad_request(
@@ -37,7 +42,11 @@ def label_to_die(label: str, project_name: str) -> tuple[int, int]:
     except ImportError as e:
         raise failed(INSTALL_TEXT.format(error=e)) from None
     try:
-        col, row = label_to_coordinates(label, project_name)
+        if quiet:
+            with contextlib.redirect_stdout(io.StringIO()):
+                col, row = label_to_coordinates(label, project_name)
+        else:
+            col, row = label_to_coordinates(label, project_name)
     except ValueError as e:
         raise bad_request(str(e)) from None
     return int(col), int(row)

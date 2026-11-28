@@ -118,12 +118,12 @@ def test_open_project_with_a_match(engine):
         ({"waferOrientation": "West", "probeCardOrientation": "north"}, CARD_TEXT.format(p=SEG, e="West", g="North")),
     ],
 )
-def test_open_project_with_a_mismatch_sends_only_the_position_query(engine, params, text):
+def test_open_project_with_a_mismatch_sends_nothing(engine, params, text):
     sim = connected(engine)
     reply = execute(engine, "OpenProject", projectName=SEG, **params)
     assert reply.error == {"code": 400, "message": text}
-    # The separation check of the engine, then the machine is given back: nothing opened, nothing moved.
-    assert names(sim) == SEPARATION_OFF_AXIS + ["local_mode"]
+    # The precheck (#410) refuses before the separation check of the engine: nothing asked, nothing opened.
+    assert sim.calls == []
     assert sim.project is None
 
 

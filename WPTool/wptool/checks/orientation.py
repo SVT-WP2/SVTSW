@@ -4,7 +4,9 @@ Written new after WPAgent's check (`WPAgent/utilities/WPValidator.py` lines 471-
 the values that the request carries: it knows nothing about the wafer and the probe card that are mounted. That the
 mounted ones fit the project is the agent's rule, with the DB values of that moment (the plan, D11).
 
-The commands that open a project (OpenProject, InitProbing) call `check` before any machine call of their own.
+The commands that open a project (OpenProject, InitProbing) run `check` in their precheck (#410), so a mismatch is
+refused before any machine call, also before the separation check of the engine, and `run` refuses a file with such a
+step before step 1. They call it again before their first machine call, for the value of `orientationChecked`.
 
 WPAgent also compares the words `vertical` and `cantilever` of the project name with the text of the probe card
 orientation (lines 589-612). In the tool an orientation is one of the four directions, which never contain those
@@ -55,18 +57,21 @@ def expected_orientations(project_name: str) -> tuple[str, str] | tuple[None, No
     return None, None
 
 
-def check(project_name: str, wafer_orientation: str | None, probe_card_orientation: str | None) -> bool:
+def check(project_name: str, wafer_orientation: str | None, probe_card_orientation: str | None, quiet: bool = False) -> bool:
     """True when the two orientations of the request were compared with the project name, and both fit.
 
     Raises `ToolError` 400 with WPAgent's texts when one does not fit (the wafer first). False, and nothing is
     compared, when the request does not give both, or when the name gives no orientation (a warning in the log).
+    `quiet`: no log line for "not checked" (the precheck; the command logs it once when it runs).
     """
     if wafer_orientation is None or probe_card_orientation is None:
-        log.info("The orientation of project %s is not checked: the request does not give both orientations", project_name)
+        if not quiet:
+            log.info("The orientation of project %s is not checked: the request does not give both orientations", project_name)
         return False
     expected_wafer, expected_probe_card = expected_orientations(project_name)
     if expected_wafer is None or expected_probe_card is None:
-        log.warning("The orientation is not checked: cannot determine orientations from project name: %s", project_name)
+        if not quiet:
+            log.warning("The orientation is not checked: cannot determine orientations from project name: %s", project_name)
         return False
     if wafer_orientation.strip().lower() != expected_wafer.lower():
         raise bad_request(WAFER_MISMATCH.format(project=project_name, expected=expected_wafer, given=wafer_orientation))

@@ -1,0 +1,10 @@
+# The config for the prober WPMIT: the machine (the default of Initialize) and the log, nothing else; every other
+# value is in the flow files (D10).
+#
+# The real address goes into a copy that is not committed: copy this file to config-WPMIT.yaml (in .gitignore) and
+# change the address there. The repository is public: never commit a real address.
+#   wptool run flows/ER2-BAM-PTPA.yaml --config config-WPMIT.yaml
+machine:
+  address: 192.0.2.10   # an example address (a documentation address, never routed)
+  port: 35555
+log: wptool.log

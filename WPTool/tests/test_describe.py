@@ -27,10 +27,13 @@ def test_describe_without_the_test_commands(tmp_path):
         "Disconnect": ("User", "MACHINE", True, False, False),
         "FindHome": ("Developer", "MACHINE", True, True, True),
         "GetChuckPosition": ("Developer", "MACHINE", False, False, False),
+        "GetChuckXY": ("Developer", "MACHINE", False, False, False),
         # Its first call is go_to_separation(): no separation check.
         "InitProbing": ("User", "MACHINE", True, False, True),
         "Initialize": ("User", "MACHINE", True, False, False),
         "LocalMode": ("Developer", "MACHINE", True, False, False),
+        "MoveChuckBottomLeft": ("Developer", "MACHINE", True, True, False),
+        "MoveChuckBottomRight": ("Developer", "MACHINE", True, True, False),
         "MoveChuckCenter": ("Developer", "MACHINE", True, True, False),
         # It moves in Z on purpose: the contact check, not the separation check.
         "MoveChuckContact": ("User", "MACHINE", True, False, False),
@@ -38,7 +41,11 @@ def test_describe_without_the_test_commands(tmp_path):
         "MoveChuckOffAxis": ("User", "MACHINE", True, True, False),
         "MoveChuckRowColumn": ("Expert", "MACHINE", True, True, False),
         "MoveChuckSeparation": ("User", "MACHINE", True, False, False),
+        "MoveChuckTopLeft": ("Developer", "MACHINE", True, True, False),
+        "MoveChuckTopRight": ("Developer", "MACHINE", True, True, False),
         "MoveChuckWide": ("Expert", "MACHINE", True, True, False),
+        "MoveChuckXY": ("Developer", "MACHINE", True, True, False),
+        "MoveChuckXYPrecise": ("Developer", "MACHINE", True, True, False),
         # SENTIO restores the heights of the project.
         "OpenProject": ("User", "MACHINE", True, True, False),
         "RunPTPA": ("Expert", "MACHINE", True, True, True),
@@ -89,9 +96,35 @@ def test_describe_without_the_test_commands(tmp_path):
     # The precise mode is step 2, and describe says so.
     assert "precise" not in die and "not in the tool yet" in commands["MoveChuckRowColumn"]["summary"]
     assert commands["SetPTPA"]["params"] == {"enable": {"type": "boolean", "required": True, "description": "true: on, false: off"}}
+    references = ["Zero", "Relative", "Center"]
+    xy = commands["MoveChuckXY"]["params"]
+    # The schema of WPAgent (WPValidator.py lines 353-357), applied (behaviour change 2): all three required.
+    assert {key: (param["type"], param["required"], param.get("choices")) for key, param in xy.items()} == {
+        "x": ("number", True, None),
+        "y": ("number", True, None),
+        "position": ("string", True, references),
+    }
+    assert "ignoreCase" not in xy["position"]
+    precise = commands["MoveChuckXYPrecise"]["params"]
+    assert {
+        key: (param["type"], param["required"], param.get("default"), param.get("choices"), param.get("minimum"))
+        for key, param in precise.items()
+    } == {
+        "x": ("number", True, None, None, None),
+        "y": ("number", True, None, None, None),
+        "position": ("string", False, "Relative", ["Relative", "Zero", "Center"], None),
+        "abs_target_x": ("number", False, None, None, None),
+        "abs_target_y": ("number", False, None, None, None),
+        "precision_um": ("number", False, 1.0, None, None),
+        "max_iterations": ("integer", False, 3, None, 0),
+        "correction_settle_s": ("number", False, 0.2, None, 0),
+    }
+    # At most 100 corrections (the review of #420); no other parameter of the precise move has a maximum.
+    assert {key: param["maximum"] for key, param in precise.items() if "maximum" in param} == {"max_iterations": 100}
     for name in (
         "Disconnect", "LocalMode", "ShowStatus", "Shutdown", "FindHome", "AutoFocus", "RunPTPA", "MoveChuckCenter",
         "MoveChuckOffAxis", "MoveChuckWide", "MoveChuckContact", "MoveChuckSeparation", "MoveChuckHome", "GetChuckPosition",
+        "GetChuckXY", "MoveChuckTopLeft", "MoveChuckTopRight", "MoveChuckBottomLeft", "MoveChuckBottomRight",
     ):
         assert commands[name]["params"] == {}, name
     # No config, no log file.

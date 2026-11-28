@@ -6,7 +6,8 @@ It is not thread-safe and does not need to be: one request at a time (tool contr
 The path of a request:
 1. not a command of the tool: 404 (dropped, step 2, unknown; `wptool.notintool`);
 2. the keys `user` and `waferAgentName` are removed (D13);
-3. the parameters are checked and converted (`wptool.params.check_params`): 400;
+3. the parameters are checked and converted (`wptool.params.check_params`): 400; then the precheck of the command,
+   when it has one: the rules of the request that need no machine (#410; it gets no context): 400;
 4. the checks before the command, in this fixed order, each a hook that raises `ToolError` to refuse:
    the connection (503 for a command with `needs_connection`), then the checks that ask the machine, always last
    (the separation check before a command with `moves_chuck`, then the contact check before a command with
@@ -61,9 +62,22 @@ def resolve(command: str) -> CommandSpec:
 
 
 def validate(request: Request) -> tuple[CommandSpec, dict]:
-    """Steps 1 to 3 of the engine, without running anything: the spec and the converted parameters."""
+    """Steps 1 to 3 of the engine, without running anything and without the machine: the spec and the converted
+    parameters. Step 3 ends with the precheck of the command (#410), so `run` sees its rules for every step of a file
+    before step 1, `call` refuses such a request before it connects, and the engine before the separation check."""
     spec = resolve(request.command)
-    return spec, check_params(spec, drop_ignored(request.params))
+    params = check_params(spec, drop_ignored(request.params))
+    if spec.precheck is not None:
+        try:
+            spec.precheck(**params)
+        except ToolError:
+            raise
+        except Exception as e:
+            # A fault of the precheck itself is 500 in every mode (run and call catch only ToolError).
+            _raise_interruption(e)
+            log.exception("The precheck of %s failed", spec.name)
+            raise ToolError(FAILED, f"{spec.name} failed: {_text(e)}") from None
+    return spec, params
 
 
 class Engine:

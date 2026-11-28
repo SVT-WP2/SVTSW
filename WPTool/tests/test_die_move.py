@@ -152,22 +152,22 @@ def test_an_empty_label_with_col_and_row_counts_as_not_given(engine, label):
         ({"label": "SEG3", "projectName": "  "}, "A label needs projectName: the die map is the one of the project's wafer type, and the tool remembers no open project"),
     ],
 )
-def test_each_refusal_is_400_and_only_the_position_was_queried(engine, params, text):
+def test_each_refusal_is_400_and_sends_nothing(engine, params, text):
     sim = connected(engine)
     sim.project = SEG
     reply = move(engine, **params)
     assert reply.error == {"code": 400, "message": text}
-    # The separation check of the engine asked the chuck position; nothing more, then the machine is given back.
-    assert names(sim) == SEPARATION_OFF_AXIS + ["local_mode"]
+    # The precheck (#410) refuses before the separation check of the engine: nothing is asked, so nothing is given back.
+    assert sim.calls == []
 
 
-def test_an_unknown_label_is_400_and_nothing_moves(engine):
+def test_an_unknown_label_is_400_and_sends_nothing(engine):
     sim = connected(engine)
     sim.project = SEG
     reply = move(engine, label="SEG42", projectName=SEG)
     assert reply.error["code"] == 400
     assert reply.error["message"].startswith(f"Unknown ER2 die 'SEG42' (project '{SEG}'). Labels: SEG0, SEG1")
-    assert names(sim) == SEPARATION_OFF_AXIS + ["local_mode"]
+    assert sim.calls == []
 
 
 def test_an_unknown_wafer_type_is_400(engine):

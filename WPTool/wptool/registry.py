@@ -3,6 +3,12 @@
 A command module registers its functions with `@command(...)`; `wptool.commands` imports every command module.
 The function gets a `CommandContext` and the converted parameters as keyword arguments (a parameter that was not
 given and has no default is None), returns the `data` of the reply as a dict, and raises `ToolError` to refuse.
+
+A command may also have a `precheck` (#410): the rules of a request that need no machine (which parameters go
+together, a die label through the die maps, the orientation check). It gets only the converted parameters, as
+keyword arguments, and no context: it cannot reach the machine. `wptool.engine.validate` runs it after the parameter
+check, so the engine runs it before the checks that ask the machine, and `run` runs it for every step of a file
+before step 1.
 """
 
 from __future__ import annotations
@@ -111,6 +117,8 @@ class CommandSpec:
     long: bool
     needs_connection: bool
     to_contact: bool = False
+    # The rules of the request that need no machine (#410): called as precheck(**params), raises ToolError to refuse.
+    precheck: Callable[..., None] | None = None
 
 
 REGISTRY: dict[str, CommandSpec] = {}
@@ -128,6 +136,7 @@ def command(
     long: bool = False,
     needs_connection: bool | None = None,
     to_contact: bool = False,
+    precheck: Callable[..., None] | None = None,
 ) -> Callable[[Callable[..., dict]], Callable[..., dict]]:
     """Register the decorated function as the command `name`.
 
@@ -140,6 +149,8 @@ def command(
       Disconnect set it to false.
     - `to_contact`: the command moves the chuck to contact (MoveChuckContact): the engine runs the contact check before
       it (D11, #409). It needs a connection.
+    - `precheck`: the rules of the request that ask nothing of the machine (#410). It takes exactly the parameters of
+      the schema (or **kwargs), and no context; `validate` runs it after the parameter check (see the module).
     """
     params = dict(params or {})
     kind = Kind(kind)
@@ -172,6 +183,8 @@ def command(
                 param = dataclasses.replace(param, default=default)
             checked[param_name] = param
         _check_signature(name, func, checked)
+        if precheck is not None:
+            _check_precheck(name, precheck, checked)
         REGISTRY[name] = CommandSpec(
             name=name,
             summary=summary,
@@ -184,6 +197,7 @@ def command(
             long=long,
             needs_connection=needs_connection,
             to_contact=to_contact,
+            precheck=precheck,
         )
         return func
 
@@ -201,3 +215,20 @@ def _check_signature(name: str, func: Callable[..., dict], params: dict[str, Par
     names = {arg.name for arg in rest}
     if names != set(params):
         raise ValueError(f"{name}: the function takes {sorted(names)}, the schema has {sorted(params)}")
+
+
+def _check_precheck(name: str, precheck: Callable[..., None], params: dict[str, Param]) -> None:
+    """The precheck takes exactly the parameters of the schema (or **kwargs), as keywords, and nothing else: no
+    context, so it cannot reach the machine (#410)."""
+    if not callable(precheck):
+        raise ValueError(f"{name}: the precheck is not callable")
+    args = list(inspect.signature(precheck).parameters.values())
+    if any(arg.kind is inspect.Parameter.VAR_KEYWORD for arg in args):
+        if any(arg.kind is not inspect.Parameter.VAR_KEYWORD for arg in args):
+            raise ValueError(f"{name}: a precheck with **kwargs takes nothing else (no context)")
+        return
+    if any(arg.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.VAR_POSITIONAL) for arg in args):
+        raise ValueError(f"{name}: the precheck takes the parameters as keywords only")
+    names = {arg.name for arg in args}
+    if names != set(params):
+        raise ValueError(f"{name}: the precheck takes {sorted(names)}, the schema has {sorted(params)}")

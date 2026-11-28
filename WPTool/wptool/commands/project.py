@@ -20,6 +20,11 @@ from wptool.replies import ToolError, failed
 NOT_CHECKED = " (orientation not checked)"
 
 
+def _open_project_precheck(projectName: str, waferOrientation: str | None, probeCardOrientation: str | None) -> None:
+    # The rules of the request that ask nothing of the machine (#410): an empty name, the orientation check.
+    orientation.check(project_name(projectName), waferOrientation, probeCardOrientation, quiet=True)
+
+
 @command(
     name="OpenProject",
     summary="Open a SENTIO project (SENTIO restores its heights); with both orientations, the orientation check first",
@@ -30,10 +35,12 @@ NOT_CHECKED = " (orientation not checked)"
         "projectName": Param("string", required=True, sentio_text=True, description="the name of the SENTIO project"),
         **ORIENTATION_PARAMS,
     },
+    precheck=_open_project_precheck,
 )
 def open_project(ctx: CommandContext, projectName: str, waferOrientation: str | None, probeCardOrientation: str | None) -> dict:
     # WPAgent/actions/WPTestingActions.py lines 1179-1225 (a862772f): open_project, get_contact_height, the facts.
-    # No DB: no project id. The contact height is reported, not kept.
+    # No DB: no project id. The contact height is reported, not kept. The precheck has run the same checks before the
+    # separation check of the engine (#410).
     project = project_name(projectName)
     checked = orientation.check(project, waferOrientation, probeCardOrientation)
     machine = ctx.machine
@@ -44,6 +51,20 @@ def open_project(ctx: CommandContext, projectName: str, waferOrientation: str | 
         ctx,
         {"message": message, "projectName": project, "orientationChecked": checked, "contactHeight": contact_height},
     )
+
+
+def _init_probing_precheck(
+    projectName: str,
+    alignmentProject: str,
+    align_die_col: int,
+    align_die_row: int,
+    waferOrientation: str | None,
+    probeCardOrientation: str | None,
+) -> None:
+    # The rules of the request that ask nothing of the machine (#410): empty names, the orientation check.
+    project = project_name(projectName)
+    project_name(alignmentProject, "alignmentProject")
+    orientation.check(project, waferOrientation, probeCardOrientation, quiet=True)
 
 
 @command(
@@ -67,6 +88,7 @@ def open_project(ctx: CommandContext, projectName: str, waferOrientation: str | 
         "align_die_row": Param("integer", default=1, description="the row of the die to align on"),
         **ORIENTATION_PARAMS,
     },
+    precheck=_init_probing_precheck,
 )
 def init_probing(
     ctx: CommandContext,
