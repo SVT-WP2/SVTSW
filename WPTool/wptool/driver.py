@@ -1,0 +1,272 @@
+"""The driver layer (D19): `Machine` gives the commands of the tool one clean API on the machine.
+
+It wraps an object with the API of `AbstractProber`: the shared `SentioProberImpl` (`svt_wp_core`), or the simulator's
+link (`wptool.simulator`). Every command talks to the machine only through it; no command touches the SENTIO library
+object of the driver (`.prober`).
+
+- It returns Python values: it reads the text answers of the SENTIO driver (`get_current_index()` gives
+  "index,col,row", the layer gives `(index, col, row)`; `get_dies_number()` gives "n" or "n,...", the layer gives n).
+- The answer `Error: ...` of `get_chuck_position()` (the SENTIO driver returns it when the query raises) becomes a
+  `MachineError`, as an exception of any other query.
+- `touched` becomes true at the first call of any method: the engine then gives the machine back with `local_mode()`
+  at the end of the request (D16).
+- Every call is logged at DEBUG as `machine: <method>(<args>)`, and its error at WARNING.
+- The wait for an answer of SENTIO has a limit (`limit_answer_wait`, the read timeout of the SENTIO driver's
+  socket; `wptool.connection.ANSWER_TIMEOUT_S`). When it expires, the call raises `MachineTimeout` (503), and the
+  layer refuses every later call at once, without sending it, except `local_mode()` and `disconnect()`, which wait for
+  no answer: a late answer must never be read as the answer of another command. The connection closes the machine at
+  the end of the request (`Connection.give_back`).
+
+Only the methods that the commands of step 1 need. A step-2 command that needs another one adds it here.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Callable
+
+from wptool.replies import UNAVAILABLE, ToolError
+
+log = logging.getLogger("wptool.machine")
+
+REFERENCES = ("Zero", "Relative", "Center")
+# The calls that wait for no answer of SENTIO: still allowed after a timeout, to give the machine back and close.
+NO_ANSWER = ("local_mode", "disconnect")
+# The send of *LOCAL after a timeout: at most this long (it waits for no answer, only for room to send).
+LAST_SEND_TIMEOUT_S = 2.0
+# The text of Python's socket timeout, which the SENTIO driver returns as "Error: timed out" from get_chuck_position.
+TIMED_OUT_TEXT = "timed out"
+
+
+class MachineError(Exception):
+    """The machine answered with an error, or with a text that cannot be read."""
+
+
+class MachineTimeout(ToolError):
+    """SENTIO did not answer within the limit: 503, and the connection is closed at the end of the request."""
+
+    def __init__(self, seconds: float):
+        super().__init__(UNAVAILABLE, timeout_text(seconds))
+        self.seconds = seconds
+
+
+def timeout_text(seconds: float) -> str:
+    return f"SENTIO did not answer within {seconds:g} s: the connection is closed. Run Initialize again."
+
+
+class Machine:
+    def __init__(self, driver: Any, where: str):
+        self._driver = driver  # private: no command reaches the driver, nor its SENTIO library object (D19)
+        self.where = where  # "192.0.2.10:35555", or "mock:0"
+        self.touched = False
+        self.answer_timeout_s: float | None = None  # None: no socket (the simulator), or no limit set
+        self.timed_out = False
+
+    def __repr__(self) -> str:
+        return f"Machine({self.where})"
+
+    def limit_answer_wait(self, seconds: float) -> bool:
+        """The read timeout of the SENTIO driver's socket (its `_socket()`); False when the driver has none."""
+        sock = self._socket()
+        if sock is None:
+            return False
+        sock.settimeout(seconds)
+        self.answer_timeout_s = seconds
+        log.debug("machine: the wait for an answer of SENTIO is at most %g s", seconds)
+        return True
+
+    def _socket(self) -> Any:
+        socket_of = getattr(self._driver, "_socket", None)
+        if not callable(socket_of):
+            return None
+        try:
+            return socket_of()
+        except Exception:
+            return None
+
+    def _call(self, method: str, *args: Any) -> Any:
+        self.touched = True
+        shown = ", ".join(repr(arg) for arg in args)
+        if self.timed_out:
+            if method not in NO_ANSWER:
+                log.warning("machine: %s(%s) not sent: SENTIO did not answer before", method, shown)
+                raise MachineTimeout(self.answer_timeout_s)
+            sock = self._socket()
+            if sock is not None:
+                try:
+                    sock.settimeout(LAST_SEND_TIMEOUT_S)
+                except OSError:
+                    pass
+        log.debug("machine: %s(%s)", method, shown)
+        started = time.monotonic()
+        try:
+            answer = getattr(self._driver, method)(*args)
+        except TimeoutError as e:
+            # socket.timeout is TimeoutError. Only with a limit on the socket: a TimeoutError of the simulator is an
+            # ordinary failure.
+            if self.answer_timeout_s is not None and method not in NO_ANSWER:
+                self._timeout(method, shown)
+            log.warning("machine: %s(%s) failed: %s", method, shown, _text(e))
+            raise
+        except Exception as e:
+            log.warning("machine: %s(%s) failed: %s", method, shown, _text(e))
+            raise
+        if (
+            self.answer_timeout_s is not None
+            and isinstance(answer, str)
+            and answer.startswith("Error:")
+            and (answer[len("Error:"):].strip() == TIMED_OUT_TEXT or time.monotonic() - started >= self.answer_timeout_s)
+        ):
+            # get_chuck_position of the SENTIO driver turns its exception into the text "Error: <text>".
+            self._timeout(method, shown)
+        return answer
+
+    def _timeout(self, method: str, shown: str) -> None:
+        self.timed_out = True
+        log.warning("machine: %s(%s): %s", method, shown, timeout_text(self.answer_timeout_s))
+        raise MachineTimeout(self.answer_timeout_s) from None
+
+    def _read(self, method: str, parse: Callable[[Any], Any]) -> Any:
+        """A query and the reading of its answer; an answer that cannot be read is a `MachineError`."""
+        answer = self._call(method)
+        try:
+            return parse(answer)
+        except (TypeError, ValueError, IndexError) as e:
+            log.warning("machine: %s() gave an answer that cannot be read: %r (%s)", method, answer, e)
+            raise MachineError(f"{method} gave an answer that cannot be read: {answer!r}") from None
+
+    # --- The connection ---
+
+    def disconnect(self) -> None:
+        self._call("disconnect")
+
+    def is_alive(self) -> bool:
+        """Sends nothing to the machine (a command would put SENTIO into remote mode)."""
+        return bool(self._call("is_alive"))
+
+    def local_mode(self) -> None:
+        self._call("local_mode")
+
+    # --- The project ---
+
+    def open_project(self, name: str) -> None:
+        self._call("open_project", name)
+
+    # --- Moves ---
+
+    def move_chuck_xy(self, x: float, y: float, reference: str) -> tuple[float, float] | None:
+        """`Zero` sets the position, `Relative` adds to it, `Center` is the center plus (x, y). Any other reference is
+        a `ValueError` (the SENTIO driver would pass None to the library). Gives the position after the move."""
+        if reference not in REFERENCES:
+            raise ValueError(f"Unknown reference '{reference}' for an XY move (the references are {', '.join(REFERENCES)})")
+        answer = self._call("move_chuck_xy", x, y, reference)
+        if answer is None:
+            return None
+        return _pair(answer)
+
+    def move_chuck_z(self, z: float) -> float | None:
+        answer = self._call("move_chuck_z", z)
+        return None if answer is None else float(answer)
+
+    def move_chuck_center(self) -> None:
+        self._call("move_chuck_center")
+
+    def move_chuck_home(self) -> None:
+        self._call("move_chuck_home")
+
+    def move_chuck_offaxis_area(self) -> None:
+        self._call("move_chuck_offaxis_area")
+
+    def move_chuck_wide(self) -> None:
+        self._call("move_chuck_wide")
+
+    def go_to_contact(self) -> None:
+        self._call("go_to_contact")
+
+    def go_to_separation(self) -> None:
+        self._call("go_to_separation")
+
+    def go_to_die(self, col: int, row: int) -> None:
+        self._call("go_to_die", col, row)
+
+    # --- Vision ---
+
+    def find_home(self) -> None:
+        self._call("find_home")
+
+    def auto_focus(self) -> float:
+        """The focus height in µm."""
+        return self._read("auto_focus", float)
+
+    def align_wafer(self, col: int, row: int, subsite: int = 0) -> None:
+        self._call("align_wafer", col, row, subsite)
+
+    # --- PTPA and heights ---
+
+    def run_ptpa(self) -> None:
+        self._call("run_ptpa")
+
+    def set_ptpa(self, enable: bool) -> None:
+        self._call("set_ptpa", enable)
+
+    def get_contact_height(self) -> float:
+        return self._read("get_contact_height", float)
+
+    def set_contact_height(self, height: float) -> None:
+        self._call("set_contact_height", height)
+
+    def set_overtravel(self, gap: float) -> None:
+        self._call("set_overtravel", gap)
+
+    def enable_overtravel(self, on: bool) -> None:
+        self._call("enable_overtravel", on)
+
+    # --- Queries ---
+
+    def get_chuck_xy(self) -> tuple[float, float]:
+        """(x, y) in µm, `Zero` reference."""
+        return self._read("get_chuck_xy", _pair)
+
+    def get_chuck_z(self) -> float:
+        """Z in µm, `Zero` reference."""
+        return self._read("get_chuck_z", float)
+
+    def get_chuck_position(self) -> str:
+        """The Z hint as the SENTIO driver gives it: `In Contact`, `In Separation`, `In <value>`.
+
+        Its answer `Error: <text>` is a `MachineError` with the text.
+        """
+        answer = self._call("get_chuck_position")
+        text = str(answer).strip()
+        if text.startswith("Error:"):
+            reason = text[len("Error:"):].strip() or text
+            log.warning("machine: get_chuck_position() answered %r", text)
+            raise MachineError(reason)
+        return text
+
+    def get_current_working_area(self) -> str:
+        """The work area, the first part of SENTIO's position hint: `Probing`, `OffAxisCamera`, ..."""
+        return self._read("get_current_working_area", lambda answer: str(answer).strip())
+
+    def get_current_index(self) -> tuple[int, int, int]:
+        """(index, col, row) of the current die (SENTIO's text "index,col,row")."""
+        return self._read("get_current_index", _index)
+
+    def get_dies_number(self) -> int:
+        """The number of dies (the first part of the text)."""
+        return self._read("get_dies_number", lambda answer: int(str(answer).split(",")[0]))
+
+
+def _pair(answer: Any) -> tuple[float, float]:
+    x, y = answer
+    return float(x), float(y)
+
+
+def _index(answer: Any) -> tuple[int, int, int]:
+    parts = str(answer).split(",")
+    return int(parts[0]), int(parts[1]), int(parts[2])
+
+
+def _text(error: BaseException) -> str:
+    return str(error) or type(error).__name__

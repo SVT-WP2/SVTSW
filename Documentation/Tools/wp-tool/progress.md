@@ -12,7 +12,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 |---|---|---|---|
 | #406 S1 | in review | [#416](https://github.com/SVT-WP2/SVTSW/pull/416), into `405-wp-tool` | `Shared/svt-wp-core/` 0.1.0 |
 | #407 T1 | in review | [#417](https://github.com/SVT-WP2/SVTSW/pull/417), into `406-shared-wp-core` (then `405-wp-tool`) | `WPTool/` 0.1.0: the frame, `ShowStatus`, `Shutdown` |
-| #408 T2 | not started | | |
+| #408 T2 | in review | [#418](https://github.com/SVT-WP2/SVTSW/pull/418), into `407-wp-tool-engine` (then `405-wp-tool`) | `WPTool/`: the driver layer, the simulator, the connection and its lock, the separation check, `Initialize`, `Disconnect`, `LocalMode` |
 | #409 T3 | not started | | |
 | #410 T4 | not started | | |
 | #411 T5 | not started | | |
@@ -107,6 +107,94 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   runs in every mode, also on Windows, where SIGINT cannot be sent to one process. The real SIGINT test of serve runs
   on Linux only.
 - **#407: the workflow runs `python -m pytest tests -q -rs`**, as #406 does, so that the log names the skipped test.
+- **#408: the branch is cut from `407-wp-tool-engine`, and its pull request goes into it**: #416 and #417 were not
+  merged yet.
+- **#408, the open point of #407 on the `status` event after `Shutdown`: there is none.** The engine sends no
+  `status` event once the Shutdown path has run (`Engine.execute`, `not self.stopped`): the tool ends, and that is
+  the news, as the example session of the tool contract shows. The end of the input, Ctrl+C and the signals send
+  none either. The state is still right (`proberConnected` false after the close). The tool contract says so now
+  (rule 6). Tests: `tests/test_connection.py` (`test_shutdown_calls_local_mode_before_disconnect...`,
+  `test_serve_shutdown_reply_is_the_last_line`).
+- **#408, the open point of #407 on the order in `Engine.shutdown()`: `stopped` stays first, and `on_shutdown` never
+  raises.** `Connection.close()` runs `local_mode()` and `disconnect()` each in its own `try` (the driver layer logs
+  the error), and releases the lock and sets the state in a `finally`; `disconnect()` runs also when a signal cuts
+  `local_mode()` off. So the Shutdown path runs once (a second run would send `*LOCAL` to a half-closed
+  connection), `Shutdown` always replies `Success`, and serve ends with exit code 0, as contract rule 6 asks; an
+  error of the machine is in the log. Test: `test_a_failing_close_does_not_fail_shutdown`.
+- **#408: the simulator is two classes**, `SimulatedProber` (the machine: its state, the tables, the test hooks) and
+  `SimulatorLink` (one connection, with its own `connected`; `is_alive()` and `disconnect()` are the link's). The
+  ticket has one object whose `connected` changes. But the new connection is opened before the old one is closed,
+  both on the same simulator: with one flag, the close of the old connection would make the new one dead. Every
+  link passes the other methods on to the simulator, and a call on a closed link raises `ConnectionError`, as on a
+  closed socket. One more hook: `drop_connections()` (a restarted machine: `is_alive()` gives false).
+- **#408: the lock is taken before the TCP check** (the ticket's order for the seam is "the TCP check, the lock"; it
+  also says that the lock comes "before it connects"). A second `wptool` on a held machine so sends nothing to it,
+  not even the TCP connect (`test_the_second_wptool_gets_409...` counts the connects of the listener). A failed TCP
+  check releases a lock that it took.
+- **#408, the lock file:** the letters of the address are made small (host names have no case, and Windows files
+  have none); the file is first opened without `O_CREAT` (Linux refuses `O_CREAT` on another user's file in a
+  sticky shared folder, fs.protected_regular), with `O_BINARY` on Windows (`os.open` is in text mode there, and
+  wrote the process id as `<pid>\r`), and made mode 0o666 with `fchmod` on Linux (the umask takes the write right of
+  the others away). A lock file that cannot be opened is 500 `Failed to connect: cannot open the lock file ...`.
+- **#408: `Initialize` of another machine than the connected one connects to it, also without `force`** (the old
+  connection is closed after the new one is open). The ticket's step 2 answers "Already connected to A" whatever
+  machine the request names; a script that asked for B would go on, on A.
+- **#408: the reply "Already connected" also has `machine` and `facts`** (the rule for every machine command).
+- **#408, the separation check asks the work area only when the hint alone does not decide** (today `In Default`).
+  The refusal of a hint that no pair allows (`In Contact`, `In Hover`) names no area: `The chuck is not in
+  separation (SENTIO reports 'In Contact'): run MoveChuckSeparation first`. With the area: `... reports 'In
+  Default' in Probing) ...`. An error of either query is the 503 of the position query (the work area comes from
+  SENTIO's `get_chuck_position_hint` too).
+- **#408, the facts:** a new name `dieIndex` for the index of the die; `errors` is always there (an empty list); a
+  number that is not finite (NaN) is `null` with a text in `errors`: a NaN in the data would make the reply 500.
+- **#408: the SENTIO driver gives `get_dies_number()` as `"n"`, not `"n,..."`**: the library's `map.get_num_dies`
+  returns an int, and the driver makes it a text (`str()`). The driver layer reads the first part of either, and
+  the simulator gives `"n"`.
+- **#408, `call` of a machine command:** a request that fails the parameter check gets its 400 without a connect;
+  the 400 of a missing machine has its own text (`No machine to connect to: give machine.address and machine.port
+  in the config, or start the tool with --mock`): call takes no parameters of `Initialize`.
+- **#408: the registry refuses `moves_chuck=True` with `needs_connection=False`**: the separation check asks the
+  machine, so such a move would have no check.
+- **#408, test-only additions:** the commands `_Move` (a `moves_chuck` XY move), `_Query` (a machine command that
+  reads the facts) and `_Pid` (the process id of the tool), and the variable `WPTOOL_TEST_LOCK_DIR` (read only with
+  `WPTOOL_TESTING=1`): the tests keep their lock files out of the folder of the computer. `_Pid`: on Windows, the
+  `python.exe` of a venv is a launcher, so `Popen.pid` is not the process id that the tool writes into the lock.
+- **#408, the simulator's own values** (the ticket leaves them open): the die (col, row) is at the home position
+  plus (col, row) times a pitch of (3000, 2500) µm, so a die move changes X and Y; `move_chuck_z` reports `In
+  Default` (a height without a name: the check refuses it in `Probing`); the overtravel gap is added at contact when
+  it is on; `move_error_um` is a pair (dx, dy) and is added to `move_chuck_xy` only.
+- **#408, the review of #418: the lock folder is writable for every Windows user.** A file in `%ProgramData%` gets
+  the rights of its folder, and there only its maker may write it: a second Windows account got `PermissionError` on
+  the lock file for ever. When the tool makes the folder of the lock files (on Windows), it runs `icacls <folder>
+  /grant *S-1-5-32-545:(OI)(CI)M` (the SID of Users, so in every language; modify, inherited by files and folders). A
+  failure of `icacls` is a warning in the log. A lock file that still cannot be opened for writing is 500 with a text
+  that says it was made by another user and that an administrator can delete it. `icacls` writes into a temporary
+  file, not a pipe, and runs without a timeout: see the next entry. Linux is unchanged (mode 1777 and 0666).
+- **#408, the review of #418: a limit on the wait for an answer of SENTIO, `ANSWER_TIMEOUT_S = 900`**
+  (`wptool/connection.py`). The SENTIO library's socket has no timeout, so a SENTIO that accepts the connection and
+  does not answer made every command wait for ever. The driver layer sets the read timeout of the shared driver's
+  socket (its `_socket()`, `Machine.limit_answer_wait`) when the connection is made; the library itself is not
+  called (D19). When it expires: the request is 503 `SENTIO did not answer within 900 s: the connection is closed.
+  Run Initialize again.`, the layer sends nothing more but `*LOCAL` (which waits for no answer; its send gets 2 s)
+  and `disconnect()`, and the connection closes at the end of the request (`Connection.give_back`). A timeout in the
+  read of the facts after a command that has run keeps the reply `Success` (the rule of the facts): the text is in
+  `facts.errors` once, nothing more is asked, and the connection closes. The SENTIO driver turns the exception of
+  `get_chuck_position` into the text `Error: timed out`; the layer takes that text, or that answer after the whole
+  limit, as the timeout. The simulator has no socket, so no limit: its `TimeoutError` (`fail_next`) is an ordinary
+  failure. The value is one that the run on WPMIT checks (see "The run on WPMIT").
+- **#408, the review of #418: Ctrl+C or a signal in the middle of `Connection.open()` leaves nothing behind.** The lock
+  is taken inside the `try` of `open()`; a driver that is not the connection's yet is given back and disconnected; the
+  new machine, its lock and the old connection change in one statement; the old connection of a reconnect waits in
+  `_retired` until it is closed, and `close()` closes it too when the reconnect was cut off. `MachineLock.acquire`
+  takes the lock and hands it over inside one `try`, and on an interrupt unlocks before it closes the file (Windows
+  documents that it frees the lock of a closed file in a time that depends on the system, LockFileEx; here it was
+  free at once). Checked with `tests/interrupt_connection.py` (below).
+- **#408, the review of #418, tests:** the seam is ignored without `WPTOOL_TESTING=1` (`test_the_test_seam_is_ignored_
+  without_wptool_testing`); `LOCALHOST force=true` after `localhost` keeps its own lock; the signal tests wait for the
+  start line of `_Wait` in the log (`_Wait starts: ...`, DEBUG) before the signal; Ctrl+C with an open connection in
+  `shell` and `run` ends with `local_mode()`, `disconnect()` (`tests/test_finish.py`).
+
+## Findings for later tickets
 
 ## Findings for later tickets
 
@@ -153,7 +241,8 @@ reuse.
   catch it next to `KeyboardInterrupt` in those places, with the code 128 plus the signal number.
 - **#407, a question for #408: the `status` event after `Shutdown`.** The engine sends a `status` event after the reply
   whenever the snapshot changed. When `on_shutdown` closes the connection, a `status` event follows the reply of
-  `Shutdown`; the example session of the tool contract shows none. Decide which, and test it.
+  `Shutdown`; the example session of the tool contract shows none. Decide which, and test it. (#408: done, none;
+  see "Changes to the tickets".)
 - **#407, a failing `on_finish`:** a `Success` reply becomes 500 `<command> failed: <text>`; an `Error` reply keeps its
   error, and the failure of the finish is in the log (`Engine._finish`).
 - **#407, the registry checks at import time:** the function takes the context, then exactly the parameters of the
@@ -188,13 +277,70 @@ reuse.
   4500 tries under load on the old code (Docker, 16 cores, 48 busy processes): it needs the signal in a window of a
   few steps of Python code, which only a busy computer stretches.
 - **#407, for #408: the note "a rare failure of a test of #407 ... The cause is not found"** in the progress notes of
-  #408 is answered above (`LineBox`); drop it when #408 is rebased onto this branch.
+  #408 is answered above (`LineBox`); drop it when #408 is rebased onto this branch. (#408: done, the note points
+  here now.)
 - **#407, for #408: the order in `Engine.shutdown()`.** It sets `stopped` before it calls `on_shutdown`, so a failing
   `on_shutdown` is not tried again (the `finally` of the mode calls `shutdown()` once more, and it does nothing), and
   serve still ends with exit code 0 after a 500 reply to `Shutdown`. #408 decides the order and the exit code when it
-  fills the hook, and tests them.
+  fills the hook, and tests them. (#408: done, `stopped` first and `on_shutdown` never raises; see "Changes to the
+  tickets".)
 - **#407, the log:** the handlers are on the root logger (the libraries of #408 reach the file too); the file gets
   DEBUG. One INFO line per request: `id=... command=... params=... status=... code=... duration_ms=...`.
+- **#408, for every machine command of #409, #410, #413:** talk to the machine only through `ctx.machine` (the
+  driver layer, `wptool/driver.py`; it raises 503 without a connection); end with `return finish(ctx, data)`
+  (`wptool/facts.py`: `data.facts`), except `GetChuckPosition` and `GetChuckXY` (single queries); never call
+  `local_mode()` (the engine does, `tests/test_finish.py` checks the source of `wptool/commands/`). `moves_chuck=True`
+  runs the separation check first. A driver method that the layer lacks is added to `Machine` in the same ticket,
+  and to `METHODS` and the simulator (`tests/test_sentio_driver_calls.py` and
+  `test_every_method_of_the_layer_is_documented` list every layer method with the library calls it makes).
+- **#408, for #409 (the contact check):** `MoveChuckContact` and `MoveChuckSeparation` have `moves_chuck=False` (they
+  move in Z on purpose). The contact check fits in `Engine._check_machine` next to the separation check, as its own
+  module in `wptool/checks/`: `machine.get_current_working_area() == "Probing"`, the value of the table
+  `AREA_AFTER["move_chuck_wide"]` of the simulator. The simulator's work areas and Z hints are the tables at the top of
+  `wptool/simulator.py`; the separation check's pairs are `ALLOWED` in `wptool/checks/separation.py`.
+- **#408, the simulator for #409 and #410:** `project`, `ptpa_enabled`, `aligned`, `contact_height`,
+  `overtravel_gap`, `overtravel_enabled`, `col`, `row` are plain attributes; `open_project` does not restore heights
+  (add it when a test needs it); `find_home` and `run_ptpa` shift (x, y, contact height) by `find_home_shift_um` and
+  `ptpa_shift_um`; `move_error_um` (dx, dy) is added to every `move_chuck_xy` (the precise move of #410);
+  `Machine.move_chuck_xy` gives the position after the move that SENTIO answers.
+- **#408, test fixtures** (`WPTool/tests/conftest.py`): `mock_engine` (an engine with `--mock`;
+  `mock_engine.connection.simulator`), `seam` (the test seam in this process), `listener` (a local TCP listener:
+  `listener.machine`, `listener.connections(at_least=1)`, which waits for the accept thread), `closed_port`,
+  `write_config(path, log_file, machine)`, `machine_calls(log_file)` and `calls_by_request(log_file)` (the machine
+  calls of a tool process from its DEBUG log, per request), `SEAM` (the variables for a tool process), the autouse
+  `lock_dir`. `tests/fake_sentio.py`: `install(monkeypatch)` puts a recording fake of the SENTIO library under the
+  shared driver and gives `(SentioProberImpl, library)`.
+- **#408, the shared package is imported only to connect to a real machine** (`wptool.connection.sentio_driver`).
+  The simulator reads the two map files from the package folder with `importlib.util.find_spec`, without importing
+  it (`test_the_tool_imports_the_shared_package_only_to_connect...`).
+- **#408, the copies print to stdout (the trap of #406):** `align_wafer` and `set_contact_height` of the SENTIO
+  driver print a line, and the library prints `Initializing package ...` when it is imported. In `serve` and `call` it goes to the error output (#407); in `shell` and `run` it is on the
+  output, among the lines for people.
+- **#408, for #411 (the client):** no `status` event after the reply of `Shutdown`; the exit codes 143 (SIGTERM), 129
+  (SIGHUP), 149 (SIGBREAK); on Windows the client ends the tool with `CTRL_BREAK_EVENT` to a tool started with
+  `CREATE_NEW_PROCESS_GROUP` (SIGTERM ends a Windows process at once, without the close). The tool ignores a second
+  signal while it closes. On Windows a signal reaches Python only between two steps of Python code: a command that
+  waits for SENTIO (or `time.sleep`) ends first.
+- **#408, the rare failure of `test_ctrl_c_while_serve_waits_for_a_line_ends_with_130`** that #408 saw (about 1 in
+  170 full runs on Linux): its cause is the wait of `queue.Queue`, fixed in #407 (`LineBox`; see the #407 entries
+  above). The code of #408 waits on no `queue.Queue`, `threading.Event` or `threading.Condition` in the main thread.
+- **#408, `tests/interrupt_connection.py`, to check new code against Ctrl+C:** it raises `KeyboardInterrupt` with
+  `sys.settrace` at every step of `Connection.open()` (a first open, a reopen) and of the making of the lock folder
+  (`icacls` on Windows), one try each, in its own process, and checks that the interrupt comes out as Ctrl+C and that
+  after the close no link is left connected and no lock is held. Unlike #407's `interrupt_steps.py` it raises no
+  interrupt at a `return`, nor at the line of a lone `try:`, `else:` or `finally:`: CPython runs a signal handler only
+  at a function start, a call and a jump back, and an exception that a tracer raises at the line of a `try:` is not
+  caught by the `except` around it (Python 3.12 and 3.15, `tests/interrupt_connection.py` explains it; before that
+  rule the check reported a lock left held, which was only this artefact). It found two bugs of this ticket (a driver
+  left after an interrupt in `Machine(...)` of a first open, an old connection forgotten when its close was cut off)
+  and one of `subprocess` (below).
+- **#408, `subprocess` and Ctrl+C on Windows:** an interrupt in the middle of `subprocess.run` with a pipe can leave a
+  copy of the pipe's write handle open in the tool, and the read of the pipe then never ends: the tool hangs (seen
+  with `icacls`). With a timeout or two pipes, `subprocess` also starts helper threads, whose start waits on a
+  `threading.Event`. So a program that the tool runs writes into a temporary file, and runs without a timeout.
+- **#408, traps seen in the tests:** on Linux, `close()` of a listening socket does not wake an `accept()` that
+  another thread waits in, and the port still listens: `shutdown()` it first (the `Listener` of conftest). On
+  Windows, `os.open` without `O_BINARY` writes `\n` as `\r\n`.
 
 ## Facts
 
@@ -220,6 +366,45 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
 - PyYAML reads the step `- _Echo text: a` as a map and cannot read `- _Echo {"text": "a"}` at all: a step line with
   `: ` needs quotes (PyYAML 6.0.2).
 - PyYAML 6.0.2 has no wheel for Python 3.15; pip builds it from its source (seen on 28 Nov 2026). CI uses 3.12.
+- **The Z hints of `sentio-prober-control` 24.4.0** (`Sentio/Enumerations.py`, `ZPositionHint`): `Default` (0,
+  "unset or undefined", used internally), `Contact` (1), `Hover` (2), `Separation` (3), `Lift` (4), `Transfer` (5,
+  the chuck while the loader moves a wafer). The SENTIO driver gives them as `In Default`, `In Contact`, `In Hover`,
+  `In Separation`, `In Lift`, `In Transfer`. The separation check allows only `In Separation` and `In Default` in
+  `OffAxisCamera`; `Hover`, `Lift` and `Transfer` stay refused (`tests/test_sentio_driver_calls.py` reads the enum of
+  the installed library and fails on a new value). The driver turns any answer with "contact" into `In Contact` and
+  any with "sep" into `In Separation` (`WPSentioProber.py` lines 309-317); the library's `get_prop` gives a number
+  as a float (`In 3.0`). (Read in the library source, 28 Nov 2026.)
+- `status.get_prop("Z_Position_Hint", "chuck")` sends `status:get_prop Z_Position_Hint, chuck`; `local_mode()` sends
+  `*LOCAL` and reads no answer; `SentioProber.__init__` sends `*RCS 1` (library 24.4.0).
+- The library's `map.get_num_dies(DieNumber.Selected)` returns an int, `map.step_die(col, row, site)` a tuple of three
+  ints, `move_chuck_xy(ref, x, y)` the (x, y) after the move, `move_chuck_home()` (x, y), `move_chuck_contact()` and
+  `move_chuck_separation()` a height. `move_chuck_xy` with `ref=None` (the driver's value for an unknown reference)
+  fails with `AttributeError` before it sends anything (library 24.4.0).
+- The library has no wrapper of `map:die:get_current_index`; the driver sends it raw, and the format
+  "index,col,row" is how WPAgent reads it (`update_current_info`). To confirm on WPMIT.
+- The work areas of the library are `WorkArea.Probing` and `WorkArea.Offaxis` (sent as `Probing` and `Offaxis`); the
+  text `OffAxisCamera` of the position hint is not in the library (it comes from SENTIO; the driver's comment).
+- The library's TCP communicator is IPv4 only (`AF_INET`) and splits the address at `:` into exactly two parts, with
+  no timeout on the socket: an IPv6 address cannot be used with the SENTIO driver (`Failed to connect: Invalid
+  address format`). The lock file name handles `:` anyway (library 24.4.0, `Communication/CommunicatorTcpIp.py`).
+- `Initialize` of `192.0.2.10:35555` (never routed) answers 503 after 2.4 s, the 2 s of the TCP check (Windows, by
+  hand, 28 Nov 2026).
+- What the library sends for the queries of the facts (24.4.0, seen by a fake SENTIO on a local port,
+  `tests/test_timeout.py`): `map:die:get_current_index`, `map:get_num_dies Selected`, `status:get_prop Z_Position_Hint,
+  chuck`, `get_chuck_position_hint`, `get_chuck_xy Wafer, Z`, `get_chuck_z Z` (the reference `Zero` is sent as `Z`);
+  `*RCS 1` at the connect and `*LOCAL` get no answer. An answer is `<code>,<cmd id>,<message>`.
+- The library prints `Initializing package ...` lines to stdout when it is imported (at the first `Initialize` of a
+  real machine): in `serve` and `call` they go to the error output (#407), in `shell` and `run` among the lines for
+  people. Its `Sentio/ProberSentio.py` also gives `DeprecationWarning`s at the connect (`CompensationCommandGroup`).
+- The library's socket has no timeout, and `read_line()` makes a new `makefile()` each time; a read timeout set on the
+  socket (`settimeout`) applies to it and gives `TimeoutError: timed out`, which `get_chuck_position` of the driver
+  returns as `Error: timed out` (library 24.4.0, the shared driver).
+- On Windows, `%ProgramData%` gives a new file the rights of its folder; only the maker (and SYSTEM, administrators)
+  may write it, `BUILTIN\Users` may read it. `icacls <folder> /save <file>` writes the rights as SDDL with SIDs (UTF-16):
+  modify for Users, inherited, is `(A;OICI;0x1301bf;;;BU)`. Checked on a Windows 11 computer; the test
+  (`test_on_windows_the_users_may_change_a_folder_that_the_tool_made`) also runs in CI on windows-latest.
+- **To check on WPMIT:** `ANSWER_TIMEOUT_S = 900` against the longest command of a real flow (`AlignWafer`,
+  `RunPTPA`, `InitProbing` in #409): none may come near it.
 
 ## The run on WPMIT
 
@@ -227,3 +412,7 @@ The checklist is in the plan ("Done when"). Write here, step by step, what SENTI
 area, and what was corrected in the simulator and in the separation check because of it.
 
 - (not run yet)
+- Values to check there (#408): the tables of `wptool/simulator.py` (work area and Z hint after each move), `ALLOWED`
+  of `wptool/checks/separation.py`, the text `index,col,row` of `map:die:get_current_index`, and
+  `ANSWER_TIMEOUT_S = 900` of `wptool/connection.py` against the longest command of a real flow (note how long
+  `AlignWafer`, `RunPTPA`, `InitProbing` take).
