@@ -9,7 +9,8 @@ The path of a request:
 3. the parameters are checked and converted (`wptool.params.check_params`): 400;
 4. the checks before the command, in this fixed order, each a hook that raises `ToolError` to refuse:
    the connection (503 for a command with `needs_connection`), then the checks that ask the machine, always last
-   (the separation check before a command with `moves_chuck`, D11: 409, or 503 without an answer);
+   (the separation check before a command with `moves_chuck`, then the contact check before a command with
+   `to_contact`, D11: 409, or 503 without an answer);
 5. the command runs; a `ToolError` keeps its code, any other `Exception` is 500 with the traceback in the log;
 6. the hook `on_finish`: `local_mode()` is the last call of a request that touched the machine, whatever its result,
    when that connection is still open (D16);
@@ -29,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 import wptool.commands  # noqa: F401  (registers every command)
+from wptool.checks.contact import check_contact
 from wptool.checks.separation import check_separation
 from wptool.config import Config
 from wptool.connection import Connection
@@ -153,9 +155,12 @@ class Engine:
 
     def _check_machine(self, spec: CommandSpec, ctx: CommandContext) -> None:
         """Check 2, always last: the checks that ask the machine. The separation check before every command that
-        moves or may move the chuck (D11). Nothing switches it off."""
+        moves or may move the chuck, the contact check before every command that goes to contact (D11). Nothing
+        switches them off."""
         if spec.moves_chuck:
             check_separation(self.connection.require())
+        if spec.to_contact:
+            check_contact(self.connection.require())
 
     def on_finish(self, request: Request, reply: Reply) -> None:
         """After every request, whatever its result: `local_mode()` when it touched the machine (D16)."""

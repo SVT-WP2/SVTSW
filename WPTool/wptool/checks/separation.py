@@ -38,18 +38,21 @@ ADVICE = "run MoveChuckSeparation first"
 
 def check_separation(machine: Machine) -> None:
     """Raises `ToolError` 409 unless the chuck is in separation, 503 when the machine gives no answer."""
-    hint = _ask(machine.get_chuck_position)
+    hint = ask_position(machine.get_chuck_position)
     if (hint, ANY_AREA) in ALLOWED:
         return
     if not any(allowed_hint == hint for allowed_hint, _ in ALLOWED):
         raise conflict(f"The chuck is not in separation (SENTIO reports '{hint}'): {ADVICE}")
-    area = _ask(machine.get_current_working_area)
+    area = ask_position(machine.get_current_working_area)
     if (hint, area) in ALLOWED:
         return
     raise conflict(f"The chuck is not in separation (SENTIO reports '{hint}' in {area}): {ADVICE}")
 
 
-def _ask(query: Callable[[], str]) -> str:
+def ask_position(query: Callable[[], str]) -> str:
+    """The answer of a position query (`get_chuck_position`, `get_current_working_area`: both come from SENTIO's
+    position hints). An error of the query is 503; the 503 of a SENTIO that did not answer in time keeps its text.
+    Also used by the contact check and GetChuckPosition (#409)."""
     try:
         return query()
     except MachineTimeout:

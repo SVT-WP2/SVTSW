@@ -66,7 +66,25 @@ def check_value(name: str, param: Param, value: Any) -> Any:
         raise bad_request(f"Invalid value for '{name}': {_show(converted)} is below the minimum {_show(param.minimum)}")
     if param.maximum is not None and converted > param.maximum:
         raise bad_request(f"Invalid value for '{name}': {_show(converted)} is above the maximum {_show(param.maximum)}")
+    if param.sentio_text:
+        check_sentio_text(name, converted)
     return converted
+
+
+def check_sentio_text(name: str, value: str) -> None:
+    """A text that goes to SENTIO as one argument of a command line (#409): no line break, which would end the
+    command and start another one; no other control character (below U+0020) and no DEL; no comma, SENTIO's separator
+    of arguments. Raises `ToolError` 400 that names the parameter."""
+    for char in value:
+        if char in "\r\n":
+            what = "a line break"
+        elif ord(char) < 0x20 or char == "\x7f":
+            what = f"the control character U+{ord(char):04X}"
+        elif char == ",":
+            what = "a comma (SENTIO's separator of arguments)"
+        else:
+            continue
+        raise bad_request(f"Invalid value for '{name}': {what} cannot be sent to SENTIO")
 
 
 def convert(type_name: str, value: Any) -> Any:

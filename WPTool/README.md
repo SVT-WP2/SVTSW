@@ -21,7 +21,10 @@ The tool is built ticket by ticket (the plan, "Tickets and order"):
 | #411 | the Python client (`wptool.client`, `wptool.compat`) |
 | #413 | the settings and heights |
 
-Today the tool has five commands: `Initialize`, `Disconnect`, `LocalMode`, `ShowStatus` and `Shutdown`. Every other
+Today the tool has 20 commands: `Initialize`, `Disconnect`, `LocalMode`, `ShowStatus`, `Shutdown` (#407, #408), and
+the 15 commands of the project, the alignment, the die and the contact (#409): `OpenProject`, `InitProbing`,
+`AlignWafer`, `FindHome`, `MoveChuckCenter`, `AutoFocus`, `MoveChuckOffAxis`, `MoveChuckRowColumn`, `SetPTPA`,
+`RunPTPA`, `MoveChuckWide`, `MoveChuckContact`, `MoveChuckSeparation`, `MoveChuckHome`, `GetChuckPosition`. Every other
 command of WPAgent is either a later ticket of this plan, a command of step 2 (it stays in WPAgent for now), or
 dropped. The tool says so when it is asked for one:
 
@@ -122,7 +125,7 @@ MoveChuckXY {"x": 100, "y": -50, "position": "Relative"}
   `call`, and the JSON and YAML script and config files. Nothing takes "the last one".
 - The command name is taken as it is written: only the splitting of a line at its spaces removes spaces.
 
-(`OpenProject` and `MoveChuckXY` above show the syntax: they come with #409 and #410.)
+(`MoveChuckXY` above shows the syntax: it comes with #410.)
 
 ### shell
 
@@ -155,6 +158,7 @@ OK Initialized mock:0
     "x": 1000.0,
     "y": -2000.0,
     "z": 9800.0,
+    "projectName": "",
     "errors": []
   }
 }
@@ -310,7 +314,8 @@ computer. An administrator can delete it; the next Initialize makes it again`.
 
 ### The machine facts in every reply
 
-Every reply of a machine command (except `Disconnect`, which closes first) has `data.facts`: what SENTIO says after
+Every reply of a machine command (except `Disconnect`, which closes first, and `GetChuckPosition`, a single query) has
+`data.facts`: what SENTIO says after
 the command, read live. `ShowStatus` has them too when connected, and ` | Chuck: <hint> | Area: <area>` in its
 message.
 
@@ -323,13 +328,14 @@ message.
 | `currentWorkingArea` | the work area without the suffix `Camera`: `Probing`, `OffAxis` | `get_current_working_area()` |
 | `cameraMountPoint` | the work area as SENTIO gives it: `Probing`, `OffAxisCamera` | `get_current_working_area()` |
 | `x`, `y`, `z` | the chuck position in µm, `Zero` reference | `get_chuck_xy()`, `get_chuck_z()` |
+| `projectName` | the project that SENTIO has open, as SENTIO gives it (`""` when it answers nothing) | `get_project()`: the SENTIO library's `get_project Name` |
 | `errors` | the queries that failed, as texts (an empty list when none failed) | |
 
 - The tool never keeps the facts (D10): the next request asks the machine again. A host that keeps a view keeps the
   last facts itself.
 - A query that fails gives `null` for its facts and a text in `errors`; **it never changes the status of the reply**:
   the command has run. An `Error` reply has no facts: send `ShowStatus` after one to see the machine.
-- Reading the facts is about six queries, and every query puts SENTIO into remote mode for a moment: do not poll
+- Reading the facts is seven queries, and every query puts SENTIO into remote mode for a moment: do not poll
   `ShowStatus`.
 
 ### The separation check (D11)
@@ -383,6 +389,152 @@ Ctrl+Break do not reach the tool until the wait ends. What a person does: wait f
 (close its window, or end its process); then give SENTIO back on its own screen (local mode), because the tool could
 not send `*LOCAL` while it waited.
 
+## Project, alignment, die and contact (#409)
+
+The commands that the production flows of #404 and the ITS3 script use to open a project, align the wafer, go to a
+die, run PTPA and make contact. Each sends the machine calls of its WPAgent handler, in the same order, then reads the
+machine facts; the engine gives the machine back after it. "Moves" (`movesChuck` in `describe`): the separation check
+runs first.
+
+| Command | Level | Moves | Parameters | Machine calls | Reply `data` besides `message` and `facts` |
+|---|---|---|---|---|---|
+| `OpenProject` | User | yes (SENTIO restores the project's heights) | `projectName` (required), `waferOrientation`, `probeCardOrientation` | the orientation check, `open_project`, `get_contact_height` | `projectName`, `orientationChecked`, `contactHeight` (what SENTIO reports; not kept) |
+| `InitProbing` | User | no: its first call is `go_to_separation` | `projectName`, `alignmentProject` (both required), `align_die_col` (default -1), `align_die_row` (default 1), `waferOrientation`, `probeCardOrientation` | see below | `projectName`, `alignmentProject`, `alignDie` `{col, row}`, `orientationChecked` |
+| `AlignWafer` | Developer | yes | `align_die_col`, `align_die_row` (required), `subsite` (default 0) | `align_wafer` | — |
+| `FindHome` | Developer | yes | none | `get_chuck_xy`, `get_contact_height`, `find_home`, `get_chuck_xy`, `get_contact_height` | `before`, `after` `{x, y, contactHeight}`, `correction` `{dx, dy, dz}` |
+| `MoveChuckCenter` | Developer | yes | none | `move_chuck_center` | — |
+| `AutoFocus` | Expert | yes (it is not known that it never moves the chuck) | none | `auto_focus` | `focus` (µm) |
+| `MoveChuckOffAxis` | User | yes | none | `move_chuck_offaxis_area` | — |
+| `MoveChuckRowColumn` | Expert | yes | `col` and `row`, or `label` with `projectName`; `subsite` (default 0) | the project check (with `projectName`), `move_chuck_offaxis_area`, `go_to_die` | `die` `{col, row, subsite}` |
+| `SetPTPA` | Expert | yes (it is not known that it never moves the chuck) | `enable` (required) | `set_ptpa` | — |
+| `RunPTPA` | Expert | yes | none | `get_chuck_xy`, `get_contact_height`, `run_ptpa`, `get_chuck_xy`, `get_contact_height` | `before`, `after`, `correction` as `FindHome` |
+| `MoveChuckWide` | Expert | yes | none | `move_chuck_wide` (the probing area) | — |
+| `MoveChuckContact` | User | no: it moves in Z on purpose | none | the contact check, `go_to_contact` | — |
+| `MoveChuckSeparation` | User | no: it moves in Z on purpose | none | `go_to_separation` | — |
+| `MoveChuckHome` | Developer | yes | none | `move_chuck_home` | — |
+| `GetChuckPosition` | Developer | no (a query: `changesMachine` false) | none | `get_chuck_position` | `chuckPosition`; no facts |
+
+- The orientations are `North`, `East`, `South` or `West`, in any case.
+- A project name (`projectName`, `alignmentProject`) has no line break, no other control character, no DEL and no
+  comma: 400 `Invalid value for 'projectName': a line break cannot be sent to SENTIO`, with the parameter check, so
+  before anything is sent (also in the check of a whole `run` file). SENTIO gets each command as one line, and a comma
+  separates its arguments: such a name would reach SENTIO as more commands. The driver layer also refuses any text with
+  a line break before it sends it (`<method>: a text with a line break cannot be sent to SENTIO ...`).
+- No command checks the order (D8): `MoveChuckWide` right after `Initialize` runs. Only the facts of the machine
+  stop a command: the separation check, the contact check, the project check of a die move.
+- A failure on the machine is 500, and the next command runs.
+- `GetChuckPosition` with an `Error: ...` answer of the SENTIO driver is `503 No answer from the machine to the
+  position query: <text>`.
+- The precise mode of WPAgent's `MoveChuckRowColumn` (`precise`, `reference`, ...) is not in the tool yet (step 2): a
+  request with `precise` gets `400 Unknown parameter 'precise' for MoveChuckRowColumn`.
+
+### The tool remembers no project
+
+WPAgent keeps the open project and its contact height in its globals; the tool keeps nothing (D10). So:
+
+- `InitProbing` names the project of the measurement and the project to align with. It needs no `OpenProject`
+  before it: it opens `projectName` itself.
+- A label move (`MoveChuckRowColumn label=...`) names its project: `projectName` chooses the die map, and the tool
+  checks with SENTIO that this project is the one SENTIO has open.
+- `OpenProject` reports the contact height in its reply, and forgets it.
+
+### InitProbing
+
+In this order, one `progress` event `{step, of, what}` per step (it takes minutes; `long` in `describe`):
+
+1. `go_to_separation()`
+2. `open_project(projectName)`: the off-axis move, the centering and the focus run with this project's heights
+3. `move_chuck_offaxis_area()`, 4. `move_chuck_center()`, 5. `auto_focus()`
+6. when `alignmentProject` is another project (the names compared without their case): `open_project(alignmentProject)`
+7. `align_wafer(align_die_col, align_die_row, 0)`
+8. when step 6 ran: `open_project(projectName)` again
+9. `find_home()`, only when nothing failed before
+
+A project that aligns on itself has 7 steps (no 6 and 8). When a step fails, the rest is as in WPAgent: the project is
+opened again when the alignment project was opened (or its open was tried), home is not found, and the reply is 500
+with every step that failed (`InitProbing failed at step 7 of 9 (Align the wafer on die col=-1, row=1): <text>`; when
+the open of step 8 failed too, the text ends with `The prober may still have '<alignment project>' open.`). A SENTIO
+that does not answer in time ends it at once with its 503, without the rest; Ctrl+C ends the tool (exit code 130),
+without the rest too.
+
+**After Ctrl+C or a timeout at step 6 or 7, or a failed step 8, SENTIO may still have the alignment project open.**
+Open the project again (`OpenProject`); `facts.projectName` of the next reply shows which project is open. The
+project check stops a later label move on the wrong map, but not a move by `col` and `row` without `projectName` (as
+the ITS3 script sends).
+
+The projects to align with for the ER2 projects of today (`WPAgent/configs/WPInitProbingConfig.json`: both ASIC
+families align on the babyMOSAIX project):
+
+| Project of the measurement | `alignmentProject` |
+|---|---|
+| `ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` | `ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` (itself) |
+| `ER2_MOSAIX_Vertical_V0_NotchW_ArrowW` | `ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` |
+
+### The orientation check (D11)
+
+`OpenProject` and `InitProbing` (for `projectName`; the alignment project is opened only to align) check the
+orientations that the request carries, before any machine call of their own:
+
+- The project name gives the expected orientations: the new form `..._Notch<E|W|N|S>_Arrow<E|W|N|S>` (wafer, then
+  probe card), else the old form with `East`, `West`, `North` or `South` anywhere in the name (both the same).
+- Both `waferOrientation` and `probeCardOrientation` given, and the name gives orientations: each must be equal, else
+  400 with WPAgent's text (`Wafer orientation mismatch: Project '<p>' requires wafer in West orientation, but wafer is
+  loaded in East orientation. ...`), and nothing is opened. `orientationChecked` is true.
+- Not both given, or a name without orientations (a warning in the log): the project opens unchecked,
+  `orientationChecked` is false, and the message ends with ` (orientation not checked)`.
+- **It checks only what the request carries.** It does not know what is mounted. That the mounted wafer and probe
+  card fit the project is the rule of the agent (phase 2), with the values of the DB at that moment; at a bench
+  without the agent, the script or the person sends the mounted orientations with each request.
+
+### The contact check (D11)
+
+`MoveChuckContact` first asks SENTIO for the work area. It goes to contact only in the probing area (`Probing`, the
+area after `MoveChuckWide`); anywhere else it is `409 Contact only in the probing area (SENTIO reports '<area>'): run
+MoveChuckWide first`, and nothing moves. A contact in the off-axis area is never meant: the ITS3 script only warns
+when `MoveChuckWide` fails and sends `MoveChuckContact` anyway. An error of the query is the 503 of the position query.
+Nothing switches it off. The run on WPMIT confirms the area name (`CONTACT_AREAS` in `wptool/checks/contact.py`).
+
+### The die move and its project check
+
+- `col` and `row` together, or `label`; not both, and not neither (400). A lone `col` or `row` is 400, also next to a
+  `label`. An empty `label` counts as not given.
+- A `label` needs `projectName` (400 without). The label (a label, an alias or an SVT serial number of the map files
+  of the shared package) is turned into (col, row) by the die map of the project's wafer type, the part of its name
+  before the first `_` (`ER2_...` uses `WPMapConversion_ER2.json`, `ER2B_...` `WPMapConversion_ER2B.json`). An
+  unknown label, a die of the other ASIC, or a wafer type without a map: 400.
+- **The project check:** with a `projectName` (with a label, or with `col` and `row`), the tool asks SENTIO for its
+  open project (`get_project Name`) before it moves. SENTIO steps on the map of its open project, so another project
+  is `409 projectName '<given>' is not the open project '<reported>': open it first (OpenProject)`, and nothing moves.
+  The names are compared without their case and spaces, and a `.trex` at the end of SENTIO's answer is dropped. A
+  failed query is 500 (`Cannot read the open project from SENTIO: ...`).
+- Then `move_chuck_offaxis_area()` (every die move starts on the off-axis side, as in WPAgent) and `go_to_die(col,
+  row)`. The subsite is not sent to the machine (as WPAgent); the reply keeps it in `data.die`.
+
+### A flow in the shell
+
+```text
+wptool shell --mock --log-level WARNING
+wptool> Initialize
+wptool> OpenProject projectName=ER2_MOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West
+OK Opened project: ER2_MOSAIX_Vertical_V0_NotchW_ArrowW
+wptool> InitProbing projectName=ER2_MOSAIX_Vertical_V0_NotchW_ArrowW alignmentProject=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW
+wptool> MoveChuckRowColumn label=SEG3 projectName=ER2_MOSAIX_Vertical_V0_NotchW_ArrowW
+OK Moved to die 'SEG3' (col=0, row=-1)
+wptool> SetPTPA enable=true
+wptool> RunPTPA
+wptool> MoveChuckContact
+ERROR 409: Contact only in the probing area (SENTIO reports 'OffAxisCamera'): run MoveChuckWide first
+wptool> MoveChuckWide
+wptool> MoveChuckContact
+OK Probe station is in contact
+wptool> MoveChuckSeparation
+wptool> MoveChuckOffAxis
+wptool> MoveChuckHome
+wptool> Disconnect
+```
+
+(The replies of the other lines, and the JSON of each reply, are left out here.)
+
 ## The simulator (`--mock`)
 
 `--mock` makes the machine a simulator in every mode (`wptool/simulator.py`): no TCP connection, no lock, and
@@ -397,6 +549,8 @@ not send `*LOCAL` while it waited.
   13); a die outside it is refused, as SENTIO refuses it.
 - One simulator per tool process: after `Disconnect` and `Initialize force=true` the simulator keeps its state, as a
   real machine does. Every `call --mock` is a new process, so a new simulator.
+- It reports as its open project the one that `open_project` opened last, and `""` before any (what SENTIO reports
+  then is to be seen on WPMIT). It opens any name.
 
 ## The config file
 
@@ -428,7 +582,7 @@ Options of every mode except `describe`:
 |---|---|
 | 400 | a parameter is missing, unknown, has the wrong type or a value that is not allowed, or the line cannot be read |
 | 404 | not a command of the tool: unknown, not in the tool yet (step 2), or dropped |
-| 409 | not allowed now, because of the state of the machine: the separation check, the contact check (#409), or a machine that another `wptool` uses |
+| 409 | not allowed now, because of the state of the machine: the separation check, the contact check, a die move whose `projectName` is not the project that SENTIO has open, or a machine that another `wptool` uses |
 | 500 | the command failed in the tool or on the machine |
 | 503 | the machine is not reachable, the tool is not connected, no answer to the position query, or no answer of SENTIO within 15 minutes |
 

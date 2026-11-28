@@ -26,6 +26,7 @@ def expected(sim: SimulatedProber) -> dict:
         "x": sim.x,
         "y": sim.y,
         "z": sim.z,
+        "projectName": sim.project or "",
         "errors": [],
     }
 
@@ -53,6 +54,8 @@ def test_initialize_has_the_facts(engine, sim):
         "x": 1000.0,
         "y": -2000.0,
         "z": 9800.0,
+        # No project opened on the simulator yet.
+        "projectName": "",
         "errors": [],
     }
     assert list(reply.data["facts"]) == list(FACT_NAMES)
@@ -62,6 +65,7 @@ def test_initialize_has_the_facts(engine, sim):
 def test_every_machine_reply_has_the_facts_after_the_command(engine, sim, command, params):
     engine.execute(Request(command="Initialize"))
     sim.go_to_die(-3, 7)
+    sim.open_project("ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW")
     reply = engine.execute(Request(command=command, params=params))
     assert reply.ok, reply
     assert reply.data["facts"] == expected(sim)
@@ -132,7 +136,7 @@ def test_a_failed_query_gives_null_an_error_text_and_a_success(engine, sim):
 def test_every_query_failing_still_gives_a_success(engine, sim, command):
     if command != "Initialize":
         engine.execute(Request(command="Initialize"))
-    for name in ("get_current_index", "get_dies_number", "get_current_working_area", "get_chuck_xy", "get_chuck_z"):
+    for name in ("get_current_index", "get_dies_number", "get_current_working_area", "get_chuck_xy", "get_chuck_z", "get_project"):
         sim.fail_next(name, RuntimeError(f"{name} failed"))
     if command == "_Move":
         sim.position_text = "In Separation"
@@ -145,7 +149,7 @@ def test_every_query_failing_still_gives_a_success(engine, sim, command):
     if command == "_Move":
         assert values.pop("chuckZPositionState") == "In Separation"
     assert set(values.values()) == {None}
-    assert len(facts["errors"]) == (5 if command == "_Move" else 6)
+    assert len(facts["errors"]) == (6 if command == "_Move" else 7)
     if command != "_Move":
         assert "get_chuck_position: no answer" in facts["errors"]
 
@@ -163,14 +167,17 @@ def test_a_number_that_is_not_finite_is_null(engine, sim):
 def test_an_answer_that_cannot_be_read_is_null():
     class Odd:
         def __getattr__(self, name):
-            return lambda *args: {"get_current_index": "Error, no map", "get_dies_number": "n/a", "get_chuck_xy": None}.get(name, "0")
+            answers = {"get_current_index": "Error, no map", "get_dies_number": "n/a", "get_chuck_xy": None, "get_project": 7}
+            return lambda *args: answers.get(name, "0")
 
     facts = read_machine_facts(Machine(Odd(), "192.0.2.10:35555"))
     assert facts["waferMapDiePosition"] is None and facts["dieIndex"] is None
     assert facts["totalDiesNumber"] is None
     assert facts["x"] is None and facts["y"] is None
     assert facts["z"] == 0.0
-    assert len(facts["errors"]) == 3
+    # A project that is not a text.
+    assert facts["projectName"] is None
+    assert len(facts["errors"]) == 4
 
 
 def test_read_machine_facts_lets_ctrl_c_through():
@@ -185,6 +192,8 @@ def test_each_query_once_in_the_order_of_wpagent():
     read_machine_facts(Machine(sim.link(), "mock:0"))
     assert [name for name, _ in sim.calls] == [
         "get_current_index", "get_dies_number", "get_chuck_position", "get_current_working_area", "get_chuck_xy", "get_chuck_z",
+        # #409: the open project, which WPAgent keeps in its globals instead.
+        "get_project",
     ]
 
 
@@ -195,6 +204,25 @@ def test_the_facts_are_never_kept(engine, sim):
         assert [field.name for field in dataclasses.fields(ToolState)] == ["machine", "proberConnected"]
         assert not hasattr(engine.state, "__dict__")
         assert set(engine.state.snapshot()) == {"machine", "proberConnected"}
+
+
+def test_the_project_is_what_sentio_reports_now(engine, sim):
+    engine.execute(Request(command="Initialize"))
+    assert engine.execute(Request(command="OpenProject", params={"projectName": "ER2_MOSAIX_Vertical_V0_NotchW_ArrowW"})).data["facts"][
+        "projectName"
+    ] == "ER2_MOSAIX_Vertical_V0_NotchW_ArrowW"
+    # Somebody opens another project on SENTIO's own screen: the next reply shows it, nothing was kept.
+    sim.project = "ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
+    assert engine.execute(Request(command="LocalMode")).data["facts"]["projectName"] == "ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
+
+
+def test_a_failed_project_query_is_a_null_fact_not_a_failure(engine, sim):
+    engine.execute(Request(command="Initialize"))
+    sim.fail_next("get_project", RuntimeError("get_project is not known"))
+    reply = engine.execute(Request(command="MoveChuckSeparation"))
+    assert reply.ok, reply
+    assert reply.data["facts"]["projectName"] is None
+    assert reply.data["facts"]["errors"] == ["get_project: get_project is not known"]
 
 
 def test_the_next_request_asks_the_machine_again(engine, sim):

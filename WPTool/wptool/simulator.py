@@ -15,6 +15,8 @@ so that the run on WPMIT (the checklist of the plan) can correct them.
 Test hooks:
 - `move_error_um`: (dx, dy) added to every XY move (`move_chuck_xy`), to test the precise move of #410.
 - `fail_next(method_name, exception)`: the next call of that method raises the exception (after it is recorded).
+- `project`: the project that `open_project` opened last, which `get_project()` reports (a test may set it, as a
+  person who opens a project on SENTIO's own screen).
 - `calls`: every call as `(method, args)`, in order, the calls of the links (`is_alive`, `disconnect`) too.
 - `position_text`: when set, the text that `get_chuck_position()` reports (any `In <value>`, or `Error: ...`).
 - `drop_connections()`: every link is lost (a restarted machine): `is_alive()` gives false.
@@ -106,6 +108,11 @@ METHODS = (
     "get_dies_number",
 )
 
+# The queries that the shared SentioProberImpl has no method for: the driver layer asks the SENTIO library for them
+# (`wptool.driver.LIBRARY_QUERIES`). The simulator has each as its own method, with the library's return format; a
+# link passes them on too.
+LIBRARY_METHODS = ("get_project",)
+
 
 class SimulatorError(Exception):
     """What SENTIO would refuse: a die that is not on the map, a reference that does not exist."""
@@ -185,7 +192,7 @@ class SimulatedProber:
 
     def fail_next(self, method_name: str, exception: BaseException) -> None:
         """The next call of `method_name` raises `exception` (once)."""
-        if method_name not in METHODS:
+        if method_name not in METHODS and method_name not in LIBRARY_METHODS:
             raise ValueError(f"The simulator has no method {method_name}")
         self._fail[method_name] = exception
 
@@ -379,6 +386,14 @@ class SimulatedProber:
         self._call("get_dies_number")
         return str(self.dies_number())
 
+    # --- The queries of the SENTIO library that the driver lacks (LIBRARY_METHODS) ---
+
+    def get_project(self) -> str:
+        # The library's get_project(ProjectFileInfo.NameOnly) gives the message of SENTIO's answer: a text. The name
+        # as open_project got it; "" before any open_project (what SENTIO answers then is to be seen on WPMIT).
+        self._call("get_project")
+        return self.project or ""
+
 
 class SimulatorLink:
     """One connection to the simulator. `connected` is the link's; the machine's state is the simulator's."""
@@ -398,7 +413,7 @@ class SimulatorLink:
         self.connected = False
 
     def __getattr__(self, name: str):
-        if name not in METHODS:
+        if name not in METHODS and name not in LIBRARY_METHODS:
             raise AttributeError(name)
         if not self.connected:
             raise ConnectionError(f"The connection to the simulator is closed ({name})")

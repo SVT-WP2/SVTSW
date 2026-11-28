@@ -20,26 +20,80 @@ def test_describe_without_the_test_commands(tmp_path):
     assert out["version"] == __version__ == "0.1.0"
     assert out["contract"] == "0.1"
     commands = {command["name"]: command for command in out["commands"]}
-    # name: (level, kind, changesMachine)
-    assert {name: (c["level"], c["kind"], c["changesMachine"]) for name, c in commands.items()} == {
-        "Disconnect": ("User", "MACHINE", True),
-        "Initialize": ("User", "MACHINE", True),
-        "LocalMode": ("Developer", "MACHINE", True),
-        "ShowStatus": ("User", "OFFLINE", False),
-        "Shutdown": ("User", "OFFLINE", False),
+    # name: (level, kind, changesMachine, movesChuck, long). The levels of WPAgent/utilities/WPCommandConstants.py.
+    assert {name: (c["level"], c["kind"], c["changesMachine"], c["movesChuck"], c["long"]) for name, c in commands.items()} == {
+        "AlignWafer": ("Developer", "MACHINE", True, True, True),
+        "AutoFocus": ("Expert", "MACHINE", True, True, False),
+        "Disconnect": ("User", "MACHINE", True, False, False),
+        "FindHome": ("Developer", "MACHINE", True, True, True),
+        "GetChuckPosition": ("Developer", "MACHINE", False, False, False),
+        # Its first call is go_to_separation(): no separation check.
+        "InitProbing": ("User", "MACHINE", True, False, True),
+        "Initialize": ("User", "MACHINE", True, False, False),
+        "LocalMode": ("Developer", "MACHINE", True, False, False),
+        "MoveChuckCenter": ("Developer", "MACHINE", True, True, False),
+        # It moves in Z on purpose: the contact check, not the separation check.
+        "MoveChuckContact": ("User", "MACHINE", True, False, False),
+        "MoveChuckHome": ("Developer", "MACHINE", True, True, False),
+        "MoveChuckOffAxis": ("User", "MACHINE", True, True, False),
+        "MoveChuckRowColumn": ("Expert", "MACHINE", True, True, False),
+        "MoveChuckSeparation": ("User", "MACHINE", True, False, False),
+        "MoveChuckWide": ("Expert", "MACHINE", True, True, False),
+        # SENTIO restores the heights of the project.
+        "OpenProject": ("User", "MACHINE", True, True, False),
+        "RunPTPA": ("Expert", "MACHINE", True, True, True),
+        "SetPTPA": ("Expert", "MACHINE", True, True, False),
+        "ShowStatus": ("User", "OFFLINE", False, False, False),
+        "Shutdown": ("User", "OFFLINE", False, False, False),
     }
     for command in out["commands"]:
         assert list(command) == COMMAND_FIELDS
-        assert command["movesChuck"] is False
-        assert command["long"] is False
         assert command["context"] == []
     assert commands["Initialize"]["params"] == {
         "address": {"type": "string", "required": False, "description": "where SENTIO listens; default: machine.address of the config"},
         "port": {"type": "integer", "required": False, "minimum": 1, "maximum": 65535, "description": "default: machine.port of the config"},
         "force": {"type": "boolean", "required": False, "default": False, "description": "connect again also when connected (a restarted machine)"},
     }
-    for name in ("Disconnect", "LocalMode", "ShowStatus", "Shutdown"):
-        assert commands[name]["params"] == {}
+    orientation = {"type": "string", "required": False, "choices": ["North", "East", "South", "West"], "ignoreCase": True}
+    for name in ("OpenProject", "InitProbing"):
+        for key in ("waferOrientation", "probeCardOrientation"):
+            param = dict(commands[name]["params"][key])
+            assert param.pop("description")
+            assert param == orientation
+    assert {key: param["required"] for key, param in commands["OpenProject"]["params"].items()} == {
+        "projectName": True, "waferOrientation": False, "probeCardOrientation": False,
+    }
+    init = commands["InitProbing"]["params"]
+    assert {key: (param["type"], param["required"], param.get("default")) for key, param in init.items()} == {
+        "projectName": ("string", True, None),
+        "alignmentProject": ("string", True, None),
+        "align_die_col": ("integer", False, -1),
+        "align_die_row": ("integer", False, 1),
+        "waferOrientation": ("string", False, None),
+        "probeCardOrientation": ("string", False, None),
+    }
+    align = commands["AlignWafer"]["params"]
+    assert {key: (param["type"], param["required"], param.get("default")) for key, param in align.items()} == {
+        "align_die_col": ("integer", True, None),
+        "align_die_row": ("integer", True, None),
+        "subsite": ("integer", False, 0),
+    }
+    die = commands["MoveChuckRowColumn"]["params"]
+    assert {key: (param["type"], param["required"], param.get("default")) for key, param in die.items()} == {
+        "col": ("integer", False, None),
+        "row": ("integer", False, None),
+        "label": ("string", False, None),
+        "projectName": ("string", False, None),
+        "subsite": ("integer", False, 0),
+    }
+    # The precise mode is step 2, and describe says so.
+    assert "precise" not in die and "not in the tool yet" in commands["MoveChuckRowColumn"]["summary"]
+    assert commands["SetPTPA"]["params"] == {"enable": {"type": "boolean", "required": True, "description": "true: on, false: off"}}
+    for name in (
+        "Disconnect", "LocalMode", "ShowStatus", "Shutdown", "FindHome", "AutoFocus", "RunPTPA", "MoveChuckCenter",
+        "MoveChuckOffAxis", "MoveChuckWide", "MoveChuckContact", "MoveChuckSeparation", "MoveChuckHome", "GetChuckPosition",
+    ):
+        assert commands[name]["params"] == {}, name
     # No config, no log file.
     assert list(tmp_path.iterdir()) == []
 

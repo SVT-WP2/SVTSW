@@ -353,3 +353,35 @@ def test_the_simulator_has_every_method_of_the_driver_layer_with_the_same_argume
         assert mine == theirs, name
     for name in ("is_alive", "disconnect"):
         assert hasattr(type(driver), name) and hasattr(simulator.SimulatorLink, name)
+
+
+# The queries of the SENTIO library that the shared driver lacks (#409)
+
+
+def test_get_project_reports_the_project_that_was_opened_last(sim):
+    assert sim.get_project() == ""
+    sim.open_project("ER2_MOSAIX_Vertical_V0_NotchW_ArrowW")
+    sim.open_project("ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW")
+    assert sim.get_project() == "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
+    assert sim.calls[-1] == ("get_project", ())
+
+
+def test_get_project_gives_a_text_as_the_library(sim, monkeypatch):
+    _, library = fake_sentio.install(monkeypatch)
+    from fake_sentio import FakeSentioProber, ProjectFileInfo
+
+    answer = FakeSentioProber(library).get_project(ProjectFileInfo.NameOnly)
+    assert type(sim.get_project()) is type(answer) is str
+
+
+def test_the_library_methods_through_a_link_and_fail_next(sim):
+    assert simulator.LIBRARY_METHODS == ("get_project",)
+    link = sim.link()
+    sim.project = "ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
+    assert link.get_project() == "ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
+    sim.fail_next("get_project", RuntimeError("no project"))
+    with pytest.raises(RuntimeError, match="no project"):
+        link.get_project()
+    link.disconnect()
+    with pytest.raises(ConnectionError):
+        link.get_project()

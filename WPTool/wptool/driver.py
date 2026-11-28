@@ -2,7 +2,8 @@
 
 It wraps an object with the API of `AbstractProber`: the shared `SentioProberImpl` (`svt_wp_core`), or the simulator's
 link (`wptool.simulator`). Every command talks to the machine only through it; no command touches the SENTIO library
-object of the driver (`.prober`).
+object of the driver (`.prober`). The one query that the shared driver lacks, the open project (#409), the layer asks
+the SENTIO library object for itself (`LIBRARY_QUERIES`): the only place in the tool that reaches it.
 
 - It returns Python values: it reads the text answers of the SENTIO driver (`get_current_index()` gives
   "index,col,row", the layer gives `(index, col, row)`; `get_dies_number()` gives "n" or "n,...", the layer gives n).
@@ -11,6 +12,9 @@ object of the driver (`.prober`).
 - `touched` becomes true at the first call of any method: the engine then gives the machine back with `local_mode()`
   at the end of the request (D16).
 - Every call is logged at DEBUG as `machine: <method>(<args>)`, and its error at WARNING.
+- A text argument with a line break (`\r`, `\n`) is refused with 400 before anything is sent (#409): the SENTIO
+  library sends each command as one line, so the rest of the text would reach SENTIO as more commands. The commands
+  refuse such a text in their parameter check already; this is the last guard.
 - The wait for an answer of SENTIO has a limit (`limit_answer_wait`, the read timeout of the SENTIO driver's
   socket; `wptool.connection.ANSWER_TIMEOUT_S`). When it expires, the call raises `MachineTimeout` (503), and the
   layer refuses every later call at once, without sending it, except `local_mode()` and `disconnect()`, which wait for
@@ -26,7 +30,7 @@ import logging
 import time
 from typing import Any, Callable
 
-from wptool.replies import UNAVAILABLE, ToolError
+from wptool.replies import UNAVAILABLE, ToolError, bad_request
 
 log = logging.getLogger("wptool.machine")
 
@@ -37,6 +41,21 @@ NO_ANSWER = ("local_mode", "disconnect")
 LAST_SEND_TIMEOUT_S = 2.0
 # The text of Python's socket timeout, which the SENTIO driver returns as "Error: timed out" from get_chuck_position.
 TIMED_OUT_TEXT = "timed out"
+
+
+def _sentio_get_project(driver: Any) -> Any:
+    """The open project, from the SENTIO library object of the shared driver: `get_project(ProjectFileInfo.NameOnly)`
+    sends `get_project Name` and gives the message of SENTIO's answer (`sentio-prober-control` 24.4.0,
+    `Sentio/ProberSentio.py`); an error answer raises the library's `ProberException`. Only for the SENTIO driver: the
+    simulator has `get_project()` itself."""
+    from sentio_prober_control.Sentio.Enumerations import ProjectFileInfo
+
+    return driver.prober.get_project(ProjectFileInfo.NameOnly)
+
+
+# The queries that the shared SENTIO driver has no method for: the layer asks the SENTIO library for them (D19 allows
+# it here only). A driver that has the method itself (the simulator's link) is called directly.
+LIBRARY_QUERIES: dict[str, Callable[[Any], Any]] = {"get_project": _sentio_get_project}
 
 
 class MachineError(Exception):
@@ -86,8 +105,14 @@ class Machine:
             return None
 
     def _call(self, method: str, *args: Any) -> Any:
-        self.touched = True
         shown = ", ".join(repr(arg) for arg in args)
+        if any(isinstance(arg, str) and ("\r" in arg or "\n" in arg) for arg in args):
+            # The last guard (#409): the SENTIO library sends a command as one line, so a line break in a text would
+            # end it and send the rest as more commands, and every later answer would be read for the wrong one.
+            # Nothing is sent: the request was not touched by it.
+            log.warning("machine: %s(%s) not sent: a text with a line break", method, shown)
+            raise bad_request(f"{method}: a text with a line break cannot be sent to SENTIO (it would be more than one command)")
+        self.touched = True
         if self.timed_out:
             if method not in NO_ANSWER:
                 log.warning("machine: %s(%s) not sent: SENTIO did not answer before", method, shown)
@@ -101,7 +126,7 @@ class Machine:
         log.debug("machine: %s(%s)", method, shown)
         started = time.monotonic()
         try:
-            answer = getattr(self._driver, method)(*args)
+            answer = self._function(method)(*args)
         except TimeoutError as e:
             # socket.timeout is TimeoutError. Only with a limit on the socket: a TimeoutError of the simulator is an
             # ordinary failure.
@@ -121,6 +146,16 @@ class Machine:
             # get_chuck_position of the SENTIO driver turns its exception into the text "Error: <text>".
             self._timeout(method, shown)
         return answer
+
+    def _function(self, method: str) -> Callable[..., Any]:
+        """The driver's method, or for a query of `LIBRARY_QUERIES` that the driver lacks, the call of the library."""
+        function = getattr(self._driver, method, None)
+        if function is None and method in LIBRARY_QUERIES:
+            query = LIBRARY_QUERIES[method]
+            return lambda *args: query(self._driver, *args)
+        if function is None:
+            raise AttributeError(f"The driver has no method {method}")
+        return function
 
     def _timeout(self, method: str, shown: str) -> None:
         self.timed_out = True
@@ -152,6 +187,11 @@ class Machine:
 
     def open_project(self, name: str) -> None:
         self._call("open_project", name)
+
+    def get_project(self) -> str:
+        """The name of the project that SENTIO has open, as SENTIO gives it (spaces around it removed); `""` when it
+        answers nothing. The shared SENTIO driver has no method for it: see `LIBRARY_QUERIES`."""
+        return self._read("get_project", _text_answer)
 
     # --- Moves ---
 
@@ -256,6 +296,12 @@ class Machine:
     def get_dies_number(self) -> int:
         """The number of dies (the first part of the text)."""
         return self._read("get_dies_number", lambda answer: int(str(answer).split(",")[0]))
+
+
+def _text_answer(answer: Any) -> str:
+    if not isinstance(answer, str):
+        raise TypeError(f"not a text: {answer!r}")
+    return answer.strip()
 
 
 def _pair(answer: Any) -> tuple[float, float]:

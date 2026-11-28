@@ -43,6 +43,9 @@ class Param:
     """One parameter of a command. Types: string, number, integer, boolean, object.
 
     `ignore_case=True` accepts a choice in any case and passes on the form of the list (`west` becomes `West`).
+    `sentio_text=True`: a text that goes to SENTIO as one argument of a command (a project name): no control
+    character, no DEL, no comma (`wptool.params.check_sentio_text`), checked with the other parameters, so before any
+    machine call.
     """
 
     type: str
@@ -53,6 +56,7 @@ class Param:
     minimum: float | None = None
     maximum: float | None = None
     description: str = ""
+    sentio_text: bool = False
 
     def __post_init__(self):
         if self.type not in TYPES:
@@ -69,6 +73,8 @@ class Param:
             raise ValueError("minimum is above maximum")
         if self.required and self.default is not None:
             raise ValueError("a required parameter has no default")
+        if self.sentio_text and self.type != "string":
+            raise ValueError("sentio_text is only for the type string")
 
 
 @dataclass
@@ -104,6 +110,7 @@ class CommandSpec:
     moves_chuck: bool
     long: bool
     needs_connection: bool
+    to_contact: bool = False
 
 
 REGISTRY: dict[str, CommandSpec] = {}
@@ -120,6 +127,7 @@ def command(
     moves_chuck: bool = False,
     long: bool = False,
     needs_connection: bool | None = None,
+    to_contact: bool = False,
 ) -> Callable[[Callable[..., dict]], Callable[..., dict]]:
     """Register the decorated function as the command `name`.
 
@@ -130,6 +138,8 @@ def command(
     - `long`: the command can take more than 30 s.
     - `needs_connection` (default: true for MACHINE): without a connection the engine refuses with 503. Initialize and
       Disconnect set it to false.
+    - `to_contact`: the command moves the chuck to contact (MoveChuckContact): the engine runs the contact check before
+      it (D11, #409). It needs a connection.
     """
     params = dict(params or {})
     kind = Kind(kind)
@@ -146,6 +156,8 @@ def command(
             raise ValueError(f"{name}: an offline command does not change or move the machine, nor need a connection")
         if moves_chuck and not needs_connection:
             raise ValueError(f"{name}: a command that moves the chuck needs a connection (the separation check asks the machine)")
+        if to_contact and not needs_connection:
+            raise ValueError(f"{name}: a command that goes to contact needs a connection (the contact check asks the machine)")
         checked: dict[str, Param] = {}
         for param_name, param in params.items():
             if not isinstance(param, Param):
@@ -171,6 +183,7 @@ def command(
             moves_chuck=moves_chuck,
             long=long,
             needs_connection=needs_connection,
+            to_contact=to_contact,
         )
         return func
 

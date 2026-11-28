@@ -29,6 +29,7 @@ ANSWERS = {
     # The library sends the reference Zero as "Z".
     "get_chuck_xy Wafer, Z": "1000.0,-2000.0",
     "get_chuck_z Z": "9800.0",
+    "get_project Name": "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW",
 }
 NO_ANSWER = ("*RCS 1", "*LOCAL")
 
@@ -126,6 +127,9 @@ def test_the_limit_is_on_the_socket_of_the_sentio_driver(sentio, log_file):
         reply = engine.execute(Request(command="Initialize"))
         assert reply.ok, reply
         assert reply.data["facts"]["errors"] == []
+        # The open project through the real library (#409): `get_project Name`, the message of the answer.
+        assert reply.data["facts"]["projectName"] == "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
+        assert "get_project Name" in sentio.lines
         machine = engine.connection.machine
         assert machine.answer_timeout_s == connection_module.ANSWER_TIMEOUT_S == 900.0
         assert machine._driver._socket().gettimeout() == 900.0

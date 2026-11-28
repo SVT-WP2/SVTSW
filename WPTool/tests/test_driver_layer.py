@@ -156,11 +156,53 @@ def test_the_layer_on_the_simulator():
 
 
 def test_no_command_reaches_the_sentio_library_object():
-    """D19: only the driver layer holds the driver, and nothing in the tool uses `.prober`."""
+    """D19: only the driver layer holds the driver, and nothing in the tool uses `.prober`, but the one query that the
+    shared driver lacks (#409): `get_project`, in `_sentio_get_project` of the driver layer."""
     package = Path(__file__).parent.parent / "wptool"
     for path in package.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         # Not in code; a mention in a text has backticks: `.prober`.
-        assert not re.search(r"(?<!`)\.prober\b", text), f"{path.name} uses .prober"
-        if path.name != "driver.py":
+        uses = [line.strip() for line in text.splitlines() if re.search(r"(?<!`)\.prober\b", line)]
+        if path.name == "driver.py":
+            assert uses == ["return driver.prober.get_project(ProjectFileInfo.NameOnly)"], uses
+        else:
+            assert uses == [], f"{path.name} uses .prober"
             assert not re.search(r"\._driver\b", text), f"{path.name} reaches the driver behind the layer"
+
+
+def test_the_library_queries_are_only_those_that_the_shared_driver_lacks(monkeypatch):
+    import fake_sentio
+
+    from wptool.driver import LIBRARY_QUERIES
+
+    # The shared driver's code, imported on the fake library (no real library needed).
+    SentioProberImpl, _ = fake_sentio.install(monkeypatch)
+    assert set(LIBRARY_QUERIES) == {"get_project"}
+    for name in LIBRARY_QUERIES:
+        assert not hasattr(SentioProberImpl, name), f"the shared driver has {name} now: call it instead of the library"
+
+
+def test_get_project_gives_the_text_of_sentio():
+    sim = SimulatedProber()
+    machine = Machine(sim.link(), "mock:0")
+    assert machine.get_project() == ""
+    sim.project = "  ER2_MOSAIX_Vertical_V0_NotchW_ArrowW "
+    assert machine.get_project() == "ER2_MOSAIX_Vertical_V0_NotchW_ArrowW"
+    assert sim.calls == [("get_project", ()), ("get_project", ())]
+
+
+def test_a_project_answer_that_is_not_a_text_is_a_machine_error():
+    class Odd:
+        def get_project(self):
+            return None
+
+    with pytest.raises(MachineError, match="get_project gave an answer that cannot be read: None"):
+        Machine(Odd(), "192.0.2.10:35555").get_project()
+
+
+def test_a_driver_without_the_method_is_a_failed_call():
+    class Bare:
+        pass
+
+    with pytest.raises(AttributeError, match="The driver has no method move_chuck_home"):
+        Machine(Bare(), "192.0.2.10:35555").move_chuck_home()

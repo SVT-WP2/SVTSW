@@ -13,7 +13,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #406 S1 | in review | [#416](https://github.com/SVT-WP2/SVTSW/pull/416), into `405-wp-tool` | `Shared/svt-wp-core/` 0.1.0 |
 | #407 T1 | in review | [#417](https://github.com/SVT-WP2/SVTSW/pull/417), into `406-shared-wp-core` (then `405-wp-tool`) | `WPTool/` 0.1.0: the frame, `ShowStatus`, `Shutdown` |
 | #408 T2 | in review | [#418](https://github.com/SVT-WP2/SVTSW/pull/418), into `407-wp-tool-engine` (then `405-wp-tool`) | `WPTool/`: the driver layer, the simulator, the connection and its lock, the separation check, `Initialize`, `Disconnect`, `LocalMode` |
-| #409 T3 | not started | | |
+| #409 T3 | in review | [#419](https://github.com/SVT-WP2/SVTSW/pull/419), into `408-wp-tool-driver` (then `405-wp-tool`) | `WPTool/`: the 15 commands of the project, the alignment, the die and the contact; the orientation check, the contact check, the project check of a die move; the open project in the facts |
 | #410 T4 | not started | | |
 | #411 T5 | not started | | |
 | #412 T6 | not started | | needs the ITS3 owners |
@@ -193,8 +193,79 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   without_wptool_testing`); `LOCALHOST force=true` after `localhost` keeps its own lock; the signal tests wait for the
   start line of `_Wait` in the log (`_Wait starts: ...`, DEBUG) before the signal; Ctrl+C with an open connection in
   `shell` and `run` ends with `local_mode()`, `disconnect()` (`tests/test_finish.py`).
-
-## Findings for later tickets
+- **#409: the branch is cut from `408-wp-tool-driver`, and its pull request goes into it**: #416, #417 and #418 were
+  not merged yet.
+- **#409, the open project: the library can report it, so the tool asks.** `sentio-prober-control` 24.4.0 has
+  `SentioProber.get_project(pfi)` (see "Facts"). So, as the ticket says for that case: the driver layer has
+  `get_project()` (`LIBRARY_QUERIES` in `wptool/driver.py`: the shared driver has no method for it, so the layer calls
+  the library object, `driver.prober.get_project(ProjectFileInfo.NameOnly)`, in `_sentio_get_project`, the only line of
+  the tool with `.prober`; `tests/test_driver_layer.py` checks it), the simulator has `get_project()`
+  (`LIBRARY_METHODS`), and the facts have it. **The fact is `projectName`, not `project`** (the ticket's word): the
+  facts take the names of WPAgent's reply data where they exist (#408), and WPAgent's is `projectName`. It is what
+  SENTIO answers, spaces around it removed; `""` from the simulator before any `open_project`. The facts are seven
+  queries now, `get_project` the last.
+- **#409, the project check of a die move:** `wptool/checks/project.py`. It runs in the command, after the label is
+  turned into (col, row) and before the first move: `projectName` must be SENTIO's open project, else 409
+  `projectName '<given>' is not the open project '<reported>': open it first (OpenProject)`. Two choices of this ticket:
+  (1) **it runs also for a move by `col` and `row` when `projectName` is given** (the ticket names the label move):
+  SENTIO steps on the map of its open project either way, and a `projectName` that the tool takes and does not check
+  would mislead; the ITS3 script sends `col` and `row` without `projectName`, so nothing changes for it. (2) The names
+  are compared without case and spaces around them, and a `.trex` at the end of SENTIO's answer is dropped (the form
+  of the answer is to be seen on WPMIT); any other form is refused, never taken as a match. A failed query is 500
+  `Cannot read the open project from SENTIO: <text>` (the generic "failed on the machine"; the 503 of D15 is for the
+  position query); a SENTIO that did not answer in time keeps its 503.
+- **#409, the ticket's independence example of the label move changes with it:** "`MoveChuckRowColumn label=...`
+  after an `OpenProject` of another project uses its own `projectName`" is now: the label is turned into (col, row) by
+  the map of its own `projectName`, and the move runs only when SENTIO has that project open (409 when SENTIO still
+  has the project of the earlier `OpenProject`). `tests/test_die_move.py::test_the_label_uses_the_project_of_the_
+  request_not_an_earlier_open_project` opens the project "on SENTIO's own screen" (`sim.project = ...`) between them.
+- **#409, the contact check is a check of the engine,** as the separation check: the spec option `to_contact=True`
+  (registry; it needs a connection), and `Engine._check_machine` runs `wptool/checks/contact.py` after the separation
+  check. `CONTACT_AREAS = frozenset({"Probing"})`, the same value as the simulator's `AREA_AFTER["move_chuck_wide"]`
+  (a test ties them). An error of the area query is the 503 of the position query: the separation check's `_ask` is
+  now `ask_position` and is shared (also by `GetChuckPosition`).
+- **#409, the orientation check** (`wptool/checks/orientation.py`) runs in the command, before its first machine call,
+  as the ticket says: in `OpenProject` after the separation check of the engine (so a mismatch has sent only the
+  position query), in `InitProbing` before anything. The text ` (orientation not checked)` ends the message of
+  `InitProbing` too, not only of `OpenProject` (the ticket names it for `OpenProject`; both open a project, and
+  `orientationChecked` is in both replies).
+- **#409, InitProbing:** the progress events have fixed step numbers (`of` 9 when the alignment project differs, 7 when
+  the project aligns on itself; a step that is skipped after a failure leaves a gap). The failure text names every
+  step that failed, the same way for each: `InitProbing failed at step <n> of <N> (<what>): <text>`, joined by `. `,
+  and `The prober may still have '<alignment project>' open.` when the reopen failed (WPAgent says `Alignment failed:
+  <e>` also when the separation or the focus failed; the review of #419 asked for one form). A SENTIO that does not
+  answer in time (`MachineTimeout`, 503) and Ctrl+C or a signal behind another error end it at once, without the
+  reopen: after a timeout the layer sends nothing more anyway.
+- **#409, the review of #419: a project name holds no line break, no control character, no DEL and no comma.** The
+  SENTIO library sends each command as one line (`open_project <name>, True` and `\n`), and only the ends of a name
+  were stripped: against a fake SENTIO, `projectName=ER2_X<LF>move_chuck_contact<LF>map:step_die 5` sent a contact and
+  a die move with no check, and every later answer was read for the wrong command. Two guards: (1) the parameter check,
+  `Param(..., sentio_text=True)` and `wptool.params.check_sentio_text` (400 `Invalid value for '<name>': a line break
+  cannot be sent to SENTIO`, also `the control character U+0009`, `a comma (SENTIO's separator of arguments)`), on
+  `OpenProject.projectName`, `InitProbing.projectName` and `alignmentProject`, and `MoveChuckRowColumn.projectName`
+  (not sent to SENTIO, but a name that the tool could never open). It is in the parameter check, not in the command,
+  so that nothing at all is sent (not even the position query of the separation check), the check of a whole `run`
+  file sees it, and `call` does not connect; `project_name()` of `wptool/commands/common.py` runs the same check for a
+  later caller. (2) The last guard of the driver layer: `Machine._call` refuses any text argument with `\r` or `\n`,
+  400 `<method>: a text with a line break cannot be sent to SENTIO (it would be more than one command)`, before it
+  sends anything and before it marks the request touched; it covers the text parameters of #410 and #413 too.
+  `describe` shows the rule only in the parameter's text, not as a field. Tests: `tests/test_sentio_text.py` (also with
+  the real library over TCP to the fake SENTIO of `test_timeout.py`).
+- **#409, the review of #419, tests:** a timeout of `get_project` keeps its 503 (`tests/test_die_move.py::test_a_
+  timeout_of_the_project_query_keeps_its_503_and_nothing_moves`).
+- **#409, small additions:** an empty or blank `projectName` (and `alignmentProject`) is 400 `The parameter <name> must
+  not be empty` before any machine call, and the names are sent without spaces around them (as `Initialize`'s
+  `address`); a lone `col` or `row` is 400 also next to a `label` (as the ticket says; WPAgent ignores it); the die maps
+  wrapper (`wptool/diemaps.py`) refuses a wafer type that is not letters and digits (a path in the project name) before
+  the package looks for a file, and without the shared package a label move is 500 with the install text of
+  `Initialize`; `FindHome` and `RunPTPA` round the `correction` to 1 nm (3 decimals: the float differences of the
+  readings, which stay as SENTIO gives them).
+- **#409, tests:** `tests/test_orientation.py`, `test_contact.py`, `test_t3_commands.py` (every command: the calls in
+  order, the separation check at contact, a failure of the machine, the same calls and reply after another history,
+  no order check, the handler named in each command's code), `test_init_probing.py`, `test_die_move.py`,
+  `test_flow_t3.py` (the flow of the ticket through the engine with the facts of each step, typed in `wptool shell
+  --mock`, as a `run` file, the same replies through `call`, `run` and `serve`, and no module of `WPAgent/` nor a
+  Kafka library loaded after the flow). Helpers: `tests/machine_steps.py`.
 
 ## Findings for later tickets
 
@@ -341,6 +412,46 @@ reuse.
 - **#408, traps seen in the tests:** on Linux, `close()` of a listening socket does not wake an `accept()` that
   another thread waits in, and the port still listens: `shutdown()` it first (the `Listener` of conftest). On
   Windows, `os.open` without `O_BINARY` writes `\n` as `\r\n`.
+- **#409, for #410 (the flows):** a label move needs its project open on SENTIO, else 409: a flow file opens it first
+  (`OpenProject`, or `InitProbing`, which leaves `projectName` open at its end) and sends the same name as
+  `projectName` with every `MoveChuckRowColumn label=...`. A flow that sends `col` and `row` without `projectName`
+  gets no project check. `InitProbing` of an ER2 project takes `alignmentProject=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW`
+  (the README of the tool has the table).
+- **#409, for #410 and later, a new command that moves:** `moves_chuck=True` (the separation check), or
+  `to_contact=True` for a move to contact (the contact check; no separation check). End with `return finish(ctx,
+  data)`. `tests/test_t3_commands.py::test_the_moves_are_those_of_the_plan` lists the moving commands: add the new
+  ones there, and to `MOVES` of that file (the success path, the 409 at contact, the independence test then cover
+  them).
+- **#409, test helpers** (`tests/machine_steps.py`): `connected(engine)` (Initialize, then a clean list of calls),
+  `execute(engine, command, **params)`, `names(sim)`, `moves(sim)` (every call but the queries and `local_mode`),
+  `FACT_CALLS` (the seven queries of the facts, in order), `SEPARATION_OFF_AXIS` (the two queries of the separation
+  check at the start of the simulator, `In Default` in `OffAxisCamera`) and `SEPARATION_PROBING` (one query, `In
+  Separation`), `expected_facts(sim)`, `machine_state(sim)` and `set_machine_state(sim, state)` (the machine's own
+  state, to show that a command does the same after any history), `only_the_connection(engine)` (D10), and the
+  projects `BAM`, `SEG`, `ER2B_BAM`.
+- **#409, for #411 and #412:** the ITS3 script sends `MoveChuckRowColumn` with `col` and `row` only, so no project
+  check; if it sends labels one day, it must send `projectName` too. The two orientation keys of the ITS3 config
+  (#412) go to every `OpenProject` as `waferOrientation` and `probeCardOrientation`; with only one of them the
+  project opens unchecked (the check needs both).
+- **#409, a task of #410 (it ships the run files): the check of a whole `run` file does not see the rules inside a
+  command.** `run` checks the form, the command and the parameters of every step first (`wptool.engine.validate`), but
+  the request rules of `MoveChuckRowColumn` (col, row, label, a known label of the project's map) and the orientation
+  check run when the step runs, after the separation check of the engine. A wrong label in step 30 stops the run at
+  that step (at separation: the separation check has passed), and a wrong label at contact answers the 409 of the
+  separation check, not its own 400. The review of #419 suggests: a check hook in the command spec that asks nothing of
+  the machine (the request rules, the label through the die maps, the orientation check), run by `validate` before
+  step 1 and by the engine right after the parameter check, before the separation check. (The project names' character
+  rule is already a parameter rule, `sentio_text=True`, so `run` sees it.)
+- **#409, for #413 (SetContactHeight):** `InitProbing` opens `projectName` with `restore_heights=True` (the shared
+  driver's `open_project`) at its step 2, and again at step 8 when it aligned on another project, so a contact height
+  set before `InitProbing` is replaced by the project's. WPAgent keeps it when the project aligns on itself: it opens
+  no project then (it needs the project open already). A flow that sets a height sets it after `InitProbing`.
+- **#409, traps:** the shared die maps print a line with an emoji for every label: a test process that runs the engine
+  without `cli.main` must call `wptool.logs.use_utf8()` first, or the print fails on an ASCII stream and the label move
+  is 500 (`tests/test_flow_t3.py::test_the_flow_imports_nothing_of_wpagent_and_no_kafka`). A method of
+  `SimulatedProber` replaced on the instance is used through every link (the link asks the simulator by name), which
+  the tests use to fail the n-th call of a method (`tests/test_init_probing.py`). `wptool.commands.common` imports
+  `wptool.engine` inside its function (`raise_interruption`): the engine imports the commands.
 
 ## Facts
 
@@ -405,6 +516,19 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
   (`test_on_windows_the_users_may_change_a_folder_that_the_tool_made`) also runs in CI on windows-latest.
 - **To check on WPMIT:** `ANSWER_TIMEOUT_S = 900` against the longest command of a real flow (`AlignWafer`,
   `RunPTPA`, `InitProbing` in #409): none may come near it.
+- **The project query of `sentio-prober-control` 24.4.0** (`Sentio/ProberSentio.py`, read in the library source on 28
+  Nov 2026, #409): `SentioProber.get_project(pfi: ProjectFileInfo = ProjectFileInfo.FullPath) -> str` sends `get_project
+  Name` (`ProjectFileInfo.NameOnly`) or `get_project FullPath` (the default: the path of the project file) and returns
+  the message of the answer (`Response.check_resp(self.comm.read_line()).message()`, the part after the second comma,
+  spaces at the end removed); an error answer raises the library's `ProberException`. `open_project(project,
+  restore_heights=False)` sends `open_project <project>, <restore_heights>`; with a name and no path, SENTIO looks for
+  it in its project folder (the docstring), and the shared driver sends `restore_heights=True`. The library has no
+  query for "aligned", "PTPA valid" or the active camera (confirmed). Neither the shared SENTIO driver nor WPAgent's
+  has a `get_project` method. A fake SENTIO on a local port gets `get_project Name` from the facts
+  (`tests/test_timeout.py`).
+- **To check on WPMIT (#409):** what `get_project Name` answers (the name with or without `.trex`; what before any
+  project, or after SENTIO's start); that the work area after `MoveChuckWide` is `Probing` (the contact check,
+  `CONTACT_AREAS` of `wptool/checks/contact.py`); how long `InitProbing` takes, step by step (its progress events).
 
 ## The run on WPMIT
 
@@ -416,3 +540,13 @@ area, and what was corrected in the simulator and in the separation check becaus
   of `wptool/checks/separation.py`, the text `index,col,row` of `map:die:get_current_index`, and
   `ANSWER_TIMEOUT_S = 900` of `wptool/connection.py` against the longest command of a real flow (note how long
   `AlignWafer`, `RunPTPA`, `InitProbing` take).
+- Values to check there (#409): the answer of `get_project Name` (`facts.projectName`; `wptool/checks/project.py`
+  drops a `.trex` at its end and compares without case), `CONTACT_AREAS = {"Probing"}` of `wptool/checks/contact.py`
+  (the work area after `MoveChuckWide`), and that `MoveChuckContact` in the off-axis area is refused (the checklist of
+  the plan). The simulator reports `""` as the open project before any `open_project`: correct it from what SENTIO
+  answers.
+- **Before the first `MoveChuckContact` on WPMIT (#409, the review of #419):** after `MoveChuckWide`, read the work area
+  with `ShowStatus` (`facts.cameraMountPoint`). `CONTACT_AREAS = {"Probing"}` is a guess: the off-axis area is
+  reported by a camera name (`OffAxisCamera`), and WPAgent's mock reports `WideFieldCamera` after `move_chuck_wide`.
+  If SENTIO reports another name, every contact is refused with 409: safe, but the first flow stops there. Correct
+  the constant only from that run.

@@ -11,6 +11,7 @@ plus the absolute chuck position, through the driver layer, each query once, in 
 | `get_current_working_area()` | `currentWorkingArea` (without the suffix `Camera`), `cameraMountPoint` (as SENTIO gives it) |
 | `get_chuck_xy()` | `x`, `y` in µm (new) |
 | `get_chuck_z()` | `z` in µm (new) |
+| `get_project()` | `projectName`: the project that SENTIO has open, as SENTIO gives it (#409; the library's `get_project Name`) |
 
 It never raises (an `Exception`; Ctrl+C and the signals still stop it). A query that fails, an answer that cannot be
 read, or a number that is not finite gives `null` for its facts, and its text goes into `errors` (always a list) and
@@ -45,6 +46,7 @@ FACT_NAMES = (
     "x",
     "y",
     "z",
+    "projectName",
     "errors",
 )
 
@@ -84,6 +86,7 @@ def read_machine_facts(machine: Machine) -> dict:
     if xy is not None:
         facts["x"], facts["y"] = xy
     facts["z"] = read("get_chuck_z", machine.get_chuck_z)
+    facts["projectName"] = read("get_project", machine.get_project)
     return facts
 
 

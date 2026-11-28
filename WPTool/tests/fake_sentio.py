@@ -80,6 +80,14 @@ class LoadPosition(_Abbr):
     Center = 1
 
 
+class ProjectFileInfo(enum.Enum):
+    NameOnly = 0
+    FullPath = 1
+
+    def toSentioAbbr(self):
+        return {ProjectFileInfo.NameOnly: "Name", ProjectFileInfo.FullPath: "FullPath"}[self]
+
+
 class FakeResponse:
     def __init__(self, message: str = "", cmd_id: int = 0):
         self._message = message
@@ -107,6 +115,7 @@ class Answers:
         self.z = 9800.0
         self.site_heights = (10000.0, 200.0, 0.0, 0.0)
         self.focus = 15300.0
+        self.project = "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW"  # get_project Name: the message of the answer
 
 
 class FakeLibrary:
@@ -193,6 +202,11 @@ class FakeSentioProber:
     def open_project(self, project, restore_heights=False):
         self._r("open_project", project, restore_heights)
 
+    def get_project(self, pfi=ProjectFileInfo.FullPath):
+        # The library's default is the full path; the driver layer asks for the name.
+        self._r("get_project", pfi)
+        return self._library.answers.project
+
     def move_chuck_xy(self, ref, x, y):
         self._r("move_chuck_xy", ref, x, y)
         if ref is None:
@@ -266,7 +280,7 @@ def install(monkeypatch):
     enumerations = types.ModuleType("sentio_prober_control.Sentio.Enumerations")
     prober_sentio = types.ModuleType("sentio_prober_control.Sentio.ProberSentio")
     response = types.ModuleType("sentio_prober_control.Sentio.Response")
-    for cls in (ChuckXYReference, ChuckZReference, WorkArea, DieNumber, ChuckSite, CameraMountPoint, SnapshotType, SnapshotLocation, LoadPosition):
+    for cls in (ChuckXYReference, ChuckZReference, WorkArea, DieNumber, ChuckSite, CameraMountPoint, SnapshotType, SnapshotLocation, LoadPosition, ProjectFileInfo):
         setattr(enumerations, cls.__name__, cls)
     prober_sentio.SentioProber = SentioProber
     response.Response = FakeResponse

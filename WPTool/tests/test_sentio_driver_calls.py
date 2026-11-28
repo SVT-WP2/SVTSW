@@ -8,7 +8,7 @@ nothing in it.
 import pytest
 
 import fake_sentio
-from fake_sentio import ChuckSite, ChuckXYReference, ChuckZReference, DieNumber, WorkArea
+from fake_sentio import ChuckSite, ChuckXYReference, ChuckZReference, DieNumber, ProjectFileInfo, WorkArea
 from wptool.checks.separation import ALLOWED, ANY_AREA
 from wptool.driver import Machine, MachineError
 
@@ -39,6 +39,8 @@ CALLS = [
     ("is_alive", (), []),  # sends nothing (no socket in the fake: "alive")
     ("local_mode", (), [("local_mode", ())]),
     ("open_project", ("ER2B_babyMOSAIX",), [("open_project", ("ER2B_babyMOSAIX", True))]),
+    # The shared driver has no method for it: the layer asks the library (#409), for the name, not the full path.
+    ("get_project", (), [("get_project", (ProjectFileInfo.NameOnly,))]),
     ("move_chuck_xy", (15.0, 0.0, "Relative"), [("move_chuck_xy", (ChuckXYReference.Relative, 15.0, 0.0))]),
     ("move_chuck_xy", (1.0, 2.0, "Zero"), [("move_chuck_xy", (ChuckXYReference.Zero, 1.0, 2.0))]),
     ("move_chuck_xy", (37500.0, 160000.0, "Center"), [("move_chuck_xy", (ChuckXYReference.Center, 37500.0, 160000.0))]),
@@ -114,6 +116,7 @@ def test_the_answers_through_the_layer(fake):
     assert machine.get_current_working_area() == "OffAxisCamera"
     assert machine.get_chuck_xy() == (1000.0, -2000.0)
     assert machine.get_chuck_z() == 9800.0
+    assert machine.get_project() == "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
     assert machine.get_contact_height() == 10000.0
     assert machine.auto_focus() == 15300.0
     assert machine.move_chuck_xy(15, 0, "Relative") == (15.0, 0.0)
@@ -171,3 +174,21 @@ def test_how_the_driver_maps_other_answers(fake, answer, hint):
     machine, library = fake
     library.answers.z_position_hint = answer
     assert machine.get_chuck_position() == hint
+
+
+def test_the_project_query_of_the_real_library():
+    """`sentio-prober-control` 24.4.0: `SentioProber.get_project(pfi)` sends `get_project <Name|FullPath>` and gives the
+    message of the answer; the default is the full path. The layer passes `ProjectFileInfo.NameOnly` ("Name")."""
+    import inspect
+
+    try:
+        from sentio_prober_control.Sentio.Enumerations import ProjectFileInfo as Real
+        from sentio_prober_control.Sentio.ProberSentio import SentioProber
+    except ImportError:
+        pytest.skip("the real SENTIO library is not installed (pip install -r requirements.txt)")
+    assert Real.NameOnly.toSentioAbbr() == "Name" and Real.FullPath.toSentioAbbr() == "FullPath"
+    parameters = inspect.signature(SentioProber.get_project).parameters
+    assert list(parameters) == ["self", "pfi"] and parameters["pfi"].default is Real.FullPath
+    source = inspect.getsource(SentioProber.get_project)
+    assert 'self.comm.send(f"get_project {pfi.toSentioAbbr()}")' in source
+    assert "return resp.message()" in source
