@@ -24,6 +24,8 @@ def test_describe_without_the_test_commands(tmp_path):
     assert {name: (c["level"], c["kind"], c["changesMachine"], c["movesChuck"], c["long"]) for name, c in commands.items()} == {
         "AlignWafer": ("Developer", "MACHINE", True, True, True),
         "AutoFocus": ("Expert", "MACHINE", True, True, False),
+        # As SetChuckOvertravel: it is not known that it never moves the chuck (#413).
+        "DisableOvertravel": ("Expert", "MACHINE", True, True, False),
         "Disconnect": ("User", "MACHINE", True, False, False),
         "FindHome": ("Developer", "MACHINE", True, True, True),
         "GetChuckPosition": ("Developer", "MACHINE", False, False, False),
@@ -40,19 +42,28 @@ def test_describe_without_the_test_commands(tmp_path):
         "MoveChuckHome": ("Developer", "MACHINE", True, True, False),
         "MoveChuckOffAxis": ("User", "MACHINE", True, True, False),
         "MoveChuckRowColumn": ("Expert", "MACHINE", True, True, False),
+        "MoveChuckSafePosition": ("User", "MACHINE", True, True, False),
         "MoveChuckSeparation": ("User", "MACHINE", True, False, False),
         "MoveChuckTopLeft": ("Developer", "MACHINE", True, True, False),
         "MoveChuckTopRight": ("Developer", "MACHINE", True, True, False),
         "MoveChuckWide": ("Expert", "MACHINE", True, True, False),
         "MoveChuckXY": ("Developer", "MACHINE", True, True, False),
         "MoveChuckXYPrecise": ("Developer", "MACHINE", True, True, False),
+        # A Z move is a move (#413).
+        "MoveChuckZ": ("Developer", "MACHINE", True, True, False),
         # SENTIO restores the heights of the project.
         "OpenProject": ("User", "MACHINE", True, True, False),
         "RunPTPA": ("Expert", "MACHINE", True, True, True),
+        # It is not known that it never moves the chuck (#413).
+        "SetChuckOvertravel": ("Expert", "MACHINE", True, True, False),
+        # SENTIO's set_chuck_site_heights does not move the chuck (#413).
+        "SetContactHeight": ("Expert", "MACHINE", True, False, False),
         "SetPTPA": ("Expert", "MACHINE", True, True, False),
         "ShowStatus": ("User", "OFFLINE", False, False, False),
         "Shutdown": ("User", "OFFLINE", False, False, False),
     }
+    # The 32 commands of the plan ("Commands": 30 of WPAgent, Shutdown and Disconnect).
+    assert len(commands) == 32
     for command in out["commands"]:
         assert list(command) == COMMAND_FIELDS
         assert command["context"] == []
@@ -121,10 +132,23 @@ def test_describe_without_the_test_commands(tmp_path):
     }
     # At most 100 corrections (the review of #420); no other parameter of the precise move has a maximum.
     assert {key: param["maximum"] for key, param in precise.items() if "maximum" in param} == {"max_iterations": 100}
+    # The settings and heights (#413): one required number each, no default, no limit in the schema (the rule of the
+    # contact height, above 0, is its precheck and its description).
+    for name, key in (("MoveChuckZ", "z"), ("SetContactHeight", "contactHeight"), ("SetChuckOvertravel", "overtravelGap")):
+        param = dict(commands[name]["params"][key])
+        assert param.pop("description"), name
+        assert param == {"type": "number", "required": True}, name
+        assert list(commands[name]["params"]) == [key], name
+    assert "above 0" in commands["SetContactHeight"]["params"]["contactHeight"]["description"]
+    assert "Zero reference" in commands["MoveChuckZ"]["params"]["z"]["description"]
+    # The odd behaviour of WPAgent is said where a host reads it.
+    assert "stays switched ON" in commands["DisableOvertravel"]["summary"]
     for name in (
         "Disconnect", "LocalMode", "ShowStatus", "Shutdown", "FindHome", "AutoFocus", "RunPTPA", "MoveChuckCenter",
         "MoveChuckOffAxis", "MoveChuckWide", "MoveChuckContact", "MoveChuckSeparation", "MoveChuckHome", "GetChuckPosition",
         "GetChuckXY", "MoveChuckTopLeft", "MoveChuckTopRight", "MoveChuckBottomLeft", "MoveChuckBottomRight",
+        # WPAgent's fixed position, and no overtravelGap (#413).
+        "MoveChuckSafePosition", "DisableOvertravel",
     ):
         assert commands[name]["params"] == {}, name
     # No config, no log file.

@@ -45,6 +45,9 @@ REFUSED = [
     ("MoveChuckXYPrecise x=0 y=10 position=Center abs_target_x=1 abs_target_y=2", "abs_target_x and abs_target_y need position Relative, not Center"),
     ("MoveChuckXYPrecise x=0 y=10 abs_target_x=1", "abs_target_x and abs_target_y come together: give both, or neither"),
     ("MoveChuckXYPrecise x=0 y=10 abs_target_y=2", "abs_target_x and abs_target_y come together: give both, or neither"),
+    # The contact height is above 0 (#413).
+    ("SetContactHeight contactHeight=0", "Invalid value for 'contactHeight': 0 is not above 0 (a contact height in µm)"),
+    ("SetContactHeight contactHeight=-10050", "Invalid value for 'contactHeight': -10050 is not above 0 (a contact height in µm)"),
 ]
 REFUSED_IDS = [line.split(" ", 1)[0] + str(n) for n, (line, _) in enumerate(REFUSED)]
 
@@ -152,7 +155,7 @@ def test_call_does_not_connect_for_a_request_that_the_precheck_refuses(tmp_path,
 
 def test_the_commands_with_a_precheck():
     assert sorted(name for name, spec in REGISTRY.items() if spec.precheck is not None) == [
-        "InitProbing", "MoveChuckRowColumn", "MoveChuckXYPrecise", "OpenProject",
+        "InitProbing", "MoveChuckRowColumn", "MoveChuckXYPrecise", "OpenProject", "SetContactHeight",
     ]
 
 

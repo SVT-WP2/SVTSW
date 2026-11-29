@@ -45,6 +45,8 @@ CALLS = [
     ("move_chuck_xy", (1.0, 2.0, "Zero"), [("move_chuck_xy", (ChuckXYReference.Zero, 1.0, 2.0))]),
     ("move_chuck_xy", (37500.0, 160000.0, "Center"), [("move_chuck_xy", (ChuckXYReference.Center, 37500.0, 160000.0))]),
     ("move_chuck_z", (9000.0,), [("move_chuck_z", (ChuckZReference.Zero, 9000.0))]),
+    # The z of MoveChuckSafePosition (#413).
+    ("move_chuck_z", (10377.7,), [("move_chuck_z", (ChuckZReference.Zero, 10377.7))]),
     ("move_chuck_center", (), [("send_cmd", ("move_chuck_center",))]),
     ("move_chuck_home", (), [("move_chuck_home", ())]),
     ("move_chuck_offaxis_area", (), [("move_chuck_work_area", (WorkArea.Offaxis,))]),
@@ -65,6 +67,8 @@ CALLS = [
     ("get_contact_height", (), [("get_chuck_site_height", (ChuckSite.Wafer,))]),
     ("set_contact_height", (10050.0,), [("send_cmd", ("set_chuck_site_heights Wafer,Contact,10050.0",))]),
     ("set_overtravel", (20.0,), [("send_cmd", ("set_chuck_overtravel_gap 20.0",))]),
+    # The gap of DisableOvertravel, an int as WPAgent sends it (#413).
+    ("set_overtravel", (0,), [("send_cmd", ("set_chuck_overtravel_gap 0",))]),
     ("enable_overtravel", (True,), [("enable_chuck_overtravel", (True,))]),
     ("get_chuck_xy", (), [("get_chuck_xy", (ChuckSite.Wafer, ChuckXYReference.Zero))]),
     ("get_chuck_z", (), [("get_chuck_z", (ChuckZReference.Zero,))]),

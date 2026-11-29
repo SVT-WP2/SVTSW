@@ -17,7 +17,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #410 T4 | in review | [#420](https://github.com/SVT-WP2/SVTSW/pull/420), into `409-wp-tool-project` (then `405-wp-tool`) | `WPTool/`: the 7 XY commands (`MoveChuckXY`, the four corner moves, `MoveChuckXYPrecise`, `GetChuckXY`), the precise move on the driver layer (`wptool/moves.py`), the precheck of a request (`run` checks the rules of every step before step 1), the eight flows as `run` files (`WPTool/examples/flows/`) |
 | #411 T5 | in review | [#421](https://github.com/SVT-WP2/SVTSW/pull/421), into `410-wp-tool-xy-flows` (then `405-wp-tool`) | `WPTool/`: `wptool.client` (`WpToolClient`: starts `wptool serve`, one request in flight, its own process group, the stop path), `wptool.compat` (`WPAgentStyleClient`: the replies of WPAgent); the ITS3 order and the ITS3 script's own code through `wptool.compat` |
 | #412 T6 | not started | | needs the ITS3 owners |
-| #413 T7 | not started | | |
+| #413 T7 | in review | [#422](https://github.com/SVT-WP2/SVTSW/pull/422), into `411-wp-tool-client` (then `405-wp-tool`) | `WPTool/`: the 5 settings and heights (`MoveChuckZ`, `MoveChuckSafePosition`, `SetContactHeight`, `SetChuckOvertravel`, `DisableOvertravel`), `wptool/commands/heights.py`; `describe` lists the 32 commands of step 1 |
 | #414 S2 | not planned yet | | only when the WPAgent owners agree |
 
 ## Changes to the tickets
@@ -483,6 +483,58 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   see it, and the cleanup runs through the tool; the control `same-group` (the tool in the group of the script) ends the
   tool and fails the cleanup. The script first restores normal Ctrl+C processing for itself (`SetConsoleCtrlHandler(None,
   False)`): a process started by a test runner can inherit "ignore Ctrl+C", and then neither case saw it.
+- **#413: the branch is cut from `411-wp-tool-client`, and its pull request goes into it**: #416 to #421 were not
+  merged yet, and the stack stays in one line (the ticket needs only #410, which is below it).
+- **#413: the five commands are `wptool/commands/heights.py`.** The driver layer had every call they need
+  (`move_chuck_z`, `move_chuck_offaxis_area`, `move_chuck_xy`, `set_contact_height`, `set_overtravel`,
+  `enable_overtravel`, `get_current_working_area`): no new method, no change of the simulator, no new state.
+- **#413, SetContactHeight, the rule "above 0" is a precheck** (`_set_contact_height_precheck`), so nothing is sent, `run`
+  refuses a file with such a step before step 1 (exit code 2) and `call` does not connect; the command runs the same
+  rule again. The text has the form of the parameter check of the tool: `Invalid value for 'contactHeight': 0 is not
+  above 0 (a contact height in µm)` (WPAgent: `Invalid contactHeight 0: must be a positive number (µm)`). NaN and
+  infinity are not numbers for the tool (#407): `400 Invalid type for 'contactHeight': expected number`. The schema has
+  no `minimum` (an exclusive minimum is not a field of `Param`); the description says "above 0".
+- **#413, SetContactHeight, an error of the work area query is 503** `No answer from the machine to the position query:
+  <text>` (`ask_position`, as the separation check and the contact check; the area is the first part of SENTIO's
+  position hint, D15), not WPAgent's 500. The refusal in the off-axis area keeps WPAgent's text and rule (`OffAxis` in
+  the name of the area, as written). The message is WPAgent's: `Contact height set to <h with 2 decimals> µm` (the
+  inventory shortens it to `<h> um`).
+- **#413, the numbers sent:** `DisableOvertravel` sends the int 0, as WPAgent (`set_chuck_overtravel_gap 0`);
+  `SetChuckOvertravel` sends the gap as the float of the request (`set_chuck_overtravel_gap 20.0`), as every number
+  parameter of the tool (#407), where WPAgent sends `20` for a JSON integer. `MoveChuckZ` answers `Moved chuck to
+  z=9000.0` for the same reason.
+- **#413, MoveChuckSafePosition reads the facts after its three moves** (WPAgent reads none there: no
+  `update_current_info`, and it writes "Separation" into its global of the Z position, line 310; the tool writes
+  nothing). `data.position` is what was sent (x and y from SENTIO's center, z with the `Zero` reference), not a reading:
+  the facts have the reading. A failed move stops the sequence.
+- **#413, describe:** the summary of `DisableOvertravel` says that the overtravel stays switched on; the description of
+  `contactHeight` says "above 0" and that the tool remembers no height.
+- **#413, tests more than the ticket** (`tests/test_heights.py`): every move refused at contact, in hover, `In Default`
+  in `Probing`, after a Z move in `Probing` and on an error of the query (503), with nothing moved and nothing set; a
+  failed move in the middle of the safe position and a failed first call of the overtravel commands send nothing after
+  it; the same request twice sends its calls twice, also after a change on SENTIO's own screen; a failed read of the
+  facts keeps the `Success`; the module and the specs are the same after all five (nothing kept, D10); the same values
+  are sent after another history; `call`, `run` and `serve` give the same reply; what the separation check does after
+  the Z moves on the simulator. The shared tables of `tests/test_t3_commands.py` (`MOVES`, `FAILURES`, `INDEPENDENT`
+  and its `HISTORY`, the 503 without a connection, the levels, the handlers), `test_describe.py` (32 commands),
+  `test_precheck.py` and `test_sentio_driver_calls.py` have the five commands.
+- **#413, the review of #422:** (1) the guard on the target height of the Z moves waits for the owner's decision (the
+  open question in "Findings for later tickets"); `tests/test_heights.py::test_open_question_*` pin what the tool does
+  today. (2) The WPMIT steps of #413 are rewritten (below): Z1 read at separation in `Probing`, a `MoveChuckZ` only
+  after a reply that shows it, no `MoveChuckZ` up and no `MoveChuckSafePosition` until the decision, the overtravel of
+  every chuck site written down and restored, the record as a comment on #405. (3) A failure after a first call that
+  changed the machine says what that call left: `SetChuckOvertravel failed: <text>. The overtravel was switched on
+  before the gap was set, so it is on now, with the gap it had before.`, and for `DisableOvertravel` (when the switch
+  fails after the gap) `... The gap was set to 0 before, so it is 0 now; the overtravel is on or off as it was
+  before.` (`_then` in `wptool/commands/heights.py`: a `ToolError` keeps its code and text, so a timeout keeps its 503;
+  Ctrl+C behind an error stays Ctrl+C). The README says that `contactHeight` has no limit but "above 0" and what a
+  wrong value does. (4) Tests: a negative gap is sent as given; the switch is `True` itself, not 1; the `position` of
+  the safe position is what was sent, not a reading; the open question pinned. (5) The summary of `MoveChuckZ` names
+  the two pairs that the separation check allows. (6) `SetContactHeight` finds `OffAxis` in the area name in any case
+  (`Offaxis`, the library's spelling, is refused too). (7) The library's `enable_chuck_site_overtravel` sends the hover
+  command ("Facts"); it is not on the tool's path, so the driver layer does not change: the exact text of each of the
+  five commands is pinned through the real library over TCP (`test_the_exact_text_that_goes_to_sentio`), and the bug
+  in a test (`test_the_bug_of_the_library_that_the_tool_does_not_use`).
 ## Findings for later tickets
 
 Anything a later ticket needs: a helper that exists, a name that was chosen, a trap in the code, a test fixture to
@@ -760,6 +812,54 @@ reuse.
     `CTRL_BREAK_EVENT`, which needs a console that the script and the tool share. From a script without one (a service,
     `pythonw`) the signal cannot be sent, and such a tool is killed 10 s later without giving the machine back (SENTIO
     may stay in remote mode). The same holds for the agent of phase 2 on Windows.
+- **#413, an open question of safety for the plan (D11): after `MoveChuckZ` in the off-axis area the separation check
+  lets every move run, whatever the height.** `In Default` in `OffAxisCamera` is an allowed pair because "the probes
+  cannot touch the wafer there"; after a Z move SENTIO (on the simulator) still reports `In Default` there, at the
+  height that the request gave. The next `MoveChuckWide` (and `MoveChuckCenter`, `MoveChuckHome`: `Probing` on the
+  simulator) then takes the chuck to the probes at that height if SENTIO keeps the height when it changes the work area
+  (the simulator keeps it; SENTIO is not known). `MoveChuckSafePosition` ends the same way, at z = 10377.7 µm. The tool
+  does not compare z with the heights of the site. Not changed here (it changes D11 or adds a check): the README says
+  to send `MoveChuckSeparation` after a Z move, and the WPMIT steps below find out what SENTIO does, without risk.
+  Ways to decide: `MoveChuckZ` refuses a z above the separation height of the site (needs the separation gap: the
+  shared driver's `get_contact_height` drops it, so a layer method on `get_chuck_site_height`, see "Facts"); or
+  `MoveChuckZ` only in the probing area; or the pair (`In Default`, `OffAxisCamera`) only with a z at or below that
+  separation height. **The review of #422 confirmed it** on the simulator: `OpenProject` (contact height 10000),
+  `MoveChuckSafePosition`, `MoveChuckWide` leaves the chuck in `Probing` at z 10377.7, 377.7 µm above the contact
+  height; `MoveChuckZ z=99999` from separation in `Probing` is sent (WPAgent allowed `MoveChuckZ` only with a Developer
+  log-in). The guard that it suggests: refuse a target z above the separation height of the wafer site (the contact
+  height minus the gap, read from SENTIO each time), in `MoveChuckZ`, and for the 10377.7 of `MoveChuckSafePosition`
+  before its first move. **Waiting for the owner's decision.** `tests/test_heights.py::test_open_question_*` pin
+  today's behaviour, so that the guard starts from three failing cases. Until the decision is written here, the WPMIT
+  steps send no `MoveChuckZ` up and no `MoveChuckSafePosition`.
+- **#413: no limit on `z`, `contactHeight` (but "above 0") and `overtravelGap`** but SENTIO's own (as WPAgent).
+  `MoveChuckZ` in the probing area to a z at or above the contact height presses the probes into the wafer; a wrong
+  contact height or a large `overtravelGap` does it at the next `MoveChuckContact`, which has no separation check (it
+  moves in Z on purpose). SENTIO refuses some of it itself (the error codes of the library: `OvertravelOutOfAxisLimit`,
+  `SteppingWithWrongZPosition`), not all. The limits that fit the probe card are the agent's data (phase 2), or a
+  constant confirmed on WPMIT.
+- **#413: no command of the tool switches the overtravel off.** After `SetChuckOvertravel` or `DisableOvertravel` it is
+  on (`DisableOvertravel` only makes the gap 0). A person switches it off on SENTIO's own screen. A later ticket that
+  needs it adds a command (WPAgent has none either).
+- **#413: the tool cannot read the overtravel gap, whether the overtravel is on, or the separation gap.** The shared
+  driver's `get_contact_height()` reads `get_chuck_site_heights Wafer` and keeps only the contact height. A later
+  ticket that needs them adds a method to the driver layer (a `LIBRARY_QUERIES` entry on the library's
+  `get_chuck_site_height`, or a method of the shared driver in #414) and to the facts if every reply needs them.
+- **#413, for a host (the agent of phase 2, a script):** `SetContactHeight` needs its height. `InitProbing` opens the
+  project again with `restore_heights=True` (#409), so set the height after `InitProbing`, and take it from your own
+  data or from the `contactHeight` of the `OpenProject` reply, never from the tool. None of the five is in the flows or
+  the ITS3 script (#412 needs nothing of them).
+- **#413, the simulator and the contact height:** `set_contact_height` changes only `contact_height`; the chuck does not
+  move, and the separation height follows at the next `go_to_separation` (SENTIO keeps the gaps of the site). A contact
+  goes to the contact height plus the gap when the overtravel is on (#408).
+- **#413, test helpers** (`tests/test_heights.py`): `_in_probing(sim)` (at separation in `Probing`, a clean list of
+  calls), `_settings(sim)` (the contact height, the overtravel, z), `THE_MOVES` (the four moves with their
+  parameters), `TWICE` (each command with the area it needs). The mutation check of this ticket is
+  `impl-413-mutate.py` in the shared notes folder of the sessions (not in the repository).
+- **#413, for #414 (WPAgent on the shared core): never use the library's `enable_chuck_site_overtravel`.** In
+  `sentio-prober-control` 24.4.0 it sends SENTIO's hover command (`enable_chuck_site_hover <site>, <stat>`, see
+  "Facts"). WPAgent's driver and the shared driver call `enable_chuck_overtravel`, which sends the overtravel command;
+  keep it so, and keep the test that pins the text (`tests/test_heights.py::test_the_exact_text_that_goes_to_sentio`).
+  WPAgent itself does not change (D3).
 ## Facts
 
 Learned from the SENTIO library, from WPMIT, or from the code, with where it comes from.
@@ -865,6 +965,27 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
 - **#411, the review of #421:** `wptool.client` and `wptool.compat` import and run on Python 3.9.0 (Windows), with the
   tool started from a Python 3.15 environment. A process that a test runner starts on Windows can inherit "ignore
   Ctrl+C" (`SetConsoleCtrlHandler(NULL, TRUE)` is inherited); `CREATE_NEW_PROCESS_GROUP` sets it for the new process.
+- **The Z and height calls of `sentio-prober-control` 24.4.0** (`Sentio/ProberSentio.py`, `Sentio/Enumerations.py`,
+  read in the library source on 29 Nov 2026, #413): `move_chuck_z(ref, z)` sends `move_chuck_z <ref>, <z>` with
+  `str.format` and returns the float of the answer; `ChuckZReference` is `Zero` (Z), `Relative` (R), `Contact` (C),
+  `Hover` (H), `Separation` (S), and the shared driver always sends `Zero` (`move_chuck_z Z, 10377.7`).
+  `enable_chuck_overtravel(stat)` sends `enable_chuck_overtravel True` or `False`. The shared driver sends
+  `set_chuck_overtravel_gap <gap>` and `set_chuck_site_heights Wafer,Contact,<h>` itself (`send_cmd` with an f-string:
+  an int as `0`, a float as `20.0`). `get_chuck_site_height(site)` sends `get_chuck_site_heights Wafer` and gives four
+  values: the contact height, the separation gap, the overtravel distance, the hover gap. Error codes of SENTIO in the
+  library (`Enumerations.RemoteCommandError`): `ContactHeightNotSet = 23`, `SteppingWithWrongZPosition = 38`,
+  `OvertravelOutOfAxisLimit = 120`. The library has a software fence of the chuck (`service:chuck_fence`); the tool does
+  not use it.
+- **A bug of `sentio-prober-control` 24.4.0** (`Sentio/ProberSentio.py`, read on 29 Nov 2026, the review of #422):
+  `SentioProber.enable_chuck_site_overtravel(site, stat)` sends `enable_chuck_site_hover <site>, <stat>`, the hover
+  command (the same text as its sibling `enable_chuck_site_hover`), not an overtravel command.
+  `enable_chuck_overtravel(stat)` sends `enable_chuck_overtravel <stat>`, as its docstring says. The shared driver and
+  WPAgent's driver call `enable_chuck_overtravel`; nothing in the repository calls `enable_chuck_site_overtravel`. What
+  goes to SENTIO, through the real library over TCP (#413): `move_chuck_z Z, 9000.0`; `move_chuck_work_area Offaxis`,
+  `move_chuck_xy C, 37500.0, 160000.0`, `move_chuck_z Z, 10377.7`; `set_chuck_site_heights Wafer,Contact,10050.0`;
+  `enable_chuck_overtravel True`, `set_chuck_overtravel_gap 20.0`; `set_chuck_overtravel_gap 0`,
+  `enable_chuck_overtravel True`. The library's `get_chuck_site_status(site)` reads whether the overtravel of a site is
+  active (`get_chuck_site_status <site>`); the tool does not use it.
 ## The run on WPMIT
 
 The checklist is in the plan ("Done when"). Write here, step by step, what SENTIO reported for the Z hint and the work
@@ -941,3 +1062,46 @@ area, and what was corrected in the simulator and in the separation check becaus
      Correct the simulator's tables and `ALLOWED` of the separation check only from it. The result is a comment on #405:
      the repository and its issues are public, and the output of the tool and `wptool.log` name the real address of
      WPMIT. Replace it with `192.0.2.10` everywhere before posting, and post no host name and no person's name.
+- **The settings and heights (#413), before any flow uses `MoveChuckZ` or `MoveChuckSafePosition`** (the ticket's
+  "Done when"; rewritten after the review of #422). In a `wptool shell --config config-WPMIT.yaml`, after the run above
+  (the same wafer and probe card), with no contact in any of these steps. Write down `facts.chuckZPositionState`,
+  `facts.cameraMountPoint` and `facts.z` of every reply. **Every `MoveChuckZ` below goes down, never up, and
+  `MoveChuckSafePosition` is not sent, until the decision on the guard of the Z moves (the open question in "Findings
+  for later tickets") is written here.** A step marked "only if" is sent only when the reply before it shows what it
+  names. When a step is refused or a reply shows something that the step does not expect: `MoveChuckSeparation`, write
+  it down, and go on with the next step.
+  1. `Initialize`, `MoveChuckWide`, `MoveChuckSeparation`: the last reply must show `In Separation` and `Probing`; its
+     z is the separation height of the probing area (Z1). If it shows anything else: stop, and write it down.
+  2. `MoveChuckOffAxis`: its z is Z0, the height in the off-axis area (expected `In Default`, `OffAxisCamera`).
+  3. `MoveChuckZ z=<Z0 - 100>` (100 µm down). On the simulator: `In Default`, `OffAxisCamera`.
+  4. **Only if** Z0 is not above Z1: `MoveChuckWide`. Write down z: is it still Z0 - 100 (SENTIO keeps the height when
+     it changes the work area) or Z1 (it goes to separation)? This answers the open question. If Z0 is above Z1, skip
+     this step.
+  5. `MoveChuckSeparation`, `MoveChuckWide`, `MoveChuckSeparation`. **Only if** the last reply shows `In Separation`,
+     `Probing` and z = Z1: `MoveChuckZ z=<Z1 - 100>` (down). On the simulator: `In Default`, `Probing`. Then
+     `MoveChuckXY x=15 y=0 position=Relative`: on the simulator it is refused (409, `In Default` in `Probing`); write
+     down whether SENTIO's pair makes it refused. Either way it is safe: the chuck is 100 µm below separation. Then
+     `MoveChuckSeparation`.
+  6. `MoveChuckSafePosition`: **not sent until the decision is written here.** Then: `MoveChuckOffAxis`, and **only if**
+     10377.7 is not above the z of that `MoveChuckOffAxis` reply: `MoveChuckSafePosition`; write down x, y, z, the hint
+     and the area, and check on SENTIO's screen that the chuck is off the wafer. Then `MoveChuckSeparation`: write down
+     what it does there (z, the hint, the area). If 10377.7 is above that z, do not send it: write down the z.
+  7. `MoveChuckWide`, `MoveChuckSeparation`, `OpenProject projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` (or the
+     project of the run): its `contactHeight` is H. `SetContactHeight contactHeight=<H>` (the same value: nothing
+     changes): z and the hint stay. **Never another value here:** the tool has no limit on the contact height but
+     "above 0", and a wrong value moves the chuck at the next `MoveChuckContact`, which has no separation check.
+     `MoveChuckOffAxis`, `SetContactHeight contactHeight=<H>`: **must be refused** (400, the off-axis area); if it is
+     not, write down the area name.
+  8. The overtravel, in the probing area: `MoveChuckWide`, `MoveChuckSeparation` (WPAgent allowed these commands only
+     there). `set_chuck_overtravel_gap` and `enable_chuck_overtravel` act on every chuck site: first write down, on
+     SENTIO's own screen, the overtravel gap and whether the overtravel is on, **for each chuck site**.
+     `DisableOvertravel`: the screen shows the gap 0 and the overtravel on, for each site; the hover must not change
+     (the bug of the library, "Facts", is not on the tool's path: confirm it here). `SetChuckOvertravel
+     overtravelGap=<the gap of the wafer site written down>`: the screen shows it again. Then restore, on SENTIO's own
+     screen, every site that had another gap or had the overtravel off (the tool sets one gap for all and never switches
+     the overtravel off). If a restore is refused (the gap stays 0): set the gaps on SENTIO's own screen, write it down,
+     and make no contact until every site is as it was.
+  9. `MoveChuckHome`, `Disconnect`, `exit`. Correct `HINT_AFTER_Z_MOVE` of `wptool/simulator.py` (and whether a move
+     between the areas keeps the height there), and `ALLOWED` of the separation check, only from this record. The
+     record is a comment on #405, as for the run above (step 7 of its checklist): replace the real address with
+     `192.0.2.10` everywhere, and post no host name and no person's name.

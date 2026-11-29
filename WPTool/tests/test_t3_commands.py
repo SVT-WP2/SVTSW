@@ -141,6 +141,30 @@ MOVES = [
         {"x": None, "y": None, "error": None, "iterations": 0, "reached": None, "target": None},
         "Moved (unsupported reference 'Center', no loop)",
     ),
+    # The moves of #413: a Z move is a move; the overtravel commands may move the chuck.
+    ("MoveChuckZ", {"z": 9000}, [("move_chuck_z", (9000.0,))], {}, "Moved chuck to z=9000.0"),
+    ("MoveChuckZ", {"z": "9750.5"}, [("move_chuck_z", (9750.5,))], {}, "Moved chuck to z=9750.5"),
+    (
+        "MoveChuckSafePosition",
+        {},
+        [("move_chuck_offaxis_area", ()), ("move_chuck_xy", (37500.0, 160000.0, "Center")), ("move_chuck_z", (10377.7,))],
+        {"position": {"x": 37500.0, "y": 160000.0, "z": 10377.7}},
+        "Probe station is in safe position",
+    ),
+    (
+        "SetChuckOvertravel",
+        {"overtravelGap": 20},
+        [("enable_overtravel", (True,)), ("set_overtravel", (20.0,))],
+        {"overtravelGap": 20.0},
+        "SetOvertravel command successfully executed",
+    ),
+    (
+        "DisableOvertravel",
+        {},
+        [("set_overtravel", (0,)), ("enable_overtravel", (True,))],
+        {},
+        "DisableOvertravel command successfully executed",
+    ),
 ]
 MOVE_IDS = [f"{m[0]}{m[1] or ''}" for m in MOVES]
 MOVES_COMMANDS = sorted({m[0] for m in MOVES})
@@ -251,9 +275,10 @@ def test_a_label_move_at_contact_is_409_too(engine):
 def test_the_moves_are_those_of_the_plan():
     moving = sorted(name for name, spec in REGISTRY.items() if spec.moves_chuck and not name.startswith("_"))
     assert moving == MOVES_COMMANDS == [
-        "AlignWafer", "AutoFocus", "FindHome", "MoveChuckBottomLeft", "MoveChuckBottomRight", "MoveChuckCenter",
-        "MoveChuckHome", "MoveChuckOffAxis", "MoveChuckRowColumn", "MoveChuckTopLeft", "MoveChuckTopRight",
-        "MoveChuckWide", "MoveChuckXY", "MoveChuckXYPrecise", "OpenProject", "RunPTPA", "SetPTPA",
+        "AlignWafer", "AutoFocus", "DisableOvertravel", "FindHome", "MoveChuckBottomLeft", "MoveChuckBottomRight",
+        "MoveChuckCenter", "MoveChuckHome", "MoveChuckOffAxis", "MoveChuckRowColumn", "MoveChuckSafePosition",
+        "MoveChuckTopLeft", "MoveChuckTopRight", "MoveChuckWide", "MoveChuckXY", "MoveChuckXYPrecise", "MoveChuckZ",
+        "OpenProject", "RunPTPA", "SetChuckOvertravel", "SetPTPA",
     ]
 
 
@@ -263,6 +288,8 @@ def test_the_moves_are_those_of_the_plan():
         ("MoveChuckSeparation", {}),
         ("GetChuckPosition", {}),
         ("InitProbing", {"projectName": SEG, "alignmentProject": BAM}),
+        # It moves nothing (#413): SENTIO's set_chuck_site_heights does not move the chuck.
+        ("SetContactHeight", {"contactHeight": 10050}),
     ],
 )
 def test_the_commands_without_the_separation_check_run_at_contact(engine, command, params):
@@ -296,7 +323,26 @@ FAILURES = [
     ("MoveChuckTopRight", {}, "move_chuck_xy"),
     ("MoveChuckXYPrecise", {"x": 0, "y": 10}, "move_chuck_xy"),
     ("MoveChuckXYPrecise", {"x": 0, "y": 10}, "get_chuck_xy"),
+    ("MoveChuckZ", {"z": 9000}, "move_chuck_z"),
+    ("MoveChuckSafePosition", {}, "move_chuck_offaxis_area"),
+    ("MoveChuckSafePosition", {}, "move_chuck_xy"),
+    ("MoveChuckSafePosition", {}, "move_chuck_z"),
+    ("SetChuckOvertravel", {"overtravelGap": 20}, "enable_overtravel"),
+    ("SetChuckOvertravel", {"overtravelGap": 20}, "set_overtravel"),
+    ("DisableOvertravel", {}, "set_overtravel"),
+    ("DisableOvertravel", {}, "enable_overtravel"),
 ]
+
+
+# A failure after a first call that changed the machine says what that call left on SENTIO (#413, the review of #422).
+LEFT_ON_SENTIO = {
+    ("SetChuckOvertravel", "set_overtravel"): (
+        ". The overtravel was switched on before the gap was set, so it is on now, with the gap it had before."
+    ),
+    ("DisableOvertravel", "enable_overtravel"): (
+        ". The gap was set to 0 before, so it is 0 now; the overtravel is on or off as it was before."
+    ),
+}
 
 
 @pytest.mark.parametrize("command, params, method", FAILURES, ids=[f"{f[0]}-{f[2]}" for f in FAILURES])
@@ -304,7 +350,8 @@ def test_an_exception_of_the_machine_is_500_then_local_mode_and_the_next_command
     sim = connected(engine)
     sim.fail_next(method, RuntimeError("SENTIO refused"))
     reply = execute(engine, command, **params)
-    assert reply.error == {"code": 500, "message": f"{command} failed: SENTIO refused"}
+    left = LEFT_ON_SENTIO.get((command, method), "")
+    assert reply.error == {"code": 500, "message": f"{command} failed: SENTIO refused{left}"}
     assert sim.calls[-1] == ("local_mode", ())
     assert names(sim).count(method) == 1 or method in ("get_chuck_xy", "get_contact_height")
     assert execute(engine, "MoveChuckSeparation").ok
@@ -374,6 +421,9 @@ def _minimal(command):
         "SetPTPA": {"enable": True},
         "MoveChuckXY": {"x": 15, "y": 0, "position": "Relative"},
         "MoveChuckXYPrecise": {"x": 0, "y": 10},
+        "MoveChuckZ": {"z": 9000},
+        "SetContactHeight": {"contactHeight": 10050},
+        "SetChuckOvertravel": {"overtravelGap": 20},
     }.get(command, {})
 
 
@@ -387,10 +437,17 @@ HISTORY = [
     ("SetPTPA", {"enable": True}),
     ("RunPTPA", {}),
     ("MoveChuckWide", {}),
+    # The settings of #413: none of them may change a later request (D10).
+    ("SetContactHeight", {"contactHeight": 10200}),
+    ("SetChuckOvertravel", {"overtravelGap": 40}),
     ("MoveChuckContact", {}),
     ("MoveChuckSeparation", {}),
+    ("MoveChuckZ", {"z": 9100}),
+    ("MoveChuckSeparation", {}),
     ("FindHome", {}),
+    ("DisableOvertravel", {}),
     ("OpenProject", {"projectName": ER2B_BAM}),
+    ("MoveChuckSafePosition", {}),
     ("MoveChuckOffAxis", {}),
 ]
 
@@ -402,12 +459,13 @@ INDEPENDENT = [(m[0], m[1]) for m in MOVES] + [
     ("InitProbing", {"projectName": BAM, "alignmentProject": BAM, "align_die_col": 0, "align_die_row": 2}),
     ("MoveChuckRowColumn", {"label": "SEG3", "projectName": SEG}),
     ("MoveChuckRowColumn", {"label": "BAMTest", "projectName": ER2B_BAM}),
+    ("SetContactHeight", {"contactHeight": 10050}),
 ]
 
 
 def _setup(sim, command, params):
     """The machine state that the command needs (as SENTIO's own screen could leave it)."""
-    if command == "MoveChuckContact":
+    if command in ("MoveChuckContact", "SetContactHeight"):
         sim.move_chuck_wide()
     if params.get("projectName") and command == "MoveChuckRowColumn":
         sim.project = params["projectName"]
@@ -476,7 +534,8 @@ def test_each_command_names_the_handler_of_wpagent_it_follows():
     for name in (
         "OpenProject", "InitProbing", "AlignWafer", "FindHome", "MoveChuckCenter", "AutoFocus", "MoveChuckOffAxis",
         "MoveChuckRowColumn", "SetPTPA", "RunPTPA", "MoveChuckWide", "MoveChuckContact", "MoveChuckSeparation",
-        "MoveChuckHome", "GetChuckPosition",
+        "MoveChuckHome", "GetChuckPosition", "MoveChuckZ", "MoveChuckSafePosition", "SetContactHeight",
+        "SetChuckOvertravel", "DisableOvertravel",
     ):
         source = inspect.getsource(REGISTRY[name].func)
         assert "WPAgent/actions/WPTestingActions.py lines " in source and "a862772f" in source, name
@@ -484,12 +543,12 @@ def test_each_command_names_the_handler_of_wpagent_it_follows():
 
 def test_the_levels_of_wpagent():
     levels = {name: spec.level.value for name, spec in REGISTRY.items() if not name.startswith("_")}
-    assert {name: levels[name] for name in ("OpenProject", "InitProbing", "MoveChuckOffAxis", "MoveChuckContact", "MoveChuckSeparation")} == dict.fromkeys(
-        ("OpenProject", "InitProbing", "MoveChuckOffAxis", "MoveChuckContact", "MoveChuckSeparation"), "User"
+    users = ("OpenProject", "InitProbing", "MoveChuckOffAxis", "MoveChuckContact", "MoveChuckSeparation", "MoveChuckSafePosition")
+    experts = (
+        "AutoFocus", "MoveChuckRowColumn", "SetPTPA", "RunPTPA", "MoveChuckWide", "SetContactHeight", "SetChuckOvertravel",
+        "DisableOvertravel",
     )
-    assert {name: levels[name] for name in ("AutoFocus", "MoveChuckRowColumn", "SetPTPA", "RunPTPA", "MoveChuckWide")} == dict.fromkeys(
-        ("AutoFocus", "MoveChuckRowColumn", "SetPTPA", "RunPTPA", "MoveChuckWide"), "Expert"
-    )
-    assert {name: levels[name] for name in ("AlignWafer", "FindHome", "MoveChuckCenter", "MoveChuckHome", "GetChuckPosition")} == dict.fromkeys(
-        ("AlignWafer", "FindHome", "MoveChuckCenter", "MoveChuckHome", "GetChuckPosition"), "Developer"
-    )
+    developers = ("AlignWafer", "FindHome", "MoveChuckCenter", "MoveChuckHome", "GetChuckPosition", "MoveChuckZ")
+    assert {name: levels[name] for name in users} == dict.fromkeys(users, "User")
+    assert {name: levels[name] for name in experts} == dict.fromkeys(experts, "Expert")
+    assert {name: levels[name] for name in developers} == dict.fromkeys(developers, "Developer")
