@@ -6,8 +6,14 @@ commit a862772f), without the agent's checks, the state machine and the globals;
 The production flows and the ITS3 script do not use them (the plan, "Settings and heights (T7)").
 
 - The tool keeps no height, no overtravel and no position (D10): every value is a parameter of the request or a
-  constant of WPAgent's handler, and what SENTIO has after the command is in the facts of the reply. SetContactHeight
-  has no default: WPAgent's default is the height that its last OpenProject read, and the tool remembers none.
+  constant of WPAgent's handler. SetContactHeight has no default: WPAgent's default is the height that its last
+  OpenProject read, and the tool remembers none.
+- What SENTIO has after the command is read from SENTIO, not taken from the request (the review of #423): the facts
+  of the reply (the Z hint, X, Y, Z, ...) for every command; and, since the facts have no heights, the setting itself
+  after SetContactHeight (`contactHeight`, `get_contact_height()`) and after SetChuckOvertravel and DisableOvertravel
+  (`overtravelActive` and `overtravelGap` of the wafer site, `get_overtravel()`). So the reply of DisableOvertravel
+  shows that the overtravel is on. A failed read after the setting is the 500 of the command with what was set
+  (`_then`). PTPA cannot be read: the SENTIO library has no query for it (24.4.0).
 - MoveChuckZ, MoveChuckSafePosition, SetChuckOvertravel and DisableOvertravel have `moves_chuck=True`: the separation
   check runs before them (D11). A Z move is a move. The two overtravel commands may never move the chuck, but that is
   not known (the plan, "Commands").
@@ -21,13 +27,19 @@ The production flows and the ITS3 script do not use them (the plan, "Settings an
 
 from __future__ import annotations
 
-from typing import Callable
+import logging
+from typing import Any, Callable
 
 from wptool.checks.separation import ask_position
 from wptool.commands.common import raise_interruption
 from wptool.facts import finish
 from wptool.registry import CommandContext, Kind, Level, Param, command
 from wptool.replies import ToolError, bad_request, failed
+
+log = logging.getLogger("wptool.commands.heights")
+
+# A contact height that SENTIO reports this far (µm) from the one that was sent is logged: SENTIO may round it.
+REPORTED_DIFFERENCE_UM = 0.001
 
 
 @command(
@@ -132,16 +144,24 @@ def set_contact_height(ctx: CommandContext, contactHeight: float) -> dict:
             f"Cannot set contact height at the off-axis camera (current area: {area}). Move to the probing area first."
         )
     machine.set_contact_height(contactHeight)
-    return finish(ctx, {"message": f"Contact height set to {contactHeight:.2f} µm", "contactHeight": contactHeight})
+    # What SENTIO has now, not the value of the request (the review of #423); WPAgent reads nothing back.
+    height = _then(
+        machine.get_contact_height,
+        "SetContactHeight",
+        f"The contact height was set to {contactHeight:.15g} µm before; what SENTIO has now could not be read",
+    )
+    if abs(height - contactHeight) > REPORTED_DIFFERENCE_UM:
+        log.warning("SetContactHeight: %.15g µm was sent, SENTIO reports %.15g µm", contactHeight, height)
+    return finish(ctx, {"message": f"Contact height set to {height:.2f} µm", "contactHeight": height})
 
 
-def _then(call: Callable[[], None], command: str, state: str) -> None:
-    """The second machine call of a command whose first call has changed the machine: an error of it is the 500 of the
+def _then(call: Callable[[], Any], command: str, state: str) -> Any:
+    """A machine call after a first call of the command has changed the machine: an error of it is the 500 of the
     command with `state` (what the first call left on SENTIO) after the text. A ToolError keeps its own code and text
     (a SENTIO that did not answer in time is 503, and what it did is not known); Ctrl+C or a signal behind an error
-    stays that interrupt."""
+    stays that interrupt. Returns what the call returns."""
     try:
-        call()
+        return call()
     except ToolError:
         raise
     except Exception as e:
@@ -169,7 +189,16 @@ def set_chuck_overtravel(ctx: CommandContext, overtravelGap: float) -> dict:
         "SetChuckOvertravel",
         "The overtravel was switched on before the gap was set, so it is on now, with the gap it had before",
     )
-    return finish(ctx, {"message": "SetOvertravel command successfully executed", "overtravelGap": overtravelGap})
+    # What SENTIO has now (the review of #423); WPAgent reads nothing back.
+    active, gap = _then(
+        machine.get_overtravel,
+        "SetChuckOvertravel",
+        f"The overtravel was switched on and its gap set to {overtravelGap:.15g} µm before; what SENTIO has now could not "
+        "be read",
+    )
+    return finish(
+        ctx, {"message": "SetOvertravel command successfully executed", "overtravelActive": active, "overtravelGap": gap}
+    )
 
 
 @command(
@@ -196,4 +225,12 @@ def disable_overtravel(ctx: CommandContext) -> dict:
         "DisableOvertravel",
         "The gap was set to 0 before, so it is 0 now; the overtravel is on or off as it was before",
     )
-    return finish(ctx, {"message": "DisableOvertravel command successfully executed"})
+    # What SENTIO has now (the review of #423): the reply shows that the overtravel is on, with a gap of 0.
+    active, gap = _then(
+        machine.get_overtravel,
+        "DisableOvertravel",
+        "The gap was set to 0 and the overtravel switched on before; what SENTIO has now could not be read",
+    )
+    return finish(
+        ctx, {"message": "DisableOvertravel command successfully executed", "overtravelActive": active, "overtravelGap": gap}
+    )

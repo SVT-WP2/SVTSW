@@ -32,8 +32,10 @@ if TYPE_CHECKING:
 
 
 class Kind(StrEnum):
-    OFFLINE = "OFFLINE"  # no machine
-    MACHINE = "MACHINE"  # needs a connection to the machine
+    OFFLINE = "OFFLINE"  # never talks to the machine
+    # Talks to the machine: needs a connection (503 without one), except Initialize and Disconnect, which make and end
+    # it, and ShowStatus, which uses one when there is one (`needs_connection=False`).
+    MACHINE = "MACHINE"
 
 
 class Level(StrEnum):

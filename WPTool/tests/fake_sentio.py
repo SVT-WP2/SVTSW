@@ -113,7 +113,8 @@ class Answers:
         self.num_dies = 180
         self.xy = (1000.0, -2000.0)
         self.z = 9800.0
-        self.site_heights = (10000.0, 200.0, 0.0, 0.0)
+        self.site_heights = (10000.0, 200.0, 0.0, 0.0)  # contact, separation gap, overtravel distance, hover gap
+        self.site_status = (True, True, False, True)  # hasHome, hasContact, overtravelActive, vacuumOn
         self.focus = 15300.0
         self.project = "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW"  # get_project Name: the message of the answer
 
@@ -249,6 +250,10 @@ class FakeSentioProber:
     def get_chuck_site_height(self, site):
         self._r("get_chuck_site_height", site)
         return self._library.answers.site_heights
+
+    def get_chuck_site_status(self, site):
+        self._r("get_chuck_site_status", site)
+        return self._library.answers.site_status
 
     def send_cmd(self, cmd):
         self._r("send_cmd", cmd)

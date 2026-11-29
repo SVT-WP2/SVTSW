@@ -19,7 +19,8 @@ What it does differently from WPAgent, on purpose:
   larger than `MAX_CORRECTION_UM` on an axis. A larger one means that the stage did not follow (it did not make the
   first move, it moves the wrong way, or it is at a limit): the loop stops with `CorrectionTooLarge` before it sends it.
   WPAgent's loop would send 2e, then larger and larger corrections (the first correction after a first move that did
-  not happen is the whole move again, twice).
+  not happen is the whole move again, twice). A third (the review of #423): the wait after a correction is at most
+  `MAX_SETTLE_S`.
 - Every coordinate that it sends is rounded to 1 nm (`SENT_DECIMALS`), and -0.0 is sent as 0.0: the library writes the
   numbers with `str.format`, so a float rest of the arithmetic (3.6e-12 on an axis that is on its target) would reach
   SENTIO in the exponent form (`move_chuck_xy R, -3.637978807091713e-12, ...`).
@@ -57,6 +58,12 @@ MAX_ITERATIONS = 100
 # per move (WPImagingActions.py lines 103-106): the first correction (twice the error) is then about 11 and 21 µm. To be
 # confirmed on WPMIT (the checklist in progress.md).
 MAX_CORRECTION_UM = 50.0
+
+# The longest wait after a correction, in s (the review of #423). WPAgent's own values are 0.1 and 0.2 s
+# (WPImagingActions.py line 91, WPContactingActions.py lines 98 and 127, WPDieGridActions.py line 63); a larger one is
+# a value in another unit (200 for 200 ms), and with up to MAX_ITERATIONS corrections the tool would wait for hours,
+# with every other request behind it. The command refuses more with 400.
+MAX_SETTLE_S = 10.0
 
 # Every coordinate that the loop sends is rounded to this many decimals of a µm: 1 nm, as the corrections of FindHome
 # and RunPTPA (#409).
@@ -133,6 +140,8 @@ def precise_move(
         raise ValueError(f"max_iterations must not be above {MAX_ITERATIONS}")
     if correction_settle_s < 0:
         raise ValueError("correction_settle_s must not be negative")
+    if correction_settle_s > MAX_SETTLE_S:
+        raise ValueError(f"correction_settle_s must not be above {MAX_SETTLE_S:g}")
 
     # Lines 130-134.
     x = float(x)

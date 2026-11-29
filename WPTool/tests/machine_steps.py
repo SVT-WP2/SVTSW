@@ -39,7 +39,7 @@ def names(sim: SimulatedProber) -> list[str]:
 
 def moves(sim: SimulatedProber) -> list[tuple[str, tuple]]:
     """The calls that move something: every call but the queries and local_mode."""
-    queries = set(FACT_CALLS) | {"get_contact_height", "is_alive", "local_mode"}
+    queries = set(FACT_CALLS) | {"get_contact_height", "get_overtravel", "is_alive", "local_mode"}
     return [call for call in sim.calls if call[0] not in queries]
 
 

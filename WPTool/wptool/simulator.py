@@ -111,7 +111,7 @@ METHODS = (
 # The queries that the shared SentioProberImpl has no method for: the driver layer asks the SENTIO library for them
 # (`wptool.driver.LIBRARY_QUERIES`). The simulator has each as its own method, with the library's return format; a
 # link passes them on too.
-LIBRARY_METHODS = ("get_project",)
+LIBRARY_METHODS = ("get_project", "get_overtravel")
 
 
 class SimulatorError(Exception):
@@ -393,6 +393,12 @@ class SimulatedProber:
         # as open_project got it; "" before any open_project (what SENTIO answers then is to be seen on WPMIT).
         self._call("get_project")
         return self.project or ""
+
+    def get_overtravel(self) -> tuple[bool, float]:
+        # As the driver layer reads it from the library: overtravelActive (a bool) of get_chuck_site_status, and the
+        # overtravel distance (a float) of get_chuck_site_height, of the wafer site.
+        self._call("get_overtravel")
+        return bool(self.overtravel_enabled), float(self.overtravel_gap)
 
 
 class SimulatorLink:

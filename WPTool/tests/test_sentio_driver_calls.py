@@ -70,6 +70,8 @@ CALLS = [
     # The gap of DisableOvertravel, an int as WPAgent sends it (#413).
     ("set_overtravel", (0,), [("send_cmd", ("set_chuck_overtravel_gap 0",))]),
     ("enable_overtravel", (True,), [("enable_chuck_overtravel", (True,))]),
+    # The shared driver has no method for it: the layer asks the library (the review of #423), the wafer site.
+    ("get_overtravel", (), [("get_chuck_site_status", (ChuckSite.Wafer,)), ("get_chuck_site_height", (ChuckSite.Wafer,))]),
     ("get_chuck_xy", (), [("get_chuck_xy", (ChuckSite.Wafer, ChuckXYReference.Zero))]),
     ("get_chuck_z", (), [("get_chuck_z", (ChuckZReference.Zero,))]),
     ("get_chuck_position", (), [("status.get_prop", ("Z_Position_Hint", "chuck"))]),
@@ -122,6 +124,10 @@ def test_the_answers_through_the_layer(fake):
     assert machine.get_chuck_z() == 9800.0
     assert machine.get_project() == "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
     assert machine.get_contact_height() == 10000.0
+    assert machine.get_overtravel() == (False, 0.0)
+    library.answers.site_status = (True, True, True, True)
+    library.answers.site_heights = (10000.0, 200.0, 25.0, 0.0)
+    assert machine.get_overtravel() == (True, 25.0)
     assert machine.auto_focus() == 15300.0
     assert machine.move_chuck_xy(15, 0, "Relative") == (15.0, 0.0)
     assert machine.is_alive() is True
@@ -196,3 +202,29 @@ def test_the_project_query_of_the_real_library():
     source = inspect.getsource(SentioProber.get_project)
     assert 'self.comm.send(f"get_project {pfi.toSentioAbbr()}")' in source
     assert "return resp.message()" in source
+
+
+def test_the_overtravel_queries_of_the_real_library():
+    """`sentio-prober-control` 24.4.0: `get_chuck_site_status(site)` sends `get_chuck_site_status <site>` and gives
+    (hasHome, hasContact, overtravelActive, vacuumOn) as booleans; `get_chuck_site_height(site)` sends
+    `get_chuck_site_heights <site>` and gives (contact, separation, overtravel distance, hover gap). The layer reads the
+    third of each (the review of #423)."""
+    import inspect
+
+    try:
+        from sentio_prober_control.Sentio.ProberSentio import SentioProber
+    except ImportError:
+        pytest.skip("the real SENTIO library is not installed (pip install -r requirements.txt)")
+    status = inspect.getsource(SentioProber.get_chuck_site_status)
+    assert 'self.comm.send("get_chuck_site_status {0}".format(site.toSentioAbbr()))' in status
+    assert "return hasHome, hasContact, overtravelActive, vacuumOn" in status
+    heights = inspect.getsource(SentioProber.get_chuck_site_height)
+    assert 'self.comm.send("get_chuck_site_heights {0}".format(site.toSentioAbbr()))' in heights
+    assert "return contact, separation, overtravel_gap, hover_gap" in heights
+
+
+def test_an_overtravel_answer_that_is_not_a_boolean_is_a_machine_error(fake):
+    machine, library = fake
+    library.answers.site_status = (True, True, "1", True)
+    with pytest.raises(MachineError, match="get_overtravel gave an answer that cannot be read"):
+        machine.get_overtravel()

@@ -3,6 +3,8 @@ name: WP Tool
 # CI of the WP tool, WPTool/ (#405, #407, #408): lint, tests and the console script on Linux and Windows.
 # Nothing is built or deployed: the tool runs on the bench and next to the test scripts.
 # The tool installs the shared package by its path (WPTool/requirements.txt), so a change there runs this too.
+# tests/test_its3_order.py and tests/test_its3_order_compat.py read the ITS3 script, its configs and its run lists, and
+# run the script's own code: a change of ITS3TestAgent/ runs this too.
 on:
   push:
     branches:
@@ -10,11 +12,13 @@ on:
     paths:
       - 'WPTool/**'
       - 'Shared/svt-wp-core/**'
+      - 'ITS3TestAgent/**'
       - '.github/workflows/wp-tool.yml'
   pull_request:
     paths:
       - 'WPTool/**'
       - 'Shared/svt-wp-core/**'
+      - 'ITS3TestAgent/**'
       - '.github/workflows/wp-tool.yml'
 
 concurrency:

@@ -11,8 +11,12 @@ from wptool.state import connection_text
 @command(
     name="ShowStatus",
     summary="Show the tool and its connection to the machine",
-    kind=Kind.OFFLINE,
+    # A machine command that needs no connection (the review of #423): when there is one, it asks SENTIO for the facts,
+    # and SENTIO is in remote mode for those queries. It changes nothing on the machine.
+    kind=Kind.MACHINE,
     level=Level.USER,
+    needs_connection=False,
+    changes_machine=False,
 )
 def show_status(ctx: CommandContext) -> dict:
     snapshot = ctx.state.snapshot()

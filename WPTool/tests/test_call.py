@@ -26,6 +26,18 @@ def test_show_status(call_tool):
     }
 
 
+def test_show_status_does_not_connect_although_it_is_a_machine_command(tmp_path, log_file, listener):
+    """ShowStatus is of kind MACHINE since the review of #423 (it asks SENTIO when connected), but it needs no
+    connection: call connects only for a command that needs one, so it neither connects nor takes the lock."""
+    from conftest import SEAM, run_tool, write_config
+
+    config = write_config(tmp_path / "machine.json", log_file, listener.machine)
+    result = run_tool(["call", "--config", str(config), "ShowStatus"], cwd=tmp_path, env=SEAM)
+    assert result.returncode == 0, result.stderr
+    assert reply_of(result)["data"]["proberConnected"] is False
+    assert listener.connections() == 0
+
+
 def test_an_error_reply_ends_with_1(call_tool):
     result = call_tool("_Fail")
     assert result.returncode == 1

@@ -166,7 +166,9 @@ def _precise_precheck(
         "max_iterations": Param(
             "integer", default=3, minimum=0, maximum=moves.MAX_ITERATIONS, description="the most corrections after the first move"
         ),
-        "correction_settle_s": Param("number", default=0.2, minimum=0, description="the wait after each correction, in s"),
+        "correction_settle_s": Param(
+            "number", default=0.2, minimum=0, maximum=moves.MAX_SETTLE_S, description="the wait after each correction, in s"
+        ),
     },
     precheck=_precise_precheck,
 )

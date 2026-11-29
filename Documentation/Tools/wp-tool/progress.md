@@ -107,6 +107,11 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   runs in every mode, also on Windows, where SIGINT cannot be sent to one process. The real SIGINT test of serve runs
   on Linux only.
 - **#407: the workflow runs `python -m pytest tests -q -rs`**, as #406 does, so that the log names the skipped test.
+- **#407, the review of #423: `ShowStatus` is a machine command without a connection of its own** (kind `MACHINE`,
+  `needs_connection=False`, `changesMachine` false), not `offline` as in the plan: when connected it asks SENTIO for
+  the facts (about seven queries, and SENTIO is in remote mode for them), and `kind: OFFLINE` told a host that it
+  never touches the machine. `call` connects only for a command with `needs_connection` (it was every `MACHINE`
+  command), so `call ShowStatus` still connects to nothing. In `shell` its help is under "Commands of the machine".
 - **#408: the branch is cut from `407-wp-tool-engine`, and its pull request goes into it**: #416 and #417 were not
   merged yet.
 - **#408, the open point of #407 on the `status` event after `Shutdown`: there is none.** The engine sends no
@@ -193,6 +198,25 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   without_wptool_testing`); `LOCALHOST force=true` after `localhost` keeps its own lock; the signal tests wait for the
   start line of `_Wait` in the log (`_Wait starts: ...`, DEBUG) before the signal; Ctrl+C with an open connection in
   `shell` and `run` ends with `local_mode()`, `disconnect()` (`tests/test_finish.py`).
+- **#408, the review of #423: the lock is by the machine, not by the spelling of its address.** The file was named by
+  the address as written, so `wpmit`, its full name and `192.0.2.10` were three locks on one machine, and two tools
+  could drive it (D20). Now `wptool.lock.machine_key` names it by the IPv4 address that the address resolves to (the
+  SENTIO library connects over IPv4, `CommunicatorTcpIp`), the lowest one when there are several; a name that does
+  not resolve, and an IPv6 address, keep the name as written. `is_for` compares the keys, so a reconnect to another
+  spelling of the machine keeps its lock. The 409 names the key after the address when they differ.
+- **#408, the review of #423: a link in the place of the lock file or of its folder is refused (500).** In the shared
+  folder another user could put a symbolic link (or a hard link) there to a file of the user who runs the tool, and
+  `_write_pid` wrote the process id into that file and cut it short (seen by hand: 18000 bytes cut to 7 on Windows, to
+  4 on Linux in WSL1). Now a folder that is a symbolic link or a junction is refused; the file is opened with
+  `O_NOFOLLOW` (Linux), a symbolic link to a file that is not there is not followed to make it (Windows), and
+  `_check_file` refuses an open file that is not a plain file with one name, the one in the folder (`os.fstat`
+  against `os.lstat`), before anything is written. Only C calls in the check, for `tests/interrupt_connection.py`.
+- **#408, the review of #423, tests** (`tests/test_lock.py`): every spelling of one machine is one lock (a fake
+  resolver through `wptool.lock._getaddrinfo`), `localhost` and `127.0.0.1` with the real one, the lowest of several
+  addresses, a name that does not resolve, a reconnect from `localhost` to `127.0.0.1`; a symbolic link to a file (the
+  file is untouched), a symbolic link to a file that is not there (not made), a hard link, a named pipe (Linux), a
+  folder that is a symbolic link, a junction (Windows). `test_a_lock_in_the_shared_folder_of_the_computer` resolves no
+  name now (its address is a name of its own).
 - **#409: the branch is cut from `408-wp-tool-driver`, and its pull request goes into it**: #416, #417 and #418 were
   not merged yet.
 - **#409, the open project: the library can report it, so the tool asks.** `sentio-prober-control` 24.4.0 has
@@ -360,6 +384,12 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   logged once; `tests/its3_steps.py` against an order written out in `tests/test_its3_order.py` and against the
   script, its configs and run lists (skipped without `ITS3TestAgent/`); `test_flow_t3.py` writes its expected precheck
   refusals itself (`PRECHECKED`) instead of asking `validate`.
+- **#410, the review of #423: at most 10 s for `correction_settle_s`** (`moves.MAX_SETTLE_S`; 400 above it, and
+  `precise_move` raises `ValueError`). WPAgent's own values are 0.1 and 0.2 s; a value in milliseconds (200) would wait
+  200 s after each of up to 100 corrections, with every other request behind it.
+- **#410, the review of #423: the workflow `wp-tool.yml` runs on a change of `ITS3TestAgent/**` too**:
+  `tests/test_its3_order.py` and `tests/test_its3_order_compat.py` read the ITS3 script, its configs and its run lists,
+  and run the script's own code, so a change there could break them without running them.
 - **#411: the branch is cut from `410-wp-tool-xy-flows`, and its pull request goes into it**: #416 to #420 were not
   merged yet.
 - **#411, a request is written only when no other one is in flight** (`WpToolClient._send`). The ticket writes the
@@ -535,6 +565,17 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   command ("Facts"); it is not on the tool's path, so the driver layer does not change: the exact text of each of the
   five commands is pinned through the real library over TCP (`test_the_exact_text_that_goes_to_sentio`), and the bug
   in a test (`test_the_bug_of_the_library_that_the_tool_does_not_use`).
+- **#413, the review of #423: what SENTIO has after a setting is read back, not taken from the request.** The facts
+  have no heights, so the replies of `SetContactHeight` (`contactHeight`) and `SetChuckOvertravel` (`overtravelGap`)
+  only repeated the request, and nothing showed that `DisableOvertravel` leaves the overtravel on. Now
+  `SetContactHeight` reads `get_contact_height()` after the setting, and the two overtravel commands read
+  `get_overtravel()`, a new query of the driver layer that the shared driver lacks (`LIBRARY_QUERIES`: the library's
+  `get_chuck_site_status Wafer`, overtravelActive, and `get_chuck_site_heights Wafer`, the overtravel distance; the
+  simulator has it as `get_overtravel()`). The replies: `contactHeight` (SENTIO's; another value than the one sent is
+  a warning in the log), `overtravelActive` and `overtravelGap`. A failed read is the 500 of the command with what was
+  set (`_then` returns the value now). PTPA cannot be read: the library has no query for it (`SetPTPA` says so in its
+  comment). What goes to SENTIO is pinned over TCP (`test_the_exact_text_that_goes_to_sentio`). The run on WPMIT checks
+  the read-backs: `SetChuckOvertravel overtravelGap=<the site's gap>` must answer that gap and `overtravelActive: true`.
 ## Findings for later tickets
 
 Anything a later ticket needs: a helper that exists, a name that was chosen, a trap in the code, a test fixture to
@@ -905,6 +946,11 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
 - The library's TCP communicator is IPv4 only (`AF_INET`) and splits the address at `:` into exactly two parts, with
   no timeout on the socket: an IPv6 address cannot be used with the SENTIO driver (`Failed to connect: Invalid
   address format`). The lock file name handles `:` anyway (library 24.4.0, `Communication/CommunicatorTcpIp.py`).
+- The library's `send_cmd` raises `ProberException` on an error answer of SENTIO (`Response.check_resp`; library
+  24.4.0, `Sentio/ProberSentio.py` and `Sentio/Response.py`, read on 29 Nov 2026, the review of #423). So the setters
+  of the shared driver that send raw commands (`set_contact_height`, `set_overtravel`, `set_ptpa`,
+  `move_chuck_center`) fail with 500 when SENTIO refuses, although they do not look at the answer; the `resp.ok()`
+  check of `run_ptpa` never sees an error.
 - `Initialize` of `192.0.2.10:35555` (never routed) answers 503 after 2.4 s, the 2 s of the TCP check (Windows, by
   hand, 28 Nov 2026).
 - What the library sends for the queries of the facts (24.4.0, seen by a fake SENTIO on a local port,

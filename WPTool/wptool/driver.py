@@ -2,8 +2,9 @@
 
 It wraps an object with the API of `AbstractProber`: the shared `SentioProberImpl` (`svt_wp_core`), or the simulator's
 link (`wptool.simulator`). Every command talks to the machine only through it; no command touches the SENTIO library
-object of the driver (`.prober`). The one query that the shared driver lacks, the open project (#409), the layer asks
-the SENTIO library object for itself (`LIBRARY_QUERIES`): the only place in the tool that reaches it.
+object of the driver (`.prober`). The queries that the shared driver lacks, the open project (#409) and the overtravel
+of the wafer site (the review of #423), the layer asks the SENTIO library object for itself (`LIBRARY_QUERIES`): the
+only place in the tool that reaches it.
 
 - It returns Python values: it reads the text answers of the SENTIO driver (`get_current_index()` gives
   "index,col,row", the layer gives `(index, col, row)`; `get_dies_number()` gives "n" or "n,...", the layer gives n).
@@ -53,9 +54,26 @@ def _sentio_get_project(driver: Any) -> Any:
     return driver.prober.get_project(ProjectFileInfo.NameOnly)
 
 
+def _sentio_get_overtravel(driver: Any) -> Any:
+    """(active, gap) of the overtravel of the wafer site, from the SENTIO library object of the shared driver
+    (`sentio-prober-control` 24.4.0, `Sentio/ProberSentio.py`): `get_chuck_site_status(ChuckSite.Wafer)` sends
+    `get_chuck_site_status Wafer` and gives (hasHome, hasContact, overtravelActive, vacuumOn); `get_chuck_site_height`
+    sends `get_chuck_site_heights Wafer` and gives (contact, separation, overtravel distance, hover gap). The shared
+    driver reads only the contact height of the second. Only for the SENTIO driver: the simulator has
+    `get_overtravel()` itself."""
+    from sentio_prober_control.Sentio.Enumerations import ChuckSite
+
+    active = driver.prober.get_chuck_site_status(ChuckSite.Wafer)[2]
+    gap = driver.prober.get_chuck_site_height(ChuckSite.Wafer)[2]
+    return active, gap
+
+
 # The queries that the shared SENTIO driver has no method for: the layer asks the SENTIO library for them (D19 allows
 # it here only). A driver that has the method itself (the simulator's link) is called directly.
-LIBRARY_QUERIES: dict[str, Callable[[Any], Any]] = {"get_project": _sentio_get_project}
+LIBRARY_QUERIES: dict[str, Callable[[Any], Any]] = {
+    "get_project": _sentio_get_project,
+    "get_overtravel": _sentio_get_overtravel,
+}
 
 
 class MachineError(Exception):
@@ -262,6 +280,11 @@ class Machine:
     def enable_overtravel(self, on: bool) -> None:
         self._call("enable_overtravel", on)
 
+    def get_overtravel(self) -> tuple[bool, float]:
+        """(active, gap in µm) of the overtravel of the wafer site, as SENTIO reports it. The shared SENTIO driver has no
+        method for it: see `LIBRARY_QUERIES`."""
+        return self._read("get_overtravel", _overtravel)
+
     # --- Queries ---
 
     def get_chuck_xy(self) -> tuple[float, float]:
@@ -302,6 +325,13 @@ def _text_answer(answer: Any) -> str:
     if not isinstance(answer, str):
         raise TypeError(f"not a text: {answer!r}")
     return answer.strip()
+
+
+def _overtravel(answer: Any) -> tuple[bool, float]:
+    active, gap = answer
+    if not isinstance(active, bool):
+        raise TypeError(f"not a boolean: {active!r}")
+    return active, float(gap)
 
 
 def _pair(answer: Any) -> tuple[float, float]:

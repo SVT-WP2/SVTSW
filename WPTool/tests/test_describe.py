@@ -59,7 +59,8 @@ def test_describe_without_the_test_commands(tmp_path):
         # SENTIO's set_chuck_site_heights does not move the chuck (#413).
         "SetContactHeight": ("Expert", "MACHINE", True, False, False),
         "SetPTPA": ("Expert", "MACHINE", True, True, False),
-        "ShowStatus": ("User", "OFFLINE", False, False, False),
+        # A machine command without a connection of its own (the review of #423): when connected, it asks SENTIO.
+        "ShowStatus": ("User", "MACHINE", False, False, False),
         "Shutdown": ("User", "OFFLINE", False, False, False),
     }
     # The 32 commands of the plan ("Commands": 30 of WPAgent, Shutdown and Disconnect).
@@ -130,8 +131,12 @@ def test_describe_without_the_test_commands(tmp_path):
         "max_iterations": ("integer", False, 3, None, 0),
         "correction_settle_s": ("number", False, 0.2, None, 0),
     }
-    # At most 100 corrections (the review of #420); no other parameter of the precise move has a maximum.
-    assert {key: param["maximum"] for key, param in precise.items() if "maximum" in param} == {"max_iterations": 100}
+    # At most 100 corrections (the review of #420) and a wait of at most 10 s after each (the review of #423); no other
+    # parameter of the precise move has a maximum.
+    assert {key: param["maximum"] for key, param in precise.items() if "maximum" in param} == {
+        "max_iterations": 100,
+        "correction_settle_s": 10.0,
+    }
     # The settings and heights (#413): one required number each, no default, no limit in the schema (the rule of the
     # contact height, above 0, is its precheck and its description).
     for name, key in (("MoveChuckZ", "z"), ("SetContactHeight", "contactHeight"), ("SetChuckOvertravel", "overtravelGap")):

@@ -276,7 +276,8 @@ wptool call --config wpmit.yaml LocalMode
   (and without `--mock`), 409 when another `wptool` holds the machine, 503 when it is not reachable, 500 when the
   connect fails.
 - A request that fails the parameter check gets its 400 without a connect.
-- `ShowStatus` and the other offline commands get no connection.
+- `ShowStatus` and the offline commands get no connection (`ShowStatus` is a machine command, but it needs no
+  connection: it reads the facts only when the tool is connected, which a `call` never is before it).
 - So `wptool call --config wpmit.yaml MoveChuckSeparation` and the same line in `wptool shell` after `Initialize` give
   the same reply (D10), apart from the facts, which are those of that moment.
 - **With `--mock`, every call starts a new simulator, in its start state**: a call after a call does not see the
@@ -306,12 +307,22 @@ wptool call --config wpmit.yaml LocalMode
 While a `wptool` is connected to a machine, it holds a lock of the operating system on a file
 `wptool-<address>-<port>.lock` in `%ProgramData%\wptool\` (Windows) or `/tmp/wptool/` (Linux). A second `wptool` on
 the same computer that connects to the same machine gets `409 The machine at <address>:<port> is used by another
-wptool (process <id>)`, and nothing is sent to the machine. The lock goes away by itself when the process ends, also
-when it is killed; `Disconnect` releases it.
+wptool (process <id>)` (with the address that names the lock after it when it differs: `wpmit:35555 (192.0.2.10)`),
+and nothing is sent to the machine. The lock goes away by itself when the process ends, also when it is killed;
+`Disconnect` releases it.
 
 **The lock does not see WPAgent, nor a tool on another computer.** Stop every WPAgent listener of the machine (the
-service and any DEV listener) before you use the tool on it. `--mock` takes no lock. The lock is by the address as it
-is written, in any case: `localhost` and `LOCALHOST` are one lock, `localhost` and `127.0.0.1` two.
+service and any DEV listener) before you use the tool on it. `--mock` takes no lock. The lock is by the IPv4 address
+that the address resolves to (the SENTIO library connects over IPv4): a host name, its full name and its address are
+one lock, and so are `localhost` and `127.0.0.1`. A name that does not resolve is named as it is written, in any case;
+its `Initialize` then fails with 503 anyway.
+
+A link in the place of the folder or of a lock file is refused, so that the tool never writes into a file elsewhere
+(in a folder that every user may write, another user could put one there): `500 Failed to connect: the lock file
+<path> is not a plain file of its own (a link to another file, or not a file), so the tool writes nothing into it. An
+administrator can delete it; the next Initialize makes it again`, or `500 Failed to connect: the folder of the lock
+files <folder> is a link to another folder, so the tool writes nothing into it. An administrator can delete the link;
+the next Initialize makes the folder`.
 
 Every user of the computer must be able to take the lock. On Linux the folder has the mode 1777, like `/tmp`. On
 Windows a file in `%ProgramData%` can be changed only by the user who made it, so when the tool makes
@@ -589,7 +600,7 @@ simulator (it fails on WPAgent's mock, which has no SENTIO library object).
 | `abs_target_x`, `abs_target_y` | number | none | an absolute target (µm, `Zero` reference): both, and only with `Relative`, else 400 |
 | `precision_um` | number | 1.0 | the error allowed on each axis; at least 0.10 is used (the encoder step) |
 | `max_iterations` | integer, 0 to 100 | 3 | the most corrections after the first move (101 or more is 400) |
-| `correction_settle_s` | number, at least 0 | 0.2 | the wait after each correction, in seconds |
+| `correction_settle_s` | number, 0 to 10 | 0.2 | the wait after each correction, in seconds (more is 400: a value in milliseconds would wait for hours) |
 
 1. Read the position (the start). The target is the start plus (x, y) for `Relative`, (x, y) for `Zero`, or the
    absolute target when it is given (then the first move goes from the start to it).
@@ -627,19 +638,23 @@ The loop keeps nothing between requests (D10): the coupling it learns is for tha
 
 Five commands of WPAgent that the production flows and the ITS3 script do not use: a move in Z, WPAgent's safe
 position, the contact height and the overtravel. Each sends the machine calls of its WPAgent handler
-(`WPAgent/actions/WPTestingActions.py`), in the same order, then reads the machine facts; the engine gives the machine
-back after it.
+(`WPAgent/actions/WPTestingActions.py`), in the same order, then reads what SENTIO has after a setting (the facts have
+no heights) and the machine facts; the engine gives the machine back after it.
 
 | Command | Level | Moves | Parameters | Machine calls | Reply `data` besides `message` and `facts` |
 |---|---|---|---|---|---|
 | `MoveChuckZ` | Developer | yes | `z` (required, µm, `Zero` reference: the height to go to, not a step) | `move_chuck_z(z)` | — |
 | `MoveChuckSafePosition` | User | yes | none | `move_chuck_offaxis_area`, `move_chuck_xy(37500, 160000, Center)`, `move_chuck_z(10377.7)` | `position` `{x, y, z}`: what was sent (x and y from SENTIO's center, z with the `Zero` reference) |
-| `SetContactHeight` | Expert | no: SENTIO does not move the chuck for it | `contactHeight` (required, µm, above 0) | `get_current_working_area`, `set_contact_height(contactHeight)` | `contactHeight` |
-| `SetChuckOvertravel` | Expert | yes (it is not known that it never moves the chuck) | `overtravelGap` (required, µm) | `enable_overtravel(True)`, `set_overtravel(overtravelGap)` | `overtravelGap` |
-| `DisableOvertravel` | Expert | yes (as `SetChuckOvertravel`) | none | `set_overtravel(0)`, `enable_overtravel(True)` | — |
+| `SetContactHeight` | Expert | no: SENTIO does not move the chuck for it | `contactHeight` (required, µm, above 0) | `get_current_working_area`, `set_contact_height(contactHeight)`, `get_contact_height` | `contactHeight`: what SENTIO reports after the setting |
+| `SetChuckOvertravel` | Expert | yes (it is not known that it never moves the chuck) | `overtravelGap` (required, µm) | `enable_overtravel(True)`, `set_overtravel(overtravelGap)`, `get_overtravel` | `overtravelActive`, `overtravelGap`: what SENTIO reports for the wafer site after the setting |
+| `DisableOvertravel` | Expert | yes (as `SetChuckOvertravel`) | none | `set_overtravel(0)`, `enable_overtravel(True)`, `get_overtravel` | `overtravelActive` (true: see below), `overtravelGap` (0), as SENTIO reports them |
 
 - **The tool remembers no height, no overtravel and no position (D10).** Every value is a parameter of the request
-  (or a constant of WPAgent's handler), and the facts of the reply say what SENTIO has after it. So `SetContactHeight`
+  (or a constant of WPAgent's handler). What SENTIO has after it is read from SENTIO: the facts of the reply, and the
+  values of the table above (`get_contact_height`; `get_overtravel` asks the SENTIO library for
+  `get_chuck_site_status Wafer` and `get_chuck_site_heights Wafer`). A read that fails after the setting is `500
+  <Command> failed: <text>. <what was set before>; what SENTIO has now could not be read.` PTPA cannot be read (the
+  library has no query for it): the reply of `SetPTPA` says what was sent. So `SetContactHeight`
   needs `contactHeight`: WPAgent takes the height that its last `OpenProject` read when it is missing; the tool answers
   `400 Missing required parameter 'contactHeight' for SetContactHeight`, also right after an `OpenProject`. Take the
   height from the `contactHeight` of the `OpenProject` reply, or from your own data.
@@ -655,9 +670,9 @@ back after it.
   position comes from a 300 mm wafer: x a quarter of the radius, y the radius plus 10 mm (off the wafer), both from
   SENTIO's center, in the off-axis area; z 10377.7 µm. A move that fails stops it: nothing after it is sent.
 - **`DisableOvertravel` does not switch the overtravel off.** As WPAgent does it, it sets the gap to 0 and switches the
-  overtravel **on** (`enable_overtravel(True)`): a contact after it goes to the contact height itself. The tool keeps
-  this on purpose (the same machine calls as WPAgent); no command of the tool switches the overtravel off: do it on
-  SENTIO's own screen. WPAgent's optional `overtravelGap` only fills a variable of WPAgent: the tool has no such
+  overtravel **on** (`enable_overtravel(True)`): a contact after it goes to the contact height itself. Its reply says
+  so: `overtravelActive: true`, `overtravelGap: 0`, as SENTIO reports them. The tool keeps this on purpose (the same
+  machine calls as WPAgent); no command of the tool switches the overtravel off: do it on SENTIO's own screen. WPAgent's optional `overtravelGap` only fills a variable of WPAgent: the tool has no such
   parameter (`400 Unknown parameter 'overtravelGap' for DisableOvertravel`). The 0 is sent as WPAgent sends it:
   `set_chuck_overtravel_gap 0`.
 - `SetChuckOvertravel` switches the overtravel on first, then sets the gap (WPAgent's order). The name of the Kafka

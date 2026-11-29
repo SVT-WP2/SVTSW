@@ -375,8 +375,14 @@ def test_get_project_gives_a_text_as_the_library(sim, monkeypatch):
 
 
 def test_the_library_methods_through_a_link_and_fail_next(sim):
-    assert simulator.LIBRARY_METHODS == ("get_project",)
+    assert simulator.LIBRARY_METHODS == ("get_project", "get_overtravel")
     link = sim.link()
+    sim.overtravel_enabled, sim.overtravel_gap = True, 25.0
+    assert link.get_overtravel() == (True, 25.0)
+    assert sim.calls[-1] == ("get_overtravel", ())
+    sim.fail_next("get_overtravel", RuntimeError("no answer"))
+    with pytest.raises(RuntimeError, match="no answer"):
+        link.get_overtravel()
     sim.project = "ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
     assert link.get_project() == "ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
     sim.fail_next("get_project", RuntimeError("no project"))

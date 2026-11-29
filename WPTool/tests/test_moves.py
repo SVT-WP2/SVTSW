@@ -244,6 +244,7 @@ def test_no_settle_wait_with_0(sim, machine):
         ({"position": "Center", "abs_target_x": 1.0, "abs_target_y": 2.0}, "An absolute target needs position Relative, not Center"),
         ({"max_iterations": -1}, "max_iterations must not be negative"),
         ({"correction_settle_s": -0.1}, "correction_settle_s must not be negative"),
+        ({"correction_settle_s": 10.5}, "correction_settle_s must not be above 10"),
     ],
 )
 def test_a_request_that_would_move_wrongly_is_refused_before_any_call(sim, machine, kwargs, text):

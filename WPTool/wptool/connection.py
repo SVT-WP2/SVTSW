@@ -5,9 +5,9 @@ One `Connection` per tool process (each mode makes one engine, and the engine ma
 - `open(machine)`: the lock (not with --mock), the TCP check (2 s, sends nothing; 503), the driver (the shared
   `SentioProberImpl("<address>:<port>")`, or a link to the simulator with --mock), wrapped in the driver layer. A
   connection that is open already is closed after the new one is open, so that a failed reconnect keeps it
-  (`WPAgent/drivers/WPFactory.py` lines 164-176). The lock follows: a reconnect to the address it holds keeps it; a
-  reconnect to another address takes the new lock first and releases the old one after the old connection is
-  closed; a failed open releases a lock that it took for it.
+  (`WPAgent/drivers/WPFactory.py` lines 164-176). The lock follows: a reconnect to the machine it holds keeps it, in
+  any spelling of its address (`wptool.lock.machine_key`); a reconnect to another machine takes the new lock first and
+  releases the old one after the old connection is closed; a failed open releases a lock that it took for it.
 - `close()`: `local_mode()`, then `disconnect()` (the order of `WPProberConnectionWatch.py` lines 147-153), then the
   lock is released. It never raises: an error is logged.
 - `give_back()`: after every request (the engine's `on_finish`), `local_mode()` when the request touched the machine

@@ -220,8 +220,9 @@ def test_set_contact_height_in_the_probing_area(engine, given, height):
     _in_probing(sim)
     reply = execute(engine, "SetContactHeight", contactHeight=given)
     assert reply.ok, reply
-    # No separation check (it moves nothing): the query of the work area, the setting, the facts, local_mode() last.
-    assert sim.calls == [("get_current_working_area", ()), ("set_contact_height", (height,))] + [
+    # No separation check (it moves nothing): the query of the work area, the setting, the height that SENTIO has now
+    # (the review of #423), the facts, local_mode() last.
+    assert sim.calls == [("get_current_working_area", ()), ("set_contact_height", (height,)), ("get_contact_height", ())] + [
         (name, ()) for name in FACT_CALLS
     ] + [("local_mode", ())]
     assert reply.data == {
@@ -237,6 +238,37 @@ def test_set_contact_height_message_is_the_one_of_wpagent(engine):
     sim = connected(engine)
     _in_probing(sim)
     assert execute(engine, "SetContactHeight", contactHeight=10050.456).data["message"] == "Contact height set to 10050.46 µm"
+
+
+def test_set_contact_height_reports_the_height_that_sentio_has(engine, monkeypatch, caplog):
+    """The review of #423: the reply has what SENTIO reports after the setting, not the value of the request. A SENTIO
+    that keeps another value (here it rounds to 0.1 µm) shows in the reply and in the log."""
+    import logging
+
+    sim = connected(engine)
+    _in_probing(sim)
+    original = sim.set_contact_height
+    monkeypatch.setattr(sim, "set_contact_height", lambda height: original(round(height, 1)))
+    caplog.set_level(logging.WARNING, logger="wptool.commands.heights")
+    reply = execute(engine, "SetContactHeight", contactHeight=10050.456)
+    assert reply.ok, reply
+    assert (reply.data["contactHeight"], reply.data["message"]) == (10050.5, "Contact height set to 10050.50 µm")
+    assert any("10050.456 µm was sent, SENTIO reports 10050.5 µm" in record.getMessage() for record in caplog.records)
+
+
+def test_a_failed_read_after_the_contact_height_was_set_says_so(engine):
+    sim = connected(engine)
+    _in_probing(sim)
+    sim.fail_next("get_contact_height", RuntimeError("no answer"))
+    # Every digit of the value that was sent (not the 6 of %g, which would say 10050.5).
+    reply = execute(engine, "SetContactHeight", contactHeight=10050.456)
+    assert reply.error == {
+        "code": 500,
+        "message": "SetContactHeight failed: no answer. The contact height was set to 10050.456 µm before; what SENTIO "
+        "has now could not be read.",
+    }
+    assert sim.contact_height == 10050.456
+    assert names(sim) == ["get_current_working_area", "set_contact_height", "get_contact_height", "local_mode"]
 
 
 def test_set_contact_height_at_contact_has_no_separation_check(engine):
@@ -379,9 +411,12 @@ def test_set_chuck_overtravel_switches_it_on_then_sets_the_gap(engine, given, ga
     assert sim.calls == [(name, ()) for name in SEPARATION_PROBING] + [
         ("enable_overtravel", (True,)),
         ("set_overtravel", (gap,)),
+        # What SENTIO has now (the review of #423).
+        ("get_overtravel", ()),
     ] + [(name, ()) for name in FACT_CALLS] + [("local_mode", ())]
     assert reply.data == {
         "message": "SetOvertravel command successfully executed",
+        "overtravelActive": True,
         "overtravelGap": gap,
         "facts": expected_facts(sim),
     }
@@ -429,11 +464,21 @@ def test_a_failed_switch_after_the_gap_of_disable_overtravel_says_so(engine):
     assert (sim.overtravel_enabled, sim.overtravel_gap) == (False, 0.0)
 
 
-@pytest.mark.parametrize("command, failing", [("SetChuckOvertravel", "set_overtravel"), ("DisableOvertravel", "enable_overtravel")])
+@pytest.mark.parametrize(
+    "command, failing",
+    [
+        ("SetChuckOvertravel", "set_overtravel"),
+        ("DisableOvertravel", "enable_overtravel"),
+        # The read of what SENTIO has after the setting (the review of #423).
+        ("SetContactHeight", "get_contact_height"),
+        ("SetChuckOvertravel", "get_overtravel"),
+        ("DisableOvertravel", "get_overtravel"),
+    ],
+)
 def test_the_second_call_keeps_a_tool_error_and_an_interrupt(engine, command, failing):
     """A SENTIO that did not answer in time keeps its own 503 (what it did is not known), and Ctrl+C behind another
     error stays Ctrl+C (#407), not the 500 of the command."""
-    params = {"overtravelGap": 20} if command == "SetChuckOvertravel" else {}
+    params = {"SetChuckOvertravel": {"overtravelGap": 20}, "SetContactHeight": {"contactHeight": 10050}}.get(command, {})
     sim = connected(engine)
     _in_probing(sim)
     sim.fail_next(failing, ToolError(503, "SENTIO did not answer within 900 s: the connection is closed. Run Initialize again."))
@@ -497,8 +542,15 @@ def test_disable_overtravel_sets_the_gap_0_and_switches_the_overtravel_on(engine
     assert sim.calls == [(name, ()) for name in SEPARATION_PROBING] + [
         ("set_overtravel", (0,)),
         ("enable_overtravel", (True,)),
+        ("get_overtravel", ()),
     ] + [(name, ()) for name in FACT_CALLS] + [("local_mode", ())]
-    assert reply.data == {"message": "DisableOvertravel command successfully executed", "facts": expected_facts(sim)}
+    # The reply says it (the review of #423): the overtravel is on, with a gap of 0, as SENTIO reports it.
+    assert reply.data == {
+        "message": "DisableOvertravel command successfully executed",
+        "overtravelActive": True,
+        "overtravelGap": 0.0,
+        "facts": expected_facts(sim),
+    }
     assert (sim.overtravel_enabled, sim.overtravel_gap) == (True, 0.0)
     # The 0 goes to SENTIO as WPAgent sends it: an int (`set_chuck_overtravel_gap 0`); the switch is True itself.
     assert type(sim.calls[1][1][0]) is int
@@ -690,6 +742,12 @@ def sentio(monkeypatch):
         # move_chuck_z answers the height after the move; the library reads it as a float.
         if line.startswith("move_chuck_z "):
             return line.rsplit(",", 1)[1].strip()
+        # The reads after a setting (the review of #423): contact, separation, overtravel distance, hover gap; and
+        # hasHome, hasContact, overtravelActive, vacuumOn.
+        if line == "get_chuck_site_heights Wafer":
+            return "10050.0,200.0,20.0,0.0"
+        if line == "get_chuck_site_status Wafer":
+            return "1,1,1,0"
         return base(line)
 
     monkeypatch.setattr(test_timeout, "answer", answer)
@@ -705,9 +763,23 @@ WIRE = [
         {},
         ["move_chuck_work_area Offaxis", "move_chuck_xy C, 37500.0, 160000.0", "move_chuck_z Z, 10377.7"],
     ),
-    ("SetContactHeight", {"contactHeight": 10050}, ["set_chuck_site_heights Wafer,Contact,10050.0"]),
-    ("SetChuckOvertravel", {"overtravelGap": 20}, ["enable_chuck_overtravel True", "set_chuck_overtravel_gap 20.0"]),
-    ("DisableOvertravel", {}, ["set_chuck_overtravel_gap 0", "enable_chuck_overtravel True"]),
+    # Each setting, then the read of what SENTIO has (the review of #423).
+    ("SetContactHeight", {"contactHeight": 10050}, ["set_chuck_site_heights Wafer,Contact,10050.0", "get_chuck_site_heights Wafer"]),
+    (
+        "SetChuckOvertravel",
+        {"overtravelGap": 20},
+        [
+            "enable_chuck_overtravel True",
+            "set_chuck_overtravel_gap 20.0",
+            "get_chuck_site_status Wafer",
+            "get_chuck_site_heights Wafer",
+        ],
+    ),
+    (
+        "DisableOvertravel",
+        {},
+        ["set_chuck_overtravel_gap 0", "enable_chuck_overtravel True", "get_chuck_site_status Wafer", "get_chuck_site_heights Wafer"],
+    ),
 ]
 QUERIES = (
     "status:get_prop", "get_chuck_position_hint", "map:", "get_chuck_xy", "get_chuck_z", "get_project", "*LOCAL", "*RCS",

@@ -261,7 +261,9 @@ def auto_focus(ctx: CommandContext) -> dict:
     params={"enable": Param("boolean", required=True, description="true: on, false: off")},
 )
 def set_ptpa(ctx: CommandContext, enable: bool) -> dict:
-    # WPAgent/actions/WPTestingActions.py lines 612-640 (a862772f): set_ptpa, the facts.
+    # WPAgent/actions/WPTestingActions.py lines 612-640 (a862772f): set_ptpa, the facts. The reply says what was sent:
+    # SENTIO cannot be asked whether PTPA is on (sentio-prober-control 24.4.0 has no query for it); SENTIO's refusal
+    # is the 500 (the library's send_cmd raises on an error answer).
     ctx.machine.set_ptpa(enable)
     return finish(ctx, {"message": f"PTPA {'enabled' if enable else 'disabled'}"})
 

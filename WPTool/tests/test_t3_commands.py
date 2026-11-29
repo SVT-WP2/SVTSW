@@ -151,18 +151,19 @@ MOVES = [
         {"position": {"x": 37500.0, "y": 160000.0, "z": 10377.7}},
         "Probe station is in safe position",
     ),
+    # Then what SENTIO has, read back (the review of #423): DisableOvertravel leaves the overtravel on.
     (
         "SetChuckOvertravel",
         {"overtravelGap": 20},
-        [("enable_overtravel", (True,)), ("set_overtravel", (20.0,))],
-        {"overtravelGap": 20.0},
+        [("enable_overtravel", (True,)), ("set_overtravel", (20.0,)), ("get_overtravel", ())],
+        {"overtravelActive": True, "overtravelGap": 20.0},
         "SetOvertravel command successfully executed",
     ),
     (
         "DisableOvertravel",
         {},
-        [("set_overtravel", (0,)), ("enable_overtravel", (True,))],
-        {},
+        [("set_overtravel", (0,)), ("enable_overtravel", (True,)), ("get_overtravel", ())],
+        {"overtravelActive": True, "overtravelGap": 0.0},
         "DisableOvertravel command successfully executed",
     ),
 ]
@@ -331,6 +332,9 @@ FAILURES = [
     ("SetChuckOvertravel", {"overtravelGap": 20}, "set_overtravel"),
     ("DisableOvertravel", {}, "set_overtravel"),
     ("DisableOvertravel", {}, "enable_overtravel"),
+    # The read of what SENTIO has after the setting (the review of #423).
+    ("SetChuckOvertravel", {"overtravelGap": 20}, "get_overtravel"),
+    ("DisableOvertravel", {}, "get_overtravel"),
 ]
 
 
@@ -341,6 +345,12 @@ LEFT_ON_SENTIO = {
     ),
     ("DisableOvertravel", "enable_overtravel"): (
         ". The gap was set to 0 before, so it is 0 now; the overtravel is on or off as it was before."
+    ),
+    ("SetChuckOvertravel", "get_overtravel"): (
+        ". The overtravel was switched on and its gap set to 20 µm before; what SENTIO has now could not be read."
+    ),
+    ("DisableOvertravel", "get_overtravel"): (
+        ". The gap was set to 0 and the overtravel switched on before; what SENTIO has now could not be read."
     ),
 }
 

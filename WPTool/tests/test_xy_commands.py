@@ -169,6 +169,9 @@ REFUSALS = [
     # At most 100 corrections (the review of #420): the most that WPAgent's own sequences ask for.
     ("MoveChuckXYPrecise", {"x": 0, "y": 1, "max_iterations": 101}, "Invalid value for 'max_iterations': 101 is above the maximum 100"),
     ("MoveChuckXYPrecise", {"x": 0, "y": 1, "correction_settle_s": -0.1}, "Invalid value for 'correction_settle_s': -0.1 is below the minimum 0"),
+    # At most 10 s (the review of #423): 200 meant as 200 ms would wait for hours over the corrections.
+    ("MoveChuckXYPrecise", {"x": 0, "y": 1, "correction_settle_s": 200}, "Invalid value for 'correction_settle_s': 200 is above the maximum 10"),
+    ("MoveChuckXYPrecise", {"x": 0, "y": 1, "correction_settle_s": "10.5"}, "Invalid value for 'correction_settle_s': 10.5 is above the maximum 10"),
     ("MoveChuckXYPrecise", {"x": 0, "y": 1, "precision_um": "nan"}, "Invalid type for 'precision_um': expected number"),
     ("MoveChuckXYPrecise", {"x": 0, "y": 1, "abs_target_x": "nan", "abs_target_y": 0}, "Invalid type for 'abs_target_x': expected number"),
     ("MoveChuckXYPrecise", {"x": 0, "y": 1, "reference": "Zero"}, "Unknown parameter 'reference' for MoveChuckXYPrecise"),
@@ -351,6 +354,11 @@ def test_the_settle_wait_after_a_correction(engine, monkeypatch):
     sim.move_error_um = (2.0, 0.0)
     assert execute(engine, "MoveChuckXYPrecise", x=0, y=10, correction_settle_s=0.7).ok
     assert waits == [0.7]
+    # The limit itself is allowed (the review of #423).
+    sim.move_error_um = (2.0, 0.0)
+    waits.clear()
+    assert execute(engine, "MoveChuckXYPrecise", x=0, y=10, correction_settle_s=10).ok
+    assert waits == [10.0]
 
 
 # The code of the commands

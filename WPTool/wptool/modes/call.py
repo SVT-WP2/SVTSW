@@ -6,11 +6,12 @@ The options come before <Command>; every word after it is the command's. The she
 the words and removed the quotes, so each word is one `key=value` pair, split at its first `=`. A single word that
 starts with `{` is the JSON form of the parameters.
 
-The machine part: for a command of kind MACHINE, call first connects as Initialize does, with the config `machine`
-(or --mock), without a reply of its own; then the command; then `connection.close()`, which gives the machine back.
-A failed connect (400 without a machine, 409 locked, 503 not reachable, 500) is the reply of the call, and the
-command does not run. A request that does not pass the parameter check does not connect. ShowStatus and the other
-offline commands get no connection. With --mock, every call starts a new simulator, in its start state.
+The machine part: for a command that needs a connection (`needs_connection`: every command of kind MACHINE but
+Initialize, Disconnect and ShowStatus), call first connects as Initialize does, with the config `machine` (or --mock),
+without a reply of its own; then the command; then `connection.close()`, which gives the machine back. A failed
+connect (400 without a machine, 409 locked, 503 not reachable, 500) is the reply of the call, and the command does not
+run. A request that does not pass the parameter check does not connect. ShowStatus and the offline commands get no
+connection. With --mock, every call starts a new simulator, in its start state.
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from wptool.engine import Engine, Request, resolve, validate
 from wptool.events import ErrorOutputSink
 from wptool.lines import parse_words
 from wptool.modes import CTRL_C_TEXT, ProtocolWriter, log, print_error
-from wptool.registry import Kind
 from wptool.replies import Reply, ToolError, bad_request
 
 NO_MACHINE = "No machine to connect to: give machine.address and machine.port in the config, or start the tool with --mock"
@@ -50,7 +50,7 @@ def call(config: Config, command: str, words: list[str], stdout: BinaryIO) -> in
     engine = Engine(config, events=ErrorOutputSink())
     request = Request(command=command, params=params)
     try:
-        if spec.kind is Kind.MACHINE and _valid(request):
+        if spec.needs_connection and _valid(request):
             try:
                 _connect(engine, config)
             except ToolError as e:

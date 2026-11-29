@@ -106,16 +106,19 @@ def test_help(config):
     text = "\n".join(out)
     assert "Commands without the machine:" in text
     assert "Commands of the machine:" in text
-    assert "  ShowStatus  Show the tool and its connection to the machine" in out
     assert any(line.startswith("  Shutdown ") for line in out)
     assert "Words of the shell: help, help <Command>, status, exit, quit." in out
-    # Grouped by kind: the offline commands come before the title of the machine commands.
-    assert out.index("Commands without the machine:") < out.index("  ShowStatus  Show the tool and its connection to the machine") < out.index("Commands of the machine:")
+    # Grouped by kind: the offline commands come before the title of the machine commands. ShowStatus asks the machine
+    # when connected: a machine command (the review of #423).
+    shutdown = next(index for index, line in enumerate(out) if line.startswith("  Shutdown "))
+    show_status = next(index for index, line in enumerate(out) if line.startswith("  ShowStatus "))
+    assert out[show_status].split(None, 1)[1].strip() == "Show the tool and its connection to the machine"
+    assert out.index("Commands without the machine:") < shutdown < out.index("Commands of the machine:") < show_status
 
 
 def test_help_of_a_command(config):
     code, out, _ = shell(config, ["help ShowStatus", "help _Echo", "help MoveChuckAsic", "help a b", "exit"])
-    assert out[1:4] == ["ShowStatus: Show the tool and its connection to the machine", "  kind: OFFLINE, level: User", "  parameters: none"]
+    assert out[1:4] == ["ShowStatus: Show the tool and its connection to the machine", "  kind: MACHINE, level: User", "  parameters: none"]
     assert "    mode: string, optional, default normal, one of normal, fast" in out
     assert "    orientation: string, optional, one of West, East, North, South (any case)" in out
     assert "    number: number, optional: any number" in out

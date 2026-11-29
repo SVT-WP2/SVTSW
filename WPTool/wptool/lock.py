@@ -4,9 +4,17 @@ The lock goes away by itself when the process ends, also when it is killed. It d
 another computer (D20).
 
 - The file: `wptool-<address>-<port>.lock` in a folder shared by all users of the computer: `%ProgramData%\\wptool\\`
-  on Windows, `/tmp/wptool/` on Linux (made with mode 0o1777). In the address, every character other than a letter, a
-  digit, `.` and `-` becomes `_` (an IPv6 address has `:`), and letters are made small (host names have no case, and
-  the files of Windows have none either).
+  on Windows, `/tmp/wptool/` on Linux (made with mode 0o1777). `<address>` is the IPv4 address that the address of
+  the request resolves to (`machine_key`): the SENTIO library connects over IPv4, so a host name, its full name,
+  `localhost` and the address of one machine are one lock (the review of #423). A name that does not resolve is kept
+  as it is written. In it, every character other than a letter, a digit, `.` and `-` becomes `_` (an IPv6 address has
+  `:`), and letters are made small (host names have no case, and the files of Windows have none either).
+- The folder and the file must be what they seem (the review of #423): in a folder that every user may write, another
+  user could put a link in the place of a lock file, and the tool would write its process id into a file of the user
+  who runs it and cut that file short. So a folder that is a symbolic link or a junction is refused, the file is
+  opened with `O_NOFOLLOW` (Linux; on Windows a link to a file that is not there is not followed to make it), and
+  before anything is written the open file must be a plain file with one name, the one in the folder
+  (`_check_file`). Refused: 500 with a text that says so; an administrator can delete the link.
 - On Windows a new file gets the rights of its folder, and in `%ProgramData%` only its maker may write it. So when the
   tool makes the folder, it gives the built-in group Users the right to change it and everything in it:
   `icacls <folder> /grant *S-1-5-32-545:(OI)(CI)M` (the SID, so that it works in every language of Windows). A
@@ -30,6 +38,8 @@ import errno
 import logging
 import os
 import re
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,12 +57,25 @@ else:
 
 # The errors of a lock that another process holds.
 HELD = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}
+# The errors of an open with O_NOFOLLOW of a symbolic link: ELOOP (Linux), EMLINK (FreeBSD).
+LINKED = {errno.ELOOP, errno.EMLINK}
 # The built-in group Users of Windows (S-1-5-32-545), modify rights, inherited by the files (OI) and folders (CI).
 USERS_MODIFY = "*S-1-5-32-545:(OI)(CI)M"
 OTHER_USER_TEXT = (
     "Failed to connect: the lock file {path} was made by another user, without write rights for all users of this "
     "computer. An administrator can delete it; the next Initialize makes it again"
 )
+NOT_A_LOCK_FILE_TEXT = (
+    "Failed to connect: the lock file {path} is not a plain file of its own (a link to another file, or not a file), "
+    "so the tool writes nothing into it. An administrator can delete it; the next Initialize makes it again"
+)
+LINKED_FOLDER_TEXT = (
+    "Failed to connect: the folder of the lock files {folder} is a link to another folder, so the tool writes nothing "
+    "into it. An administrator can delete the link; the next Initialize makes the folder"
+)
+
+# socket.getaddrinfo, through a name that the tests can replace.
+_getaddrinfo = socket.getaddrinfo
 
 
 def grant_users_command(folder: Path) -> list[str]:
@@ -68,22 +91,42 @@ def lock_dir() -> Path:
     return Path("/tmp/wptool")
 
 
+def machine_key(address: str, port: int) -> str:
+    """The address that names the lock of a machine: the IPv4 address that `address` resolves to.
+
+    The SENTIO library connects over IPv4 only (`CommunicatorTcpIp`: `AF_INET`), so a host name, its full name,
+    `localhost` and the address of one machine all reach the one SENTIO, and must take the one lock (D20). A name with
+    several IPv4 addresses gives the lowest, so that every process picks the same one. A name that does not resolve,
+    and an IPv6 address (which the library cannot use), is kept as it is written: the TCP check of Initialize then
+    refuses it.
+    """
+    try:
+        found = {info[4][0] for info in _getaddrinfo(address, port, socket.AF_INET, socket.SOCK_STREAM)}
+    except (OSError, UnicodeError, ValueError, OverflowError) as e:
+        log.debug("The address %s does not resolve to an IPv4 address (%s): its lock is named as it is written", address, e)
+        return address
+    if not found:
+        return address
+    return min(found, key=socket.inet_aton)
+
+
 def lock_name(address: str, port: int) -> str:
     """`wptool-<address>-<port>.lock`, with every character of the address other than a letter, a digit, `.` and `-`
-    made `_`."""
+    made `_`. `address` is the key of the machine (`machine_key`): this function does not resolve it."""
     return f"wptool-{re.sub(r'[^a-z0-9.-]', '_', address.lower())}-{int(port)}.lock"
 
 
 def lock_path(address: str, port: int) -> Path:
-    return lock_dir() / lock_name(address, port)
+    return lock_dir() / lock_name(machine_key(address, port), port)
 
 
 class MachineLock:
     """The lock of one machine, held from `acquire()` until `release()` or the end of the process."""
 
-    def __init__(self, address: str, port: int, path: Path, fd: int):
-        self.address = address
+    def __init__(self, address: str, port: int, path: Path, fd: int, key: str | None = None):
+        self.address = address  # as the request wrote it
         self.port = port
+        self.key = address if key is None else key  # the address that names the file (machine_key)
         self.path = path
         self._fd: int | None = fd
 
@@ -95,16 +138,19 @@ class MachineLock:
         return self._fd is not None
 
     def is_for(self, address: str, port: int) -> bool:
-        return lock_name(self.address, self.port) == lock_name(address, port)
+        """True when `address`:`port` is the machine of this lock, in any spelling of its address."""
+        return lock_name(self.key, self.port) == lock_name(machine_key(address, port), port)
 
     @classmethod
     def acquire(cls, address: str, port: int) -> MachineLock:
         """Take the lock of the machine, without waiting.
 
-        Raises `ToolError` 409 when another process holds it, 500 when the file cannot be opened.
+        Raises `ToolError` 409 when another process holds it, 500 when the file cannot be opened or is not a plain
+        file of its own.
         """
         folder = lock_dir()
-        path = folder / lock_name(address, port)
+        key = machine_key(address, port)
+        path = folder / lock_name(key, port)
         try:
             _make_folder(folder)
         except OSError as e:
@@ -115,16 +161,22 @@ class MachineLock:
             log.warning("The lock file %s cannot be opened for writing: it was made by another user", path)
             raise failed(OTHER_USER_TEXT.format(path=path)) from None
         except OSError as e:
+            if e.errno in LINKED:
+                log.warning("The lock file %s is a symbolic link: refused", path)
+                raise failed(NOT_A_LOCK_FILE_TEXT.format(path=path)) from None
             raise failed(f"Failed to connect: cannot open the lock file {path}: {e.strerror or e}") from None
         locked = False
         try:
+            # Before anything is written into it: the file of that name, and of no other.
+            _check_file(fd, path)
             try:
                 _lock(fd)
                 locked = True
             except OSError as e:
                 if e.errno in HELD:
                     holder = read_holder(path)
-                    raise conflict(f"The machine at {address}:{port} is used by another wptool (process {holder})") from None
+                    machine = f"{address}:{port}" if key == address else f"{address}:{port} ({key})"
+                    raise conflict(f"The machine at {machine} is used by another wptool (process {holder})") from None
                 raise failed(f"Failed to connect: cannot lock the file {path}: {e.strerror or e}") from None
             try:
                 _write_pid(fd)
@@ -132,7 +184,7 @@ class MachineLock:
                 # The lock holds without the process id; another process then reads "unknown".
                 log.warning("Cannot write the process id into %s: %s", path, e)
             log.debug("Lock taken: %s", path)
-            held = cls(address, port, path, fd)
+            held = cls(address, port, path, fd, key)
             return held
         except BaseException:
             # Refused, or Ctrl+C or a signal before the lock is handed over. Unlock first: for a file closed with a lock
@@ -177,7 +229,13 @@ def read_holder(path: Path) -> str:
 
 
 def _make_folder(folder: Path) -> None:
-    """Make the folder of the lock files, open to every user of the computer. A folder that exists is left as it is."""
+    """Make the folder of the lock files, open to every user of the computer. A folder that exists is left as it is.
+
+    A symbolic link or a junction in its place is refused (`ToolError` 500): another user may have made it, and the
+    lock files would be written in the folder it points to."""
+    if os.path.islink(folder) or os.path.isjunction(folder):
+        log.warning("The folder of the lock files %s is a link: refused", folder)
+        raise failed(LINKED_FOLDER_TEXT.format(folder=folder))
     if folder.is_dir():
         return
     try:
@@ -236,11 +294,15 @@ def _decode(output: bytes | None) -> str:
 
 def _open(path: Path) -> int:
     # O_BINARY on Windows: os.open is in text mode there by default, and would write "\n" as "\r\n".
-    binary = getattr(os, "O_BINARY", 0)
+    # O_NOFOLLOW (Linux): a symbolic link in the place of the lock file is not followed, the open fails with ELOOP.
+    flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        return os.open(path, os.O_RDWR | binary)
+        return os.open(path, flags)
     except FileNotFoundError:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | binary, 0o666)
+        if os.path.islink(path):
+            # Windows has no O_NOFOLLOW: a symbolic link to a file that is not there is not followed to make that file.
+            raise OSError(errno.ELOOP, "the lock file is a symbolic link", str(path)) from None
+        fd = os.open(path, flags | os.O_CREAT, 0o666)
         if not WINDOWS:
             try:
                 # The umask took the write right of the others away: give it back, so that another user can lock it.
@@ -248,6 +310,26 @@ def _open(path: Path) -> int:
             except OSError:
                 pass
         return fd
+
+
+def _check_file(fd: int, path: Path) -> None:
+    """The open lock file is the plain file of that name in the folder, and has no other name: not a symbolic link to
+    a file elsewhere, not a hard link that gives a file of somebody a second name here, not a device or a pipe.
+    Raises `ToolError` 500 before anything is written into it. Only C calls (`os.fstat`, `os.lstat`, `stat.S_IS*`)."""
+    opened = os.fstat(fd)
+    try:
+        named = os.lstat(path)
+    except OSError:
+        named = None  # removed or renamed since the open: the open file is not the one of that name
+    if (
+        not stat.S_ISREG(opened.st_mode)
+        or opened.st_nlink != 1
+        or named is None
+        or stat.S_ISLNK(named.st_mode)
+        or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
+    ):
+        log.warning("The lock file %s is not a plain file of its own: refused", path)
+        raise failed(NOT_A_LOCK_FILE_TEXT.format(path=path))
 
 
 def _lock(fd: int) -> None:

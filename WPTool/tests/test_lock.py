@@ -3,6 +3,7 @@ TCP listener as the machine."""
 
 import os
 import re
+import socket
 import stat
 import sys
 import time
@@ -19,6 +20,23 @@ from wptool.replies import ToolError
 from wptool.state import ToolState
 
 RETRY_S = 5.0
+
+
+def resolver(table):
+    """Stands for socket.getaddrinfo: the IPv4 addresses of each name of `table` (in any case); any other name is not
+    found, as a name server answers."""
+
+    def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        assert family == socket.AF_INET  # the SENTIO library connects over IPv4 only
+        addresses = table.get(host.lower())
+        if addresses is None:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in addresses]
+
+    return getaddrinfo
+
+
+unresolvable = resolver({})
 
 
 def initialize(process, request_id, port, force=False):
@@ -285,6 +303,8 @@ def test_the_shared_folder_of_the_computer(monkeypatch):
 def test_a_lock_in_the_shared_folder_of_the_computer(monkeypatch):
     """The real folder works (%ProgramData%\\wptool or /tmp/wptool); the file of this test is removed after."""
     monkeypatch.delenv("WPTOOL_TEST_LOCK_DIR")
+    # A name of its own that does not resolve (asked of no name server): the lock is named by it as it is written.
+    monkeypatch.setattr(lock_module, "_getaddrinfo", unresolvable)
     address = f"wptool-test-{os.getpid()}-{time.monotonic_ns()}"
     held = MachineLock.acquire(address, 1)
     try:
@@ -304,6 +324,166 @@ def test_a_file_that_cannot_be_opened_is_500(tmp_path, monkeypatch):
         MachineLock.acquire("192.0.2.10", 35555)
     assert e.value.code == 500
     assert e.value.message.startswith("Failed to connect: cannot open the lock file")
+
+
+# Every spelling of one machine is one lock (the review of #423)
+
+
+def test_every_spelling_of_one_machine_is_one_lock(monkeypatch, lock_dir):
+    monkeypatch.setattr(
+        lock_module, "_getaddrinfo", resolver({"wpmit": ["192.0.2.10"], "wpmit.example.org": ["192.0.2.10"], "192.0.2.10": ["192.0.2.10"]})
+    )
+    held = MachineLock.acquire("wpmit", 35555)
+    try:
+        assert held.path == lock_dir / "wptool-192.0.2.10-35555.lock"
+        assert (held.address, held.key) == ("wpmit", "192.0.2.10")
+        assert held.is_for("192.0.2.10", 35555) and held.is_for("WPMIT.example.org", 35555)
+        assert not held.is_for("wpmit", 35556)
+        pid = os.getpid()
+        with pytest.raises(ToolError) as e:
+            MachineLock.acquire("192.0.2.10", 35555)
+        assert (e.value.code, e.value.message) == (409, f"The machine at 192.0.2.10:35555 is used by another wptool (process {pid})")
+        with pytest.raises(ToolError) as e:
+            MachineLock.acquire("WPMIT.example.org", 35555)
+        assert e.value.message == f"The machine at WPMIT.example.org:35555 (192.0.2.10) is used by another wptool (process {pid})"
+    finally:
+        held.release()
+
+
+def test_localhost_and_its_address_are_one_lock():
+    # The real resolver: localhost is 127.0.0.1 on every system (no name server is asked).
+    held = MachineLock.acquire("localhost", 35555)
+    try:
+        assert held.key == "127.0.0.1"
+        with pytest.raises(ToolError) as e:
+            MachineLock.acquire("127.0.0.1", 35555)
+        assert e.value.code == 409
+    finally:
+        held.release()
+
+
+def test_a_name_with_several_addresses_takes_the_lowest(monkeypatch):
+    # The lowest as a number, not as a text (as a text 192.0.2.20 comes before 192.0.2.3), the same in every process.
+    monkeypatch.setattr(lock_module, "_getaddrinfo", resolver({"prober": ["192.0.2.20", "192.0.2.3", "192.0.2.20"]}))
+    assert lock_module.machine_key("prober", 35555) == "192.0.2.3"
+
+
+def test_a_name_that_does_not_resolve_is_named_as_it_is_written(monkeypatch, lock_dir):
+    monkeypatch.setattr(lock_module, "_getaddrinfo", unresolvable)
+    assert lock_module.machine_key("WPMIT", 35555) == "WPMIT"
+    held = MachineLock.acquire("WPMIT", 35555)
+    try:
+        assert held.path == lock_dir / "wptool-wpmit-35555.lock"
+    finally:
+        held.release()
+    # An IPv6 address (the SENTIO library cannot use one) is kept too, with the real resolver.
+    assert lock_module.machine_key("::1", 35555) == "::1"
+
+
+def test_a_reconnect_to_another_spelling_of_the_machine_keeps_its_lock(seam, listener, log_file):
+    engine = Engine(Config(log=str(log_file)))
+    try:
+        assert engine.execute(Request(command="Initialize", params={"address": "localhost", "port": listener.port})).ok
+        held = engine.connection.lock
+        reply = engine.execute(Request(command="Initialize", params={"address": "127.0.0.1", "port": listener.port}))
+        assert reply.ok, reply
+        assert engine.connection.lock is held and held.held
+    finally:
+        engine.connection.close()
+    assert not held.held
+
+
+# A link in the place of the lock file or of its folder writes nothing elsewhere (the review of #423)
+
+LOCK_FILE = "wptool-192.0.2.10-35555.lock"
+PRECIOUS = b"a file of the user who runs the tool\n" * 50
+
+
+def symlink_or_skip(target, link, directory=False):
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except (OSError, NotImplementedError) as e:
+        pytest.skip(f"cannot make a symbolic link here: {e}")
+
+
+def refused_lock_file(lock_dir):
+    with pytest.raises(ToolError) as e:
+        MachineLock.acquire("192.0.2.10", 35555)
+    assert (e.value.code, e.value.message) == (500, lock_module.NOT_A_LOCK_FILE_TEXT.format(path=lock_dir / LOCK_FILE))
+
+
+def test_a_symbolic_link_to_a_file_is_refused_and_the_file_is_untouched(tmp_path, lock_dir):
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(PRECIOUS)
+    lock_dir.mkdir()
+    symlink_or_skip(victim, lock_dir / LOCK_FILE)
+    refused_lock_file(lock_dir)
+    assert victim.read_bytes() == PRECIOUS
+
+
+def test_a_symbolic_link_to_a_file_that_is_not_there_does_not_make_it(tmp_path, lock_dir):
+    target = tmp_path / "not-there.txt"
+    lock_dir.mkdir()
+    symlink_or_skip(target, lock_dir / LOCK_FILE)
+    refused_lock_file(lock_dir)
+    assert not target.exists()
+
+
+def test_a_hard_link_to_a_file_is_refused_and_the_file_is_untouched(tmp_path, lock_dir):
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(PRECIOUS)
+    lock_dir.mkdir()
+    try:
+        os.link(victim, lock_dir / LOCK_FILE)
+    except OSError as e:
+        pytest.skip(f"cannot make a hard link here: {e}")
+    refused_lock_file(lock_dir)
+    assert victim.read_bytes() == PRECIOUS
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe in a folder is a Linux matter")
+def test_a_pipe_in_the_place_of_the_lock_file_is_refused(lock_dir):
+    lock_dir.mkdir()
+    os.mkfifo(lock_dir / LOCK_FILE)
+    refused_lock_file(lock_dir)
+
+
+def test_a_folder_that_is_a_symbolic_link_is_refused(tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    folder = tmp_path / "linked" / "wptool"
+    folder.parent.mkdir()
+    symlink_or_skip(elsewhere, folder, directory=True)
+    monkeypatch.setenv("WPTOOL_TEST_LOCK_DIR", str(folder))
+    with pytest.raises(ToolError) as e:
+        MachineLock.acquire("192.0.2.10", 35555)
+    assert (e.value.code, e.value.message) == (500, lock_module.LINKED_FOLDER_TEXT.format(folder=folder))
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is a Windows matter")
+def test_a_folder_that_is_a_junction_is_refused(tmp_path, monkeypatch):
+    import _winapi
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    folder = tmp_path / "wptool"
+    _winapi.CreateJunction(str(elsewhere), str(folder))
+    monkeypatch.setenv("WPTOOL_TEST_LOCK_DIR", str(folder))
+    with pytest.raises(ToolError) as e:
+        MachineLock.acquire("192.0.2.10", 35555)
+    assert (e.value.code, e.value.message) == (500, lock_module.LINKED_FOLDER_TEXT.format(folder=folder))
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_lock_file_of_its_own_passes_the_check_again(lock_dir):
+    # The file that the tool made (one name, a plain file) passes the check at every later Initialize.
+    MachineLock.acquire("192.0.2.10", 35555).release()
+    held = MachineLock.acquire("192.0.2.10", 35555)
+    try:
+        assert os.stat(held.path).st_nlink == 1
+    finally:
+        held.release()
 
 
 # The lock of a machine for every user of the computer

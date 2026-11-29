@@ -156,15 +156,20 @@ def test_the_layer_on_the_simulator():
 
 
 def test_no_command_reaches_the_sentio_library_object():
-    """D19: only the driver layer holds the driver, and nothing in the tool uses `.prober`, but the one query that the
-    shared driver lacks (#409): `get_project`, in `_sentio_get_project` of the driver layer."""
+    """D19: only the driver layer holds the driver, and nothing in the tool uses `.prober`, but the queries that the
+    shared driver lacks: `get_project` (#409), in `_sentio_get_project`, and `get_overtravel` (the review of #423), in
+    `_sentio_get_overtravel` of the driver layer."""
     package = Path(__file__).parent.parent / "wptool"
     for path in package.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         # Not in code; a mention in a text has backticks: `.prober`.
         uses = [line.strip() for line in text.splitlines() if re.search(r"(?<!`)\.prober\b", line)]
         if path.name == "driver.py":
-            assert uses == ["return driver.prober.get_project(ProjectFileInfo.NameOnly)"], uses
+            assert uses == [
+                "return driver.prober.get_project(ProjectFileInfo.NameOnly)",
+                "active = driver.prober.get_chuck_site_status(ChuckSite.Wafer)[2]",
+                "gap = driver.prober.get_chuck_site_height(ChuckSite.Wafer)[2]",
+            ], uses
         else:
             assert uses == [], f"{path.name} uses .prober"
             assert not re.search(r"\._driver\b", text), f"{path.name} reaches the driver behind the layer"
@@ -177,7 +182,7 @@ def test_the_library_queries_are_only_those_that_the_shared_driver_lacks(monkeyp
 
     # The shared driver's code, imported on the fake library (no real library needed).
     SentioProberImpl, _ = fake_sentio.install(monkeypatch)
-    assert set(LIBRARY_QUERIES) == {"get_project"}
+    assert set(LIBRARY_QUERIES) == {"get_project", "get_overtravel"}
     for name in LIBRARY_QUERIES:
         assert not hasattr(SentioProberImpl, name), f"the shared driver has {name} now: call it instead of the library"
 
