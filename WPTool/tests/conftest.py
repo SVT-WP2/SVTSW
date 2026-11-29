@@ -353,3 +353,61 @@ def serve_tool(tmp_path: Path, config_file: Path):
     yield start
     for process in started:
         process.kill()
+
+
+@pytest.fixture
+def start_client(tmp_path: Path, config_file: Path):
+    """Start a `wptool.client.WpToolClient` of a real `wptool serve --mock` (#411), with the config of the test (its log
+    in `tmp_path/log`), the test-only commands, and its error output in `tmp_path/stderr.log`. Closed at the end.
+
+    `start(**options)`: other options of the client (`mock=False`, `command=[...]`, `stderr=...`, ...).
+    """
+    from wptool.client import WpToolClient
+
+    started = []
+    files = []
+
+    def start(**options) -> WpToolClient:
+        if "stderr" not in options:
+            files.append(open(tmp_path / "stderr.log", "ab"))
+            options["stderr"] = files[-1]
+        options.setdefault("config", config_file)
+        options.setdefault("mock", True)
+        options.setdefault("cwd", tmp_path)
+        options.setdefault("env", tool_env())
+        client = WpToolClient(**options)
+        started.append(client)
+        return client
+
+    yield start
+    for client in started:
+        client.close(timeout=5)
+    for f in files:
+        f.close()
+
+
+@pytest.fixture
+def start_compat(tmp_path: Path, config_file: Path):
+    """Start a `wptool.compat.WPAgentStyleClient` as `start_client` starts a client. Closed at the end."""
+    from wptool.compat import WPAgentStyleClient
+
+    started = []
+    files = []
+
+    def start(**options) -> WPAgentStyleClient:
+        if "stderr" not in options:
+            files.append(open(tmp_path / "stderr.log", "ab"))
+            options["stderr"] = files[-1]
+        options.setdefault("config", config_file)
+        options.setdefault("mock", True)
+        options.setdefault("cwd", tmp_path)
+        options.setdefault("env", tool_env())
+        client = WPAgentStyleClient(**options)
+        started.append(client)
+        return client
+
+    yield start
+    for client in started:
+        client.close(timeout=5)
+    for f in files:
+        f.close()

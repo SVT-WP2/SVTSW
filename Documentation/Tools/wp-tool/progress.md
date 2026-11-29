@@ -15,7 +15,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #408 T2 | in review | [#418](https://github.com/SVT-WP2/SVTSW/pull/418), into `407-wp-tool-engine` (then `405-wp-tool`) | `WPTool/`: the driver layer, the simulator, the connection and its lock, the separation check, `Initialize`, `Disconnect`, `LocalMode` |
 | #409 T3 | in review | [#419](https://github.com/SVT-WP2/SVTSW/pull/419), into `408-wp-tool-driver` (then `405-wp-tool`) | `WPTool/`: the 15 commands of the project, the alignment, the die and the contact; the orientation check, the contact check, the project check of a die move; the open project in the facts |
 | #410 T4 | in review | [#420](https://github.com/SVT-WP2/SVTSW/pull/420), into `409-wp-tool-project` (then `405-wp-tool`) | `WPTool/`: the 7 XY commands (`MoveChuckXY`, the four corner moves, `MoveChuckXYPrecise`, `GetChuckXY`), the precise move on the driver layer (`wptool/moves.py`), the precheck of a request (`run` checks the rules of every step before step 1), the eight flows as `run` files (`WPTool/examples/flows/`) |
-| #411 T5 | not started | | |
+| #411 T5 | in review | [#421](https://github.com/SVT-WP2/SVTSW/pull/421), into `410-wp-tool-xy-flows` (then `405-wp-tool`) | `WPTool/`: `wptool.client` (`WpToolClient`: starts `wptool serve`, one request in flight, its own process group, the stop path), `wptool.compat` (`WPAgentStyleClient`: the replies of WPAgent); the ITS3 order and the ITS3 script's own code through `wptool.compat` |
 | #412 T6 | not started | | needs the ITS3 owners |
 | #413 T7 | not started | | |
 | #414 S2 | not planned yet | | only when the WPAgent owners agree |
@@ -360,6 +360,129 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   logged once; `tests/its3_steps.py` against an order written out in `tests/test_its3_order.py` and against the
   script, its configs and run lists (skipped without `ITS3TestAgent/`); `test_flow_t3.py` writes its expected precheck
   refusals itself (`PRECHECKED`) instead of asking `validate`.
+- **#411: the branch is cut from `410-wp-tool-xy-flows`, and its pull request goes into it**: #416 to #420 were not
+  merged yet.
+- **#411, a request is written only when no other one is in flight** (`WpToolClient._send`). The ticket writes the
+  request at once, and the next `call()` is answered after the late reply of a request that timed out. The client
+  waits for that late reply before it writes the next request; a call whose own timeout ends first raises
+  `TimeoutError` with `<command> was not sent: the WP tool still runs <command> (an earlier request, id ...)`, and the
+  tool never runs it. Why: the timeouts of a WPAgent script (30 s by default, 60, 90, 600 in the ITS3 script) are far
+  below the 900 s of the tool's answer limit. With the ticket's order, one timeout of a long command queues every
+  later command behind it: the script takes each one for failed (`timeout`) while the tool runs them all later, moves
+  too. The pairing stays by `id`; Ctrl+C in a waiting call leaves the request as a timeout does. Tests:
+  `tests/test_client.py::test_a_call_is_not_sent_while_the_tool_runs_a_request_whose_caller_gave_up`,
+  `test_a_timeout_raises_and_the_next_call_gets_its_own_reply`. **What it does not prevent** (the review of #421): a
+  command that timed out still runs, and the script's own state after it can be wrong. After an undo of a precise
+  offset times out, `revert_precise_offset` keeps `_pending_offset`; the next revert's `MoveChuckSeparation` waits for
+  the first undo, succeeds, and the second undo runs: the chuck moves back twice. #412 must handle it (see the
+  findings for #412).
+- **#411, a reply without `id` answers the request in flight** (the ticket: it is logged at ERROR). It is logged at
+  ERROR and also returned to the waiting call: only one request is in flight, and the tool gives a reply without `id`
+  only to a line that it could not read (contract rule 5), so it is that request's, and the tool did not run it.
+  Without that the call would wait for ever. The client also refuses, before it sends anything, what the tool could not
+  read: NaN and infinity (`allow_nan=False`; `ValueError`), a key that is not a text, params that are not a mapping, an
+  empty command (`TypeError`). The line is ASCII JSON (`\u` escapes) and ends with `\n`.
+- **#411, `close()` of a tool that still runs a request only closes its input**, without `Shutdown`: a `Shutdown` would
+  be read after that command anyway, and the end of the input says the same (contract rule 7). The tool ends after the
+  command with exit code 0, and a call of another thread still gets its reply. `timeout` is one deadline for
+  `Shutdown` and the end of the process; then the signal, `SIGNAL_WAIT_S = 10` s, then the kill.
+- **#411, the signal and the kill reach the whole process group.** Linux: `os.killpg(pid, SIGTERM)` (the tool is the
+  leader of its own session), so a `command` that does not `exec` the tool (a shell around it) still reaches it
+  (`tests/test_close.py::test_on_linux_the_signal_goes_to_the_whole_process_group`); the kill is `killpg(SIGKILL)`,
+  and on Linux the tool counts as ended only when its whole process group has ended (`os.killpg(pid, 0)`), because
+  such a shell can end at SIGTERM while the tool behind it runs on. Windows: `CTRL_BREAK_EVENT` to the group, as the
+  ticket says; the kill is `taskkill /F /T /PID <pid>`, then `Popen.kill()`: `cmd /c` around the tool, killed alone,
+  leaves the tool running (seen). The `python.exe` of a venv and `wptool.exe` end their child with them (see
+  "Facts"). Test: `tests/test_close.py::test_a_wrapper_around_a_tool_that_ignores_the_signal_is_killed_with_the_tool`
+  (`sh -c` on Linux, `cmd /c` on Windows).
+- **#411, `stderr` also takes an object without a file descriptor** (`io.StringIO`, a stream of a logger): the client
+  pipes the error output and copies its text from a thread (`_copy_error_output`), which keeps reading when the target
+  fails, so that a full pipe never blocks the tool. `subprocess.PIPE` and `subprocess.STDOUT` are refused
+  (`ValueError`): nobody would read the pipe, and the standard output carries only the protocol lines.
+- **#411, the waits of the client are steps of 0.1 s** (`STEP_S`) on a `threading.Lock` per request, never an `Event`,
+  `Condition` or `Queue` (#407): Ctrl+C comes out of a waiting call within 0.1 s, on Windows too, as
+  `KeyboardInterrupt`. A process that has ended while its output pipe stays open (a child of the tool holds it) counts
+  as ended after `END_WAIT_S = 2` s.
+- **#411, `call()` and `close()` from `on_event` raise `RuntimeError`**: `on_event` runs in the thread that reads the
+  replies, which would wait for itself. An exception in `on_event` is logged, and the reader goes on.
+- **#411, `WPAgentStyleClient` has more than the ticket:** `initialize_timeout=120.0` (the ticket gives `Initialize` no
+  timeout: a SENTIO that does not answer would hold the constructor for up to 900 s); a timeout or the end of the tool
+  during `Initialize` also closes the tool and raises `WpToolStartError` (the ticket names the `Error` reply); the
+  module constant `CLOSE_TIMEOUT_S = 30.0`; the attribute `client` (the `WpToolClient`, for the replies as the tool
+  writes them); a context manager; `close(timeout=None)`. `NOT_SENT` is a `frozenset`. `send("Initialize")` that
+  succeeds makes `is_listener_alive()` true when the client was made with `initialize=False`.
+- **#411, the `data` of an `Error` reply and of a reply to a command of `NOT_SENT` comes from the last `status` event
+  that the client has read** (since the review of #421 only its `proberConnected`, see below): the event comes after
+  the reply line (#407), so right after a connect or a disconnect it can be the one before.
+- **#411, `test_close.py` on Windows: `_Wait seconds=5`, not 60.** On Windows `CTRL_BREAK_EVENT` reaches Python only
+  after `time.sleep` has ended (#408), so with 60 s the tool would be killed, not end by the signal. With 5 s it ends by
+  the signal within the 10 s (exit code 149), as on Linux with 60 s (143).
+- **#411, `wptool/__init__.py` keeps `TOOL_NAME` and `CONTRACT_VERSION`** next to `__version__` (the ticket: only
+  `__version__`): constants, no import. `tests/test_client.py::test_the_module_imports_only_the_standard_library` checks
+  in a new Python that `import wptool.client` loads only modules of the standard library and `wptool`,
+  `wptool.client` (and `wptool.compat` only `wptool.client` more): no `yaml`, no `sentio_prober_control`, no
+  `svt_wp_core`.
+- **#411, tests more than the ticket:** `tests/fake_tool.py`, a fake `serve` for what the real tool never gives (replies
+  without `id`, lines that are not JSON, a reply with the `id` of no request, a tool that ignores the signals and the end
+  of its input, one that is never ready, one that ends at a request, one that closes its output and runs on, one that
+  ends while a child of it keeps its output open); the ITS3 script's own code through
+  `wptool.compat` (`tests/test_its3_order_compat.py::test_the_its3_script_runs_its_order_through_compat`: the helpers
+  of its `WPAgentClient` on `WPAgentStyleClient`, the runner's `_wp_initialize`, `_wp_move_to_die`,
+  `_change_wp_project` and the cleanup of `run()`; the tool gets exactly `tests/its3_steps.py::ORDER`; skipped without
+  `ITS3TestAgent/`; the script's `confluent_kafka` and `tqdm` are stubs there); Ctrl+C in the middle of a call on both
+  systems (`_thread.interrupt_main` in a child script, `tests/test_process_group.py`); a script that ends with an
+  exception or with `os._exit` (the end of the input).
+- **#411, the review of #421: two waits, each of at most `timeout`.** One deadline covered the wait behind an earlier
+  request and the wait for the reply: `_Wait 1.0` with `timeout=0.1`, then `_Wait 0.3` with `timeout=1.0`, and the
+  second was written after 0.9 s and timed out at 1.0 s while the tool ran it. Now the reply has its whole `timeout` from
+  the write on (as the ITS3 script's own `WPAgentClient`, `its3_test_agent.py` lines 191-192), and `timeout` is also the
+  limit of the wait behind the earlier request. A call can so take up to twice its timeout (docstring, README). Tests:
+  `tests/test_client.py::test_the_reply_has_its_whole_timeout_from_the_write_on`, and the limit of the first wait in
+  `test_a_call_is_not_sent_while_the_tool_runs_a_request_whose_caller_gave_up`.
+- **#411, the review of #421: `WpToolNotSent(TimeoutError)`** for a request that the client did not write. Compat keeps
+  `status: "timeout"` for both, puts the client's text in `output` (not `No reply within <t>s` any more), and adds
+  `"sent": false` or `"sent": true`; the script reads only `status` and `output`. Test:
+  `tests/test_compat.py::test_a_timeout_reply_says_whether_the_command_was_sent`.
+- **#411, the review of #421: nothing is left in flight by Ctrl+C before the write.** Ctrl+C after the request was made
+  the one in flight and before its line was written left a request that the tool never got, and every later call waited
+  for it (for ever with `timeout=None`). Now the claim is inside the `try` (`_send`: `_claim`, then `_write`), and an
+  exception before the write started clears the request. **Round 2 of the review: a Ctrl+C during or just after the
+  write keeps the request in flight.** Clearing it there (as the first fix did) let the next call (the ITS3 cleanup)
+  be written while the tool still ran the cut command, so that its reply deadline could end before the tool even read
+  it (finding 1 again), and half a line in the pipe was read together with the next line (a 400 without `id` given to
+  the wrong call). So: `request.started` is set right before each write of `_write_all`, with no call of Python code
+  between (a Ctrl+C is raised between two steps of Python code: before it no byte went out, after it bytes may have);
+  `request.written` after `_write_all`. An exception before the start clears the request; after the start it stays in
+  flight, abandoned, and every later call is written only after its reply (`WpToolNotSent` covers the time behind it).
+  A write cut before its end is ended with `\n`, best effort: the tool answers a broken line with a 400 without `id`,
+  which goes to the cut request and is dropped; after a whole line it is a blank line, which the tool skips. The
+  start is marked inside `_write_all`, not before the call of it, because Python checks for Ctrl+C at the start of a
+  function: marked before the call, a Ctrl+C there would keep in flight a request of which nothing went out (the `\n`
+  is then a blank line without a reply, and every later call would wait for ever). Left: a write that a signal cuts
+  before its first byte because the pipe is full (EINTR) counts as started; the pipe is full only when the tool no
+  longer reads its input. Tests: `tests/test_client.py::test_ctrl_c_before_the_line_is_written_leaves_nothing_in_flight`,
+  `test_ctrl_c_just_after_the_line_went_out_keeps_the_request_in_flight`,
+  `test_ctrl_c_halfway_through_a_line_ends_it_and_the_next_call_gets_its_own_reply`.
+- **#411, the review of #421: compat's own data has no address.** The `data` of an `Error` reply and of a command of
+  `NOT_SENT` is `{"proberConnected": <bool>}`, no more the whole last status (which has `machine.address`): the ITS3
+  script logs whole replies, and its run is noted on a public issue. The tool's own reply data is unchanged.
+- **#411, the review of #421: `serve` of #407, a host that dies during a command.** The reply could not be written, and
+  the tool ended with `wp-tool failed`, a traceback and exit code 1. Now a failed write of the protocol (`OSError`) is
+  `OutputClosed` (`wptool/modes/serve.py`, `ServeWriter`): `serve` ends as at the end of its input (the Shutdown path:
+  `local_mode()`, the close), with one log line `The output of the tool cannot be written (...): the host has gone; the
+  tool ends` and exit code 1; the file of the output is pointed to the null device, so that the flush at the exit of
+  Python does not fail too (that would give exit code 120). A `progress` event that cannot be written is dropped, so the
+  command runs to its end, as after the end of the input. Tests: `tests/test_serve.py::test_a_host_that_dies_during_a_
+  command_ends_serve_with_1_and_the_machine_back`, `test_a_progress_event_that_cannot_be_written_lets_the_command_end`.
+- **#411, the review of #421, smaller:** `close()` is typed `int | None` (None: the tool still ran after the kill), a
+  second `close()` gives the same code (tested after a signal and after a crash), `cwd` is tested (a relative config
+  and its relative log); the workflow has `timeout-minutes: 30`; the error output is still read when its target fails
+  (`test_the_error_output_is_still_read_when_its_target_fails`); a real Windows Ctrl+C test
+  (`tests/test_process_group.py::test_on_windows_ctrl_c_in_the_console_reaches_only_the_script`): the script runs in
+  a hidden console of its own and sends Ctrl+C to it (`GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0)`); the tool does not
+  see it, and the cleanup runs through the tool; the control `same-group` (the tool in the group of the script) ends the
+  tool and fails the cleanup. The script first restores normal Ctrl+C processing for itself (`SetConsoleCtrlHandler(None,
+  False)`): a process started by a test runner can inherit "ignore Ctrl+C", and then neither case saw it.
 ## Findings for later tickets
 
 Anything a later ticket needs: a helper that exists, a name that was chosen, a trap in the code, a test fixture to
@@ -573,6 +696,70 @@ reuse.
   the start plus the offset. The ITS3 script stores the offset before the call and undoes `-dx, -dy` later
   (`its3_test_agent.py` lines 295-317): after such a stop the undo may move the chuck away from where it should be.
   #412 (with the ITS3 owners) should read the position (`GetChuckXY`) before the undo, or stop the run.
+- **#411, for #412 (the switch of the ITS3 script):** the switch is a subclass of `WPAgentStyleClient` with the helpers
+  of the script's `WPAgentClient` as they are (all but `__init__`, `send`, `_wait_reply`, `is_listener_alive`) and
+  `_pending_offset = None`: `tests/test_its3_order_compat.py::script_client_class` shows it, and the runner's own code
+  then sends exactly the reference order. Points to decide with the owners:
+  - **The timeouts.** The helpers give 30 s (the default), 60 (`MoveChuckXYPrecise`), 90 (`AutoFocus`, `FindHome`,
+    `AlignWafer`, `MoveChuckCenter`), 600 (`RunPTPA`, `InitProbing`, the `MoveChuckSeparation` of the cleanup). With
+    the tool a timeout means that the command still runs; every later command waits for it, and is not sent at all
+    when its own timeout ends first (its reply is the timeout reply). A timeout that is too short for a real command
+    makes the rest of the run fail while the tool finishes that command. Take the durations from the run on WPMIT
+    (`RunPTPA`, `InitProbing`, the precise move), and give the moving commands timeouts well above them.
+  - **The precise offset after a timeout (must, not may):** the client does not make it safe. After a timeout of
+    `MoveChuckXYPrecise` (the offset or its undo), the move still runs in the tool; `revert_precise_offset` keeps
+    `_pending_offset`, the next revert's `MoveChuckSeparation` waits for that move and succeeds, and a second undo then
+    moves the chuck by `-dx, -dy` once more. So after any timeout of `MoveChuckXYPrecise` #412 must read the position
+    (`GetChuckXY`) and decide from it, or stop the run, before it sends another move. A timeout reply with `"sent":
+    false` means the move never reached the tool (the review of #421): `apply_precise_offset` stores the offset before
+    it sends, so after such a reply the offset must be dropped, or the next revert moves the chuck by -23474.965 µm
+    from a position that never had the offset.
+  - **D20:** `is_listener_alive()` of `WPAgentStyleClient` says only that the tool runs and `Initialize` succeeded; it
+    knows nothing of WPAgent. The check of the WPAgent heartbeats before the tool starts stays on Kafka (the script's
+    `WPAgentClient.is_listener_alive`), and must find no listener alive.
+  - **After a 503 `SENTIO did not answer within 900 s`** the connection is closed, and every later command is 503 until
+    `Initialize`. The client does not initialize again by itself (no retries); the script can `send("Initialize")`.
+  - `ResetAgent` after a failed `RunPTPA` (`reset_on_ptpa_failure`) is not sent: the tool has no `Error` state; the next
+    command just runs.
+  - The tool's log goes to the script's error output by default (one INFO line per request); `stderr=open(<file>,
+    "ab")`, or `log` in the tool's config (always DEBUG), keeps it apart.
+  - Install: the script's environment needs `pip install --no-deps -e WPTool` (Python 3.12: `requires-python` of the
+    package); `command=` runs the tool from its own environment.
+  - On Windows, Ctrl+Break in the console reaches the tool too (its group shares the console): it gives the machine
+    back and ends, and the cleanup of the script then gets 503 `The WP tool has ended` replies.
+- **#411, for #413:** nothing of the client is per command: new commands go through `call()` and `send()` as they are;
+  the compat type is `<command>Reply`.
+- **#411, for a host of `serve` (the agent of phase 2):** the rules of the client are a good default: one request in
+  flight; a reply without `id` belongs to it; after a timeout the late reply is dropped and the next request is written
+  only after it; read the error output always.
+- **#411, test helpers** (`tests/client_steps.py`): `fake_command(mode, record)` and `recorded(record)` (the fake tool
+  and the request lines it read), `requests_in_log(log_file)` ((command, params, status) of each request, from the INFO
+  line of the engine), `wait_for_log`, `pid_alive(pid)` (never sends anything: on Windows `os.kill(pid, 0)` ends the
+  process), `wait_gone`, `kill_pid` (a crash: SIGKILL, or TerminateProcess on Windows). Fixtures (`tests/conftest.py`):
+  `start_client(**options)` and `start_compat(**options)`: a real `wptool serve --mock` with the config of the test and
+  its error output in `tmp_path/stderr.log`, closed at the end.
+- **#411, traps:** on Windows a venv's `python.exe` (a launcher) keeps its own copy of the pipes of its child: a tool
+  behind it that closes its standard output gives no end of the output until the launcher ends
+  (`tests/test_client.py::test_a_tool_whose_output_ended_counts_as_ended_and_gets_nothing_more` runs its fake with
+  `sys._base_executable`); `cmd /c` around a tool, killed alone, leaves the tool running; in a container whose first process reaps no children an orphaned tool stays a zombie (`pid_alive` reads
+  `/proc/<pid>/stat`; the Docker runs of this ticket used `--init`); a script without a logging handler gets only
+  WARNING and above from the client (the last-resort handler), so the INFO line of the `atexit` close needs
+  `logging.basicConfig`; pytest's `capfd` captures the error output of a tool process that inherits it, also on
+  Windows.
+- **#411, the review of #421, for #412:**
+  - **The address in the script's log.** Compat's own data has no address any more, but the tool's data does (the
+    reply of `Initialize`: `machine` and the message `Initialized <address>:<port>`), and the script logs whole replies.
+    Replace the address with `192.0.2.10` in the log before it is posted anywhere public.
+  - **An open question: which Python has the ITS3 computer?** `wptool.client` and `wptool.compat` run on Python 3.9
+    (seen with 3.9.0 on Windows: a `WPAgentStyleClient` with the tool from a 3.15 environment, `command=`), but the
+    package has `requires-python = ">=3.12"` (the tool needs it), so `pip install --no-deps -e WPTool` refuses an older
+    environment. To allow it: a small package of its own for the two modules (for example `WPTool/client/` with
+    `requires-python = ">=3.9"`), or `pip install --ignore-requires-python --no-deps -e WPTool`, or the two files next to
+    the script; the tool itself then runs from its own 3.12 environment (`command=`). Not changed now.
+  - **Run the script from a console on Windows.** `close()` stops a tool that is still in a command with
+    `CTRL_BREAK_EVENT`, which needs a console that the script and the tool share. From a script without one (a service,
+    `pythonw`) the signal cannot be sent, and such a tool is killed 10 s later without giving the machine back (SENTIO
+    may stay in remote mode). The same holds for the agent of phase 2 on Windows.
 ## Facts
 
 Learned from the SENTIO library, from WPMIT, or from the code, with where it comes from.
@@ -667,6 +854,17 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
 - **git and the ignore rules (#410, the review of #420):** `git check-ignore` answers for a tracked file only with
   `--no-index`; a Windows checkout has `core.ignorecase=true`, so `config-*.yaml` would also match `Config-...` there but
   not on Linux: the rules use `[cC]onfig-*`. A `!` rule with a `/` in it is anchored to the folder of the `.gitignore`.
+- **The client on Windows (#411; Windows 11, Python 3.15.2, a venv):** `CTRL_BREAK_EVENT` to the process group of a
+  venv's `python.exe` (a launcher) reaches the tool, its child, and the launcher ends with the tool's exit code (149);
+  the tool ended with TerminateProcess (`os.kill(pid, signal.SIGTERM)` on Windows) gives 15, passed on by the launcher
+  the same way. The venv's `python.exe` and the console script `wptool.exe` ignore `CTRL_BREAK_EVENT` themselves, wait
+  for their child and end with its exit code (`wptool.exe serve`: 149); killed with TerminateProcess (`Popen.kill()`),
+  each ends its child with it within 3 s. `cmd /c <python> ...` also outlives `CTRL_BREAK_EVENT`, but killed alone it
+  leaves its child running. The start of `wptool serve --mock` until `ready` takes about 0.3 s; a `ShowStatus` through
+  the client about 0.2 ms.
+- **#411, the review of #421:** `wptool.client` and `wptool.compat` import and run on Python 3.9.0 (Windows), with the
+  tool started from a Python 3.15 environment. A process that a test runner starts on Windows can inherit "ignore
+  Ctrl+C" (`SetConsoleCtrlHandler(NULL, TRUE)` is inherited); `CREATE_NEW_PROCESS_GROUP` sets it for the new process.
 ## The run on WPMIT
 
 The checklist is in the plan ("Done when"). Write here, step by step, what SENTIO reported for the Z hint and the work

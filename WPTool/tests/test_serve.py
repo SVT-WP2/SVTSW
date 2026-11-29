@@ -271,3 +271,51 @@ def test_parse_request():
     request, error = parse_request(b'{"id": "1", "command": "_Echo", "params": null, "context": {"a": 1}}')
     assert error is None
     assert (request.id, request.command, request.params, request.context) == ("1", "_Echo", {}, {"a": 1})
+
+
+# The host dies during a command (#411): the reply cannot be written.
+
+
+def test_a_host_that_dies_during_a_command_ends_serve_with_1_and_the_machine_back(tmp_path, config_file, log_file):
+    """As the end of the input: the machine is given back and the connection closed; one log line, no traceback,
+    exit code 1 (not "wp-tool failed", and not 120 for a failed flush of the output at the exit of Python)."""
+    from client_steps import wait_for_log
+    from conftest import calls_by_request
+
+    with open(tmp_path / "stderr.log", "wb") as stderr:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "wptool", "serve", "--config", str(config_file), "--mock"],
+            cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, env=tool_env(),
+        )
+        try:
+            assert json.loads(proc.stdout.readline()) == READY
+            proc.stdout.readline()
+            proc.stdin.write(b'{"id": "1", "command": "Initialize"}\n{"id": "2", "command": "_Wait", "params": {"seconds": 1}}\n')
+            proc.stdin.flush()
+            assert json.loads(proc.stdout.readline())["status"] == "Success"
+            wait_for_log(log_file, "_Wait starts")
+            # The host has gone: its end of the pipe is closed while the command runs.
+            proc.stdout.close()
+            assert proc.wait(timeout=TIMEOUT_S) == 1
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    err = (tmp_path / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    assert "Traceback" not in err and "wp-tool failed" not in err and "Exception ignored" not in err, err
+    assert err.count("The output of the tool cannot be written") == 1, err
+    assert calls_by_request(log_file)[-1] == ("<end>", ["local_mode()", "disconnect()"])
+    assert "Connection to mock:0 closed" in log_file.read_text(encoding="utf-8")
+
+
+def test_a_progress_event_that_cannot_be_written_lets_the_command_end():
+    """After a broken write, a progress event is dropped (the command runs to its end); the reply is OutputClosed."""
+    class Broken(io.BytesIO):
+        def write(self, data):
+            raise BrokenPipeError("the host has gone")
+
+    writer = serve_module.ServeWriter(Broken())
+    writer.write({"id": "1", "event": "progress", "data": {}})
+    assert writer.broken == "the host has gone"
+    writer.write({"id": "1", "event": "progress", "data": {}})
+    with pytest.raises(serve_module.OutputClosed):
+        writer.write({"id": "1", "status": "Success", "data": {}})

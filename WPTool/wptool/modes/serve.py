@@ -10,7 +10,8 @@
    A blank line is skipped without a reply; a UTF-8 BOM at the start of the input is dropped.
 4. Shutdown: its reply, then exit code 0. The end of the input: the Shutdown path without a reply, exit code 0.
    Ctrl+C: the Shutdown path without a reply, exit code 130. A signal: the same, exit code 128 + its number. No
-   `status` event after the reply of Shutdown.
+   `status` event after the reply of Shutdown. A line that cannot be written (the host died during a command, the
+   pipe is broken): the Shutdown path, one log line, exit code 1 (#411).
 
 The standard output carries only these lines (contract rule 4): the caller points `sys.stdout` to the error output.
 """
@@ -18,6 +19,7 @@ The standard output carries only these lines (contract rule 4): the caller point
 from __future__ import annotations
 
 import collections
+import os
 import threading
 from typing import BinaryIO, Callable
 
@@ -69,9 +71,33 @@ class LineBox:
         return len(self._lines)
 
 
+class OutputClosed(Exception):
+    """The standard output cannot be written: the host has gone (it died during a command)."""
+
+
+class ServeWriter(ProtocolWriter):
+    """The protocol writer of serve: after a failed write (a broken pipe) every reply and event is `OutputClosed`,
+    except a `progress` event, which is dropped: the command runs to its end, as after the end of the input."""
+
+    def __init__(self, stream: BinaryIO):
+        super().__init__(stream)
+        self.broken: str | None = None
+
+    def write(self, obj: dict) -> None:
+        if self.broken is None:
+            try:
+                super().write(obj)
+                return
+            except OSError as e:
+                self.broken = str(e) or type(e).__name__
+        if obj.get("event") == "progress":
+            return
+        raise OutputClosed(self.broken)
+
+
 def serve(config: Config, stdin: BinaryIO, stdout: BinaryIO) -> int:
     """Serve requests from the binary stream `stdin`, write the protocol lines on `stdout`. Returns the exit code."""
-    writer = ProtocolWriter(stdout)
+    writer = ServeWriter(stdout)
     engine = Engine(config, events=JsonLineSink(writer.write))
     lines = LineBox()
     reader = threading.Thread(target=read_lines, args=(chunk_reader(stdin), lines), name="wptool-stdin", daemon=True)
@@ -103,8 +129,27 @@ def serve(config: Config, stdin: BinaryIO, stdout: BinaryIO) -> int:
     except KeyboardInterrupt:
         log.warning(CTRL_C_TEXT)
         return 130
+    except OutputClosed as e:
+        # As the end of the input (the host has gone), but the tool could not write a line: exit code 1.
+        log.warning("The output of the tool cannot be written (%s): the host has gone; the tool ends", e)
+        _to_null(stdout)
+        return 1
     finally:
         engine.shutdown()
+
+
+def _to_null(stream: BinaryIO) -> None:
+    """Point the file of a broken output to the null device, so that the flush of the rest of its buffer at the exit
+    of Python does not fail too (Python would end with exit code 120)."""
+    try:
+        fd = stream.fileno()
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, fd)
+        finally:
+            os.close(null)
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def chunk_reader(stream: BinaryIO) -> Callable[[], bytes]:
