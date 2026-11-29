@@ -152,7 +152,6 @@ export class SvtDbAgentNextWafersHandlers implements SvtDbAgentNextMessageHandle
         const wafer = await this.wafers.appendLocation(record.waferId, {
             generalLocation: record.generalLocation,
             date: record.date ?? null,
-            username: record.username ?? null,
             note: record.note ?? null,
             userId: context.userId,
         })

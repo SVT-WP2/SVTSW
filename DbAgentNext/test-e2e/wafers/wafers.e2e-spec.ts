@@ -269,7 +269,6 @@ describe('Wafers (e2e)', () => {
                 generalLocation: 'CERN',
                 date: '2026-03-01',
                 note: 'moved to the lab',
-                username: 'okorchak',
             }))
 
             expect(reply).toMatchObject({ type: 'UpdateWaferLocationReply', status: 'Success' })
@@ -277,7 +276,7 @@ describe('Wafers (e2e)', () => {
             const history = await setup.query('select "generalLocation", date::text, username, note from main."WaferLocation" order by id')
             expect(history).toEqual([
                 { generalLocation: LOCATION, date: await today(), username: null, note: 'Location at creation' },
-                { generalLocation: 'CERN', date: '2026-03-01', username: 'okorchak', note: 'moved to the lab' },
+                { generalLocation: 'CERN', date: '2026-03-01', username: null, note: 'moved to the lab' },
             ])
         })
 
@@ -285,7 +284,7 @@ describe('Wafers (e2e)', () => {
             const wafer = await createWafer(waferPayload())
 
             await setup.send(new SvtDbAgentKafkaWafers.UpdateWaferLocationMessage({
-                waferId: wafer.id, generalLocation: 'CERN', date: null, note: 'n', username: null,
+                waferId: wafer.id, generalLocation: 'CERN', date: null, note: 'n',
             }))
 
             const [row] = await setup.query('select date::text from main."WaferLocation" order by id desc limit 1')
@@ -312,8 +311,10 @@ describe('Wafers (e2e)', () => {
         it('returns the history oldest first with the record fields, the user ones last', async () => {
             const wafer = await createWafer(waferPayload())
             await setup.send(new SvtDbAgentKafkaWafers.UpdateWaferLocationMessage({
-                waferId: wafer.id, generalLocation: 'CERN', date: '2026-03-01', note: 'moved', username: 'okorchak',
+                waferId: wafer.id, generalLocation: 'CERN', date: '2026-03-01', note: 'moved',
             }))
+            // A row from before the users (#392) can hold the free text of a client
+            await setup.query('update main."WaferLocation" set username = ? where note = ?', ['okorchak', 'moved'])
 
             const reply = await setup.send<HistoryReply>(new SvtDbAgentKafkaWafers.GetWaferLocationHistoryMessage({ waferId: wafer.id }))
 
@@ -370,13 +371,13 @@ describe('Wafers (e2e)', () => {
 
             const created = await createAs(anna)
             const moved = await setup.send<EntityReply>(new SvtDbAgentKafkaWafers.UpdateWaferLocationMessage({
-                waferId: created.data.entity.id, generalLocation: 'CERN', date: null, note: 'moved', username: 'free text',
+                waferId: created.data.entity.id, generalLocation: 'CERN', date: null, note: 'moved',
             }), asE2eUser(bruno))
 
             expect([created.status, moved.status]).toEqual(['Success', 'Success'])
             expect(await userRows()).toEqual([
                 { userId: anna, username: null, note: 'Location at creation' },
-                { userId: bruno, username: 'free text', note: 'moved' },
+                { userId: bruno, username: null, note: 'moved' },
             ])
         })
 
@@ -394,10 +395,23 @@ describe('Wafers (e2e)', () => {
             expect(await setup.query('select "userId" from main."WaferLocation"')).toEqual([{ userId: null }])
         })
 
+        it('refuses a username in data: the user comes from the header only', async () => {
+            const wafer = await createWafer(waferPayload())
+
+            const reply = await setup.send({
+                type: 'UpdateWaferLocation',
+                data: { waferId: wafer.id, generalLocation: 'CERN', note: 'n', username: 'okorchak' },
+            })
+
+            expect(reply.status).toBe('BadRequest')
+            expect(reply.error.message).toContain('username')
+            expect(await setup.query('select username from main."WaferLocation"')).toEqual([{ username: null }])
+        })
+
         it('leaves userId NULL for a request without the header, and the reply has no user', async () => {
             const wafer = await createWafer(waferPayload())
             await setup.send(new SvtDbAgentKafkaWafers.UpdateWaferLocationMessage({
-                waferId: wafer.id, generalLocation: 'CERN', date: null, note: 'moved', username: 'free text',
+                waferId: wafer.id, generalLocation: 'CERN', date: null, note: 'moved',
             }))
 
             expect((await userRows()).map((row) => row.userId)).toEqual([null, null])
@@ -411,7 +425,7 @@ describe('Wafers (e2e)', () => {
             const created = await createAs(anna)
             const waferId = created.data.entity.id
             await setup.send(new SvtDbAgentKafkaWafers.UpdateWaferLocationMessage({
-                waferId, generalLocation: 'CERN', date: '2026-03-01', note: 'moved', username: 'free text',
+                waferId, generalLocation: 'CERN', date: '2026-03-01', note: 'moved',
             }), asE2eUser(bruno))
             await switchOffE2eUser(setup, anna)
 
@@ -424,7 +438,7 @@ describe('Wafers (e2e)', () => {
                     userId: anna, userName: 'Anna Rossi',
                 },
                 {
-                    waferId, generalLocation: 'CERN', date: '2026-03-01', note: 'moved', username: 'free text',
+                    waferId, generalLocation: 'CERN', date: '2026-03-01', note: 'moved', username: null,
                     userId: bruno, userName: 'Bruno Weber',
                 },
             ])
@@ -439,7 +453,7 @@ describe('Wafers (e2e)', () => {
             for (const login of ['bruno', 'carla', 'dario']) {
                 const user = await createE2eUser(setup, login, login)
                 await setup.send(new SvtDbAgentKafkaWafers.UpdateWaferLocationMessage({
-                    waferId, generalLocation: 'CERN', date: null, note: login, username: null,
+                    waferId, generalLocation: 'CERN', date: null, note: login,
                 }), asE2eUser(user))
             }
             const four = await countE2eQueries(setup, () => history(waferId))

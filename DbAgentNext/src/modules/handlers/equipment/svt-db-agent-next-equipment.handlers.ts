@@ -111,7 +111,6 @@ export class SvtDbAgentNextEquipmentHandlers implements SvtDbAgentNextMessageHan
         const equipment = await this.equipment.appendLocation(record.equipmentId, {
             generalLocation: record.generalLocation,
             date: record.date ?? null,
-            username: record.username ?? null,
             note: record.note ?? null,
             userId: context.userId,
         })

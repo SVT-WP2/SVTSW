@@ -1,7 +1,11 @@
-import { EpicEquipment, EpicEquipmentCreateRequest, EpicEquipmentLocationHistoryRecord } from 'svt-ts-types'
+import {
+    EpicEquipment,
+    EpicEquipmentCreateRequest,
+    EpicEquipmentLocationHistoryRecord,
+    EpicEquipmentLocationUpdateRequest,
+} from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
-import { EpicEquipmentLocationUpdate } from '../models'
 
 import { SvtDbAgentKafka } from './svt-db-agent-kafka'
 
@@ -67,10 +71,10 @@ export namespace SvtDbAgentKafkaEquipment {
     // LOCATION
 
     /**
-     * `data` of `UpdateEquipmentLocation`: the move, without the `userId` and `userName` of a history record (the DB
-     * agent takes the user from the header `svt_userId`).
+     * `data` of `UpdateEquipmentLocation`: the HTTP body plus the equipment id. It has no user: the DB agent takes
+     * the user from the header `svt_userId`.
      */
-    export type UpdateEquipmentLocationMessageData = EpicEquipmentLocationUpdate & {
+    export type UpdateEquipmentLocationMessageData = EpicEquipmentLocationUpdateRequest & {
         equipmentId: number
     }
 

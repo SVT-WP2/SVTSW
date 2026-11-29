@@ -101,7 +101,7 @@ export class EpicDbAgentWafersService {
     updateWaferLocation(location: SvtDbAgentKafkaWafers.UpdateWaferLocationMessageData, userId: number | null): Observable<EpicWafer> {
         this.wafersLocationHistory[location.waferId] = [
             ...(this.wafersLocationHistory[location.waferId] ?? []),
-            { ...location, username: location.username ?? null, userId, userName: null },
+            { ...location, username: null, userId, userName: null },
         ]
 
         return this.updateWafer(location.waferId, { generalLocation: location.generalLocation })

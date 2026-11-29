@@ -109,13 +109,18 @@ still auto-creating, and the boot would end.
   envelope, the `SvtDbAgentKafka<X>` namespaces and the wire types. Same rule as `svt-ts-types` — no decorators,
   no framework imports — but it is its own entry point, not exported by the `svt-ts-types` barrel, and Angular code
   must not import it (the root `eslint.config.mjs` rejects it). The messages carry the `svt-ts-types` types
-  directly; a separate wire type (`EpicSvtTestEntity`, the `*LocationUpdate` types) exists only where the Kafka
-  shape differs from the HTTP one.
+  directly; a separate wire type (`EpicSvtTestEntity`) exists only where the Kafka shape differs from the HTTP
+  one.
 - `libs/epic/*` is Node-only, shared between `epic-measure-api` and `epic-db-agent`: the decorated DTO classes and
   the RxJS / NestJS helpers around the Kafka contract (`mapEpicKafkaMessageData()`, `processKafkaReplyError()`).
 - **Every BFF route needs a session unless it is marked `@EpicPublic()`** (the global `EpicAuthGuard`). A route
   for some roles only takes `@EpicRoles(SvtUserRole.X)`. The SPA keeps no user, password or hash: the session is
   an `HttpOnly` cookie ([docs/ARCHITECTURE.md §10](docs/ARCHITECTURE.md#10-authentication)).
+- **A part of the SPA for some roles only** goes through the helpers of `epic-ui/common/auth`, never a role compared
+  by hand: the pipe `epicHasRole` in a template (`@if ('Expert' | epicHasRole) { … }`, no structural directive),
+  `EpicAuthRoles.filterByRole` with `minimumRole` for a list of tabs or menu entries, `EpicAuthService.hasRole` /
+  `hasRole$` in code, `AppRoleGuard` for a route. A role is a minimum (User < Expert < Developer < Admin). They only
+  hide: the BFF refuses what a role may not use.
 - Angular components are **standalone** (`imports: [...]`), except a few legacy `NgModule` feature modules.
 - Angular UI code must never import from `libs/epic/*`. For the DB-agent-backed domains `epic-ui/api` holds the
   HTTP clients only — the types come from `svt-ts-types`. `iv-mnt` and `tcp` (BFF endpoints that are not DB-agent

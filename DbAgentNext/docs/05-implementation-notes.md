@@ -129,7 +129,7 @@ src/
 - **Location pattern** (wafers, chips, equipment):
   - `createWithLocation` writes the parent and a first history row with the note `Location at creation` and the
     `userId` of the input.
-  - `appendLocation(id, { generalLocation, date?, username, note, userId })` writes a history row and sets the parent's
+  - `appendLocation(id, { generalLocation, date?, note, userId })` writes a history row and sets the parent's
     `generalLocation` to that row's value (X-9: the row just written is current).
   - `findLocationHistory(id)` orders by `id` and populates `user`. The input type `SvtDbLocationInput` is in
     `db/data/common`.
@@ -217,7 +217,7 @@ Implementation details behind the decisions of [01 §6](01-behaviour-decisions.m
 
 - **Wafers.** `CreateWafer` writes the wafer, its `Location at creation` row and all ASICs (`em.insertMany`) in one
   transaction. `UpdateWaferLocation` is validated with an app-local DTO (`SvtDbAgentNextWaferLocationRecordDto`):
-  the contract's record DTO had no validators on `note` and `username`, which the whitelist would reject.
+  the contract's record DTO had no validators on `note`, which the whitelist would reject.
 - **ASICs.** `chipId` on every item comes from one extra query per page (the `Chip` rows of the page's ASIC ids).
 - **Chips.** `familyType` comes from a populated `asic` relation; the `familyTypes` filter is a condition on that
   relation. The e2e harness boots the application with `SVT_DB_AGENT_FEATURE_CHIP_BLOCKS` for

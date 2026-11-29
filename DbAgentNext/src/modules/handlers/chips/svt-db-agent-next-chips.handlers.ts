@@ -156,7 +156,6 @@ export class SvtDbAgentNextChipsHandlers implements SvtDbAgentNextMessageHandler
         const chip = await this.chips.appendLocation(record.chipId, {
             generalLocation: record.generalLocation,
             date: record.date ?? null,
-            username: record.username ?? null,
             note: record.note ?? null,
             userId: context.userId,
         })

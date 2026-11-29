@@ -64,13 +64,7 @@ export class EpicEquipmentController {
     async updateLocation(@Param('equipmentId', ParseIntPipe) equipmentId: number, @Body() body: EpicEquipmentLocationUpdateRequestDto) {
         const equipment = await processKafkaReplyError(() => (
             firstValueFrom(
-                this.epicEquipmentService.updateEquipmentLocation(
-                    +equipmentId,
-                    {
-                        ...body,
-                        username: null,
-                    },
-                ),
+                this.epicEquipmentService.updateEquipmentLocation(+equipmentId, body),
             )
         ))
 

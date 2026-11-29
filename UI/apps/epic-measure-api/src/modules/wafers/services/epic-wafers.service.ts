@@ -2,8 +2,14 @@ import { Inject, Injectable, OnModuleInit } from '@nestjs/common'
 import { ClientKafka } from '@nestjs/microservices'
 import { mapEpicKafkaMessageData, mapSvtDbAgentEntityReplyData, mapSvtDbAgentListReplyData } from 'epic/entities'
 import { Observable } from 'rxjs'
-import { EpicWafer, EpicWaferCreateRequest, EpicWaferLocationHistoryRecord, EpicWaferUpdateRequest } from 'svt-ts-types'
-import { EpicWaferLocationUpdate, SvtDbAgentKafka, SvtDbAgentKafkaWafers } from 'svt-ts-types/kafka'
+import {
+    EpicWafer,
+    EpicWaferCreateRequest,
+    EpicWaferLocationHistoryRecord,
+    EpicWaferLocationUpdateRequest,
+    EpicWaferUpdateRequest,
+} from 'svt-ts-types'
+import { SvtDbAgentKafka, SvtDbAgentKafkaWafers } from 'svt-ts-types/kafka'
 
 import { sendEpicDbAgentRequest } from '../../../common'
 import { EpicWafersSvc } from '../models'
@@ -53,7 +59,7 @@ export class EpicWafersService implements OnModuleInit {
             )
     }
 
-    updateWaferLocation(waferId: number, update: EpicWaferLocationUpdate): Observable<EpicWafer> {
+    updateWaferLocation(waferId: number, update: EpicWaferLocationUpdateRequest): Observable<EpicWafer> {
         const message = new SvtDbAgentKafkaWafers.UpdateWaferLocationMessage({
             waferId,
             ...update,

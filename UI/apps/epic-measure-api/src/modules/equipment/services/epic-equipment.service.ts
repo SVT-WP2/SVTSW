@@ -2,8 +2,13 @@ import { Inject, Injectable, OnModuleInit } from '@nestjs/common'
 import { ClientKafka } from '@nestjs/microservices'
 import { mapEpicKafkaMessageData, mapSvtDbAgentEntityReplyData, mapSvtDbAgentListReplyData } from 'epic/entities'
 import { Observable } from 'rxjs'
-import { EpicEquipment, EpicEquipmentCreateRequest, EpicEquipmentLocationHistoryRecord } from 'svt-ts-types'
-import { EpicEquipmentLocationUpdate, SvtDbAgentKafka, SvtDbAgentKafkaEquipment } from 'svt-ts-types/kafka'
+import {
+    EpicEquipment,
+    EpicEquipmentCreateRequest,
+    EpicEquipmentLocationHistoryRecord,
+    EpicEquipmentLocationUpdateRequest,
+} from 'svt-ts-types'
+import { SvtDbAgentKafka, SvtDbAgentKafkaEquipment } from 'svt-ts-types/kafka'
 
 import { sendEpicDbAgentRequest } from '../../../common'
 import { EpicEquipmentSvc } from '../models'
@@ -44,7 +49,7 @@ export class EpicEquipmentService implements OnModuleInit {
             )
     }
 
-    updateEquipmentLocation(equipmentId: number, update: EpicEquipmentLocationUpdate): Observable<EpicEquipment> {
+    updateEquipmentLocation(equipmentId: number, update: EpicEquipmentLocationUpdateRequest): Observable<EpicEquipment> {
         const message = new SvtDbAgentKafkaEquipment.UpdateEquipmentLocationMessage({
             equipmentId,
             ...update,

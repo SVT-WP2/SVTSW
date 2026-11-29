@@ -154,7 +154,7 @@ export class EpicDbAgentChipsService {
     updateChipLocation(location: SvtDbAgentKafkaChips.UpdateChipLocationMessageData, userId: number | null): Observable<EpicChip> {
         this.chipsLocationHistory[location.chipId] = [
             ...(this.chipsLocationHistory[location.chipId] ?? []),
-            { ...location, username: location.username ?? null, userId, userName: null },
+            { ...location, username: null, userId, userName: null },
         ]
 
         return this.updateChip(location.chipId, { generalLocation: location.generalLocation })

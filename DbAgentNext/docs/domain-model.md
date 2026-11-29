@@ -155,8 +155,8 @@ Wafers, chips and equipment have a current location (`generalLocation`) and a lo
   The two writes are one transaction.
 - The history is only added to. The agent reads it in the order in which the rows were written.
 - A history row has a day (`date`), not a time.
-- A move records the user of the request (§4.5). The free text `username` of a move is stored as the client sends
-  it; the UI sends none. **Open:** whether `username` goes.
+- A move records the user of the request (§4.5). A move has no free text `username` (#392): the agent refuses it.
+  The column keeps the names of older rows.
 - A wafer probe machine and a test setup have a location and no history. A probe card has a location from its own
   enum type and no history.
 
@@ -297,7 +297,7 @@ A decision on one of these points changes the model, and then it changes this pa
 | The enum type `blockType` | Its name on the wire is `chipBlockType`. The rename in the database is planned ([02 §2](02-database-migration.md#2-what-migration-1-adds)). |
 | The removal of a probe card | It leaves no history row. A status column on `ProbeCardInstalledInMachine` is proposed. |
 | The meaning of the orientations | One enum type serves the wafer and the probe card. What each orientation describes is not written down. |
-| The free text `username` of a history row | It stays beside `userId`: older rows hold a name there, and a client without a user id may send one. Its removal is not decided. |
+| The free text `username` of a history row | A move cannot send it any more (#392), so the agent writes no value there. The column stays for the names of older rows. Its removal from the schema is not decided. |
 | `UpdateSvtTestType` | It replaces the list of DUT types. The owners of the clients did not confirm this meaning. |
 | Several devices for one test | The link tables permit it. The agent writes one. |
 | The order of start and finish of a test | Not enforced. Who enforces it is not decided. |

@@ -96,13 +96,7 @@ export class EpicWafersController {
     async updateLocation(@Param('waferId', ParseIntPipe) waferId: number, @Body() body: EpicWaferLocationUpdateRequestDto) {
         const wafer = await processKafkaReplyError(() => (
             firstValueFrom(
-                this.epicWafersService.updateWaferLocation(
-                    +waferId,
-                    {
-                        ...body,
-                        username: null,
-                    },
-                ),
+                this.epicWafersService.updateWaferLocation(+waferId, body),
             )
         ))
 

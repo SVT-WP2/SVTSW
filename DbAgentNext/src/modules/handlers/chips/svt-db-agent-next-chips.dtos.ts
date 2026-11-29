@@ -51,9 +51,9 @@ export class SvtDbAgentNextChipCreateManyDto implements EpicChipCreateManyReques
 
 /**
  * `UpdateChipLocation` payload: the move. The contract DTO in `epic/entities` is a reply shape without validators
- * on `note` and `username`, so the request is validated with this one: `date` and `username` may be `null` or
- * absent (the database stamps the day), `note` may be absent. The `userId` and `userName` of a history record are
- * reply fields: the agent takes the user from the header `svt_userId`, and an unknown key is refused.
+ * on `note`, so the request is validated with this one: `date` may be `null` or absent (the database stamps the
+ * day), `note` may be absent. The request has no user: the agent takes it from the header `svt_userId`, and an
+ * unknown key such as `username` or `userId` is refused.
  */
 export class SvtDbAgentNextChipLocationRecordDto implements SvtDbAgentKafkaChips.UpdateChipLocationMessageData {
 
@@ -70,9 +70,5 @@ export class SvtDbAgentNextChipLocationRecordDto implements SvtDbAgentKafkaChips
     @IsOptional()
     @IsString()
     note!: string
-
-    @IsOptional()
-    @IsString()
-    username!: string | null
 
 }

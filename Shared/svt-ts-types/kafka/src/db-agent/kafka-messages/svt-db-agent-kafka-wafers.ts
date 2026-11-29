@@ -1,7 +1,12 @@
-import { EpicWafer, EpicWaferCreateRequest, EpicWaferLocationHistoryRecord, EpicWaferUpdateRequest } from 'svt-ts-types'
+import {
+    EpicWafer,
+    EpicWaferCreateRequest,
+    EpicWaferLocationHistoryRecord,
+    EpicWaferLocationUpdateRequest,
+    EpicWaferUpdateRequest,
+} from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
-import { EpicWaferLocationUpdate } from '../models'
 
 import { SvtDbAgentKafka } from './svt-db-agent-kafka'
 
@@ -89,10 +94,10 @@ export namespace SvtDbAgentKafkaWafers {
     // LOCATION
 
     /**
-     * `data` of `UpdateWaferLocation`: the move, without the `userId` and `userName` of a history record (the DB
-     * agent takes the user from the header `svt_userId`).
+     * `data` of `UpdateWaferLocation`: the HTTP body plus the wafer id. It has no user: the DB agent takes
+     * the user from the header `svt_userId`.
      */
-    export type UpdateWaferLocationMessageData = EpicWaferLocationUpdate & {
+    export type UpdateWaferLocationMessageData = EpicWaferLocationUpdateRequest & {
         waferId: number
     }
 

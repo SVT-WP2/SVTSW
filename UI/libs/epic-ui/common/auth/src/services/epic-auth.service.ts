@@ -5,6 +5,8 @@ import { isEqual } from 'lodash-es'
 import { BehaviorSubject, catchError, distinctUntilChanged, map, Observable, of, shareReplay, tap, throwError } from 'rxjs'
 import { SvtAuthUser } from 'svt-ts-types'
 
+import { EpicAuthRoles } from '../models'
+
 
 export type EpicAuthAuthorization = {
     isAuthorized: boolean
@@ -54,6 +56,23 @@ export class EpicAuthService {
 
     get isLoggedIn(): boolean {
         return !!this._user$.getValue()
+    }
+
+    /**
+     * True when the logged-in user has `minimum` or a role above it (User < Expert < Developer < Admin); false without a
+     * user. It only decides what the page shows: the BFF refuses what a role may not use.
+     */
+    hasRole(minimum: EpicAuthRoles.Role): boolean {
+        return EpicAuthRoles.hasRole(this.user, minimum)
+    }
+
+    /** `hasRole(minimum)` now, and again after each change of the user (a log-in, a log-out, a new own role). */
+    hasRole$(minimum: EpicAuthRoles.Role): Observable<boolean> {
+        return this.user$
+            .pipe(
+                map(user => EpicAuthRoles.hasRole(user, minimum)),
+                distinctUntilChanged(),
+            )
     }
 
     /** Logs in at the BFF. A failure is an `Error` whose message the log-in page shows. */

@@ -1,49 +1,49 @@
-﻿import { Component, inject, Signal } from '@angular/core'
+﻿import { Component, computed, inject, Signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { RouterOutlet } from '@angular/router'
-import { EpicAuthService } from 'epic-ui/common/auth'
+import { EpicAuthRoles, EpicAuthService } from 'epic-ui/common/auth'
 import { EpicNavTabs, EpicTabsModule } from 'epic-ui/common/components'
 import { EpicLayoutLightModule } from 'epic-ui/common/layout'
 import { BaseComponent } from 'epic-ui/utils'
-import { map } from 'rxjs'
-import { SvtUserRole, isSvtUserRoleAtLeast } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 
 
 /**
- * The tabs of the Administration area for a user of `role`. "Users" is shown to an Admin only; the other tabs to every
- * logged-in user (D13).
+ * Every tab of the Administration area. A tab with `minimumRole` is for that role and the roles above it: "Users" for
+ * an Admin only. The other tabs are open to every logged-in user (D13).
  */
-export function getEpicAdminNavTabs(role: SvtUserRole | null | undefined): EpicNavTabs.NavTabInfo[] {
-    const tabs: EpicNavTabs.NavTabInfo[] = [
-        {
-            routerLink: './general',
-            label: 'General',
-            routerLinkActiveOptions: { exact: false },
-        },
-        {
-            routerLink: './svt-test',
-            label: 'SVT Test',
-            routerLinkActiveOptions: { exact: false },
-        },
-        {
-            routerLink: './enums',
-            label: 'Enums',
-            routerLinkActiveOptions: { exact: false },
-        },
-        {
-            routerLink: './tools',
-            label: 'Tools',
-            routerLinkActiveOptions: { exact: false },
-        },
-    ]
-    if (role && isSvtUserRoleAtLeast(role, SvtUserRole.Admin)) {
-        tabs.push({
-            routerLink: './users',
-            label: 'Users',
-            routerLinkActiveOptions: { exact: false },
-        })
-    }
-    return tabs
+export const EPIC_ADMIN_NAV_TABS: readonly (EpicNavTabs.NavTabInfo & EpicAuthRoles.Restricted)[] = [
+    {
+        routerLink: './general',
+        label: 'General',
+        routerLinkActiveOptions: { exact: false },
+    },
+    {
+        routerLink: './svt-test',
+        label: 'SVT Test',
+        routerLinkActiveOptions: { exact: false },
+    },
+    {
+        routerLink: './enums',
+        label: 'Enums',
+        routerLinkActiveOptions: { exact: false },
+    },
+    {
+        routerLink: './tools',
+        label: 'Tools',
+        routerLinkActiveOptions: { exact: false },
+    },
+    {
+        routerLink: './users',
+        label: 'Users',
+        routerLinkActiveOptions: { exact: false },
+        minimumRole: SvtUserRole.Admin,
+    },
+]
+
+/** The tabs of the Administration area that `user` sees, in their order. */
+export function getEpicAdminNavTabs(user: EpicAuthRoles.RoleHolder | null | undefined): EpicNavTabs.NavTabInfo[] {
+    return EpicAuthRoles.filterByRole(EPIC_ADMIN_NAV_TABS, user)
 }
 
 @Component({
@@ -64,10 +64,9 @@ export class EpicAdminPageComponent extends BaseComponent {
 
     constructor() {
         super()
-        this.navTabs = toSignal(
-            this.epicAuthService.user$.pipe(map((user) => getEpicAdminNavTabs(user?.role))),
-            { initialValue: getEpicAdminNavTabs(this.epicAuthService.user?.role) },
-        )
+        // The tabs follow the logged-in user: a new own role shows or hides "Users" at once.
+        const user = toSignal(this.epicAuthService.user$, { initialValue: this.epicAuthService.user })
+        this.navTabs = computed(() => getEpicAdminNavTabs(user()))
     }
 
 }

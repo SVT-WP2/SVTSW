@@ -186,4 +186,39 @@ describe('EpicAuthService', () => {
 
     })
 
+    describe('hasRole and hasRole$', () => {
+
+        it('are false without a logged-in user', async () => {
+            expect(service.hasRole('User')).toBe(false)
+            expect(await firstValueFrom(service.hasRole$('User'))).toBe(false)
+        })
+
+        it('answer for the role of the logged-in user: its role and the roles below it', async () => {
+            const result = firstValueFrom(service.login('jane.doe', 'secret-of-the-test'))
+            http.expectOne('/api/auth/login').flush(jane)
+            await result
+
+            expect(service.hasRole(SvtUserRole.User)).toBe(true)
+            expect(service.hasRole('Expert')).toBe(true)
+            expect(service.hasRole('Developer')).toBe(false)
+            expect(service.hasRole(SvtUserRole.Admin)).toBe(false)
+        })
+
+        it('hasRole$ emits again only when the answer changes', async () => {
+            const answers: boolean[] = []
+            const subscription = service.hasRole$('Expert').subscribe((answer) => answers.push(answer))
+
+            const result = firstValueFrom(service.login('jane.doe', 'secret-of-the-test'))
+            http.expectOne('/api/auth/login').flush(jane)
+            await result
+            service.updateCurrentUser({ ...jane, name: 'Jane D.' })
+            service.updateCurrentUser({ ...jane, role: SvtUserRole.User })
+            service.clearUser()
+            subscription.unsubscribe()
+
+            expect(answers).toEqual([false, true, false])
+        })
+
+    })
+
 })

@@ -146,14 +146,14 @@ describe('Equipment (e2e)', () => {
             const equipment = await createEquipment(CREATE)
 
             const reply = await setup.send<EntityReply>(new SvtDbAgentKafkaEquipment.UpdateEquipmentLocationMessage({
-                equipmentId: equipment.id, generalLocation: 'Prague', date: '2026-03-01', note: 'shipped to the lab', username: 'okorchak',
+                equipmentId: equipment.id, generalLocation: 'Prague', date: '2026-03-01', note: 'shipped to the lab',
             }))
 
             expect(reply).toMatchObject({ type: 'UpdateEquipmentLocationReply', status: 'Success' })
             expect(reply.data).toEqual({ entity: { ...EQUIPMENT_1, generalLocation: 'Prague' } })
             expect(await locationRows()).toEqual([
                 { equipmentId: 1, generalLocation: 'CERN', date: await today(), username: null, note: 'Location at creation' },
-                { equipmentId: 1, generalLocation: 'Prague', date: '2026-03-01', username: 'okorchak', note: 'shipped to the lab' },
+                { equipmentId: 1, generalLocation: 'Prague', date: '2026-03-01', username: null, note: 'shipped to the lab' },
             ])
             expect((await getAll()).items).toEqual([{ ...EQUIPMENT_1, generalLocation: 'Prague' }])
         })
@@ -161,10 +161,10 @@ describe('Equipment (e2e)', () => {
         it('answers NotFound for unknown equipment and BadRequest for an unknown location or a malformed record', async () => {
             await createEquipment(CREATE)
             const notFound = await setup.send(new SvtDbAgentKafkaEquipment.UpdateEquipmentLocationMessage({
-                equipmentId: 999, generalLocation: 'CERN', date: null, note: '', username: null,
+                equipmentId: 999, generalLocation: 'CERN', date: null, note: '',
             }))
             const badLocation = await setup.send(new SvtDbAgentKafkaEquipment.UpdateEquipmentLocationMessage({
-                equipmentId: 1, generalLocation: 'Moon', date: null, note: '', username: null,
+                equipmentId: 1, generalLocation: 'Moon', date: null, note: '',
             }))
             const malformed = await setup.send({ type: 'UpdateEquipmentLocation', data: { equipmentId: 'one', generalLocation: 'CERN' } })
 
@@ -186,8 +186,10 @@ describe('Equipment (e2e)', () => {
         it('returns the history oldest first with the record fields, the user ones last', async () => {
             const equipment = await createEquipment(CREATE)
             await setup.send(new SvtDbAgentKafkaEquipment.UpdateEquipmentLocationMessage({
-                equipmentId: equipment.id, generalLocation: 'Prague', date: '2026-03-01', note: 'moved', username: 'okorchak',
+                equipmentId: equipment.id, generalLocation: 'Prague', date: '2026-03-01', note: 'moved',
             }))
+            // A row from before the users (#392) can hold the free text of a client
+            await setup.query('update main."EquipmentLocation" set username = ? where note = ?', ['okorchak', 'moved'])
 
             const reply = await setup.send<HistoryReply>(
                 new SvtDbAgentKafkaEquipment.GetEquipmentLocationHistoryMessage({ equipmentId: equipment.id }),
@@ -237,7 +239,7 @@ describe('Equipment (e2e)', () => {
 
         function move(equipmentId: number, userId: number | null) {
             return setup.send(new SvtDbAgentKafkaEquipment.UpdateEquipmentLocationMessage({
-                equipmentId, generalLocation: 'Prague', date: null, note: 'moved', username: 'free text',
+                equipmentId, generalLocation: 'Prague', date: null, note: 'moved',
             }), userId === null ? undefined : asE2eUser(userId))
         }
 
@@ -258,7 +260,7 @@ describe('Equipment (e2e)', () => {
             const moved = await move(equipment.id, bruno)
 
             expect(moved.status, moved.error.message).toBe('Success')
-            expect(await userRows()).toEqual([{ userId: anna, username: null }, { userId: bruno, username: 'free text' }])
+            expect(await userRows()).toEqual([{ userId: anna, username: null }, { userId: bruno, username: null }])
         })
 
         it('refuses a userId in data: the user comes from the header only', async () => {
@@ -273,6 +275,19 @@ describe('Equipment (e2e)', () => {
             expect(reply.status).toBe('BadRequest')
             expect(reply.error.message).toContain('userId')
             expect(await setup.query('select "userId" from main."EquipmentLocation"')).toEqual([{ userId: null }])
+        })
+
+        it('refuses a username in data: the user comes from the header only', async () => {
+            const equipment = await createEquipment(CREATE)
+
+            const reply = await setup.send({
+                type: 'UpdateEquipmentLocation',
+                data: { equipmentId: equipment.id, generalLocation: 'CERN', note: 'n', username: 'okorchak' },
+            })
+
+            expect(reply.status).toBe('BadRequest')
+            expect(reply.error.message).toContain('username')
+            expect(await setup.query('select username from main."EquipmentLocation"')).toEqual([{ username: null }])
         })
 
         it('leaves userId NULL for a request without the header, and the reply has no user', async () => {
@@ -296,7 +311,7 @@ describe('Equipment (e2e)', () => {
             expect(reply.status, reply.error.message).toBe('Success')
             expect(reply.data.items).toMatchObject([
                 { generalLocation: 'CERN', username: null, userId: anna, userName: 'Anna Rossi' },
-                { generalLocation: 'Prague', username: 'free text', userId: bruno, userName: 'Bruno Weber' },
+                { generalLocation: 'Prague', username: null, userId: bruno, userName: 'Bruno Weber' },
             ])
         })
 

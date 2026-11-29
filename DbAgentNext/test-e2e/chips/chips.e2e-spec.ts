@@ -324,24 +324,23 @@ describe('Chips (e2e)', () => {
                 generalLocation: 'Prague',
                 date: '2026-03-01',
                 note: 'moved to the lab',
-                username: 'okorchak',
             }))
 
             expect(reply).toMatchObject({ type: 'UpdateChipLocationReply', status: 'Success' })
             expect(reply.data).toEqual({ entity: { ...CHIP_1, generalLocation: 'Prague' } })
             expect(await locationRows()).toEqual([
                 { chipId: 1, generalLocation: 'CERN', date: await today(), username: null, note: 'Location at creation' },
-                { chipId: 1, generalLocation: 'Prague', date: '2026-03-01', username: 'okorchak', note: 'moved to the lab' },
+                { chipId: 1, generalLocation: 'Prague', date: '2026-03-01', username: null, note: 'moved to the lab' },
             ])
             expect((await getAll()).items).toEqual([{ ...CHIP_1, generalLocation: 'Prague' }])
         })
 
-        it('stamps today when the date is null and accepts a null username and no note', async () => {
+        it('stamps today when the date is null and accepts no note', async () => {
             const chip = await createChip({ serialNumber: 'C-1', asicId: MOSAIX_ASIC_ID, generalLocation: 'CERN' })
 
             const reply = await setup.send({
                 type: 'UpdateChipLocation',
-                data: { chipId: chip.id, generalLocation: 'BNL', date: null, username: null },
+                data: { chipId: chip.id, generalLocation: 'BNL', date: null },
             })
 
             expect(reply.status, reply.error.message).toBe('Success')
@@ -351,10 +350,10 @@ describe('Chips (e2e)', () => {
 
         it('answers NotFound for an unknown chip and BadRequest for an unknown location or a malformed record', async () => {
             const notFound = await setup.send(new SvtDbAgentKafkaChips.UpdateChipLocationMessage({
-                chipId: 999, generalLocation: 'CERN', date: null, note: '', username: null,
+                chipId: 999, generalLocation: 'CERN', date: null, note: '',
             }))
             const badLocation = await setup.send(new SvtDbAgentKafkaChips.UpdateChipLocationMessage({
-                chipId: 1, generalLocation: 'Moon', date: null, note: '', username: null,
+                chipId: 1, generalLocation: 'Moon', date: null, note: '',
             }))
             const malformed = await setup.send({ type: 'UpdateChipLocation', data: { chipId: 'one', generalLocation: 'CERN' } })
 
@@ -376,8 +375,10 @@ describe('Chips (e2e)', () => {
         it('returns the history oldest first with the record fields, the user ones last', async () => {
             const chip = await createChip({ serialNumber: 'C-1', asicId: MOSAIX_ASIC_ID, generalLocation: 'CERN' })
             await send(new SvtDbAgentKafkaChips.UpdateChipLocationMessage({
-                chipId: chip.id, generalLocation: 'Prague', date: '2026-03-01', note: 'moved', username: 'okorchak',
+                chipId: chip.id, generalLocation: 'Prague', date: '2026-03-01', note: 'moved',
             }))
+            // A row from before the users (#392) can hold the free text of a client
+            await setup.query('update main."ChipLocation" set username = ? where note = ?', ['okorchak', 'moved'])
 
             const reply = await setup.send<HistoryReply>(new SvtDbAgentKafkaChips.GetChipLocationHistoryMessage({ chipId: chip.id }))
 
@@ -425,7 +426,7 @@ describe('Chips (e2e)', () => {
 
         function move(chipId: number, generalLocation: string, userId: number | null) {
             return setup.send(new SvtDbAgentKafkaChips.UpdateChipLocationMessage({
-                chipId, generalLocation, date: null, note: 'moved', username: 'free text',
+                chipId, generalLocation, date: null, note: 'moved',
             }), userId === null ? undefined : asE2eUser(userId))
         }
 
@@ -441,7 +442,7 @@ describe('Chips (e2e)', () => {
             expect([created.status, moved.status]).toEqual(['Success', 'Success'])
             expect(await userRows()).toEqual([
                 { chipId: 1, userId: anna, username: null },
-                { chipId: 1, userId: bruno, username: 'free text' },
+                { chipId: 1, userId: bruno, username: null },
             ])
         })
 
@@ -476,6 +477,19 @@ describe('Chips (e2e)', () => {
             expect(await setup.query('select "userId" from main."ChipLocation"')).toEqual([{ userId: null }])
         })
 
+        it('refuses a username in data: the user comes from the header only', async () => {
+            const chip = await createChip({ serialNumber: 'C-1', asicId: MOSAIX_ASIC_ID, generalLocation: 'CERN' })
+
+            const reply = await setup.send({
+                type: 'UpdateChipLocation',
+                data: { chipId: chip.id, generalLocation: 'CERN', note: 'n', username: 'okorchak' },
+            })
+
+            expect(reply.status).toBe('BadRequest')
+            expect(reply.error.message).toContain('username')
+            expect(await setup.query('select username from main."ChipLocation"')).toEqual([{ username: null }])
+        })
+
         it('leaves userId NULL for a request without the header, and the reply has no user', async () => {
             const chip = await createChip({ serialNumber: 'C-1', asicId: MOSAIX_ASIC_ID, generalLocation: 'CERN' })
             await send(new SvtDbAgentKafkaChips.CreateManyChipsMessage({
@@ -502,7 +516,7 @@ describe('Chips (e2e)', () => {
             expect(reply.status, reply.error.message).toBe('Success')
             expect(reply.data.items).toMatchObject([
                 { generalLocation: 'CERN', username: null, userId: anna, userName: 'Anna Rossi' },
-                { generalLocation: 'Prague', username: 'free text', userId: bruno, userName: 'Bruno Weber' },
+                { generalLocation: 'Prague', username: null, userId: bruno, userName: 'Bruno Weber' },
             ])
         })
 

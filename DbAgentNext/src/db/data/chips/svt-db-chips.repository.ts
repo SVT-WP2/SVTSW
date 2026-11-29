@@ -145,7 +145,6 @@ export class SvtDbChipsRepository {
             em.create(SvtDbChipLocationEntity, {
                 chip,
                 generalLocation: location.generalLocation,
-                username: location.username ?? null,
                 user: location.userId,
                 note: location.note ?? null,
                 ...(location.date ? { date: location.date } : {}),

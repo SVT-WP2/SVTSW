@@ -197,7 +197,7 @@ The location history of a wafer: one row for each move, and one row for the crea
 | `waferId` | `integer` | no |  | FK → `Wafer.id` | The wafer. |
 | `generalLocation` | enum `wpGeneralLocation` | no |  |  | The location after this move. |
 | `date` | `date` | yes | `CURRENT_DATE` |  | The day of the move. |
-| `username` | `varchar(50)` | yes |  |  | Free text from the client, stored as sent. `NULL` on the row that a create message writes. A row written before migration 6 may hold a name here. |
+| `username` | `varchar(50)` | yes |  |  | Free text that a client could send with a move before #392. The agent does not write it: it is `NULL` on a row that the agent writes. A row written before migration 6 may hold a name here. |
 | `note` | `text` | yes |  |  | Free text. `Location at creation` on the row that a create message writes. |
 | `id` | `integer` | no | identity | PK | Surrogate key. The agent reads the history of a wafer in the order of this column. |
 | `userId` | `integer` | yes |  | FK → `SvtUser.id` | The user of the request that wrote the row (the header `svt_userId`). `NULL` for a request without the header, and on the rows written before migration 6. |
@@ -244,7 +244,7 @@ The location history of a chip.
 | `chipId` | `integer` | no |  | FK → `Chip.id` | The chip. |
 | `generalLocation` | enum `wpGeneralLocation` | no |  |  | The location after this move. |
 | `date` | `date` | yes | `CURRENT_DATE` |  | The day of the move. |
-| `username` | `varchar(50)` | yes |  |  | Free text from the client, stored as sent. `NULL` on the row that a create message writes. A row written before migration 6 may hold a name here. |
+| `username` | `varchar(50)` | yes |  |  | Free text that a client could send with a move before #392. The agent does not write it: it is `NULL` on a row that the agent writes. A row written before migration 6 may hold a name here. |
 | `note` | `text` | yes |  |  | Free text. `Location at creation` on the row that a create message writes. |
 | `id` | `integer` | no | identity | PK | Surrogate key. The agent reads the history of a chip in the order of this column. |
 | `userId` | `integer` | yes |  | FK → `SvtUser.id` | The user of the request that wrote the row (the header `svt_userId`). `NULL` for a request without the header, and on the rows written before migration 6. |
@@ -480,7 +480,7 @@ The location history of an instrument.
 | `equipmentId` | `integer` | no |  | FK → `Equipment.id` | The instrument. |
 | `generalLocation` | enum `wpGeneralLocation` | no |  |  | The location after this move. |
 | `date` | `date` | yes | `CURRENT_DATE` |  | The day of the move. |
-| `username` | `varchar(50)` | yes |  |  | Free text from the client, stored as sent. `NULL` on the row that a create message writes. A row written before migration 6 may hold a name here. |
+| `username` | `varchar(50)` | yes |  |  | Free text that a client could send with a move before #392. The agent does not write it: it is `NULL` on a row that the agent writes. A row written before migration 6 may hold a name here. |
 | `note` | `text` | yes |  |  | Free text. `Location at creation` on the row that a create message writes. |
 | `id` | `integer` | no | identity | PK | Surrogate key. The agent reads the history of a instrument in the order of this column. |
 | `userId` | `integer` | yes |  | FK → `SvtUser.id` | The user of the request that wrote the row (the header `svt_userId`). `NULL` for a request without the header, and on the rows written before migration 6. |

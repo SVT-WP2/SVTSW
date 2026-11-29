@@ -216,7 +216,7 @@ describe('Equipment (e2e)', () => {
             expect((await setup.get('/api/equipment')).body).toEqual([{ ...EQUIPMENT_1, generalLocation: 'Prague' }])
         })
 
-        it('takes the date as optional and ignores a username in the body (the BFF sends null)', async () => {
+        it('takes the date as optional and ignores a username in the body (the BFF does not pass it on)', async () => {
             const response = await setup.post('/api/equipment/1/location', { generalLocation: 'Prague', note: '', username: 'mallory' })
 
             expect(response.status).toBe(201)

@@ -299,7 +299,7 @@ paths:
       summary: Update Wafer Location
       description: >-
         Returns updated Wafer in the reply message.
-        Appends a history row (`date` defaults to today, `username` may be left out, D-11) and makes it the wafer's current location (X-9). `NotFound` for an unknown wafer. The history row records the user of the header `svt_userId` in `userId` (`NULL` without the header). `data` has no `userId`.
+        Appends a history row (`date` defaults to today, D-11) and makes it the wafer's current location (X-9). `NotFound` for an unknown wafer. The history row records the user of the header `svt_userId` in `userId` (`NULL` without the header). `data` has no user: a `userId` or a `username` in it is a `BadRequest`.
       requestBody:
         content:
           application/json:
@@ -528,7 +528,7 @@ paths:
       summary: Update Chip Location
       description: >-
         Returns updated Chip in the reply message.
-        Appends a history row (`date` defaults to today, `username` may be left out, D-11) and makes it the chip's current location (X-9). `NotFound` for an unknown chip. The history row records the user of the header `svt_userId` in `userId` (`NULL` without the header). `data` has no `userId`.
+        Appends a history row (`date` defaults to today, D-11) and makes it the chip's current location (X-9). `NotFound` for an unknown chip. The history row records the user of the header `svt_userId` in `userId` (`NULL` without the header). `data` has no user: a `userId` or a `username` in it is a `BadRequest`.
       requestBody:
         content:
           application/json:
@@ -1014,7 +1014,7 @@ paths:
       summary: Update Equipment Location
       description: >-
         Returns updated Equipment in the reply message.
-        Appends a history row (`date` defaults to today, `username` may be left out, D-11) and makes it the equipment's current location (X-9). `NotFound` for unknown equipment. The history row records the user of the header `svt_userId` in `userId` (`NULL` without the header). `data` has no `userId`.
+        Appends a history row (`date` defaults to today, D-11) and makes it the equipment's current location (X-9). `NotFound` for unknown equipment. The history row records the user of the header `svt_userId` in `userId` (`NULL` without the header). `data` has no user: a `userId` or a `username` in it is a `BadRequest`.
       requestBody:
         content:
           application/json:
@@ -3822,10 +3822,6 @@ components:
           type: string
           description: Calendar date `YYYY-MM-DD`; today when left out or `null` (D-11).
           nullable: true
-        username:
-          type: string
-          description: Who moved it; stored as sent, `null` when left out (Q11).
-          nullable: true
         note:
           type: string
           description: General comment/reason about the location update; may be left out.
@@ -3850,7 +3846,7 @@ components:
         username:
           type: string
           nullable: true
-          description: The free text `username` of the request, as sent. Rows written before the users (#392) may hold a name here.
+          description: Free text that a client could send with a move before the users (#392). A request has no `username` now, so a newer row has `null`.
         note:
           type: string
           description: General comment/reason about the location update; `Location at creation` for the first row.
@@ -3960,10 +3956,6 @@ components:
           type: string
           description: Calendar date `YYYY-MM-DD`; today when left out or `null` (D-11).
           nullable: true
-        username:
-          type: string
-          description: Who moved it; stored as sent, `null` when left out (Q11).
-          nullable: true
         note:
           type: string
           description: General comment/reason about the location update; may be left out.
@@ -3988,7 +3980,7 @@ components:
         username:
           type: string
           nullable: true
-          description: The free text `username` of the request, as sent. Rows written before the users (#392) may hold a name here.
+          description: Free text that a client could send with a move before the users (#392). A request has no `username` now, so a newer row has `null`.
         note:
           type: string
           description: General comment/reason about the location update; `Location at creation` for the first row.
@@ -4319,10 +4311,6 @@ components:
           type: string
           description: Calendar date `YYYY-MM-DD`; today when left out or `null` (D-11).
           nullable: true
-        username:
-          type: string
-          description: Who moved it; stored as sent, `null` when left out (Q11).
-          nullable: true
         note:
           type: string
           description: General comment/reason about the location update; may be left out.
@@ -4347,7 +4335,7 @@ components:
         username:
           type: string
           nullable: true
-          description: The free text `username` of the request, as sent. Rows written before the users (#392) may hold a name here.
+          description: Free text that a client could send with a move before the users (#392). A request has no `username` now, so a newer row has `null`.
         note:
           type: string
           description: General comment/reason about the location update; `Location at creation` for the first row.

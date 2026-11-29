@@ -134,7 +134,7 @@ export class EpicDbAgentEquipmentService {
     ): Observable<EpicEquipment> {
         this.locationHistory[location.equipmentId] = [
             ...(this.locationHistory[location.equipmentId] ?? []),
-            { ...location, username: location.username ?? null, userId, userName: null },
+            { ...location, username: null, userId, userName: null },
         ]
 
         return this.update(location.equipmentId, { generalLocation: location.generalLocation })

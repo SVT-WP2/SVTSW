@@ -8,8 +8,8 @@ import {
     mapSvtDbAgentListReplyData,
 } from 'epic/entities'
 import { Observable } from 'rxjs'
-import { EpicApiPager, EpicApiPageResponse, EpicChip, EpicChipLocationHistoryRecord } from 'svt-ts-types'
-import { EpicChipLocationUpdate, EpicGetAllChipsQueryFilter, SvtDbAgentKafka, SvtDbAgentKafkaChips } from 'svt-ts-types/kafka'
+import { EpicApiPager, EpicApiPageResponse, EpicChip, EpicChipLocationHistoryRecord, EpicChipLocationUpdateRequest } from 'svt-ts-types'
+import { EpicGetAllChipsQueryFilter, SvtDbAgentKafka, SvtDbAgentKafkaChips } from 'svt-ts-types/kafka'
 
 import { sendEpicDbAgentRequest } from '../../common'
 
@@ -75,7 +75,7 @@ export class EpicChipsService implements OnModuleInit {
             )
     }
 
-    updateChipLocation(chipId: number, update: EpicChipLocationUpdate): Observable<EpicChip> {
+    updateChipLocation(chipId: number, update: EpicChipLocationUpdateRequest): Observable<EpicChip> {
         const message = new SvtDbAgentKafkaChips.UpdateChipLocationMessage({
             chipId,
             ...update,

@@ -111,13 +111,7 @@ export class EpicChipsController {
     async updateLocation(@Param('chipId', ParseIntPipe) chipId: number, @Body() body: EpicChipLocationUpdateRequestDto) {
         const chip = await processKafkaReplyError(() => (
             firstValueFrom(
-                this.epicChipsService.updateChipLocation(
-                    +chipId,
-                    {
-                        ...body,
-                        username: null,
-                    },
-                ),
+                this.epicChipsService.updateChipLocation(+chipId, body),
             )
         ))
 

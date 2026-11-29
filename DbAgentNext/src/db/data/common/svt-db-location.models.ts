@@ -1,12 +1,11 @@
 /**
  * A location change of a wafer, chip, equipment or module: `date` omitted or `null` lets the database stamp
- * the current day; `username` and `note` are optional. `userId` is the user of the request (the id of a row of
- * `SvtUser`), `null` for a request without a user.
+ * the current day; `note` is optional. `userId` is the user of the request (the id of a row of `SvtUser`), `null`
+ * for a request without a user. The agent does not write the free text column `username`.
  */
 export type SvtDbLocationInput = {
     generalLocation: string
     date?: string | null
-    username?: string | null
     note?: string | null
     userId: number | null
 }

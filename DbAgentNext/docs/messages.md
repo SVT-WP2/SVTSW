@@ -139,7 +139,8 @@ user there (`NULL`), and so do the rows that were written before migration 6.
 
 - The user comes from the header only. No message has a `userId` in its `data`: in the five messages whose `data` is
   validated as a whole (§2.1), the key is refused as an unknown key.
-- The free text `username` of the three `Update<Entity>Location` messages is stored as before, beside `userId`.
+- The three `Update<Entity>Location` messages have no free text `username` either: the agent refuses it as an
+  unknown key. The column `username` keeps the names of older rows, and a history record still gives it.
 - A reply names the user of a row with its id and its `name` (`SvtUser.name`): `userId` and `userName` in a history
   record (§2.8), `createdByUserId` and `createdByUserName` in a test (§3.16). Both are `null` for a row without a user.
   A user who is switched off later still gives its name.
@@ -304,18 +305,18 @@ column `generalLocation` of the entity. The history is one table per entity: `Wa
 has the location of the request and the note `Location at creation`. Its `date` is the current date of the
 database. Its `username` has no value. Its `userId` is the user of the request (§1.6).
 
-**`Update<Entity>Location`.** `data` is the move: `{ <entity>Id, generalLocation, date, username, note }`. It has no
-`userId`: the user is the one of the header (§1.6).
+**`Update<Entity>Location`.** `data` is the move: `{ <entity>Id, generalLocation, date, note }`. It has no user:
+the user is the one of the header (§1.6).
 
-1. Validation of `data` (§2.1). `<entity>Id` (integer) and `generalLocation` (string) are required. `date`,
-   `username` and `note` are optional.
+1. Validation of `data` (§2.1). `<entity>Id` (integer) and `generalLocation` (string) are required. `date` and
+   `note` are optional. A `userId` or a `username` is an unknown key: `BadRequest`.
 2. Enum check of `generalLocation` (`wpGeneralLocation`).
 3. The entity exists. If not: `NotFound`, `<Entity> <id> not found` (`Wafer 5 not found`, `Chip 5 not found`,
    `Equipment 5 not found`).
 
 - The agent inserts one history row and sets `generalLocation` of the entity to the location of that row.
 - When `date` is absent or `null`, the database sets the current date.
-- When `username` or `note` is absent or `null`, the row has no value in that column.
+- When `note` is absent or `null`, the row has no value in that column. The agent does not write `username`.
 - The row records the user of the request in `userId` (§1.6). Without the header, `userId` has no value.
 - The reply is `{ entity }` with the new `generalLocation`.
 
