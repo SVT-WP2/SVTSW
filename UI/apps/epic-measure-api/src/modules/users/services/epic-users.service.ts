@@ -3,7 +3,7 @@ import { ClientKafka } from '@nestjs/microservices'
 import { hashEpicPassword } from 'epic/core'
 import { mapEpicKafkaMessageData, mapSvtDbAgentEntityReplyData, mapSvtDbAgentListReplyData } from 'epic/entities'
 import { firstValueFrom, map, Observable } from 'rxjs'
-import { EpicUser, EpicUserCreateRequest, EpicUserUpdateRequest, normalizeEpicUserLogin } from 'svt-ts-types'
+import { SvtUser, SvtUserCreateRequest, SvtUserUpdateRequest, normalizeSvtUserLogin } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { sendEpicDbAgentRequest } from '../../../common'
@@ -34,7 +34,7 @@ export class EpicUsersService implements OnModuleInit {
     }
 
     /** Every user, active or not, in ascending order of id. */
-    getAll(): Promise<EpicUser[]> {
+    getAll(): Promise<SvtUser[]> {
         const message = new SvtDbAgentKafkaUsers.GetAllUsersMessage({})
         return firstValueFrom(
             this.sendMessageAndGetReply<SvtDbAgentKafkaUsers.GetAllUsersReplyMessage>(message)
@@ -47,11 +47,11 @@ export class EpicUsersService implements OnModuleInit {
     }
 
     /** A new active user. The login is trimmed and put in lower case here; the DB agent checks the login rule. */
-    async create(request: EpicUserCreateRequest): Promise<EpicUser> {
+    async create(request: SvtUserCreateRequest): Promise<SvtUser> {
         const passwordHash = await hashEpicPassword(request.password)
         const message = new SvtDbAgentKafkaUsers.CreateUserMessage({
             create: {
-                login: normalizeEpicUserLogin(request.login),
+                login: normalizeSvtUserLogin(request.login),
                 name: request.name,
                 role: request.role,
                 passwordHash,
@@ -61,7 +61,7 @@ export class EpicUsersService implements OnModuleInit {
     }
 
     /** Changes the name, the role or the state of a user. An absent key keeps the value. */
-    async update(id: number, update: EpicUserUpdateRequest): Promise<EpicUser> {
+    async update(id: number, update: SvtUserUpdateRequest): Promise<SvtUser> {
         const message = new SvtDbAgentKafkaUsers.UpdateUserMessage({
             id,
             update: { name: update.name, role: update.role, isActive: update.isActive },
@@ -76,7 +76,7 @@ export class EpicUsersService implements OnModuleInit {
     }
 
     /** Sets a new password of a user, without its current one. */
-    async setPassword(id: number, password: string): Promise<EpicUser> {
+    async setPassword(id: number, password: string): Promise<SvtUser> {
         const passwordHash = await hashEpicPassword(password)
         const message = new SvtDbAgentKafkaUsers.UpdateUserPasswordMessage({ id, passwordHash })
         try {
@@ -91,7 +91,7 @@ export class EpicUsersService implements OnModuleInit {
         this.kafkaClient.subscribeToResponseOf(SvtDbAgentKafka.TopicName.Request)
     }
 
-    protected sendAndGetUser(message: SvtDbAgentKafkaUsers.RequestMessage): Promise<EpicUser> {
+    protected sendAndGetUser(message: SvtDbAgentKafkaUsers.RequestMessage): Promise<SvtUser> {
         return firstValueFrom(
             this.sendMessageAndGetReply<EntityReplyMessage>(message)
                 .pipe(

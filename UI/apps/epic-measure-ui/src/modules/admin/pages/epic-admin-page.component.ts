@@ -6,14 +6,14 @@ import { EpicNavTabs, EpicTabsModule } from 'epic-ui/common/components'
 import { EpicLayoutLightModule } from 'epic-ui/common/layout'
 import { BaseComponent } from 'epic-ui/utils'
 import { map } from 'rxjs'
-import { EpicUserRole, isEpicUserRoleAtLeast } from 'svt-ts-types'
+import { SvtUserRole, isSvtUserRoleAtLeast } from 'svt-ts-types'
 
 
 /**
  * The tabs of the Administration area for a user of `role`. "Users" is shown to an Admin only; the other tabs to every
  * logged-in user (D13).
  */
-export function getEpicAdminNavTabs(role: EpicUserRole | null | undefined): EpicNavTabs.NavTabInfo[] {
+export function getEpicAdminNavTabs(role: SvtUserRole | null | undefined): EpicNavTabs.NavTabInfo[] {
     const tabs: EpicNavTabs.NavTabInfo[] = [
         {
             routerLink: './general',
@@ -36,7 +36,7 @@ export function getEpicAdminNavTabs(role: EpicUserRole | null | undefined): Epic
             routerLinkActiveOptions: { exact: false },
         },
     ]
-    if (role && isEpicUserRoleAtLeast(role, EpicUserRole.Admin)) {
+    if (role && isSvtUserRoleAtLeast(role, SvtUserRole.Admin)) {
         tabs.push({
             routerLink: './users',
             label: 'Users',

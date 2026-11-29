@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { EpicAuthUser, EpicUserRole } from 'svt-ts-types'
+import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicRequestContext } from '../../../common'
 import { EpicPublic, EpicRoles } from '../decorators'
@@ -11,7 +11,7 @@ import { EpicAuthSessionService, EpicAuthUserCacheService } from '../services'
 import { EpicAuthGuard } from './epic-auth.guard'
 
 
-const ROLES = [EpicUserRole.User, EpicUserRole.Expert, EpicUserRole.Developer, EpicUserRole.Admin]
+const ROLES = [SvtUserRole.User, SvtUserRole.Expert, SvtUserRole.Developer, SvtUserRole.Admin]
 
 class OpenController {
 
@@ -20,10 +20,10 @@ class OpenController {
 }
 
 /** `@EpicRoles` on a controller, and once on a method that overrides it. */
-@EpicRoles(EpicUserRole.Admin)
+@EpicRoles(SvtUserRole.Admin)
 class AdminOnlyController {
 
-    @EpicRoles(EpicUserRole.Expert)
+    @EpicRoles(SvtUserRole.Expert)
     expertRoute(): void {}
 
     route(): void {}
@@ -48,7 +48,7 @@ function httpContext(request: Partial<EpicAuthRequest>, controller: object, hand
 
 describe('EpicAuthGuard', () => {
 
-    const user = (role: EpicUserRole): EpicAuthUser => ({ id: 7, login: 'jane.doe', name: 'Jane Doe', role })
+    const user = (role: SvtUserRole): SvtAuthUser => ({ id: 7, login: 'jane.doe', name: 'Jane Doe', role })
 
     let session: { verify: ReturnType<typeof vi.fn>; readToken: ReturnType<typeof vi.fn> }
     let userCache: { getActiveUser: ReturnType<typeof vi.fn> }
@@ -59,7 +59,7 @@ describe('EpicAuthGuard', () => {
             readToken: vi.fn((request: EpicAuthRequest) => (request.cookies as Record<string, string>)?.['svt_session']),
             verify: vi.fn((token: unknown) => (token === 'valid' ? 7 : null)),
         }
-        userCache = { getActiveUser: vi.fn(() => Promise.resolve(user(EpicUserRole.User))) }
+        userCache = { getActiveUser: vi.fn(() => Promise.resolve(user(SvtUserRole.User))) }
         guard = new EpicAuthGuard(
             new Reflector(),
             session as unknown as EpicAuthSessionService,
@@ -100,7 +100,7 @@ describe('EpicAuthGuard', () => {
             return EpicRequestContext.getUserId()
         })
 
-        expect(request.user).toEqual(user(EpicUserRole.User))
+        expect(request.user).toEqual(user(SvtUserRole.User))
         expect(userId).toBe(7)
     })
 
@@ -138,7 +138,7 @@ describe('EpicAuthGuard', () => {
         })
 
         it('a method decorator wins over the controller decorator', async () => {
-            userCache.getActiveUser.mockResolvedValue(user(EpicUserRole.Expert))
+            userCache.getActiveUser.mockResolvedValue(user(SvtUserRole.Expert))
 
             await expect(activate({ cookies: { svt_session: 'valid' } }, AdminOnlyController, 'expertRoute')).resolves.toBe(true)
             await expect(activate({ cookies: { svt_session: 'valid' } }, AdminOnlyController)).rejects.toThrow(ForbiddenException)
@@ -153,13 +153,13 @@ describe('EpicAuthGuard', () => {
         })
 
         it('refuses a user whose role is no role at all', async () => {
-            userCache.getActiveUser.mockResolvedValue(user('Operator' as EpicUserRole))
+            userCache.getActiveUser.mockResolvedValue(user('Operator' as SvtUserRole))
             const controller = class {
 
                 route(): void {}
 
             }
-            EpicRoles(EpicUserRole.User)(controller)
+            EpicRoles(SvtUserRole.User)(controller)
 
             await expect(activate({ cookies: { svt_session: 'valid' } }, controller)).rejects.toThrow(ForbiddenException)
         })

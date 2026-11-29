@@ -3,15 +3,15 @@ import { Injectable } from '@angular/core'
 import { EpicUsersApiClient } from 'epic-ui/api'
 import { defer, delay, Observable, of, throwError } from 'rxjs'
 import {
-    EPIC_USER_PASSWORD_MAX_LENGTH,
-    EPIC_USER_PASSWORD_MIN_LENGTH,
-    EpicUser,
-    EpicUserCreateRequest,
-    EpicUserPasswordSetRequest,
-    EpicUserRole,
-    EpicUserUpdateRequest,
-    isEpicUserLogin,
-    normalizeEpicUserLogin,
+    SVT_USER_PASSWORD_MAX_LENGTH,
+    SVT_USER_PASSWORD_MIN_LENGTH,
+    SvtUser,
+    SvtUserCreateRequest,
+    SvtUserPasswordSetRequest,
+    SvtUserRole,
+    SvtUserUpdateRequest,
+    isSvtUserLogin,
+    normalizeSvtUserLogin,
 } from 'svt-ts-types'
 
 import { EpicUsersMock } from '../models'
@@ -27,19 +27,19 @@ const DELAY_MS = 300
 @Injectable()
 export class EpicUsersApiClientMock extends EpicUsersApiClient {
 
-    protected users: EpicUser[] = EpicUsersMock.getUsers()
+    protected users: SvtUser[] = EpicUsersMock.getUsers()
 
-    override fetchList(): Observable<EpicUser[]> {
+    override fetchList(): Observable<SvtUser[]> {
         return defer(() => of(this.users.map((user) => ({ ...user }))))
             .pipe(
                 delay(DELAY_MS),
             )
     }
 
-    override create(request: EpicUserCreateRequest): Observable<EpicUser> {
+    override create(request: SvtUserCreateRequest): Observable<SvtUser> {
         return defer(() => {
-            const login = normalizeEpicUserLogin(request.login)
-            if (!isEpicUserLogin(login)) {
+            const login = normalizeSvtUserLogin(request.login)
+            if (!isSvtUserLogin(login)) {
                 return throwError(() => badRequest('data.create: login must be 3 to 50 characters of a-z, 0-9, ".", "_" and "-"'))
             }
             if (this.users.some((user) => user.login === login)) {
@@ -48,7 +48,7 @@ export class EpicUsersApiClientMock extends EpicUsersApiClient {
             if (!isPasswordLength(request.password)) {
                 return throwError(() => badRequest(passwordLengthMessage('password')))
             }
-            const user: EpicUser = {
+            const user: SvtUser = {
                 id: Math.max(0, ...this.users.map((item) => item.id)) + 1,
                 login,
                 name: request.name.trim(),
@@ -64,13 +64,13 @@ export class EpicUsersApiClientMock extends EpicUsersApiClient {
             )
     }
 
-    override update(id: number, request: EpicUserUpdateRequest): Observable<EpicUser> {
+    override update(id: number, request: SvtUserUpdateRequest): Observable<SvtUser> {
         return defer(() => {
             const user = this.users.find((item) => item.id === id)
             if (!user) {
                 return throwError(() => notFound(id))
             }
-            const updated: EpicUser = {
+            const updated: SvtUser = {
                 ...user,
                 ...(request.name !== undefined ? { name: request.name.trim() } : {}),
                 ...(request.role !== undefined ? { role: request.role } : {}),
@@ -87,7 +87,7 @@ export class EpicUsersApiClientMock extends EpicUsersApiClient {
             )
     }
 
-    override setPassword(id: number, request: EpicUserPasswordSetRequest): Observable<EpicUser> {
+    override setPassword(id: number, request: SvtUserPasswordSetRequest): Observable<SvtUser> {
         return defer(() => {
             const user = this.users.find((item) => item.id === id)
             if (!isPasswordLength(request.password)) {
@@ -101,8 +101,8 @@ export class EpicUsersApiClientMock extends EpicUsersApiClient {
     }
 
     /** The last-Admin rule of the DB agent: an active Admin may not be switched off or lose the role if it is the last. */
-    protected leavesNoActiveAdmin(before: EpicUser, after: EpicUser): boolean {
-        const isActiveAdmin = (user: EpicUser) => user.isActive && user.role === EpicUserRole.Admin
+    protected leavesNoActiveAdmin(before: SvtUser, after: SvtUser): boolean {
+        const isActiveAdmin = (user: SvtUser) => user.isActive && user.role === SvtUserRole.Admin
         if (!isActiveAdmin(before) || isActiveAdmin(after)) {
             return false
         }
@@ -113,12 +113,12 @@ export class EpicUsersApiClientMock extends EpicUsersApiClient {
 
 function isPasswordLength(password: string): boolean {
     return typeof password === 'string'
-        && password.length >= EPIC_USER_PASSWORD_MIN_LENGTH
-        && password.length <= EPIC_USER_PASSWORD_MAX_LENGTH
+        && password.length >= SVT_USER_PASSWORD_MIN_LENGTH
+        && password.length <= SVT_USER_PASSWORD_MAX_LENGTH
 }
 
 function passwordLengthMessage(key: string): string {
-    return `${key} must be ${EPIC_USER_PASSWORD_MIN_LENGTH} to ${EPIC_USER_PASSWORD_MAX_LENGTH} characters long`
+    return `${key} must be ${SVT_USER_PASSWORD_MIN_LENGTH} to ${SVT_USER_PASSWORD_MAX_LENGTH} characters long`
 }
 
 function badRequest(message: string): HttpErrorResponse {

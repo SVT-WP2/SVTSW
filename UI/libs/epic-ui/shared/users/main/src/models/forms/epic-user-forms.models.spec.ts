@@ -1,6 +1,6 @@
 import { EpicPasswordForm } from 'epic-ui/common/auth'
 import { firstValueFrom } from 'rxjs'
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 
 import { EpicUserCreateFormFactory, EpicUserPasswordFormFactory, EpicUserUpdateFormFactory } from '../../forms'
 
@@ -17,7 +17,7 @@ describe('the forms of the users page', () => {
         const valid: EpicUserCreateForm.FormData = {
             login: 'jane.doe',
             name: 'Jane Doe',
-            role: EpicUserRole.Expert,
+            role: SvtUserRole.Expert,
             password: 'long-enough',
             repeatPassword: 'long-enough',
         }
@@ -30,7 +30,7 @@ describe('the forms of the users page', () => {
 
         it('is valid with a login, a name, a role and the same password twice; a new user is a User by default', async () => {
             expect((await formWith({})).valid).toBe(true)
-            expect(EpicUserCreateForm.createFromGroup().controls.role.value).toBe(EpicUserRole.User)
+            expect(EpicUserCreateForm.createFromGroup().controls.role.value).toBe(SvtUserRole.User)
         })
 
         it('refuses a repeat password that differs, and checks it again when the password changes', async () => {
@@ -73,7 +73,7 @@ describe('the forms of the users page', () => {
             expect(EpicUserCreateForm.toRequest({ ...valid, name: ' Jane Doe ' })).toEqual({
                 login: 'jane.doe',
                 name: 'Jane Doe',
-                role: EpicUserRole.Expert,
+                role: SvtUserRole.Expert,
                 password: 'long-enough',
             })
         })
@@ -83,7 +83,7 @@ describe('the forms of the users page', () => {
     describe('Edit user', () => {
 
         it('holds the name and the role of the user', async () => {
-            const formData = { name: 'Jane Doe', role: EpicUserRole.Expert }
+            const formData = { name: 'Jane Doe', role: SvtUserRole.Expert }
             const options = { login: 'jane.doe', isOwnUser: false }
             const form = await firstValueFrom(new EpicUserUpdateFormFactory().createFormGroup(formData, options))
 
@@ -93,7 +93,7 @@ describe('the forms of the users page', () => {
         })
 
         it('disables the role of the own user', () => {
-            const form = EpicUserUpdateForm.createFromGroup({ name: 'Me', role: EpicUserRole.Admin }, { isOwnUser: true })
+            const form = EpicUserUpdateForm.createFromGroup({ name: 'Me', role: SvtUserRole.Admin }, { isOwnUser: true })
 
             expect(form.controls.role.disabled).toBe(true)
             expect(form.controls.name.enabled).toBe(true)

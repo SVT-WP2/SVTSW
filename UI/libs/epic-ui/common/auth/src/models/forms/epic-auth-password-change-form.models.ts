@@ -1,5 +1,5 @@
 import { FormControl, FormGroup, Validators } from '@angular/forms'
-import { EpicAuthPasswordChangeRequest } from 'svt-ts-types'
+import { SvtAuthPasswordChangeRequest } from 'svt-ts-types'
 
 import { EpicPasswordForm } from './epic-password-form.models'
 
@@ -37,7 +37,7 @@ export namespace EpicAuthPasswordChangeForm {
     }
 
     /** The body of `POST /api/auth/password`: the repetition stays in the browser. */
-    export function toRequest(formData: FormData): EpicAuthPasswordChangeRequest {
+    export function toRequest(formData: FormData): SvtAuthPasswordChangeRequest {
         return {
             currentPassword: formData.currentPassword,
             newPassword: formData.newPassword,

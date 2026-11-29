@@ -2,7 +2,7 @@ import { ColDef, GridOptions } from 'ag-grid-community'
 import { AgIconActionsCell, AgIconActionsCellComponent, EpicAgGrid } from 'epic-ui/common/ag-grid'
 import { toEpicMatOutlinedIcon } from 'epic-ui/common/components'
 import moment from 'moment'
-import { EpicUser } from 'svt-ts-types'
+import { SvtUser } from 'svt-ts-types'
 
 import { EpicUsersRules } from './epic-users-rules.models'
 
@@ -18,7 +18,7 @@ export namespace EpicUsersGrid {
         actions = 'actions',
     }
 
-    export type RowEntity = EpicUser
+    export type RowEntity = SvtUser
 
     export enum CellEventEvent {
         Edit = 'Edit',

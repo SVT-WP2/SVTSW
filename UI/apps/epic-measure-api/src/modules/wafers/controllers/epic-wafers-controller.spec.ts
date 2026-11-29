@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { KafkaContext } from '@nestjs/microservices'
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafkaUsers, SvtDbAgentKafkaWafers } from 'svt-ts-types/kafka'
 
 import { EpicWafersService } from '../services'
@@ -33,7 +33,7 @@ describe('EpicWafersController: the log of the Kafka topics', () => {
 
     it('prints a request of the user messages with the hash redacted', () => {
         const create = new SvtDbAgentKafkaUsers.CreateUserMessage({
-            create: { login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert, passwordHash: HASH },
+            create: { login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert, passwordHash: HASH },
         })
         const password = new SvtDbAgentKafkaUsers.UpdateUserPasswordMessage({ id: 7, passwordHash: HASH })
 
@@ -51,7 +51,7 @@ describe('EpicWafersController: the log of the Kafka topics', () => {
                 id: 7,
                 login: 'jane.doe',
                 name: 'Jane Doe',
-                role: EpicUserRole.Expert,
+                role: SvtUserRole.Expert,
                 isActive: true,
                 createdAt: '2026-11-27T12:00:00.000Z',
                 passwordHash: HASH,

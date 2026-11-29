@@ -1,4 +1,4 @@
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicUsersGrid } from './epic-users-grid.models'
 import { EpicUsersRules } from './epic-users-rules.models'
@@ -6,11 +6,11 @@ import { EpicUsersRules } from './epic-users-rules.models'
 import Grid = EpicUsersGrid
 
 
-const JANE: EpicUser = {
+const JANE: SvtUser = {
     id: 7,
     login: 'jane.doe',
     name: 'Jane Doe',
-    role: EpicUserRole.Expert,
+    role: SvtUserRole.Expert,
     isActive: true,
     createdAt: '2026-11-27T08:30:00.000Z',
 }
@@ -63,9 +63,9 @@ describe('EpicUsersGrid', () => {
     })
 
     it('asks for the own row when a row is drawn', () => {
-        const isOwnUser = vi.fn((row: EpicUser) => row.id === JANE.id)
+        const isOwnUser = vi.fn((row: SvtUser) => row.id === JANE.id)
         const actionsColDef = Grid.getColDefs({ isOwnUser }).at(-1)
-        const actions = actionsColDef?.cellRendererParams.actions as (args: { rowData: EpicUser }) => ReturnType<typeof Grid.getRowActions>
+        const actions = actionsColDef?.cellRendererParams.actions as (args: { rowData: SvtUser }) => ReturnType<typeof Grid.getRowActions>
 
         expect(actions({ rowData: JANE })[2].disabled).toBe(true)
         expect(actions({ rowData: { ...JANE, id: 8 } })[2].disabled).toBe(false)
@@ -73,7 +73,7 @@ describe('EpicUsersGrid', () => {
     })
 
     it('identifies a row by the user id', () => {
-        const getRowId = Grid.getGridOptions().getRowId as (params: { data: EpicUser }) => string
+        const getRowId = Grid.getGridOptions().getRowId as (params: { data: SvtUser }) => string
 
         expect(getRowId({ data: JANE })).toBe('7')
     })

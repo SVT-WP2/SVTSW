@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http'
 import { inject, Injectable } from '@angular/core'
 import { Observable } from 'rxjs'
-import { EpicAuthLoginRequest, EpicAuthPasswordChangeRequest, EpicAuthUser } from 'svt-ts-types'
+import { SvtAuthLoginRequest, SvtAuthPasswordChangeRequest, SvtAuthUser } from 'svt-ts-types'
 
 import { EpicApi } from '../../common'
 
@@ -19,8 +19,8 @@ export class EpicAuthApiClient {
     protected readonly httpClient = inject(HttpClient)
 
     /** `401` for an unknown combination of login and password, `429` while the login is locked. */
-    login(request: EpicAuthLoginRequest): Observable<EpicAuthUser> {
-        return this.httpClient.post<EpicAuthUser>(`${this.baseUrl}/login`, request)
+    login(request: SvtAuthLoginRequest): Observable<SvtAuthUser> {
+        return this.httpClient.post<SvtAuthUser>(`${this.baseUrl}/login`, request)
     }
 
     logout(): Observable<void> {
@@ -28,15 +28,15 @@ export class EpicAuthApiClient {
     }
 
     /** The user of the session; `401` without a valid session. */
-    me(): Observable<EpicAuthUser> {
-        return this.httpClient.get<EpicAuthUser>(`${this.baseUrl}/me`)
+    me(): Observable<SvtAuthUser> {
+        return this.httpClient.get<SvtAuthUser>(`${this.baseUrl}/me`)
     }
 
     /**
      * Changes the password of the logged-in user. `400` for a wrong current password (it counts as a failed log-in),
      * `429` while the login is locked. The session stays valid.
      */
-    changeOwnPassword(request: EpicAuthPasswordChangeRequest): Observable<void> {
+    changeOwnPassword(request: SvtAuthPasswordChangeRequest): Observable<void> {
         return this.httpClient.post<void>(`${this.baseUrl}/password`, request)
     }
 

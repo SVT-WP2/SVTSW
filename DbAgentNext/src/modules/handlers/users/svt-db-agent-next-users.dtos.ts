@@ -1,7 +1,7 @@
 import { Transform, TransformFnParams } from 'class-transformer'
 import { IsBoolean, IsEnum, IsOptional, IsString, Matches } from 'class-validator'
-import { EpicUserRole } from 'svt-ts-types'
-import { EpicUserCreate, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
+import { SvtUserRole } from 'svt-ts-types'
+import { SvtUserCreate, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { HasTextLength } from '../../dispatch'
 
@@ -25,7 +25,7 @@ function trimmed({ value }: TransformFnParams): unknown {
  * `data.create` of `CreateUser`. `login` and `name` are checked, and stored, trimmed; `login` in lower case. The
  * lengths are counted as the `varchar` columns count them (`HasTextLength`).
  */
-export class SvtDbAgentNextUserCreateDto implements EpicUserCreate {
+export class SvtDbAgentNextUserCreateDto implements SvtUserCreate {
 
     @Transform(({ value }) => (typeof value === 'string' ? normalizeUserLogin(value) : value))
     @IsString()
@@ -38,8 +38,8 @@ export class SvtDbAgentNextUserCreateDto implements EpicUserCreate {
     @HasTextLength(1, 100)
     name!: string
 
-    @IsEnum(EpicUserRole)
-    role!: EpicUserRole
+    @IsEnum(SvtUserRole)
+    role!: SvtUserRole
 
     @IsString()
     @HasTextLength(1, SVT_DB_AGENT_NEXT_PASSWORD_HASH_MAX_LENGTH)
@@ -57,8 +57,8 @@ export class SvtDbAgentNextUserUpdateDto implements SvtDbAgentKafkaUsers.UserUpd
     name?: string
 
     @IsOptional()
-    @IsEnum(EpicUserRole)
-    role?: EpicUserRole
+    @IsEnum(SvtUserRole)
+    role?: SvtUserRole
 
     @IsOptional()
     @IsBoolean()

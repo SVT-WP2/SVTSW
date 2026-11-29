@@ -2,14 +2,14 @@ import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
 import { firstValueFrom } from 'rxjs'
-import { EpicAuthUser, EpicUserRole } from 'svt-ts-types'
+import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicAuthMessages, EpicAuthService } from './epic-auth.service'
 
 
 describe('EpicAuthService', () => {
 
-    const jane: EpicAuthUser = { id: 7, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert }
+    const jane: SvtAuthUser = { id: 7, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert }
 
     let service: EpicAuthService
     let http: HttpTestingController
@@ -174,7 +174,7 @@ describe('EpicAuthService', () => {
             http.expectOne('/api/auth/login').flush(jane)
             await result
 
-            service.updateCurrentUser({ ...jane, name: 'Jane D.', isActive: true, createdAt: '2026-11-27' } as EpicAuthUser)
+            service.updateCurrentUser({ ...jane, name: 'Jane D.', isActive: true, createdAt: '2026-11-27' } as SvtAuthUser)
 
             expect(service.user).toEqual({ ...jane, name: 'Jane D.' })
         })

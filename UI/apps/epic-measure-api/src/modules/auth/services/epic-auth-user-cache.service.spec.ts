@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { of } from 'rxjs'
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicAuthConfig } from '../models'
 
@@ -8,11 +8,11 @@ import { EpicAuthUserCacheService } from './epic-auth-user-cache.service'
 import { EpicAuthUsersService } from './epic-auth-users.service'
 
 
-const JANE: EpicUser = {
+const JANE: SvtUser = {
     id: 7,
     login: 'jane.doe',
     name: 'Jane Doe',
-    role: EpicUserRole.Expert,
+    role: SvtUserRole.Expert,
     isActive: true,
     createdAt: '2026-11-27T12:00:00.000Z',
 }
@@ -31,7 +31,7 @@ describe('EpicAuthUserCacheService', () => {
     it('answers a remembered user without reading it', async () => {
         cache.remember(JANE)
 
-        expect(await cache.getActiveUser(7)).toEqual({ id: 7, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+        expect(await cache.getActiveUser(7)).toEqual({ id: 7, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
         expect(getById).not.toHaveBeenCalled()
     })
 

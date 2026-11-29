@@ -3,7 +3,7 @@ import {
     EpicEquipmentCreateRequest,
     EpicEquipmentLocationHistoryRecord,
     EpicEquipmentType,
-    EpicUserRole,
+    SvtUserRole,
 } from 'svt-ts-types'
 
 import { E2E_ADMIN, expectError, expectStatus, TestSetup } from '../utils'
@@ -278,7 +278,7 @@ describe('Equipment (e2e)', () => {
         })
 
         it('stores the id of the logged-in user on the row of a move, and the history names that user', async () => {
-            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: EpicUserRole.User })
+            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: SvtUserRole.User })
             const session = await setup.login(anna.login, anna.password)
 
             expectStatus(await setup.as(session).post('/api/equipment/1/location', { generalLocation: 'Prague', note: 'moved' }), 201)
@@ -295,8 +295,8 @@ describe('Equipment (e2e)', () => {
         })
 
         it('gives two users two ids, and keeps the name of a user who was switched off later', async () => {
-            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: EpicUserRole.User })
-            const bruno = await setup.createUser({ login: 'bruno', name: 'Bruno Weber', role: EpicUserRole.Expert })
+            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: SvtUserRole.User })
+            const bruno = await setup.createUser({ login: 'bruno', name: 'Bruno Weber', role: SvtUserRole.Expert })
             for (const user of [anna, bruno]) {
                 const session = await setup.login(user.login, user.password)
                 const moved = await setup.as(session).post('/api/equipment/1/location', { generalLocation: 'Prague', note: user.login })

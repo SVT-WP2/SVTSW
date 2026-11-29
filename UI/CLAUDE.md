@@ -114,7 +114,7 @@ still auto-creating, and the boot would end.
 - `libs/epic/*` is Node-only, shared between `epic-measure-api` and `epic-db-agent`: the decorated DTO classes and
   the RxJS / NestJS helpers around the Kafka contract (`mapEpicKafkaMessageData()`, `processKafkaReplyError()`).
 - **Every BFF route needs a session unless it is marked `@EpicPublic()`** (the global `EpicAuthGuard`). A route
-  for some roles only takes `@EpicRoles(EpicUserRole.X)`. The SPA keeps no user, password or hash: the session is
+  for some roles only takes `@EpicRoles(SvtUserRole.X)`. The SPA keeps no user, password or hash: the session is
   an `HttpOnly` cookie ([docs/ARCHITECTURE.md §10](docs/ARCHITECTURE.md#10-authentication)).
 - Angular components are **standalone** (`imports: [...]`), except a few legacy `NgModule` feature modules.
 - Angular UI code must never import from `libs/epic/*`. For the DB-agent-backed domains `epic-ui/api` holds the

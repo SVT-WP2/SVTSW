@@ -1,4 +1,4 @@
-import { EpicUser } from 'svt-ts-types'
+import { SvtUser } from 'svt-ts-types'
 
 
 export namespace EpicUsersSvc {
@@ -9,11 +9,11 @@ export namespace EpicUsersSvc {
 }
 
 /**
- * The user as the user management routes answer it: exactly the keys of `EpicUser`. The answer is built by hand
+ * The user as the user management routes answer it: exactly the keys of `SvtUser`. The answer is built by hand
  * because `ClassSerializerInterceptor` does not drop unknown keys: a key that a reply might carry (a hash) cannot
  * reach the browser.
  */
-export function toEpicUser(user: EpicUser): EpicUser {
+export function toEpicUser(user: SvtUser): SvtUser {
     return {
         id: user.id,
         login: user.login,

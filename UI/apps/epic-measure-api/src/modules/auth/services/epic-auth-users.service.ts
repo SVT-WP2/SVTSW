@@ -2,8 +2,8 @@ import { Inject, Injectable, OnModuleInit, ServiceUnavailableException } from '@
 import { ClientKafka } from '@nestjs/microservices'
 import { mapEpicKafkaMessageData } from 'epic/entities'
 import { catchError, map, MonoTypeOperatorFunction, Observable, of, throwError, timeout } from 'rxjs'
-import { EpicUser } from 'svt-ts-types'
-import { EpicKafkaReplyMessage, EpicKafkaReplyStatus, EpicUserCredentials, SvtDbAgentKafka, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
+import { SvtUser } from 'svt-ts-types'
+import { EpicKafkaReplyMessage, EpicKafkaReplyStatus, SvtUserCredentials, SvtDbAgentKafka, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { sendEpicDbAgentRequest } from '../../../common'
 import { EpicAuthSvc } from '../models'
@@ -24,7 +24,7 @@ export class EpicAuthUsersService implements OnModuleInit {
     }
 
     /** The user with the login and the hash of its password; `null` when no user has the login. */
-    getCredentials(login: string): Observable<EpicUserCredentials | null> {
+    getCredentials(login: string): Observable<SvtUserCredentials | null> {
         const message = new SvtDbAgentKafkaUsers.GetUserCredentialsMessage({ login })
         return this.sendMessageAndGetReply<SvtDbAgentKafkaUsers.GetUserCredentialsReplyMessage>(message)
             .pipe(
@@ -37,7 +37,7 @@ export class EpicAuthUsersService implements OnModuleInit {
     }
 
     /** The user with the id, active or not; `null` when there is none. */
-    getById(id: number): Observable<EpicUser | null> {
+    getById(id: number): Observable<SvtUser | null> {
         const message = new SvtDbAgentKafkaUsers.GetAllUsersMessage({ filter: { ids: [id] } })
         return this.sendMessageAndGetReply<SvtDbAgentKafkaUsers.GetAllUsersReplyMessage>(message)
             .pipe(
@@ -47,7 +47,7 @@ export class EpicAuthUsersService implements OnModuleInit {
     }
 
     /** Sets the password hash of a user (the own password: `POST /api/auth/password`). */
-    updatePasswordHash(id: number, passwordHash: string): Observable<EpicUser> {
+    updatePasswordHash(id: number, passwordHash: string): Observable<SvtUser> {
         const message = new SvtDbAgentKafkaUsers.UpdateUserPasswordMessage({ id, passwordHash })
         return this.sendMessageAndGetReply<SvtDbAgentKafkaUsers.UpdateUserPasswordReplyMessage>(message)
             .pipe(

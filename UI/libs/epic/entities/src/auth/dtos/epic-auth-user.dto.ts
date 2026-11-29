@@ -1,9 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { EpicAuthUser, EpicUserRole } from 'svt-ts-types'
+import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 
 
 /** The logged-in user, as `POST /api/auth/login` and `GET /api/auth/me` answer it. No hash, no `isActive`. */
-export class EpicAuthUserDto implements EpicAuthUser {
+export class EpicAuthUserDto implements SvtAuthUser {
 
     @ApiProperty({ type: 'number' })
     id: number
@@ -14,7 +14,7 @@ export class EpicAuthUserDto implements EpicAuthUser {
     @ApiProperty({ type: 'string' })
     name: string
 
-    @ApiProperty({ enum: EpicUserRole })
-    role: EpicUserRole
+    @ApiProperty({ enum: SvtUserRole })
+    role: SvtUserRole
 
 }

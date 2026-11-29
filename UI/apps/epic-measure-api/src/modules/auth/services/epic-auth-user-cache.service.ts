@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { firstValueFrom } from 'rxjs'
-import { EpicAuthUser, EpicUser } from 'svt-ts-types'
+import { SvtAuthUser, SvtUser } from 'svt-ts-types'
 
 import { EpicAuthConfig, EpicAuthSvc, toEpicAuthUser } from '../models'
 
@@ -9,7 +9,7 @@ import { EpicAuthUsersService } from './epic-auth-users.service'
 
 type Entry = {
     expiresAt: number
-    user: Promise<EpicUser | null>
+    user: Promise<SvtUser | null>
 }
 
 /** Above this number of entries, every expired entry is dropped when a new one is added. */
@@ -42,7 +42,7 @@ export class EpicAuthUserCacheService {
     }
 
     /** The user with the id when it exists and is active; `null` otherwise. */
-    async getActiveUser(id: number): Promise<EpicAuthUser | null> {
+    async getActiveUser(id: number): Promise<SvtAuthUser | null> {
         const user = await this.entry(id).user
         return user?.isActive ? toEpicAuthUser(user) : null
     }
@@ -56,7 +56,7 @@ export class EpicAuthUserCacheService {
      * Keeps a user that was just read some other way (a log-in), so the next request does not read it again. With
      * `readMark` (the `mark()` taken before the read), a user read before the last `forget` of its id is not kept.
      */
-    remember(user: EpicUser, readMark?: number): void {
+    remember(user: SvtUser, readMark?: number): void {
         const forgotten = this.forgotten.get(user.id)
         if (readMark !== undefined && forgotten && forgotten.mark > readMark) {
             return
@@ -98,7 +98,7 @@ export class EpicAuthUserCacheService {
         return created
     }
 
-    private set(id: number, user: Promise<EpicUser | null>): Entry {
+    private set(id: number, user: Promise<SvtUser | null>): Entry {
         const now = Date.now()
         if (this.entries.size > PRUNE_ABOVE) {
             for (const [key, entry] of this.entries) {

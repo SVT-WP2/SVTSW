@@ -10,7 +10,7 @@ import { EpicAuthPasswordChangeDialogService, EpicAuthService } from 'epic-ui/co
 import { EpicIconComponent, EpicIconMatOutlinedPipe, EpicMenuLightModule, EpicNotificationService } from 'epic-ui/common/components'
 import { EpicLayoutLightModule } from 'epic-ui/common/layout'
 import { BaseComponent } from 'epic-ui/utils'
-import { EpicAuthUser } from 'svt-ts-types'
+import { SvtAuthUser } from 'svt-ts-types'
 
 import { AppMock, AppSidebarNav } from '../../models'
 
@@ -35,7 +35,7 @@ import { AppMock, AppSidebarNav } from '../../models'
 export class AppLayoutPageComponent extends BaseComponent {
 
     readonly sidebarMenu = AppSidebarNav.getSidebarMenu()
-    readonly user: Signal<EpicAuthUser | null>
+    readonly user: Signal<SvtAuthUser | null>
 
     readonly disableMockDataControl = environment.useMockData
     readonly useMockData: boolean = this.disableMockDataControl ? true : AppMock.getMockSettings().useMockData

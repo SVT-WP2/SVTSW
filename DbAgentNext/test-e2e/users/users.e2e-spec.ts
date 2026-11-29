@@ -1,8 +1,8 @@
 import { Logger } from '@nestjs/common'
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 import {
-    EpicUserCreate,
-    EpicUserCredentials,
+    SvtUserCreate,
+    SvtUserCredentials,
     SvtDbAgentKafka,
     SvtDbAgentKafkaEquipmentTypes,
     SvtDbAgentKafkaUsers,
@@ -22,13 +22,13 @@ const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const UNIQUE_MESSAGE = 'Failed entry creation: an entry with the same unique value already exists'
 const USER_KEYS = ['id', 'login', 'name', 'role', 'isActive', 'createdAt']
 
-const ANNA: EpicUserCreate = { login: 'anna.rossi', name: 'Anna Rossi', role: EpicUserRole.Admin, passwordHash: HASH_ANNA }
-const BRUNO: EpicUserCreate = { login: 'bruno', name: 'Bruno Weber', role: EpicUserRole.Developer, passwordHash: HASH_BRUNO }
-const CARLA: EpicUserCreate = { login: 'carla_2', name: 'Carla Novak', role: EpicUserRole.User, passwordHash: HASH_CARLA }
+const ANNA: SvtUserCreate = { login: 'anna.rossi', name: 'Anna Rossi', role: SvtUserRole.Admin, passwordHash: HASH_ANNA }
+const BRUNO: SvtUserCreate = { login: 'bruno', name: 'Bruno Weber', role: SvtUserRole.Developer, passwordHash: HASH_BRUNO }
+const CARLA: SvtUserCreate = { login: 'carla_2', name: 'Carla Novak', role: SvtUserRole.User, passwordHash: HASH_CARLA }
 
-type ListReply = SvtDbAgentKafka.PageReplyMessageData<EpicUser>
-type EntityReply = SvtDbAgentKafka.OneEntityReplyMessageData<EpicUser>
-type CredentialsReply = SvtDbAgentKafka.OneEntityReplyMessageData<EpicUserCredentials>
+type ListReply = SvtDbAgentKafka.PageReplyMessageData<SvtUser>
+type EntityReply = SvtDbAgentKafka.OneEntityReplyMessageData<SvtUser>
+type CredentialsReply = SvtDbAgentKafka.OneEntityReplyMessageData<SvtUserCredentials>
 
 type UserRow = {
     id: number
@@ -48,7 +48,7 @@ describe('Users (e2e)', () => {
 
     beforeEach(() => setup.clearDatabase())
 
-    async function create(user: EpicUserCreate): Promise<EpicUser> {
+    async function create(user: SvtUserCreate): Promise<SvtUser> {
         const reply = await setup.send<EntityReply>(new SvtDbAgentKafkaUsers.CreateUserMessage({ create: user }))
         expect(reply.status, reply.error.message).toBe('Success')
         return reply.data.entity
@@ -121,7 +121,7 @@ describe('Users (e2e)', () => {
             const inactiveCarla = { ...carla, isActive: false }
 
             expect(await getAll({ filter: { ids: [1, 3] } })).toEqual({ items: [anna, inactiveCarla], totalCount: 2 })
-            expect(await getAll({ filter: { roles: [EpicUserRole.Admin, EpicUserRole.User] } }))
+            expect(await getAll({ filter: { roles: [SvtUserRole.Admin, SvtUserRole.User] } }))
                 .toEqual({ items: [anna, inactiveCarla], totalCount: 2 })
             expect(await getAll({ filter: { isActive: true } })).toEqual({ items: [anna, bruno], totalCount: 2 })
             expect(await getAll({ filter: { isActive: false } })).toEqual({ items: [inactiveCarla], totalCount: 1 })
@@ -214,7 +214,7 @@ describe('Users (e2e)', () => {
 
         it('creates an active user, stores the login trimmed and in lower case, and replies without the hash', async () => {
             const reply = await setup.send<EntityReply>(new SvtDbAgentKafkaUsers.CreateUserMessage({
-                create: { login: '  Anna.Rossi ', name: '  Anna Rossi ', role: EpicUserRole.Expert, passwordHash: HASH_ANNA },
+                create: { login: '  Anna.Rossi ', name: '  Anna Rossi ', role: SvtUserRole.Expert, passwordHash: HASH_ANNA },
             }))
 
             expect(reply).toMatchObject({ type: 'CreateUserReply', status: 'Success' })
@@ -235,10 +235,10 @@ describe('Users (e2e)', () => {
 
         it('accepts the limits of each field, counted in characters as the columns count them', async () => {
             const longest = { login: `a.b_c-1${'x'.repeat(43)}`, name: 'N'.repeat(100), passwordHash: 'h'.repeat(255) }
-            await create({ ...longest, role: EpicUserRole.Admin })
-            await create({ login: 'abc', name: 'N', role: EpicUserRole.Developer, passwordHash: 'h' })
+            await create({ ...longest, role: SvtUserRole.Admin })
+            await create({ login: 'abc', name: 'N', role: SvtUserRole.Developer, passwordHash: 'h' })
             // One emoji is two UTF-16 units and one character of a varchar.
-            await create({ login: 'emoji', name: '😀'.repeat(100), role: EpicUserRole.User, passwordHash: '😀'.repeat(255) })
+            await create({ login: 'emoji', name: '😀'.repeat(100), role: SvtUserRole.User, passwordHash: '😀'.repeat(255) })
 
             const lengths = await setup.query<{ login: number; name: number; hash: number }>(
                 'select char_length(login) as login, char_length(name) as name, char_length("passwordHash") as hash'
@@ -349,7 +349,7 @@ describe('Users (e2e)', () => {
             expect(renamed).toMatchObject({ type: 'UpdateUserReply', status: 'Success' })
             expect(renamed.data.entity).toEqual({ ...bruno, name: 'Bruno W.' })
 
-            const changed = await update(bruno.id, { role: EpicUserRole.Expert, isActive: false })
+            const changed = await update(bruno.id, { role: SvtUserRole.Expert, isActive: false })
             expect(changed.data.entity).toEqual({ ...bruno, name: 'Bruno W.', role: 'Expert', isActive: false })
 
             const nulls = await setup.send<EntityReply>({ type: 'UpdateUser', data: { id: bruno.id, update: { name: null, role: null } } })
@@ -405,7 +405,7 @@ describe('Users (e2e)', () => {
             const anna = await create(ANNA)
             await create(BRUNO)
 
-            for (const change of [{ isActive: false }, { role: EpicUserRole.Developer }, { role: EpicUserRole.User, isActive: false }]) {
+            for (const change of [{ isActive: false }, { role: SvtUserRole.Developer }, { role: SvtUserRole.User, isActive: false }]) {
                 const reply = await update(anna.id, change)
 
                 expect(reply).toEqual({
@@ -417,13 +417,13 @@ describe('Users (e2e)', () => {
             }
             expect((await rows())[0]).toMatchObject({ role: 'Admin', isActive: true })
 
-            const renamed = await update(anna.id, { name: 'Anna R.', role: EpicUserRole.Admin, isActive: true })
+            const renamed = await update(anna.id, { name: 'Anna R.', role: SvtUserRole.Admin, isActive: true })
             expect(renamed.status, renamed.error.message).toBe('Success')
         })
 
         it('does not count an inactive Admin as the other Admin', async () => {
             const anna = await create(ANNA)
-            const second = await create({ ...BRUNO, role: EpicUserRole.Admin })
+            const second = await create({ ...BRUNO, role: SvtUserRole.Admin })
             expect((await update(second.id, { isActive: false })).status).toBe('Success')
 
             const reply = await update(anna.id, { isActive: false })
@@ -433,25 +433,25 @@ describe('Users (e2e)', () => {
 
         it('allows the same changes while a second active Admin exists', async () => {
             const anna = await create(ANNA)
-            const second = await create({ ...BRUNO, role: EpicUserRole.Admin })
-            const third = await create({ ...CARLA, role: EpicUserRole.Admin })
+            const second = await create({ ...BRUNO, role: SvtUserRole.Admin })
+            const third = await create({ ...CARLA, role: SvtUserRole.Admin })
 
             const switchedOff = await update(anna.id, { isActive: false })
             expect(switchedOff.status, switchedOff.error.message).toBe('Success')
             expect(switchedOff.data.entity).toMatchObject({ role: 'Admin', isActive: false })
 
-            const demoted = await update(second.id, { role: EpicUserRole.Developer })
+            const demoted = await update(second.id, { role: SvtUserRole.Developer })
             expect(demoted.status, demoted.error.message).toBe('Success')
             expect(demoted.data.entity).toMatchObject({ role: 'Developer', isActive: true })
 
-            const last = await update(third.id, { role: EpicUserRole.Expert })
+            const last = await update(third.id, { role: SvtUserRole.Expert })
             expect(last).toMatchObject({ status: 'BadRequest', error: { message: 'The installation must keep one active Admin' } })
             expect((await rows()).map((row) => [row.role, row.isActive])).toEqual([['Admin', false], ['Developer', true], ['Admin', true]])
         })
 
         it('lets only one of two updates at the same time remove an Admin of the last two', async () => {
             const anna = await create(ANNA)
-            const second = await create({ ...BRUNO, role: EpicUserRole.Admin })
+            const second = await create({ ...BRUNO, role: SvtUserRole.Admin })
 
             // The test holds a lock that lets the agent read the table but not write it, until both updates wait.
             // Without the advisory lock of the agent, both updates would read two active Admins, and both would write.
@@ -461,7 +461,7 @@ describe('Users (e2e)', () => {
             await lock.execute('lock table main."SvtUser" in share mode')
             const both = Promise.all([
                 update(anna.id, { isActive: false }),
-                update(second.id, { role: EpicUserRole.Developer }),
+                update(second.id, { role: SvtUserRole.Developer }),
             ])
             try {
                 await waitForLockWaits(2)

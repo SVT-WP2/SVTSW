@@ -1,1 +1,1 @@
-export * from './epic-user-role.models'
+export * from './svt-user-role.models'

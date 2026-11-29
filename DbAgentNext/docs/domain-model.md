@@ -227,7 +227,7 @@ A user of the installation is one row of `SvtUser`. Other services point to a us
 
 - **The roles are levels.** A user has one role of the enum `userRole`: `User` < `Expert` < `Developer` < `Admin`.
   A role has every right of the roles below it. The code depends on the four values, so a change of them is a
-  schema change. `isEpicUserRoleAtLeast` of `svt-ts-types` compares two roles.
+  schema change. `isSvtUserRoleAtLeast` of `svt-ts-types` compares two roles.
 - **The login is unique and follows one rule:** 3 to 50 characters of `a-z`, `0-9`, `.`, `_` and `-`. The agent
   trims the login of a request and makes it lower case, so `Anna.Rossi` and `anna.rossi` are one login. The
   database enforces both the unique login and, with a check constraint, the rule, also for a row entered by hand.

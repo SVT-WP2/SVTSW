@@ -172,7 +172,7 @@ Use `mapSvtDbAgentEntityReplyData()` instead for single-entity replies.
 
 Controller — thin, and every handler wrapped in `processKafkaReplyError`. Its routes need a session by default (the
 global `EpicAuthGuard`); mark a route `@EpicPublic()` only when it must answer without one, and add
-`@EpicRoles(EpicUserRole.X)` for a route of some roles only:
+`@EpicRoles(SvtUserRole.X)` for a route of some roles only:
 
 ```ts
 @Controller('/<domain>s')

@@ -1,4 +1,4 @@
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtDbAgentKafkaEquipmentTypes, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { TestSetup } from '../utils'
@@ -6,7 +6,7 @@ import { TestSetup } from '../utils'
 
 const HEADER_MESSAGE = 'Header svt_userId must be a positive integer'
 
-type EntityReply = SvtDbAgentKafka.OneEntityReplyMessageData<EpicUser>
+type EntityReply = SvtDbAgentKafka.OneEntityReplyMessageData<SvtUser>
 
 /**
  * The header `svt_userId` (`docs/messages.md` §1.5). The dispatcher checks it before the handler and hands the user
@@ -31,7 +31,7 @@ describe('The user of a request, header svt_userId (e2e)', () => {
 
     async function createUser(login: string): Promise<number> {
         const reply = await setup.send<EntityReply>(new SvtDbAgentKafkaUsers.CreateUserMessage({
-            create: { login, name: login, role: EpicUserRole.User, passwordHash: `test-hash-${login}` },
+            create: { login, name: login, role: SvtUserRole.User, passwordHash: `test-hash-${login}` },
         }))
         expect(reply.status, reply.error.message).toBe('Success')
         return reply.data.entity.id

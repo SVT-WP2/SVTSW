@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http'
 import { TestBed } from '@angular/core/testing'
 import { firstValueFrom } from 'rxjs'
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 
 import { EpicAuthMock } from '../models'
 
@@ -24,13 +24,13 @@ describe('EpicAuthApiClientMock', () => {
 
     it('knows one user per role', () => {
         expect(EpicAuthMock.getUsers().map((user) => user.role).sort())
-            .toEqual([EpicUserRole.Admin, EpicUserRole.Developer, EpicUserRole.Expert, EpicUserRole.User].sort())
+            .toEqual([SvtUserRole.Admin, SvtUserRole.Developer, SvtUserRole.Expert, SvtUserRole.User].sort())
     })
 
     it('logs a mock user in with any password that is not empty, and keeps it over a reload', async () => {
         const user = await firstValueFrom(client.login({ login: ' Expert ', password: 'anything' }))
 
-        expect(user.role).toBe(EpicUserRole.Expert)
+        expect(user.role).toBe(SvtUserRole.Expert)
         // A new instance, as after a reload of the page.
         const afterReload = TestBed.runInInjectionContext(() => new EpicAuthApiClientMock())
         expect(await firstValueFrom(afterReload.me())).toEqual(user)

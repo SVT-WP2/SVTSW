@@ -1,14 +1,14 @@
-import { EpicApiPager, EpicUser, EpicUserRole } from 'svt-ts-types'
+import { EpicApiPager, SvtUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
-import { EpicUserCreate, EpicUserCredentials } from '../models'
+import { SvtUserCreate, SvtUserCredentials } from '../models'
 
 import { SvtDbAgentKafka } from './svt-db-agent-kafka'
 
 
 /**
  * The users of the installation and their roles. Only `GetUserCredentials` replies with the password hash; every
- * other reply carries `EpicUser`, which has no hash. No message deletes a user.
+ * other reply carries `SvtUser`, which has no hash. No message deletes a user.
  */
 export namespace SvtDbAgentKafkaUsers {
 
@@ -29,7 +29,7 @@ export namespace SvtDbAgentKafkaUsers {
 
     export type GetAllUsersFilter = {
         ids?: number[]
-        roles?: EpicUserRole[]
+        roles?: SvtUserRole[]
         isActive?: boolean
     }
 
@@ -44,7 +44,7 @@ export namespace SvtDbAgentKafkaUsers {
 
     }
 
-    export type GetAllUsersReplyMessageData = SvtDbAgentKafka.PageReplyMessageData<EpicUser>
+    export type GetAllUsersReplyMessageData = SvtDbAgentKafka.PageReplyMessageData<SvtUser>
 
     export class GetAllUsersReplyMessage extends EpicKafkaReplyMessageClass<GetAllUsersReplyMessageData> {
 
@@ -66,7 +66,7 @@ export namespace SvtDbAgentKafkaUsers {
     }
 
     export type GetUserCredentialsReplyMessageData = {
-        entity: EpicUserCredentials
+        entity: SvtUserCredentials
     }
 
     export class GetUserCredentialsReplyMessage extends EpicKafkaReplyMessageClass<GetUserCredentialsReplyMessageData> {
@@ -78,7 +78,7 @@ export namespace SvtDbAgentKafkaUsers {
     // CREATE
 
     export type CreateUserMessageData = {
-        create: EpicUserCreate
+        create: SvtUserCreate
     }
 
     export class CreateUserMessage extends EpicKafkaMessageClass<CreateUserMessageData> {
@@ -88,7 +88,7 @@ export namespace SvtDbAgentKafkaUsers {
     }
 
     export type CreateUserReplyMessageData = {
-        entity: EpicUser
+        entity: SvtUser
     }
 
     export class CreateUserReplyMessage extends EpicKafkaReplyMessageClass<CreateUserReplyMessageData> {
@@ -102,7 +102,7 @@ export namespace SvtDbAgentKafkaUsers {
     /** `data.update` of `UpdateUser`. An absent key keeps the value. The login cannot be changed. */
     export type UserUpdate = {
         name?: string
-        role?: EpicUserRole
+        role?: SvtUserRole
         isActive?: boolean
     }
 
@@ -118,7 +118,7 @@ export namespace SvtDbAgentKafkaUsers {
     }
 
     export type UpdateUserReplyMessageData = {
-        entity: EpicUser
+        entity: SvtUser
     }
 
     export class UpdateUserReplyMessage extends EpicKafkaReplyMessageClass<UpdateUserReplyMessageData> {
@@ -141,7 +141,7 @@ export namespace SvtDbAgentKafkaUsers {
     }
 
     export type UpdateUserPasswordReplyMessageData = {
-        entity: EpicUser
+        entity: SvtUser
     }
 
     export class UpdateUserPasswordReplyMessage extends EpicKafkaReplyMessageClass<UpdateUserPasswordReplyMessageData> {

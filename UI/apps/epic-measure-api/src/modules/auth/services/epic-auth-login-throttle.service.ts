@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { normalizeEpicUserLogin } from 'svt-ts-types'
+import { normalizeSvtUserLogin } from 'svt-ts-types'
 
 import { EpicAuthSvc } from '../models'
 
@@ -59,7 +59,7 @@ export class EpicAuthLoginThrottleService {
 
     /** Takes a slot for an attempt of the login, or answers how long to wait. Synchronous: call it before any `await`. */
     start(login: string): EpicAuthLoginAdmission {
-        const key = normalizeEpicUserLogin(login)
+        const key = normalizeSvtUserLogin(login)
         const now = Date.now()
         const state = this.current(key, now)
         if (state.lockedUntil > now) {
@@ -103,7 +103,7 @@ export class EpicAuthLoginThrottleService {
 
     /** How long the login stays locked, in ms; 0 when it is not locked. */
     lockRemainingMs(login: string): number {
-        const state = this.logins.get(normalizeEpicUserLogin(login))
+        const state = this.logins.get(normalizeSvtUserLogin(login))
         const remaining = state ? state.lockedUntil - Date.now() : 0
         return remaining > 0 ? remaining : 0
     }

@@ -1,10 +1,10 @@
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { E2eRequestHeaders, TestSetup } from './test-setup'
 
 
-type UserReply = SvtDbAgentKafka.OneEntityReplyMessageData<EpicUser>
+type UserReply = SvtDbAgentKafka.OneEntityReplyMessageData<SvtUser>
 
 /**
  * Creates a user through the agent, as the BFF does, and returns its id. The hash is a test value, not the hash of a
@@ -12,7 +12,7 @@ type UserReply = SvtDbAgentKafka.OneEntityReplyMessageData<EpicUser>
  */
 export async function createE2eUser(setup: TestSetup, login: string, name: string): Promise<number> {
     const reply = await setup.send<UserReply>(new SvtDbAgentKafkaUsers.CreateUserMessage({
-        create: { login, name, role: EpicUserRole.User, passwordHash: `test-hash-${login}` },
+        create: { login, name, role: SvtUserRole.User, passwordHash: `test-hash-${login}` },
     }))
     expect(reply.status, reply.error.message).toBe('Success')
     return reply.data.entity.id

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { EPIC_REDACTED_VALUE, redactEpicKafkaSecrets } from './epic-kafka-log.models'
@@ -11,7 +11,7 @@ describe('redactEpicKafkaSecrets', () => {
 
     it('hides the hash of CreateUser and UpdateUserPassword, and keeps the rest of the message', () => {
         const create = new SvtDbAgentKafkaUsers.CreateUserMessage({
-            create: { login: 'jane', name: 'Jane', role: EpicUserRole.User, passwordHash: hash },
+            create: { login: 'jane', name: 'Jane', role: SvtUserRole.User, passwordHash: hash },
         })
         const password = new SvtDbAgentKafkaUsers.UpdateUserPasswordMessage({ id: 7, passwordHash: hash })
 

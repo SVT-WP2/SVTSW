@@ -1,6 +1,6 @@
 import { NgModule } from '@angular/core'
 import { RouterModule, Routes } from '@angular/router'
-import { EpicEnumName, EpicUserRole } from 'svt-ts-types'
+import { EpicEnumName, SvtUserRole } from 'svt-ts-types'
 
 import { AppRoleGuard } from '../../app/guards'
 
@@ -175,7 +175,7 @@ const routes: Routes = [
                 // An Admin only (ticket 396); the other tabs stay open to every logged-in user (D13).
                 path: 'users',
                 component: EpicAdminUsersPageComponent,
-                canActivate: [AppRoleGuard.canActivate(EpicUserRole.Admin)],
+                canActivate: [AppRoleGuard.canActivate(SvtUserRole.Admin)],
             },
             {
                 path: 'tools',

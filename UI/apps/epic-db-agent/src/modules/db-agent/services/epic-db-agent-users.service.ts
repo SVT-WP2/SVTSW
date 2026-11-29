@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common'
 import { hashEpicPassword } from 'epic/core'
 import { delay, from, map, Observable } from 'rxjs'
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
-import { EpicKafkaReplyStatus, EpicUserCreate, EpicUserCredentials, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
+import { EpicKafkaReplyStatus, SvtUserCreate, SvtUserCredentials, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 
 import Users = SvtDbAgentKafkaUsers
@@ -15,11 +15,11 @@ const LOGIN_RULE = /^[a-z0-9._-]{3,50}$/
  * The users of the mock DB agent: one per role, each with the password equal to its login (`admin` / `admin`, …).
  * For development on a laptop only: the mock never ships.
  */
-const MOCK_USERS: { login: string; name: string; role: EpicUserRole }[] = [
-    { login: 'admin', name: 'Mock Admin', role: EpicUserRole.Admin },
-    { login: 'developer', name: 'Mock Developer', role: EpicUserRole.Developer },
-    { login: 'expert', name: 'Mock Expert', role: EpicUserRole.Expert },
-    { login: 'user', name: 'Mock User', role: EpicUserRole.User },
+const MOCK_USERS: { login: string; name: string; role: SvtUserRole }[] = [
+    { login: 'admin', name: 'Mock Admin', role: SvtUserRole.Admin },
+    { login: 'developer', name: 'Mock Developer', role: SvtUserRole.Developer },
+    { login: 'expert', name: 'Mock Expert', role: SvtUserRole.Expert },
+    { login: 'user', name: 'Mock User', role: SvtUserRole.User },
 ]
 
 /**
@@ -31,7 +31,7 @@ const MOCK_USERS: { login: string; name: string; role: EpicUserRole }[] = [
 @Injectable()
 export class EpicDbAgentUsersService {
 
-    protected users: EpicUserCredentials[] = []
+    protected users: SvtUserCredentials[] = []
 
     private readonly ready: Promise<void>
 
@@ -72,7 +72,7 @@ export class EpicDbAgentUsersService {
         })
     }
 
-    create(create: EpicUserCreate): Observable<Users.CreateUserReplyMessage> {
+    create(create: SvtUserCreate): Observable<Users.CreateUserReplyMessage> {
         return this.whenReady(() => {
             const login = normalizeLogin(create.login)
             if (!LOGIN_RULE.test(login)) {
@@ -85,7 +85,7 @@ export class EpicDbAgentUsersService {
                     message: 'Unique constraint violated',
                 })
             }
-            const user: EpicUserCredentials = {
+            const user: SvtUserCredentials = {
                 id: Math.max(0, ...this.users.map((item) => item.id)) + 1,
                 login,
                 name: create.name.trim(),
@@ -111,7 +111,7 @@ export class EpicDbAgentUsersService {
                 ...(update.role !== undefined && update.role !== null ? { role: update.role } : {}),
                 ...(update.isActive !== undefined && update.isActive !== null ? { isActive: update.isActive } : {}),
             }
-            const isActiveAdmin = (item: EpicUserCredentials) => item.isActive && item.role === EpicUserRole.Admin
+            const isActiveAdmin = (item: SvtUserCredentials) => item.isActive && item.role === SvtUserRole.Admin
             if (isActiveAdmin(user) && !isActiveAdmin(changed) && !this.users.some((item) => item.id !== id && isActiveAdmin(item))) {
                 return new Users.UpdateUserReplyMessage(undefined, EpicKafkaReplyStatus.BadRequest, {
                     message: 'The installation must keep one active Admin',
@@ -166,7 +166,7 @@ function normalizeLogin(login: string): string {
 }
 
 /** A user as every service may see it: never the hash. */
-function toWire(user: EpicUserCredentials): EpicUser {
+function toWire(user: SvtUserCredentials): SvtUser {
     const { passwordHash, ...wire } = user
     return wire
 }

@@ -1,4 +1,4 @@
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 
 import { TestSetup } from '../utils'
 
@@ -27,7 +27,7 @@ describe('Auth: the user cache of the guard (e2e)', () => {
 
     it('a user switched off in the database loses access once the cache lifetime has passed', async () => {
         // The log-in puts the user into the cache.
-        const session = await setup.loginAs(EpicUserRole.Expert)
+        const session = await setup.loginAs(SvtUserRole.Expert)
         const cachedAt = Date.now()
         expect((await setup.as(session).get('/api/wafer-types')).status).toBe(200)
 
@@ -44,12 +44,12 @@ describe('Auth: the user cache of the guard (e2e)', () => {
     })
 
     it('a user whose role changes in the database gets the new role once the cache lifetime has passed', async () => {
-        const session = await setup.loginAs(EpicUserRole.User)
-        await setup.query('update main."SvtUser" set role = $2 where id = $1', [session.user.id, EpicUserRole.Developer])
+        const session = await setup.loginAs(SvtUserRole.User)
+        await setup.query('update main."SvtUser" set role = $2 where id = $1', [session.user.id, SvtUserRole.Developer])
 
         await new Promise((resolve) => setTimeout(resolve, CACHE_SECONDS * 1000 + 200))
 
-        expect((await setup.as(session).get('/api/auth/me')).body).toEqual({ ...session.user, role: EpicUserRole.Developer })
+        expect((await setup.as(session).get('/api/auth/me')).body).toEqual({ ...session.user, role: SvtUserRole.Developer })
     })
 
 })

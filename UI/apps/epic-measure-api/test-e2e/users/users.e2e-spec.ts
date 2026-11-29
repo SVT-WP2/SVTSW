@@ -1,4 +1,4 @@
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafkaUsers, SvtKafkaHeader } from 'svt-ts-types/kafka'
 
 import {
@@ -26,7 +26,7 @@ const FORM = 'application/x-www-form-urlencoded'
 /** The four routes of the user management, each with a valid body. */
 const ADMIN_ROUTES: [method: string, path: string, body?: unknown][] = [
     ['GET', '/api/users'],
-    ['POST', '/api/users', { login: 'new.user', name: 'New User', role: EpicUserRole.User, password: 'long-enough-1' }],
+    ['POST', '/api/users', { login: 'new.user', name: 'New User', role: SvtUserRole.User, password: 'long-enough-1' }],
     ['PATCH', `/api/users/${E2E_ADMIN.id}`, { name: 'Renamed' }],
     ['POST', `/api/users/${E2E_ADMIN.id}/password`, { password: 'long-enough-1' }],
 ]
@@ -68,7 +68,7 @@ describe('Users (e2e)', () => {
 
     describe('who may use the routes', () => {
 
-        const otherRoles = [EpicUserRole.User, EpicUserRole.Expert, EpicUserRole.Developer]
+        const otherRoles = [SvtUserRole.User, SvtUserRole.Expert, SvtUserRole.Developer]
 
         it.each(otherRoles)('answers 403 to %s on each route, and changes nothing', async (role) => {
             const session = await setup.loginAs(role)
@@ -93,16 +93,16 @@ describe('Users (e2e)', () => {
     describe('GET /api/users', () => {
 
         it('answers every user, active or not, in ascending order of id, without a hash', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
-            const off = await setup.createUser({ login: 'switched.off', name: 'Off', role: EpicUserRole.User, isActive: false })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
+            const off = await setup.createUser({ login: 'switched.off', name: 'Off', role: SvtUserRole.User, isActive: false })
 
-            const response = await setup.get<EpicUser[]>('/api/users')
+            const response = await setup.get<SvtUser[]>('/api/users')
 
             const users = expectStatus(response, 200)
             expect(users.map(({ id, login, name, role, isActive }) => ({ id, login, name, role, isActive }))).toEqual([
                 { ...E2E_ADMIN, isActive: true },
-                { id: jane.id, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert, isActive: true },
-                { id: off.id, login: 'switched.off', name: 'Off', role: EpicUserRole.User, isActive: false },
+                { id: jane.id, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert, isActive: true },
+                { id: off.id, login: 'switched.off', name: 'Off', role: SvtUserRole.User, isActive: false },
             ])
             for (const user of users) {
                 expect(Object.keys(user)).toEqual(['id', 'login', 'name', 'role', 'isActive', 'createdAt'])
@@ -118,16 +118,16 @@ describe('Users (e2e)', () => {
         it('answers 201 with the new active user; the row holds a hash that is not the password; the user can log in', async () => {
             const password = randomE2ePassword()
 
-            const body = { login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert, password }
+            const body = { login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert, password }
 
-            const response = await setup.post<EpicUser>('/api/users', body)
+            const response = await setup.post<SvtUser>('/api/users', body)
 
             const user = expectStatus(response, 201)
             expect(user).toEqual({
                 id: 2,
                 login: 'jane.doe',
                 name: 'Jane Doe',
-                role: EpicUserRole.Expert,
+                role: SvtUserRole.Expert,
                 isActive: true,
                 createdAt: expect.any(String),
             })
@@ -136,15 +136,15 @@ describe('Users (e2e)', () => {
             expect(hash).toMatch(/^scrypt\$/)
             expect(hash).not.toContain(password)
             const session = await setup.login('jane.doe', password)
-            expect(session.user).toEqual({ id: user.id, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+            expect(session.user).toEqual({ id: user.id, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
         })
 
         it('trims the login and puts it in lower case before it is sent', async () => {
             const password = randomE2ePassword()
 
-            const body = { login: '  Jane.DOE ', name: 'Jane', role: EpicUserRole.User, password }
+            const body = { login: '  Jane.DOE ', name: 'Jane', role: SvtUserRole.User, password }
 
-            const response = await setup.post<EpicUser>('/api/users', body)
+            const response = await setup.post<SvtUser>('/api/users', body)
 
             const user = expectStatus(response, 201)
 
@@ -157,7 +157,7 @@ describe('Users (e2e)', () => {
             const reader = new E2eRequestTopicReader(loadEpicApiE2eConfig().kafkaBroker)
             await reader.mark()
 
-            expectStatus(await setup.post('/api/users', { login: 'jane.doe', name: 'Jane', role: EpicUserRole.User, password }), 201)
+            expectStatus(await setup.post('/api/users', { login: 'jane.doe', name: 'Jane', role: SvtUserRole.User, password }), 201)
 
             const ofCreate = (all: E2eRequestRecord[]) => all
                 .filter((record) => record.value.type === SvtDbAgentKafkaUsers.MessageType.CreateUser)
@@ -166,16 +166,16 @@ describe('Users (e2e)', () => {
             expect(record.value).toEqual({
                 type: SvtDbAgentKafkaUsers.MessageType.CreateUser,
                 data: {
-                    create: { login: 'jane.doe', name: 'Jane', role: EpicUserRole.User, passwordHash: expect.stringMatching(/^scrypt\$/) },
+                    create: { login: 'jane.doe', name: 'Jane', role: SvtUserRole.User, passwordHash: expect.stringMatching(/^scrypt\$/) },
                 },
             })
             expect(JSON.stringify(record)).not.toContain(password)
         })
 
         it('answers 400 with the text of the DB agent for a login that exists in another case', async () => {
-            await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
 
-            const body = { login: 'JANE.Doe', name: 'Other', role: EpicUserRole.User, password: randomE2ePassword() }
+            const body = { login: 'JANE.Doe', name: 'Other', role: SvtUserRole.User, password: randomE2ePassword() }
 
             const response = await setup.post('/api/users', body)
 
@@ -185,7 +185,7 @@ describe('Users (e2e)', () => {
 
         it('answers 400 for a password of 7 characters or of 129, and creates nothing', async () => {
             for (const password of ['x'.repeat(7), 'x'.repeat(129)]) {
-                const response = await setup.post('/api/users', { login: 'jane.doe', name: 'Jane', role: EpicUserRole.User, password })
+                const response = await setup.post('/api/users', { login: 'jane.doe', name: 'Jane', role: SvtUserRole.User, password })
 
                 expectError(response, 400, 'password must be')
                 expectNoSecretKeys(response)
@@ -195,7 +195,7 @@ describe('Users (e2e)', () => {
 
         it('accepts a password of 8 characters and one of 128', async () => {
             for (const [index, password] of ['x'.repeat(8), 'y'.repeat(128)].entries()) {
-                const body = { login: `user-${index}`, name: 'User', role: EpicUserRole.User, password }
+                const body = { login: `user-${index}`, name: 'User', role: SvtUserRole.User, password }
 
                 expectStatus(await setup.post('/api/users', body), 201)
 
@@ -204,7 +204,7 @@ describe('Users (e2e)', () => {
         })
 
         it('answers 400 for a role that does not exist, and for a missing name, login or password', async () => {
-            const valid = { login: 'jane.doe', name: 'Jane', role: EpicUserRole.User, password: randomE2ePassword() }
+            const valid = { login: 'jane.doe', name: 'Jane', role: SvtUserRole.User, password: randomE2ePassword() }
 
             expectError(await setup.post('/api/users', { ...valid, role: 'Superuser' }), 400, 'role must be one of the following values')
             expectError(await setup.post('/api/users', { ...valid, role: 'admin' }), 400, 'role must be one of the following values')
@@ -217,7 +217,7 @@ describe('Users (e2e)', () => {
         })
 
         it('answers 400 with the text of the DB agent for a login that breaks the login rule, and an empty name', async () => {
-            const valid = { login: 'jane.doe', name: 'Jane', role: EpicUserRole.User, password: randomE2ePassword() }
+            const valid = { login: 'jane.doe', name: 'Jane', role: SvtUserRole.User, password: randomE2ePassword() }
 
             expectError(await setup.post('/api/users', { ...valid, login: 'ab' }), 400, 'login')
             expectError(await setup.post('/api/users', { ...valid, login: 'jane doe' }), 400, 'login')
@@ -230,58 +230,58 @@ describe('Users (e2e)', () => {
     describe('PATCH /api/users/:id', () => {
 
         it('changes the name and the role; the user has the new role with its next request (the cache was dropped)', async () => {
-            const session = await setup.loginAs(EpicUserRole.User)
-            expect((await setup.as(session).get('/api/auth/me')).body.role).toBe(EpicUserRole.User)
+            const session = await setup.loginAs(SvtUserRole.User)
+            expect((await setup.as(session).get('/api/auth/me')).body.role).toBe(SvtUserRole.User)
 
-            const response = await setup.patch<EpicUser>(`/api/users/${session.user.id}`, { name: 'Renamed', role: EpicUserRole.Developer })
+            const response = await setup.patch<SvtUser>(`/api/users/${session.user.id}`, { name: 'Renamed', role: SvtUserRole.Developer })
 
             expect(expectStatus(response, 200))
-                .toMatchObject({ id: session.user.id, name: 'Renamed', role: EpicUserRole.Developer, isActive: true })
+                .toMatchObject({ id: session.user.id, name: 'Renamed', role: SvtUserRole.Developer, isActive: true })
             expectNoSecretKeys(response)
             expect(await setup.as(session).get('/api/auth/me')).toEqual({
                 status: 200,
-                body: { ...session.user, name: 'Renamed', role: EpicUserRole.Developer },
+                body: { ...session.user, name: 'Renamed', role: SvtUserRole.Developer },
             })
         })
 
         it('keeps what the body does not name, and cannot change the login', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
 
-            const response = await setup.patch<EpicUser>(`/api/users/${jane.id}`, { login: 'other.login' })
+            const response = await setup.patch<SvtUser>(`/api/users/${jane.id}`, { login: 'other.login' })
 
             expect(expectStatus(response, 200))
-                .toMatchObject({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert, isActive: true })
+                .toMatchObject({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert, isActive: true })
         })
 
         it('switches a user off: its next request is 401 and its log-in fails; switched on again, it logs in', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
             const session = await setup.login('jane.doe', jane.password)
             expect((await setup.as(session).get('/api/auth/me')).status).toBe(200)
 
-            const off = await setup.patch<EpicUser>(`/api/users/${jane.id}`, { isActive: false })
+            const off = await setup.patch<SvtUser>(`/api/users/${jane.id}`, { isActive: false })
 
             expect(expectStatus(off, 200).isActive).toBe(false)
             expect((await setup.as(session).get('/api/auth/me')).status).toBe(401)
             expect(await loginStatus('jane.doe', jane.password)).toBe(401)
-            const listed = expectStatus(await setup.get<EpicUser[]>('/api/users'), 200).find((user) => user.id === jane.id)
+            const listed = expectStatus(await setup.get<SvtUser[]>('/api/users'), 200).find((user) => user.id === jane.id)
             expect(listed?.isActive).toBe(false)
 
-            expect(expectStatus(await setup.patch<EpicUser>(`/api/users/${jane.id}`, { isActive: true }), 200).isActive).toBe(true)
+            expect(expectStatus(await setup.patch<SvtUser>(`/api/users/${jane.id}`, { isActive: true }), 200).isActive).toBe(true)
             expect(await loginStatus('jane.doe', jane.password)).toBe(200)
         })
 
         it('answers 400 with the text of the DB agent when the only active Admin is switched off or gets another role', async () => {
             expectError(await setup.patch(`/api/users/${E2E_ADMIN.id}`, { isActive: false }), 400, LAST_ADMIN)
-            expectError(await setup.patch(`/api/users/${E2E_ADMIN.id}`, { role: EpicUserRole.Developer }), 400, LAST_ADMIN)
+            expectError(await setup.patch(`/api/users/${E2E_ADMIN.id}`, { role: SvtUserRole.Developer }), 400, LAST_ADMIN)
 
             expect(await setup.get('/api/auth/me')).toEqual({ status: 200, body: E2E_ADMIN })
         })
 
         it('lets an Admin switch off another Admin while one active Admin stays', async () => {
-            const other = await setup.createUser({ login: 'second.admin', name: 'Second Admin', role: EpicUserRole.Admin })
+            const other = await setup.createUser({ login: 'second.admin', name: 'Second Admin', role: SvtUserRole.Admin })
 
-            expect(expectStatus(await setup.patch<EpicUser>(`/api/users/${other.id}`, { isActive: false }), 200).isActive).toBe(false)
-            expectError(await setup.patch(`/api/users/${E2E_ADMIN.id}`, { role: EpicUserRole.User }), 400, LAST_ADMIN)
+            expect(expectStatus(await setup.patch<SvtUser>(`/api/users/${other.id}`, { isActive: false }), 200).isActive).toBe(false)
+            expectError(await setup.patch(`/api/users/${E2E_ADMIN.id}`, { role: SvtUserRole.User }), 400, LAST_ADMIN)
         })
 
         it('answers 404 for an unknown id, and 400 for an id that is no number', async () => {
@@ -290,7 +290,7 @@ describe('Users (e2e)', () => {
         })
 
         it('answers 400 for values of the wrong type, without converting them ("false" is no boolean)', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
 
             expectError(await setup.patch(`/api/users/${jane.id}`, { isActive: 'false' }), 400, 'isActive must be a boolean value')
             expectError(await setup.patch(`/api/users/${jane.id}`, { isActive: 0 }), 400, 'isActive must be a boolean value')
@@ -305,11 +305,11 @@ describe('Users (e2e)', () => {
     describe('POST /api/users/:id/password', () => {
 
         it('sets a new password: the old one fails, the new one works; the hash in the row changes', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
             const hashBefore = await storedHash(jane.id)
             const password = randomE2ePassword()
 
-            const response = await setup.post<EpicUser>(`/api/users/${jane.id}/password`, { password })
+            const response = await setup.post<SvtUser>(`/api/users/${jane.id}/password`, { password })
 
             expect(expectStatus(response, 201)).toMatchObject({ id: jane.id, login: 'jane.doe', isActive: true })
             expectNoSecretKeys(response)
@@ -329,7 +329,7 @@ describe('Users (e2e)', () => {
         })
 
         it('answers 400 for a password of 7 characters, 404 for an unknown id', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
 
             expectError(await setup.post(`/api/users/${jane.id}/password`, { password: 'x'.repeat(7) }), 400, 'password must be')
             expectError(await setup.post('/api/users/999/password', { password: randomE2ePassword() }), 404, 'No user with id 999')
@@ -342,7 +342,7 @@ describe('Users (e2e)', () => {
     describe('POST /api/auth/password', () => {
 
         it('answers 400 to a wrong current password; the right one changes it, and the session stays valid', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
             const session = await setup.login('jane.doe', jane.password)
             const newPassword = randomE2ePassword()
 
@@ -360,8 +360,8 @@ describe('Users (e2e)', () => {
         })
 
         it('works for every role, and changes only the own password', async () => {
-            const other = await setup.createUser({ login: 'other.user', name: 'Other', role: EpicUserRole.User })
-            for (const role of Object.values(EpicUserRole)) {
+            const other = await setup.createUser({ login: 'other.user', name: 'Other', role: SvtUserRole.User })
+            for (const role of Object.values(SvtUserRole)) {
                 const user = await setup.createUser({ login: `own-${role.toLowerCase()}`, name: role, role })
                 const session = await setup.login(user.login, user.password)
                 const newPassword = randomE2ePassword()
@@ -375,7 +375,7 @@ describe('Users (e2e)', () => {
         })
 
         it('counts a wrong current password as a failed log-in of the login: after five, 429 also for the log-in', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
             const session = await setup.login('jane.doe', jane.password)
             const body = { currentPassword: 'wrong-password', newPassword: randomE2ePassword() }
 
@@ -393,7 +393,7 @@ describe('Users (e2e)', () => {
         })
 
         it('answers 400 for a new password of 7 characters, and keeps the old one', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
             const session = await setup.login('jane.doe', jane.password)
 
             const body = { currentPassword: jane.password, newPassword: 'x'.repeat(7) }
@@ -421,7 +421,7 @@ describe('Users (e2e)', () => {
         it('creates no Admin and sets no password from a url-encoded form: 415', async () => {
             const created = await formPost('POST', '/api/users', 'login=evil&name=Evil&role=Admin&password=evil-password')
             const password = await formPost('POST', `/api/users/${E2E_ADMIN.id}/password`, 'password=evil-password')
-            const json = JSON.stringify({ login: 'evil', name: 'Evil', role: EpicUserRole.Admin, password: 'evil-password' })
+            const json = JSON.stringify({ login: 'evil', name: 'Evil', role: SvtUserRole.Admin, password: 'evil-password' })
             const asText = await formPost('POST', '/api/users', json, 'text/plain')
 
             expect([created.status, password.status, asText.status]).toEqual([415, 415, 415])
@@ -444,14 +444,14 @@ describe('Users (e2e)', () => {
     })
 
     it('holds the key passwordHash or password in no response body of the five routes, also in their errors', async () => {
-        const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+        const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
         const session = await setup.login('jane.doe', jane.password)
         const password = randomE2ePassword()
 
         const responses = [
             await setup.get('/api/users'),
-            await setup.post('/api/users', { login: 'new.user', name: 'New', role: EpicUserRole.User, password }),
-            await setup.post('/api/users', { login: 'new.user', name: 'New', role: EpicUserRole.User, password }),
+            await setup.post('/api/users', { login: 'new.user', name: 'New', role: SvtUserRole.User, password }),
+            await setup.post('/api/users', { login: 'new.user', name: 'New', role: SvtUserRole.User, password }),
             await setup.patch(`/api/users/${jane.id}`, { name: 'Jane' }),
             await setup.patch(`/api/users/${E2E_ADMIN.id}`, { isActive: false }),
             await setup.post(`/api/users/${jane.id}/password`, { password }),

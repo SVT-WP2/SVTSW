@@ -5,11 +5,11 @@ import { hashEpicPassword, verifyEpicPassword } from 'epic/core'
 import { processKafkaReplyError } from 'epic/entities'
 import { firstValueFrom } from 'rxjs'
 import {
-    EpicAuthLoginRequest,
-    EpicAuthPasswordChangeRequest,
-    EpicAuthUser,
-    isEpicUserLogin,
-    normalizeEpicUserLogin,
+    SvtAuthLoginRequest,
+    SvtAuthPasswordChangeRequest,
+    SvtAuthUser,
+    isSvtUserLogin,
+    normalizeSvtUserLogin,
 } from 'svt-ts-types'
 
 import { EpicAuthSvc, toEpicAuthUser } from '../models'
@@ -60,8 +60,8 @@ export class EpicAuthService {
      * limit: then without a hash check and without asking the DB agent. `503` when the DB agent does not answer
      * within `EpicAuthSvc.DB_AGENT_TIMEOUT_MS` (not counted as a failed log-in, and the count stays).
      */
-    async login(request: EpicAuthLoginRequest): Promise<{ user: EpicAuthUser; token: string }> {
-        const login = normalizeEpicUserLogin(request.login)
+    async login(request: SvtAuthLoginRequest): Promise<{ user: SvtAuthUser; token: string }> {
+        const login = normalizeSvtUserLogin(request.login)
         // The slot is taken before the first await: attempts sent at the same time cannot pass the limit together.
         const admission = this.throttle.start(login)
         if ('retryAfterMs' in admission) {
@@ -72,7 +72,7 @@ export class EpicAuthService {
         const readMark = this.userCache.mark()
         try {
             // A login that breaks the login rule cannot exist: an unknown login, without asking the DB agent.
-            const credentials = isEpicUserLogin(login) ? await firstValueFrom(this.users.getCredentials(login)) : null
+            const credentials = isSvtUserLogin(login) ? await firstValueFrom(this.users.getCredentials(login)) : null
             const isPassword = await verifyEpicPassword(request.password, credentials?.passwordHash ?? await this.dummyHash)
             if (!credentials || !isPassword || !credentials.isActive) {
                 attempt.fail()
@@ -96,7 +96,7 @@ export class EpicAuthService {
      * failure, `429` while the login is locked or busy. Then only the hash of the new password is sent. The session
      * stays valid.
      */
-    async changePassword(user: EpicAuthUser, request: EpicAuthPasswordChangeRequest): Promise<void> {
+    async changePassword(user: SvtAuthUser, request: SvtAuthPasswordChangeRequest): Promise<void> {
         // The slot is taken before the first await, as at the log-in.
         const admission = this.throttle.start(user.login)
         if ('retryAfterMs' in admission) {

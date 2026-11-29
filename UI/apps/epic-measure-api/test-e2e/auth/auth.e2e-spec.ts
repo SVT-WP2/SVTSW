@@ -1,5 +1,5 @@
 import { JwtService } from '@nestjs/jwt'
-import { EpicAuthUser, EpicUserRole } from 'svt-ts-types'
+import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafkaUsers, SvtDbAgentKafkaWaferTypes, SvtKafkaHeader } from 'svt-ts-types/kafka'
 
 import {
@@ -40,13 +40,13 @@ describe('Auth (e2e)', () => {
     describe('POST /api/auth/login', () => {
 
         it('answers the user and sets the session cookie: HttpOnly, SameSite=Strict, Path=/, 12 hours, not Secure', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
 
             const response = await setup.fetch('POST', '/api/auth/login', { body: { login: 'jane.doe', password: jane.password } })
 
             expect(response.status).toBe(200)
-            const body = await response.json() as EpicAuthUser
-            expect(body).toEqual({ id: jane.id, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+            const body = await response.json() as SvtAuthUser
+            expect(body).toEqual({ id: jane.id, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
             expect(Object.keys(body)).toEqual(['id', 'login', 'name', 'role'])
             const attributes = cookieAttributes(sessionCookieOf(response))
             expect(attributes[0]).toMatch(/^svt_session=[\w-]+\.[\w-]+\.[\w-]+$/)
@@ -55,8 +55,8 @@ describe('Auth (e2e)', () => {
         })
 
         it('answers 401 with one body and no cookie for an unknown login, a wrong password and a user switched off', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
-            const off = await setup.createUser({ login: 'switched.off', name: 'Off', role: EpicUserRole.Admin, isActive: false })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
+            const off = await setup.createUser({ login: 'switched.off', name: 'Off', role: SvtUserRole.Admin, isActive: false })
 
             const attempts = [
                 { login: 'nobody', password: jane.password },
@@ -73,15 +73,15 @@ describe('Auth (e2e)', () => {
         })
 
         it('compares the login in lower case, after trimming', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
 
             const session = await setup.login('  Jane.DOE ', jane.password)
 
-            expect(session.user).toEqual({ id: jane.id, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            expect(session.user).toEqual({ id: jane.id, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
         })
 
         it('answers 429 to the sixth attempt after five wrong ones, with the right password too, and asks no DB agent', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
             for (let attempt = 1; attempt <= 5; attempt++) {
                 const login = attempt % 2 ? 'jane.doe' : 'JANE.DOE'
                 const response = await setup.as(null).post('/api/auth/login', { login, password: 'wrong' })
@@ -111,7 +111,7 @@ describe('Auth (e2e)', () => {
         })
 
         it('lets five of the attempts sent at the same time run: five 401, the rest 429', async () => {
-            await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
 
             const responses = await Promise.all(Array.from({ length: 8 }, () => (
                 setup.as(null).post('/api/auth/login', { login: 'jane.doe', password: 'wrong' }))))
@@ -120,7 +120,7 @@ describe('Auth (e2e)', () => {
         })
 
         it('answers 429 to the right password sent while five wrong attempts of the login still run', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
 
             const guess = () => setup.as(null).post('/api/auth/login', { login: 'jane.doe', password: 'wrong' })
             const guesses = Array.from({ length: 7 }, guess)
@@ -134,7 +134,7 @@ describe('Auth (e2e)', () => {
         })
 
         it('starts the count again after a successful log-in', async () => {
-            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+            const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
             const wrongAttempts = async () => {
                 for (let attempt = 1; attempt <= 4; attempt++) {
                     expect((await setup.as(null).post('/api/auth/login', { login: 'jane.doe', password: 'wrong' })).status).toBe(401)
@@ -177,7 +177,7 @@ describe('Auth (e2e)', () => {
         })
 
         it('answers each logged-in role with its user', async () => {
-            for (const role of Object.values(EpicUserRole)) {
+            for (const role of Object.values(SvtUserRole)) {
                 const session = await setup.loginAs(role)
 
                 expect(await setup.as(session).get('/api/auth/me')).toEqual({ status: 200, body: session.user })
@@ -235,7 +235,7 @@ describe('Auth (e2e)', () => {
     describe('POST /api/auth/logout', () => {
 
         it('answers 204 and clears the cookie; the old token still verifies until it expires (known limit, #392)', async () => {
-            const session = await setup.loginAs(EpicUserRole.User)
+            const session = await setup.loginAs(SvtUserRole.User)
 
             const response = await setup.fetch('POST', '/api/auth/logout', { cookie: session.cookie })
 
@@ -274,7 +274,7 @@ describe('Auth (e2e)', () => {
         })
 
         it('lets every role use the routes without a role rule: only the user management has one (D13)', async () => {
-            for (const role of Object.values(EpicUserRole)) {
+            for (const role of Object.values(SvtUserRole)) {
                 const session = await setup.loginAs(role)
 
                 expect(await setup.as(session).get('/api/wafer-types'), role).toEqual({ status: 200, body: [] })
@@ -282,7 +282,7 @@ describe('Auth (e2e)', () => {
         })
 
         it('refuses a user that the database knows no more', async () => {
-            const session = await setup.loginAs(EpicUserRole.Developer)
+            const session = await setup.loginAs(SvtUserRole.Developer)
             await setup.clearDatabase()
 
             expect((await setup.as(session).get('/api/wafer-types')).status).toBe(401)
@@ -293,7 +293,7 @@ describe('Auth (e2e)', () => {
     describe('the header svt_userId', () => {
 
         it('carries the user id on every request of a logged-in user to the DB agent', async () => {
-            const expert = await setup.loginAs(EpicUserRole.Expert)
+            const expert = await setup.loginAs(SvtUserRole.Expert)
             const reader = new E2eRequestTopicReader(loadEpicApiE2eConfig().kafkaBroker)
             await reader.mark()
 
@@ -312,7 +312,7 @@ describe('Auth (e2e)', () => {
 
         it('is not on the GetUserCredentials request of a log-in, which carries no password either', async () => {
             const password = randomE2ePassword()
-            await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User, password })
+            await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User, password })
             const reader = new E2eRequestTopicReader(loadEpicApiE2eConfig().kafkaBroker)
             await reader.mark()
 

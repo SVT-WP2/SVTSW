@@ -1,10 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { IsString, Length } from 'class-validator'
-import { EpicAuthLoginRequest } from 'svt-ts-types'
+import { SvtAuthLoginRequest } from 'svt-ts-types'
 
 
 /** The body of `POST /api/auth/login`. The lengths only bound the work; the DB agent knows the login rule. */
-export class EpicAuthLoginRequestDto implements EpicAuthLoginRequest {
+export class EpicAuthLoginRequestDto implements SvtAuthLoginRequest {
 
     static readonly LOGIN_MAX_LENGTH = 100
     static readonly PASSWORD_MAX_LENGTH = 128

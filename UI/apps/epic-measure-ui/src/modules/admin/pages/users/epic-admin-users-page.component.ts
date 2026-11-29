@@ -14,7 +14,7 @@ import { EpicLayoutLightModule } from 'epic-ui/common/layout'
 import { EpicUsersDialogsService, EpicUsersGridDataSource, EpicUsersListComponent } from 'epic-ui/shared/users'
 import { BaseComponent, ProcessingStore } from 'epic-ui/utils'
 import { map } from 'rxjs'
-import { EpicUser } from 'svt-ts-types'
+import { SvtUser } from 'svt-ts-types'
 
 
 /**
@@ -40,7 +40,7 @@ import { EpicUser } from 'svt-ts-types'
 })
 export class EpicAdminUsersPageComponent extends BaseComponent implements OnInit, OnDestroy {
 
-    readonly entitiesList: Signal<EpicUser[] | null>
+    readonly entitiesList: Signal<SvtUser[] | null>
     readonly dataFetchingProcessing: Signal<ProcessingStore.EventProcessingState>
     readonly currentUserId: Signal<number | null>
 
@@ -77,19 +77,19 @@ export class EpicAdminUsersPageComponent extends BaseComponent implements OnInit
         this.usersDialogsService.openCreateDialog({ onSuccess: () => this.onReload() })
     }
 
-    onEdit(user: EpicUser): void {
+    onEdit(user: SvtUser): void {
         this.usersDialogsService.openUpdateDialog(user, this.currentUserId(), { onSuccess: () => this.onReload() })
     }
 
-    onSetPassword(user: EpicUser): void {
+    onSetPassword(user: SvtUser): void {
         this.usersDialogsService.openPasswordDialog(user)
     }
 
-    onSwitchOff(user: EpicUser): void {
+    onSwitchOff(user: SvtUser): void {
         this.usersDialogsService.openSwitchOffDialog(user, { onSuccess: () => this.onReload() })
     }
 
-    onSwitchOn(user: EpicUser): void {
+    onSwitchOn(user: SvtUser): void {
         this.usersDialogsService.switchOn(user, { onSuccess: () => this.onReload() })
     }
 

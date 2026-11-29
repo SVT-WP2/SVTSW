@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { SvtDbEnumsService, SvtDbUserEntity, SvtDbUsersRepository, SvtDbUserUpdateInput } from '../../../db/data'
@@ -184,12 +184,12 @@ function toPatch(update: SvtDbAgentNextUserUpdateDto): SvtDbUserUpdateInput {
 }
 
 /** A user as every service may see it: never the password hash. */
-function toWire(user: SvtDbUserEntity): EpicUser {
+function toWire(user: SvtDbUserEntity): SvtUser {
     return {
         id: user.id,
         login: user.login,
         name: user.name,
-        role: user.role as EpicUserRole,
+        role: user.role as SvtUserRole,
         isActive: user.isActive,
         createdAt: user.createdAt.toISOString(),
     }

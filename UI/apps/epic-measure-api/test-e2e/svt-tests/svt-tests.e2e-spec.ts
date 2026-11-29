@@ -1,4 +1,4 @@
-import { EpicApiPageResponse, EpicSvtDutEntityName, EpicSvtTest, EpicSvtTestCreateRequest, EpicUserRole } from 'svt-ts-types'
+import { EpicApiPageResponse, EpicSvtDutEntityName, EpicSvtTest, EpicSvtTestCreateRequest, SvtUserRole } from 'svt-ts-types'
 
 import {
     createWafer,
@@ -157,7 +157,7 @@ describe('SVT tests (e2e)', () => {
     describe('The user of the session as the creator of a test (#397)', () => {
 
         it('stores the id of the logged-in user on the test, and the list and the test name that user', async () => {
-            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: EpicUserRole.User })
+            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: SvtUserRole.User })
             const session = await setup.login(anna.login, anna.password)
 
             const created = expectStatus(await setup.as(session).post<EpicSvtTest>('/api/svt-tests', ASIC_TEST), 201)
@@ -170,8 +170,8 @@ describe('SVT tests (e2e)', () => {
         })
 
         it('gives two users two ids, and keeps the name of a user who was switched off later', async () => {
-            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: EpicUserRole.User })
-            const bruno = await setup.createUser({ login: 'bruno', name: 'Bruno Weber', role: EpicUserRole.Developer })
+            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: SvtUserRole.User })
+            const bruno = await setup.createUser({ login: 'bruno', name: 'Bruno Weber', role: SvtUserRole.Developer })
             for (const user of [anna, bruno]) {
                 const session = await setup.login(user.login, user.password)
                 expectStatus(await setup.as(session).post('/api/svt-tests', ASIC_TEST), 201)

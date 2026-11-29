@@ -1,5 +1,5 @@
 import { FormControl, FormGroup, Validators } from '@angular/forms'
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicUserFormValidators } from './epic-user-form-validators.models'
 
@@ -14,12 +14,12 @@ export namespace EpicUserUpdateForm {
 
     export type FormData = {
         name: string
-        role: EpicUserRole
+        role: SvtUserRole
     }
 
     export type FormGroupControls = {
         [FormField.name]: FormControl<string | null>
-        [FormField.role]: FormControl<EpicUserRole | null>
+        [FormField.role]: FormControl<SvtUserRole | null>
     }
 
     export type FormOptions = {
@@ -32,14 +32,14 @@ export namespace EpicUserUpdateForm {
     export function createFromGroup(formData?: Partial<FormData>, options?: Partial<FormOptions>): FormGroup<FormGroupControls> {
         return new FormGroup<FormGroupControls>({
             [FormField.name]: new FormControl<string | null>(formData?.name ?? null, EpicUserFormValidators.nameValidators()),
-            [FormField.role]: new FormControl<EpicUserRole | null>(
+            [FormField.role]: new FormControl<SvtUserRole | null>(
                 { value: formData?.role ?? null, disabled: !!options?.isOwnUser },
                 Validators.required,
             ),
         })
     }
 
-    export function toFormData(user: EpicUser): FormData {
+    export function toFormData(user: SvtUser): FormData {
         return {
             name: user.name,
             role: user.role,

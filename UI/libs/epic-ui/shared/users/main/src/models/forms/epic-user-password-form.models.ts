@@ -1,6 +1,6 @@
 import { FormControl, FormGroup, Validators } from '@angular/forms'
 import { EpicPasswordForm } from 'epic-ui/common/auth'
-import { EpicUserPasswordSetRequest } from 'svt-ts-types'
+import { SvtUserPasswordSetRequest } from 'svt-ts-types'
 
 
 /** The form of the "Set password" dialog: the new password of a user and its repetition. */
@@ -32,7 +32,7 @@ export namespace EpicUserPasswordForm {
     }
 
     /** The body of `POST /api/users/:id/password`: the repetition stays in the browser. */
-    export function toRequest(formData: FormData): EpicUserPasswordSetRequest {
+    export function toRequest(formData: FormData): SvtUserPasswordSetRequest {
         return { password: formData.password }
     }
 

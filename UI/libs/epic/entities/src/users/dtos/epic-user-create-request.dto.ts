@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { IsEnum, IsString, Length, MaxLength } from 'class-validator'
-import { EPIC_USER_PASSWORD_MAX_LENGTH, EPIC_USER_PASSWORD_MIN_LENGTH, EpicUserCreateRequest, EpicUserRole } from 'svt-ts-types'
+import { SVT_USER_PASSWORD_MAX_LENGTH, SVT_USER_PASSWORD_MIN_LENGTH, SvtUserCreateRequest, SvtUserRole } from 'svt-ts-types'
 
 import { TransformKeepPlainValue } from '../../common'
 
@@ -9,7 +9,7 @@ import { TransformKeepPlainValue } from '../../common'
  * The body of `POST /api/users`. The DB agent checks the login rule and the name rule; the BFF checks the role and
  * the length of the password, which it hashes. The upper bounds of the login and the name only bound the work.
  */
-export class EpicUserCreateRequestDto implements EpicUserCreateRequest {
+export class EpicUserCreateRequestDto implements SvtUserCreateRequest {
 
     /** Above the login rule (50 after trimming): a longer text is refused before it is lower-cased and sent. */
     static readonly LOGIN_MAX_LENGTH = 100
@@ -28,15 +28,15 @@ export class EpicUserCreateRequestDto implements EpicUserCreateRequest {
     @MaxLength(EpicUserCreateRequestDto.NAME_MAX_LENGTH)
     name: string
 
-    @ApiProperty({ enum: EpicUserRole })
+    @ApiProperty({ enum: SvtUserRole })
     @TransformKeepPlainValue()
-    @IsEnum(EpicUserRole)
-    role: EpicUserRole
+    @IsEnum(SvtUserRole)
+    role: SvtUserRole
 
-    @ApiProperty({ type: 'string', format: 'password', minLength: EPIC_USER_PASSWORD_MIN_LENGTH, maxLength: EPIC_USER_PASSWORD_MAX_LENGTH })
+    @ApiProperty({ type: 'string', format: 'password', minLength: SVT_USER_PASSWORD_MIN_LENGTH, maxLength: SVT_USER_PASSWORD_MAX_LENGTH })
     @TransformKeepPlainValue()
     @IsString()
-    @Length(EPIC_USER_PASSWORD_MIN_LENGTH, EPIC_USER_PASSWORD_MAX_LENGTH)
+    @Length(SVT_USER_PASSWORD_MIN_LENGTH, SVT_USER_PASSWORD_MAX_LENGTH)
     password: string
 
 }

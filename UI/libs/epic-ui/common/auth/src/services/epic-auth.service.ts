@@ -3,12 +3,12 @@ import { inject, Injectable } from '@angular/core'
 import { EpicAuthApiClient } from 'epic-ui/api'
 import { isEqual } from 'lodash-es'
 import { BehaviorSubject, catchError, distinctUntilChanged, map, Observable, of, shareReplay, tap, throwError } from 'rxjs'
-import { EpicAuthUser } from 'svt-ts-types'
+import { SvtAuthUser } from 'svt-ts-types'
 
 
 export type EpicAuthAuthorization = {
     isAuthorized: boolean
-    user?: EpicAuthUser | null
+    user?: SvtAuthUser | null
 }
 
 /** The texts of a failed log-in that the log-in page shows. */
@@ -29,10 +29,10 @@ export namespace EpicAuthMessages {
 @Injectable({ providedIn: 'root' })
 export class EpicAuthService {
 
-    readonly user$: Observable<EpicAuthUser | null>
+    readonly user$: Observable<SvtAuthUser | null>
     readonly isLoggedIn$: Observable<boolean>
 
-    private _user$ = new BehaviorSubject<EpicAuthUser | null>(null)
+    private _user$ = new BehaviorSubject<SvtAuthUser | null>(null)
 
     /** The answer of `GET /api/auth/me`, asked once and remembered (`null`: not asked yet). */
     private authorization$: Observable<EpicAuthAuthorization> | null = null
@@ -48,7 +48,7 @@ export class EpicAuthService {
             )
     }
 
-    get user(): EpicAuthUser | null {
+    get user(): SvtAuthUser | null {
         return this._user$.getValue()
     }
 
@@ -57,7 +57,7 @@ export class EpicAuthService {
     }
 
     /** Logs in at the BFF. A failure is an `Error` whose message the log-in page shows. */
-    login(login: string, password: string): Observable<EpicAuthUser> {
+    login(login: string, password: string): Observable<SvtAuthUser> {
         return this.api.login({ login, password })
             .pipe(
                 tap(user => {
@@ -119,7 +119,7 @@ export class EpicAuthService {
      * Takes a new state of the logged-in user that another answer brought (the own row changed on the users page),
      * so the layout shows the new name. A user of another id changes nothing.
      */
-    updateCurrentUser(user: EpicAuthUser): void {
+    updateCurrentUser(user: SvtAuthUser): void {
         if (this.user?.id === user.id) {
             this._user$.next({ id: user.id, login: user.login, name: user.name, role: user.role })
         }

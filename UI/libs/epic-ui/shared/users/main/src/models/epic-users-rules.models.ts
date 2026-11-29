@@ -1,4 +1,4 @@
-import { EpicUser, EpicUserRole, EpicUserUpdateRequest } from 'svt-ts-types'
+import { SvtUser, SvtUserRole, SvtUserUpdateRequest } from 'svt-ts-types'
 
 
 /**
@@ -11,15 +11,15 @@ export namespace EpicUsersRules {
     export const OWN_USER_HINT = 'You cannot change your own role or switch yourself off'
 
     /** The roles from the lowest to the highest: the options of the role select. */
-    export const ROLES: readonly EpicUserRole[] = [
-        EpicUserRole.User,
-        EpicUserRole.Expert,
-        EpicUserRole.Developer,
-        EpicUserRole.Admin,
+    export const ROLES: readonly SvtUserRole[] = [
+        SvtUserRole.User,
+        SvtUserRole.Expert,
+        SvtUserRole.Developer,
+        SvtUserRole.Admin,
     ]
 
     /** True when `user` is the logged-in user: its role and its state cannot be changed on the page. */
-    export function isOwnUser(user: Pick<EpicUser, 'id'>, currentUserId: number | null | undefined): boolean {
+    export function isOwnUser(user: Pick<SvtUser, 'id'>, currentUserId: number | null | undefined): boolean {
         return currentUserId !== null && currentUserId !== undefined && user.id === currentUserId
     }
 
@@ -28,11 +28,11 @@ export namespace EpicUsersRules {
      * sent, whatever the form holds. `null` when nothing changed.
      */
     export function toUpdateRequest(
-        user: Pick<EpicUser, 'name' | 'role'>,
-        formData: { name: string; role: EpicUserRole },
+        user: Pick<SvtUser, 'name' | 'role'>,
+        formData: { name: string; role: SvtUserRole },
         isOwn: boolean,
-    ): EpicUserUpdateRequest | null {
-        const request: EpicUserUpdateRequest = {}
+    ): SvtUserUpdateRequest | null {
+        const request: SvtUserUpdateRequest = {}
         const name = formData.name.trim()
         if (name !== user.name) {
             request.name = name

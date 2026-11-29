@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { EpicUserRole, isEpicUserRoleAtLeast } from 'svt-ts-types'
+import { SvtUserRole, isSvtUserRoleAtLeast } from 'svt-ts-types'
 
 import { EpicRequestContext } from '../../../common'
 import { EpicAuthMetadata } from '../decorators'
@@ -53,8 +53,8 @@ export class EpicAuthGuard implements CanActivate {
         request.user = user
         EpicRequestContext.setUserId(user.id)
 
-        const minimum = this.reflector.getAllAndOverride<EpicUserRole | undefined>(EpicAuthMetadata.MINIMUM_ROLE, targets)
-        if (minimum !== undefined && !isEpicUserRoleAtLeast(user.role, minimum)) {
+        const minimum = this.reflector.getAllAndOverride<SvtUserRole | undefined>(EpicAuthMetadata.MINIMUM_ROLE, targets)
+        if (minimum !== undefined && !isSvtUserRoleAtLeast(user.role, minimum)) {
             throw new ForbiddenException()
         }
         return true

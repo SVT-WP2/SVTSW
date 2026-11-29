@@ -2,7 +2,7 @@
 import { ClientKafka } from '@nestjs/microservices'
 import { hashEpicPassword } from 'epic/core'
 import { of } from 'rxjs'
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 import { EpicKafkaReplyStatus, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { EpicAuthUserCacheService } from '../../auth'
@@ -14,11 +14,11 @@ vi.mock('epic/core', () => ({
     hashEpicPassword: vi.fn(() => Promise.resolve('hash-of-the-password')),
 }))
 
-const JANE: EpicUser = {
+const JANE: SvtUser = {
     id: 7,
     login: 'jane.doe',
     name: 'Jane Doe',
-    role: EpicUserRole.Expert,
+    role: SvtUserRole.Expert,
     isActive: true,
     createdAt: '2026-11-27T12:00:00.000Z',
 }
@@ -47,7 +47,7 @@ describe('EpicUsersService', () => {
     it('creates a user with the login trimmed and in lower case, and sends only the hash of the password', async () => {
         send.mockReturnValue(of(new SvtDbAgentKafkaUsers.CreateUserReplyMessage({ entity: JANE })))
 
-        const user = await service.create({ login: '  Jane.DOE ', name: 'Jane Doe', role: EpicUserRole.Expert, password: 'plain-password' })
+        const user = await service.create({ login: '  Jane.DOE ', name: 'Jane Doe', role: SvtUserRole.Expert, password: 'plain-password' })
 
         expect(user).toEqual(JANE)
         expect(hashEpicPassword).toHaveBeenCalledWith('plain-password')
@@ -58,7 +58,7 @@ describe('EpicUsersService', () => {
         expect(JSON.stringify(send.mock.calls)).not.toContain('plain-password')
     })
 
-    it('answers exactly the keys of EpicUser, whatever else a reply holds', async () => {
+    it('answers exactly the keys of SvtUser, whatever else a reply holds', async () => {
         const withHash = { ...JANE, passwordHash: 'a-hash', extra: 1 }
         send.mockReturnValueOnce(of(new SvtDbAgentKafkaUsers.GetAllUsersReplyMessage({ items: [withHash], totalCount: 1 })))
             .mockReturnValueOnce(of(new SvtDbAgentKafkaUsers.UpdateUserReplyMessage({ entity: withHash })))
@@ -80,7 +80,7 @@ describe('EpicUsersService', () => {
         send.mockReturnValue(of(new SvtDbAgentKafkaUsers.UpdateUserReplyMessage(
             undefined, EpicKafkaReplyStatus.BadRequest, { message: 'The installation must keep one active Admin' })))
 
-        await expect(service.update(7, { role: EpicUserRole.User })).rejects.toMatchObject({ status: EpicKafkaReplyStatus.BadRequest })
+        await expect(service.update(7, { role: SvtUserRole.User })).rejects.toMatchObject({ status: EpicKafkaReplyStatus.BadRequest })
 
         expect(forget).toHaveBeenCalledWith(7)
     })

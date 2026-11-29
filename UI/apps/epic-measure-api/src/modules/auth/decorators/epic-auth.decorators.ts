@@ -1,5 +1,5 @@
 import { createParamDecorator, CustomDecorator, ExecutionContext, SetMetadata } from '@nestjs/common'
-import { EpicAuthUser, EpicUserRole } from 'svt-ts-types'
+import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicAuthRequest } from '../models'
 
@@ -23,11 +23,11 @@ export function EpicPublic(): CustomDecorator<string> {
  * A route that needs `minimum` or a higher role (User < Expert < Developer < Admin), on top of a session: `403`
  * otherwise. The method's decorator wins over the controller's.
  */
-export function EpicRoles(minimum: EpicUserRole): CustomDecorator<string> {
+export function EpicRoles(minimum: SvtUserRole): CustomDecorator<string> {
     return SetMetadata(EpicAuthMetadata.MINIMUM_ROLE, minimum)
 }
 
 /** The logged-in user of the request, as `EpicAuthGuard` put it there. */
 export const EpicCurrentUser = createParamDecorator(
-    (data: unknown, context: ExecutionContext): EpicAuthUser | undefined => context.switchToHttp().getRequest<EpicAuthRequest>().user,
+    (data: unknown, context: ExecutionContext): SvtAuthUser | undefined => context.switchToHttp().getRequest<EpicAuthRequest>().user,
 )

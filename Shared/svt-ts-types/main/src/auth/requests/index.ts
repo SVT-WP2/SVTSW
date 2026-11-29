@@ -1,2 +1,2 @@
-export * from './epic-auth-login-request.models'
-export * from './epic-auth-password-change-request.models'
+export * from './svt-auth-login-request.models'
+export * from './svt-auth-password-change-request.models'

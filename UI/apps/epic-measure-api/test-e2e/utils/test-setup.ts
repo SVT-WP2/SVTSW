@@ -6,7 +6,7 @@ import { NestExpressApplication } from '@nestjs/platform-express'
 import { Test } from '@nestjs/testing'
 import { hashEpicPassword } from 'epic/core'
 import { Pool, QueryResultRow } from 'pg'
-import { EpicAuthUser, EpicUserRole } from 'svt-ts-types'
+import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 
 import { AppModule, configureEpicMeasureApiApp, connectEpicMeasureApiKafkaClients } from '../../src/app'
 import { EpicAuthLoginThrottleService, EpicAuthSvc, EpicAuthUserCacheService } from '../../src/modules/auth'
@@ -23,12 +23,12 @@ export type E2eResponse<T = any> = {
 
 /** A logged-in user of the suite: the user and the `Cookie` header that its log-in set. */
 export type E2eSession = {
-    user: EpicAuthUser
+    user: SvtAuthUser
     cookie: string
 }
 
 /** A user that a spec created in the database, with its plain test password (made for this run). */
-export type E2eUser = EpicAuthUser & {
+export type E2eUser = SvtAuthUser & {
     password: string
     isActive: boolean
 }
@@ -42,7 +42,7 @@ export type E2eHttp = {
 }
 
 /** The Admin that the suite runs as: always user 1, put back by every `clearDatabase()`. */
-export const E2E_ADMIN = { id: 1, login: 'e2e-admin', name: 'E2E Admin', role: EpicUserRole.Admin } satisfies EpicAuthUser
+export const E2E_ADMIN = { id: 1, login: 'e2e-admin', name: 'E2E Admin', role: SvtUserRole.Admin } satisfies SvtAuthUser
 
 /** A test password: random for each run, so no password is written in the suite. */
 export function randomE2ePassword(): string {
@@ -181,11 +181,11 @@ export class TestSetup {
         if (response.status !== 200 || !cookie) {
             throw new Error(`The log-in of ${login} answered ${response.status} ${text}`)
         }
-        return { user: JSON.parse(text) as EpicAuthUser, cookie }
+        return { user: JSON.parse(text) as SvtAuthUser, cookie }
     }
 
     /** A new user of that role (login `e2e-role-<role>`), logged in. Valid until the next `clearDatabase()`. */
-    async loginAs(role: EpicUserRole): Promise<E2eSession> {
+    async loginAs(role: SvtUserRole): Promise<E2eSession> {
         const user = await this.createUser({ login: `e2e-role-${role.toLowerCase()}`, name: `E2E ${role}`, role })
         return this.login(user.login, user.password)
     }
@@ -220,7 +220,7 @@ export class TestSetup {
      * A user entered in the database, as the first Admin of an installation is. Quicker than `POST /api/users`, and
      * it can enter a user that is switched off; `test-e2e/users` tests that route itself.
      */
-    async createUser(user: { login: string; name: string; role: EpicUserRole; isActive?: boolean; password?: string }): Promise<E2eUser> {
+    async createUser(user: { login: string; name: string; role: SvtUserRole; isActive?: boolean; password?: string }): Promise<E2eUser> {
         const password = user.password ?? randomE2ePassword()
         const isActive = user.isActive ?? true
         const id = await this.insertUser({ ...user, isActive }, await hashEpicPassword(password))
@@ -248,7 +248,7 @@ export class TestSetup {
     // ── Internal ────────────────────────────────────────────────
 
     private async insertUser(
-        user: { login: string; name: string; role: EpicUserRole; isActive: boolean },
+        user: { login: string; name: string; role: SvtUserRole; isActive: boolean },
         passwordHash: string,
     ): Promise<number> {
         const [row] = await this.query<{ id: number }>(

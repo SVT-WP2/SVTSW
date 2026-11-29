@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { IncomingMessage } from 'node:http'
 
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 
 import { EpicAuthSessionService, EpicAuthUserCacheService } from '../auth'
 
@@ -57,7 +57,7 @@ describe('IvMntGateway', () => {
     })
 
     it('keeps the socket of an active user', async () => {
-        userCache.getActiveUser.mockResolvedValue({ id: 3, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.User })
+        userCache.getActiveUser.mockResolvedValue({ id: 3, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
         const { client, close } = socket()
 
         await gateway.handleConnection(client, upgrade(`svt_session=${session.sign(3)}`))

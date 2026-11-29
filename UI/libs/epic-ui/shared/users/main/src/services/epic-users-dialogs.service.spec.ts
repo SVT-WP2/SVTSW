@@ -6,16 +6,16 @@ import { EpicUsersApiClient } from 'epic-ui/api'
 import { EpicAuthService } from 'epic-ui/common/auth'
 import { EpicNotificationService } from 'epic-ui/common/components'
 import { of, Subject, throwError } from 'rxjs'
-import { EpicUser, EpicUserRole } from 'svt-ts-types'
+import { SvtUser, SvtUserRole } from 'svt-ts-types'
 
 import { EpicUsersDialogsService } from './epic-users-dialogs.service'
 
 
-const JANE: EpicUser = {
+const JANE: SvtUser = {
     id: 7,
     login: 'jane.doe',
     name: 'Jane Doe',
-    role: EpicUserRole.Expert,
+    role: SvtUserRole.Expert,
     isActive: true,
     createdAt: '2026-11-27T08:00:00.000Z',
 }
@@ -64,7 +64,7 @@ describe('EpicUsersDialogsService', () => {
     const createForm = {
         login: 'jane.doe',
         name: ' Jane Doe ',
-        role: EpicUserRole.Expert,
+        role: SvtUserRole.Expert,
         password: 'long-enough',
         repeatPassword: 'long-enough',
     }
@@ -84,13 +84,13 @@ describe('EpicUsersDialogsService', () => {
 
         expect(api.create).toHaveBeenCalledTimes(2)
         expect(api.create)
-            .toHaveBeenLastCalledWith({ login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert, password: 'long-enough' })
+            .toHaveBeenLastCalledWith({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert, password: 'long-enough' })
         expect(dialogRef.close).toHaveBeenCalledWith(JANE)
         expect(onSuccess).toHaveBeenCalledWith(JANE)
     })
 
     it('ignores a second submit while a request runs', () => {
-        const pending = new Subject<EpicUser>()
+        const pending = new Subject<SvtUser>()
         api.create.mockReturnValue(pending)
         service.openCreateDialog()
 
@@ -106,7 +106,7 @@ describe('EpicUsersDialogsService', () => {
         api.update.mockReturnValue(of(renamed))
         service.openUpdateDialog(JANE, JANE.id, { onSuccess })
 
-        component.submit$.emit({ name: 'Jane D.', role: EpicUserRole.Admin })
+        component.submit$.emit({ name: 'Jane D.', role: SvtUserRole.Admin })
 
         expect(api.update).toHaveBeenCalledWith(JANE.id, { name: 'Jane D.' })
         expect(auth.updateCurrentUser).toHaveBeenCalledWith(renamed)
@@ -114,19 +114,19 @@ describe('EpicUsersDialogsService', () => {
     })
 
     it('sends the role of another user, and leaves the user menu alone', () => {
-        api.update.mockReturnValue(of({ ...JANE, role: EpicUserRole.Developer }))
+        api.update.mockReturnValue(of({ ...JANE, role: SvtUserRole.Developer }))
         service.openUpdateDialog(JANE, 1)
 
-        component.submit$.emit({ name: 'Jane Doe', role: EpicUserRole.Developer })
+        component.submit$.emit({ name: 'Jane Doe', role: SvtUserRole.Developer })
 
-        expect(api.update).toHaveBeenCalledWith(JANE.id, { role: EpicUserRole.Developer })
+        expect(api.update).toHaveBeenCalledWith(JANE.id, { role: SvtUserRole.Developer })
         expect(auth.updateCurrentUser).not.toHaveBeenCalled()
     })
 
     it('sends nothing when nothing changed, and closes the dialog', () => {
         service.openUpdateDialog(JANE, 1)
 
-        component.submit$.emit({ name: 'Jane Doe', role: EpicUserRole.Expert })
+        component.submit$.emit({ name: 'Jane Doe', role: SvtUserRole.Expert })
 
         expect(api.update).not.toHaveBeenCalled()
         expect(dialogRef.close).toHaveBeenCalledWith(JANE)

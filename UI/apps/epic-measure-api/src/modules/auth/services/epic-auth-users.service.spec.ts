@@ -2,7 +2,7 @@
 import { ServiceUnavailableException } from '@nestjs/common'
 import { ClientKafka } from '@nestjs/microservices'
 import { firstValueFrom, NEVER, of, throwError } from 'rxjs'
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 import { EpicKafkaReplyStatus, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { EpicAuthConfig, EpicAuthSvc } from '../models'
@@ -15,7 +15,7 @@ const JANE = {
     id: 7,
     login: 'jane.doe',
     name: 'Jane Doe',
-    role: EpicUserRole.Expert,
+    role: SvtUserRole.Expert,
     isActive: true,
     createdAt: '2026-11-26T12:00:00.000Z',
 }
@@ -89,7 +89,7 @@ describe('EpicAuthUserCacheService', () => {
         const cache = new EpicAuthUserCacheService(config, users as unknown as EpicAuthUsersService)
 
         await expect(cache.getActiveUser(7)).rejects.toThrow('reply error')
-        await expect(cache.getActiveUser(7)).resolves.toEqual({ id: 7, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+        await expect(cache.getActiveUser(7)).resolves.toEqual({ id: 7, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
         expect(users.getById).toHaveBeenCalledTimes(2)
     })
 

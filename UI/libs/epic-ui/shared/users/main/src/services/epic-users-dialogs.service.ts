@@ -5,7 +5,7 @@ import { EpicAuthService } from 'epic-ui/common/auth'
 import { EpicNotificationService } from 'epic-ui/common/components'
 import { MatDialogHelpers } from 'epic-ui/utils/material'
 import { catchError, exhaustMap, map, Observable, of, takeUntil } from 'rxjs'
-import { EpicUser } from 'svt-ts-types'
+import { SvtUser } from 'svt-ts-types'
 
 import {
     EpicUserCreateDialogComponent,
@@ -27,7 +27,7 @@ type EpicUserRequestDialog = {
 
 /** What happens after a dialog succeeded (the page reloads its grid). */
 export type EpicUserDialogOptions = {
-    onSuccess?: (user: EpicUser) => void
+    onSuccess?: (user: SvtUser) => void
 }
 
 /**
@@ -57,7 +57,7 @@ export class EpicUsersDialogsService {
 
     /** The edit dialog: name and role; the role of the own user cannot be changed. Nothing is sent when nothing changed. */
     openUpdateDialog(
-        user: EpicUser,
+        user: SvtUser,
         currentUserId: number | null,
         options: EpicUserDialogOptions = {},
     ): MatDialogRef<EpicUserUpdateDialogComponent> {
@@ -84,7 +84,7 @@ export class EpicUsersDialogsService {
         return dialogRef
     }
 
-    openPasswordDialog(user: EpicUser, options: EpicUserDialogOptions = {}): MatDialogRef<EpicUserPasswordDialogComponent> {
+    openPasswordDialog(user: SvtUser, options: EpicUserDialogOptions = {}): MatDialogRef<EpicUserPasswordDialogComponent> {
         const data: EpicUserDialogs.PasswordData = { user }
         const dialogRef = this.open<EpicUserPasswordDialogComponent>(EpicUserPasswordDialogComponent, data)
         this.sendOnSubmit(
@@ -100,7 +100,7 @@ export class EpicUsersDialogsService {
     }
 
     /** Asks before a user is switched off, and names it. The own user cannot be switched off (the button is disabled). */
-    openSwitchOffDialog(user: EpicUser, options: EpicUserDialogOptions = {}): MatDialogRef<EpicUserSwitchOffDialogComponent> {
+    openSwitchOffDialog(user: SvtUser, options: EpicUserDialogOptions = {}): MatDialogRef<EpicUserSwitchOffDialogComponent> {
         const data: EpicUserDialogs.SwitchOffData = { user }
         const dialogRef = this.open<EpicUserSwitchOffDialogComponent>(EpicUserSwitchOffDialogComponent, data)
         this.sendOnSubmit(
@@ -113,7 +113,7 @@ export class EpicUsersDialogsService {
     }
 
     /** Switches a user on again, without a dialog; a refusal is a toast. */
-    switchOn(user: EpicUser, options: EpicUserDialogOptions = {}): void {
+    switchOn(user: SvtUser, options: EpicUserDialogOptions = {}): void {
         this.usersApiClient.update(user.id, { isActive: true })
             .subscribe({
                 next: (updated) => {
@@ -135,7 +135,7 @@ export class EpicUsersDialogsService {
     protected sendOnSubmit<TComponent extends EpicUserRequestDialog, TValue>(
         dialogRef: MatDialogRef<TComponent>,
         submit$: Observable<TValue>,
-        request: (value: TValue) => Observable<EpicUser>,
+        request: (value: TValue) => Observable<SvtUser>,
         options: EpicUserDialogOptions,
     ): void {
         const component = dialogRef.componentInstance
@@ -146,7 +146,7 @@ export class EpicUsersDialogsService {
                     component.isProcessing = true
                     return request(value)
                         .pipe(
-                            map((user): EpicUser | null => user),
+                            map((user): SvtUser | null => user),
                             catchError((error: unknown) => {
                                 component.processingError = toEpicApiErrorMessage(error)
                                 component.isProcessing = false

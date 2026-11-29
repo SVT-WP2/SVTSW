@@ -9,7 +9,7 @@ import {
 } from '@nestjs/swagger'
 import { EpicAuthLoginRequestDto, EpicAuthPasswordChangeRequestDto, EpicAuthUserDto } from 'epic/entities'
 import type { Response } from 'express'
-import { EpicAuthUser } from 'svt-ts-types'
+import { SvtAuthUser } from 'svt-ts-types'
 
 import { EpicCurrentUser, EpicPublic } from '../decorators'
 import { EpicAuthSvc } from '../models'
@@ -58,7 +58,7 @@ export class EpicAuthController {
     @Get('me')
     @ApiOkResponse({ type: EpicAuthUserDto })
     @ApiUnauthorizedResponse({ description: 'No valid session' })
-    me(@EpicCurrentUser() user: EpicAuthUser | undefined): EpicAuthUserDto {
+    me(@EpicCurrentUser() user: SvtAuthUser | undefined): EpicAuthUserDto {
         if (!user) {
             // The guard sets the user on every route that is not public; this is only a second line.
             throw new UnauthorizedException()
@@ -74,7 +74,7 @@ export class EpicAuthController {
     @ApiUnauthorizedResponse({ description: 'No valid session' })
     @ApiTooManyRequestsResponse({ description: EpicAuthSvc.TOO_MANY_ATTEMPTS_MESSAGE })
     async changePassword(
-        @EpicCurrentUser() user: EpicAuthUser | undefined,
+        @EpicCurrentUser() user: SvtAuthUser | undefined,
         @Body() body: EpicAuthPasswordChangeRequestDto,
         @Res({ passthrough: true }) response: Response,
     ): Promise<void> {

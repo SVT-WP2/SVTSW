@@ -1,5 +1,5 @@
 import { AbstractControl, ValidationErrors, ValidatorFn, Validators } from '@angular/forms'
-import { EPIC_USER_NAME_MAX_LENGTH, isEpicUserLogin, normalizeEpicUserLogin } from 'svt-ts-types'
+import { SVT_USER_NAME_MAX_LENGTH, isSvtUserLogin, normalizeSvtUserLogin } from 'svt-ts-types'
 
 
 /** The checks of the login and the name in the forms of the users page (the rules of the DB agent). */
@@ -11,7 +11,7 @@ export namespace EpicUserFormValidators {
     /** The login rule, on the login as the BFF sends it: trimmed, in lower case. An empty value is `required`'s. */
     export function loginRule(control: AbstractControl<string | null>): ValidationErrors | null {
         const value = control.value
-        return value && !isEpicUserLogin(normalizeEpicUserLogin(value)) ? { [LOGIN_RULE_ERROR]: true } : null
+        return value && !isSvtUserLogin(normalizeSvtUserLogin(value)) ? { [LOGIN_RULE_ERROR]: true } : null
     }
 
     /** A text of spaces only is no value. */
@@ -25,7 +25,7 @@ export namespace EpicUserFormValidators {
     }
 
     export function nameValidators(): ValidatorFn[] {
-        return [Validators.required, notBlank, Validators.maxLength(EPIC_USER_NAME_MAX_LENGTH)]
+        return [Validators.required, notBlank, Validators.maxLength(SVT_USER_NAME_MAX_LENGTH)]
     }
 
     /** The text under a login or a name field, or `null` when it is valid. */
@@ -37,7 +37,7 @@ export namespace EpicUserFormValidators {
             return '3 to 50 characters: a-z, 0-9, ".", "_" and "-"'
         }
         if (control.hasError('maxlength')) {
-            return `At most ${EPIC_USER_NAME_MAX_LENGTH} characters`
+            return `At most ${SVT_USER_NAME_MAX_LENGTH} characters`
         }
         return null
     }

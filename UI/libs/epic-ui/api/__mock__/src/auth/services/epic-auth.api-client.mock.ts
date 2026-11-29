@@ -2,7 +2,7 @@ import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http'
 import { Injectable } from '@angular/core'
 import { EpicAuthApiClient } from 'epic-ui/api'
 import { defer, delay, Observable, of, throwError } from 'rxjs'
-import { EpicAuthLoginRequest, EpicAuthPasswordChangeRequest, EpicAuthUser } from 'svt-ts-types'
+import { SvtAuthLoginRequest, SvtAuthPasswordChangeRequest, SvtAuthUser } from 'svt-ts-types'
 
 import { EpicAuthMock } from '../models'
 
@@ -14,7 +14,7 @@ import { EpicAuthMock } from '../models'
 @Injectable({ providedIn: 'root' })
 export class EpicAuthApiClientMock extends EpicAuthApiClient {
 
-    override login(request: EpicAuthLoginRequest): Observable<EpicAuthUser> {
+    override login(request: SvtAuthLoginRequest): Observable<SvtAuthUser> {
         return defer(() => {
             const user = this.findUser(request.login)
             if (!user || !request.password) {
@@ -35,7 +35,7 @@ export class EpicAuthApiClientMock extends EpicAuthApiClient {
         })
     }
 
-    override me(): Observable<EpicAuthUser> {
+    override me(): Observable<SvtAuthUser> {
         return defer(() => {
             const user = this.findUser(this.readLogin() ?? '')
             return user ? of(user) : throwError(() => unauthorized('Unauthorized'))
@@ -49,7 +49,7 @@ export class EpicAuthApiClientMock extends EpicAuthApiClient {
      * As the mock log-in, any current password that is not empty is right; an empty one answers the `400` of the BFF.
      * Nothing is stored: the mock users log in with any password anyway.
      */
-    override changeOwnPassword(request: EpicAuthPasswordChangeRequest): Observable<void> {
+    override changeOwnPassword(request: SvtAuthPasswordChangeRequest): Observable<void> {
         return defer(() => {
             if (!this.findUser(this.readLogin() ?? '')) {
                 return throwError(() => unauthorized('Unauthorized'))
@@ -68,7 +68,7 @@ export class EpicAuthApiClientMock extends EpicAuthApiClient {
             )
     }
 
-    protected findUser(login: string): EpicAuthUser | undefined {
+    protected findUser(login: string): SvtAuthUser | undefined {
         return EpicAuthMock.getUsers().find((user) => user.login === login.trim().toLowerCase())
     }
 

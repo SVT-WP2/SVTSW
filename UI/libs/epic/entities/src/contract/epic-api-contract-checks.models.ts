@@ -11,7 +11,7 @@ import type {
     EpicSvtTestTemplatesListQuery,
     EpicSvtTestTypeConfigsListQuery,
     EpicSvtTestTypesListQuery,
-    EpicUserUpdateRequest,
+    SvtUserUpdateRequest,
     EpicWaferUpdateRequest,
     EpicWpMachineUpdateInstalledProbeCardRequest,
 } from 'svt-ts-types'
@@ -69,7 +69,7 @@ export type EpicApiContractChecks = EpicAllTrue<[
     EpicSameKeys<EpicSvtTestTemplatesGetAllParamsDto, EpicSvtTestTemplatesListQuery>,
     EpicSameKeys<EpicSvtTestTypeConfigsGetAllParamsDto, EpicSvtTestTypeConfigsListQuery>,
     EpicSameKeys<EpicSvtTestTypesGetAllParamsDto, EpicSvtTestTypesListQuery>,
-    EpicSameKeys<EpicUserUpdateRequestDto, EpicUserUpdateRequest>,
+    EpicSameKeys<EpicUserUpdateRequestDto, SvtUserUpdateRequest>,
     EpicSameKeys<EpicWaferUpdateRequestDto, EpicWaferUpdateRequest>,
     EpicSameKeys<EpicWpMachineUpdateInstalledProbeCardDto, EpicWpMachineUpdateInstalledProbeCardRequest>,
 ]>

@@ -1,1 +1,1 @@
-export * from './epic-user.models'
+export * from './svt-user.models'

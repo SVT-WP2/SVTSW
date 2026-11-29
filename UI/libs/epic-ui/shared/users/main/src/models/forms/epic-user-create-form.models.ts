@@ -1,6 +1,6 @@
 import { FormControl, FormGroup, Validators } from '@angular/forms'
 import { EpicPasswordForm } from 'epic-ui/common/auth'
-import { EpicUserCreateRequest, EpicUserRole } from 'svt-ts-types'
+import { SvtUserCreateRequest, SvtUserRole } from 'svt-ts-types'
 
 import { EpicUserFormValidators } from './epic-user-form-validators.models'
 
@@ -19,7 +19,7 @@ export namespace EpicUserCreateForm {
     export type FormData = {
         login: string
         name: string
-        role: EpicUserRole
+        role: SvtUserRole
         password: string
         repeatPassword: string
     }
@@ -27,7 +27,7 @@ export namespace EpicUserCreateForm {
     export type FormGroupControls = {
         [FormField.login]: FormControl<string | null>
         [FormField.name]: FormControl<string | null>
-        [FormField.role]: FormControl<EpicUserRole | null>
+        [FormField.role]: FormControl<SvtUserRole | null>
         [FormField.password]: FormControl<string | null>
         [FormField.repeatPassword]: FormControl<string | null>
     }
@@ -40,14 +40,14 @@ export namespace EpicUserCreateForm {
         return new FormGroup<FormGroupControls>({
             [FormField.login]: new FormControl<string | null>(formData?.login ?? null, EpicUserFormValidators.loginValidators()),
             [FormField.name]: new FormControl<string | null>(formData?.name ?? null, EpicUserFormValidators.nameValidators()),
-            [FormField.role]: new FormControl<EpicUserRole | null>(formData?.role ?? EpicUserRole.User, Validators.required),
+            [FormField.role]: new FormControl<SvtUserRole | null>(formData?.role ?? SvtUserRole.User, Validators.required),
             [FormField.password]: password,
             [FormField.repeatPassword]: repeatPassword,
         })
     }
 
     /** The body of `POST /api/users`: the repetition stays in the browser; the BFF trims the login. */
-    export function toRequest(formData: FormData): EpicUserCreateRequest {
+    export function toRequest(formData: FormData): SvtUserCreateRequest {
         return {
             login: formData.login,
             name: formData.name.trim(),

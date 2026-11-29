@@ -3,7 +3,7 @@ import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/comm
 import { ClientKafka } from '@nestjs/microservices'
 import { hashEpicPassword, verifyEpicPassword } from 'epic/core'
 import { from, map, NEVER, of } from 'rxjs'
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 import { EpicKafkaReplyStatus, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
 import { EpicAuthConfig, EpicAuthSvc } from '../models'
@@ -27,7 +27,7 @@ const JANE = {
     id: 7,
     login: 'jane.doe',
     name: 'Jane Doe',
-    role: EpicUserRole.Expert,
+    role: SvtUserRole.Expert,
     isActive: true,
     createdAt: '2026-11-26T12:00:00.000Z',
     passwordHash: 'stored-hash-of-jane',
@@ -107,7 +107,7 @@ describe('EpicAuthService', () => {
         const { user, token } = await auth.login({ login: ' Jane.Doe ', password: 'a-password' })
 
         expect(verify).toHaveBeenCalledWith('a-password', JANE.passwordHash)
-        expect(user).toEqual({ id: 7, login: 'jane.doe', name: 'Jane Doe', role: EpicUserRole.Expert })
+        expect(user).toEqual({ id: 7, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
         expect(token).toEqual(expect.any(String))
         expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
             value: JSON.stringify(new SvtDbAgentKafkaUsers.GetUserCredentialsMessage({ login: 'jane.doe' })),

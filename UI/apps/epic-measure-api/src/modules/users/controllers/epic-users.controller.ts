@@ -15,7 +15,7 @@ import {
     EpicUserUpdateRequestDto,
     processKafkaReplyError,
 } from 'epic/entities'
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 
 import { EpicRoles } from '../../auth'
 import { EpicUsersService } from '../services'
@@ -30,7 +30,7 @@ import { EpicUsersService } from '../services'
 @ApiUnauthorizedResponse({ description: 'No valid session' })
 @ApiForbiddenResponse({ description: 'The user is not an Admin' })
 @Controller('/users')
-@EpicRoles(EpicUserRole.Admin)
+@EpicRoles(SvtUserRole.Admin)
 export class EpicUsersController {
 
     constructor(private readonly usersService: EpicUsersService) {

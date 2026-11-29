@@ -1,4 +1,4 @@
-import { EpicUser } from 'svt-ts-types'
+import { SvtUser } from 'svt-ts-types'
 
 import { EpicAuthMock } from '../../auth'
 
@@ -14,7 +14,7 @@ export namespace EpicUsersMock {
 
     }
 
-    export function getUsers(): EpicUser[] {
+    export function getUsers(): SvtUser[] {
         return EpicAuthMock.getUsers().map((user) => ({
             ...user,
             isActive: true,

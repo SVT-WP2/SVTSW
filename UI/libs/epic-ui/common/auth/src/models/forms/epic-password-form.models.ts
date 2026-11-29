@@ -1,5 +1,5 @@
 import { AbstractControl, FormControl, ValidationErrors, ValidatorFn, Validators } from '@angular/forms'
-import { EPIC_USER_PASSWORD_MAX_LENGTH, EPIC_USER_PASSWORD_MIN_LENGTH } from 'svt-ts-types'
+import { SVT_USER_PASSWORD_MAX_LENGTH, SVT_USER_PASSWORD_MIN_LENGTH } from 'svt-ts-types'
 
 
 /** The checks of a new password and of its repetition, for every form that sets a password. */
@@ -12,8 +12,8 @@ export namespace EpicPasswordForm {
     export function newPasswordValidators(): ValidatorFn[] {
         return [
             Validators.required,
-            Validators.minLength(EPIC_USER_PASSWORD_MIN_LENGTH),
-            Validators.maxLength(EPIC_USER_PASSWORD_MAX_LENGTH),
+            Validators.minLength(SVT_USER_PASSWORD_MIN_LENGTH),
+            Validators.maxLength(SVT_USER_PASSWORD_MAX_LENGTH),
         ]
     }
 
@@ -34,10 +34,10 @@ export namespace EpicPasswordForm {
             return 'Required Field'
         }
         if (control.hasError('minlength')) {
-            return `At least ${EPIC_USER_PASSWORD_MIN_LENGTH} characters`
+            return `At least ${SVT_USER_PASSWORD_MIN_LENGTH} characters`
         }
         if (control.hasError('maxlength')) {
-            return `At most ${EPIC_USER_PASSWORD_MAX_LENGTH} characters`
+            return `At most ${SVT_USER_PASSWORD_MAX_LENGTH} characters`
         }
         if (control.hasError(MISMATCH_ERROR)) {
             return 'The two passwords differ'

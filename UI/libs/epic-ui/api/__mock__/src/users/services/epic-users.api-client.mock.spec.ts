@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http'
 import { TestBed } from '@angular/core/testing'
 import { firstValueFrom } from 'rxjs'
-import { EpicUserRole } from 'svt-ts-types'
+import { SvtUserRole } from 'svt-ts-types'
 
 import { EpicAuthMock } from '../../auth'
 import { EpicUsersMock } from '../models'
@@ -27,16 +27,16 @@ describe('EpicUsersApiClientMock', () => {
     })
 
     it('creates an active user with the login trimmed and in lower case, and lists it', async () => {
-        const request = { login: ' Jane.DOE ', name: 'Jane', role: EpicUserRole.Expert, password: '12345678' }
+        const request = { login: ' Jane.DOE ', name: 'Jane', role: SvtUserRole.Expert, password: '12345678' }
 
         const user = await firstValueFrom(client.create(request))
 
-        expect(user).toMatchObject({ id: 5, login: 'jane.doe', name: 'Jane', role: EpicUserRole.Expert, isActive: true })
+        expect(user).toMatchObject({ id: 5, login: 'jane.doe', name: 'Jane', role: SvtUserRole.Expert, isActive: true })
         expect((await firstValueFrom(client.fetchList())).map((item) => item.login)).toContain('jane.doe')
     })
 
     it('answers 400 for a login that exists in another case, a login that breaks the rule, and a short password', async () => {
-        const valid = { login: 'jane.doe', name: 'Jane', role: EpicUserRole.User, password: '12345678' }
+        const valid = { login: 'jane.doe', name: 'Jane', role: SvtUserRole.User, password: '12345678' }
 
         await expect(firstValueFrom(client.create({ ...valid, login: 'ADMIN' }))).rejects.toMatchObject({
             status: 400,
@@ -48,11 +48,11 @@ describe('EpicUsersApiClientMock', () => {
     })
 
     it('changes the name, the role and the state, and keeps the other keys', async () => {
-        const updated = await firstValueFrom(client.update(4, { role: EpicUserRole.Developer }))
+        const updated = await firstValueFrom(client.update(4, { role: SvtUserRole.Developer }))
         const off = await firstValueFrom(client.update(4, { isActive: false }))
 
-        expect(updated).toMatchObject({ id: 4, login: 'user', name: 'Mock User', role: EpicUserRole.Developer, isActive: true })
-        expect(off).toMatchObject({ role: EpicUserRole.Developer, isActive: false })
+        expect(updated).toMatchObject({ id: 4, login: 'user', name: 'Mock User', role: SvtUserRole.Developer, isActive: true })
+        expect(off).toMatchObject({ role: SvtUserRole.Developer, isActive: false })
     })
 
     it('keeps one active Admin: the only Admin cannot be switched off or lose the role', async () => {
@@ -60,9 +60,9 @@ describe('EpicUsersApiClientMock', () => {
             status: 400,
             error: { message: EpicUsersMock.Messages.LAST_ADMIN },
         })
-        await expect(firstValueFrom(client.update(1, { role: EpicUserRole.User }))).rejects.toMatchObject({ status: 400 })
+        await expect(firstValueFrom(client.update(1, { role: SvtUserRole.User }))).rejects.toMatchObject({ status: 400 })
 
-        await firstValueFrom(client.update(2, { role: EpicUserRole.Admin }))
+        await firstValueFrom(client.update(2, { role: SvtUserRole.Admin }))
         expect(await firstValueFrom(client.update(1, { isActive: false }))).toMatchObject({ isActive: false })
     })
 
