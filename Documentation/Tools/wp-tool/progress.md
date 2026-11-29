@@ -17,7 +17,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #410 T4 | in review | [#420](https://github.com/SVT-WP2/SVTSW/pull/420), into `409-wp-tool-project` (then `405-wp-tool`) | `WPTool/`: the 7 XY commands (`MoveChuckXY`, the four corner moves, `MoveChuckXYPrecise`, `GetChuckXY`), the precise move on the driver layer (`wptool/moves.py`), the precheck of a request (`run` checks the rules of every step before step 1), the eight flows as `run` files (`WPTool/examples/flows/`) |
 | #411 T5 | in review | [#421](https://github.com/SVT-WP2/SVTSW/pull/421), into `410-wp-tool-xy-flows` (then `405-wp-tool`) | `WPTool/`: `wptool.client` (`WpToolClient`: starts `wptool serve`, one request in flight, its own process group, the stop path), `wptool.compat` (`WPAgentStyleClient`: the replies of WPAgent); the ITS3 order and the ITS3 script's own code through `wptool.compat` |
 | #412 T6 | not started | | needs the ITS3 owners |
-| #413 T7 | in review | [#422](https://github.com/SVT-WP2/SVTSW/pull/422), into `411-wp-tool-client` (then `405-wp-tool`) | `WPTool/`: the 5 settings and heights (`MoveChuckZ`, `MoveChuckSafePosition`, `SetContactHeight`, `SetChuckOvertravel`, `DisableOvertravel`), `wptool/commands/heights.py`; `describe` lists the 32 commands of step 1 |
+| #413 T7 | in review | [#422](https://github.com/SVT-WP2/SVTSW/pull/422), into `411-wp-tool-client` (then `405-wp-tool`) | `WPTool/`: the 5 settings and heights (`MoveChuckZ`, `MoveChuckSafePosition`, `SetContactHeight`, `SetChuckOvertravel`, `DisableOvertravel`), `wptool/commands/heights.py`; `describe` lists the 32 commands of step 1; the guard on the Z moves waits for the run on WPMIT (decided on 29 Nov 2026) |
 | #414 S2 | not planned yet | | only when the WPAgent owners agree |
 
 ## Changes to the tickets
@@ -540,6 +540,15 @@ What a ticket did differently from its text, and why. Later tickets build on wha
 Anything a later ticket needs: a helper that exists, a name that was chosen, a trap in the code, a test fixture to
 reuse.
 
+- **#413, decided by the owner on 29 Nov 2026: no guard on the Z moves now; it waits for the run on WPMIT.** No code
+  change: `MoveChuckZ` and `MoveChuckSafePosition` stay as WPAgent has them, and the three
+  `tests/test_heights.py::test_open_question_*` stay as they are (they pin today's behaviour, so that a guard, if the
+  run asks for it, starts from failing tests). Until the guard is decided from the record of that run, the WPMIT steps
+  of #413 keep their rules: every `MoveChuckZ` only down, right after a reply that shows the start its step names, and
+  no `MoveChuckSafePosition`. Their step 3 answers the question (whether SENTIO keeps the chuck's height when it changes
+  the work area, from the off-axis area to the probing area), with the separation height of the wafer site and the z
+  after `MoveChuckOffAxis`. The options to decide from it: refuse a z above the separation height of the site, or
+  `MoveChuckZ` only downwards.
 - **#406, the imports:** `from svt_wp_core.drivers.WPSentioProber import SentioProberImpl`,
   `from svt_wp_core.interfaces.WPProberInterface import AbstractProber`,
   `from svt_wp_core.utilities.WPDieMaps import label_to_coordinates, wafer_type, project_dies`. Install:
@@ -822,15 +831,17 @@ reuse.
   to send `MoveChuckSeparation` after a Z move, and the WPMIT steps below find out what SENTIO does, without risk.
   Ways to decide: `MoveChuckZ` refuses a z above the separation height of the site (needs the separation gap: the
   shared driver's `get_contact_height` drops it, so a layer method on `get_chuck_site_height`, see "Facts"); or
-  `MoveChuckZ` only in the probing area; or the pair (`In Default`, `OffAxisCamera`) only with a z at or below that
-  separation height. **The review of #422 confirmed it** on the simulator: `OpenProject` (contact height 10000),
+  `MoveChuckZ` only in the probing area; or `MoveChuckZ` only downwards (a z not above the z that SENTIO reports
+  before it); or the pair (`In Default`, `OffAxisCamera`) only with a z at or below that separation height. **The
+  review of #422 confirmed it** on the simulator: `OpenProject` (contact height 10000),
   `MoveChuckSafePosition`, `MoveChuckWide` leaves the chuck in `Probing` at z 10377.7, 377.7 µm above the contact
   height; `MoveChuckZ z=99999` from separation in `Probing` is sent (WPAgent allowed `MoveChuckZ` only with a Developer
   log-in). The guard that it suggests: refuse a target z above the separation height of the wafer site (the contact
   height minus the gap, read from SENTIO each time), in `MoveChuckZ`, and for the 10377.7 of `MoveChuckSafePosition`
-  before its first move. **Waiting for the owner's decision.** `tests/test_heights.py::test_open_question_*` pin
-  today's behaviour, so that the guard starts from three failing cases. Until the decision is written here, the WPMIT
-  steps send no `MoveChuckZ` up and no `MoveChuckSafePosition`.
+  before its first move. **Decided by the owner on 29 Nov 2026: no guard now; it waits for the run on WPMIT**, and is
+  decided from its record (the steps of #413 in "The run on WPMIT", step 3).
+  `tests/test_heights.py::test_open_question_*` pin today's behaviour, so that the guard starts from three failing
+  cases. Until then the WPMIT steps send no `MoveChuckZ` up and no `MoveChuckSafePosition`.
 - **#413: no limit on `z`, `contactHeight` (but "above 0") and `overtravelGap`** but SENTIO's own (as WPAgent).
   `MoveChuckZ` in the probing area to a z at or above the contact height presses the probes into the wafer; a wrong
   contact height or a large `overtravelGap` does it at the next `MoveChuckContact`, which has no separation check (it
@@ -1063,36 +1074,43 @@ area, and what was corrected in the simulator and in the separation check becaus
      the repository and its issues are public, and the output of the tool and `wptool.log` name the real address of
      WPMIT. Replace it with `192.0.2.10` everywhere before posting, and post no host name and no person's name.
 - **The settings and heights (#413), before any flow uses `MoveChuckZ` or `MoveChuckSafePosition`** (the ticket's
-  "Done when"; rewritten after the review of #422). In a `wptool shell --config config-WPMIT.yaml`, after the run above
-  (the same wafer and probe card), with no contact in any of these steps. Write down `facts.chuckZPositionState`,
-  `facts.cameraMountPoint` and `facts.z` of every reply. **Every `MoveChuckZ` below goes down, never up, and
-  `MoveChuckSafePosition` is not sent, until the decision on the guard of the Z moves (the open question in "Findings
-  for later tickets") is written here.** A step marked "only if" is sent only when the reply before it shows what it
-  names. When a step is refused or a reply shows something that the step does not expect: `MoveChuckSeparation`, write
-  it down, and go on with the next step.
+  "Done when"; rewritten after the review of #422). **Decided by the owner on 29 Nov 2026: no guard on the Z moves now.
+  The guard on `MoveChuckZ` and `MoveChuckSafePosition` waits for this run, and is decided from its record (step 3
+  answers the question).** In a `wptool shell --config config-WPMIT.yaml`, after the run above (the same wafer and probe
+  card), with no contact in any of these steps. Write down `facts.chuckZPositionState`, `facts.cameraMountPoint` and
+  `facts.z` of every reply. **The rules of this run: every `MoveChuckZ` goes down, never up, and only right after the
+  reply that its step names (its hint, its area and its z); `MoveChuckSafePosition` is not sent.** A step marked "only
+  if" is sent only when the reply before it shows what it names. When a step is refused or a reply shows something that
+  the step does not expect: `MoveChuckSeparation`, write it down, and go on with the next step.
   1. `Initialize`, `MoveChuckWide`, `MoveChuckSeparation`: the last reply must show `In Separation` and `Probing`; its
-     z is the separation height of the probing area (Z1). If it shows anything else: stop, and write it down.
-  2. `MoveChuckOffAxis`: its z is Z0, the height in the off-axis area (expected `In Default`, `OffAxisCamera`).
-  3. `MoveChuckZ z=<Z0 - 100>` (100 µm down). On the simulator: `In Default`, `OffAxisCamera`.
-  4. **Only if** Z0 is not above Z1: `MoveChuckWide`. Write down z: is it still Z0 - 100 (SENTIO keeps the height when
-     it changes the work area) or Z1 (it goes to separation)? This answers the open question. If Z0 is above Z1, skip
-     this step.
-  5. `MoveChuckSeparation`, `MoveChuckWide`, `MoveChuckSeparation`. **Only if** the last reply shows `In Separation`,
+     z is Z1. Write down also, from SENTIO's own screen, the contact height and the separation gap of the wafer site:
+     Z1 should be the separation height of the site (the contact height minus the gap). If the reply shows anything
+     else: stop, and write it down.
+  2. `MoveChuckOffAxis`: write down its z (Z0, the z after `MoveChuckOffAxis`), the hint and the area (expected `In
+     Default`, `OffAxisCamera`).
+  3. **The question of the guard: does SENTIO keep the chuck's height when it changes the work area, from the off-axis
+     area to the probing area?** Zlow is 100 µm below the lower of Z0 and Z1. **Only if** the reply of step 2 shows `In
+     Default`, `OffAxisCamera` and z = Z0: `MoveChuckZ z=<Zlow>` (down from Z0, and below the separation height of the
+     probing area). Write down its reply (on the simulator: `In Default`, `OffAxisCamera`). Then `MoveChuckWide`, and
+     write down its z and hint, as SENTIO reports them: z = Zlow (within 1 µm) means that SENTIO keeps the height, so
+     without a guard a Z move off-axis followed by `MoveChuckWide` reaches the probes at that height; z = Z1 means that
+     SENTIO goes to separation when it changes the area; anything else: write it down as it is. Either way the chuck is
+     below the separation height of the probing area.
+  4. `MoveChuckSeparation`, `MoveChuckWide`, `MoveChuckSeparation`. **Only if** the last reply shows `In Separation`,
      `Probing` and z = Z1: `MoveChuckZ z=<Z1 - 100>` (down). On the simulator: `In Default`, `Probing`. Then
      `MoveChuckXY x=15 y=0 position=Relative`: on the simulator it is refused (409, `In Default` in `Probing`); write
      down whether SENTIO's pair makes it refused. Either way it is safe: the chuck is 100 µm below separation. Then
      `MoveChuckSeparation`.
-  6. `MoveChuckSafePosition`: **not sent until the decision is written here.** Then: `MoveChuckOffAxis`, and **only if**
-     10377.7 is not above the z of that `MoveChuckOffAxis` reply: `MoveChuckSafePosition`; write down x, y, z, the hint
-     and the area, and check on SENTIO's screen that the chuck is off the wafer. Then `MoveChuckSeparation`: write down
-     what it does there (z, the hint, the area). If 10377.7 is above that z, do not send it: write down the z.
-  7. `MoveChuckWide`, `MoveChuckSeparation`, `OpenProject projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` (or the
+  5. `MoveChuckSafePosition` is **not sent in this run** (the owner's decision). Its z of 10377.7 µm goes into the
+     record next to Z0 and Z1 instead. When the guard is decided, a later run sends it only if 10377.7 is not above the
+     z of the `MoveChuckOffAxis` reply just before it, and writes down what `MoveChuckSeparation` does there.
+  6. `MoveChuckWide`, `MoveChuckSeparation`, `OpenProject projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` (or the
      project of the run): its `contactHeight` is H. `SetContactHeight contactHeight=<H>` (the same value: nothing
      changes): z and the hint stay. **Never another value here:** the tool has no limit on the contact height but
      "above 0", and a wrong value moves the chuck at the next `MoveChuckContact`, which has no separation check.
      `MoveChuckOffAxis`, `SetContactHeight contactHeight=<H>`: **must be refused** (400, the off-axis area); if it is
      not, write down the area name.
-  8. The overtravel, in the probing area: `MoveChuckWide`, `MoveChuckSeparation` (WPAgent allowed these commands only
+  7. The overtravel, in the probing area: `MoveChuckWide`, `MoveChuckSeparation` (WPAgent allowed these commands only
      there). `set_chuck_overtravel_gap` and `enable_chuck_overtravel` act on every chuck site: first write down, on
      SENTIO's own screen, the overtravel gap and whether the overtravel is on, **for each chuck site**.
      `DisableOvertravel`: the screen shows the gap 0 and the overtravel on, for each site; the hover must not change
@@ -1101,7 +1119,9 @@ area, and what was corrected in the simulator and in the separation check becaus
      screen, every site that had another gap or had the overtravel off (the tool sets one gap for all and never switches
      the overtravel off). If a restore is refused (the gap stays 0): set the gaps on SENTIO's own screen, write it down,
      and make no contact until every site is as it was.
-  9. `MoveChuckHome`, `Disconnect`, `exit`. Correct `HINT_AFTER_Z_MOVE` of `wptool/simulator.py` (and whether a move
-     between the areas keeps the height there), and `ALLOWED` of the separation check, only from this record. The
-     record is a comment on #405, as for the run above (step 7 of its checklist): replace the real address with
-     `192.0.2.10` everywhere, and post no host name and no person's name.
+  8. `MoveChuckHome`, `Disconnect`, `exit`. The record for the guard: the answer of step 3, with Z0, Z1, Zlow, the
+     contact height and the separation gap of the wafer site, and 10377.7; the guard is decided from it (refuse a z
+     above the separation height of the site, or `MoveChuckZ` only downwards). Correct `HINT_AFTER_Z_MOVE` of
+     `wptool/simulator.py` (and whether a move between the areas keeps the height there), and `ALLOWED` of the
+     separation check, only from this record. The record is a comment on #405, as for the run above (step 7 of its
+     checklist): replace the real address with `192.0.2.10` everywhere, and post no host name and no person's name.

@@ -674,7 +674,10 @@ back after it.
   a large gap moves the chuck at the next `MoveChuckContact`, which goes to the contact height (plus the gap when the
   overtravel is on) and has no separation check (it moves in Z on purpose): the probes are pressed into the wafer. Know
   the heights of the site before you send them (the facts and the `OpenProject` reply have `z` and `contactHeight`). A
-  guard on the target height of the Z moves is an open question of the plan (`progress.md`).
+  guard on the target height of the Z moves waits for the run on WPMIT (the owner's decision, 29 Nov 2026; see
+  `progress.md`).
+- **`MoveChuckZ` can drive the chuck up into the probes, to any height that SENTIO accepts** (as in WPAgent, which
+  allowed it only for a Developer log-in): type `z` with care.
 - **After `MoveChuckZ` (and `MoveChuckSafePosition`, which ends with one), send `MoveChuckSeparation` before any other
   move.** In the probing area SENTIO reports a height without a name after a Z move (the simulator's guess: `In
   Default`), and the separation check refuses the next move until `MoveChuckSeparation`. In the off-axis area `In
