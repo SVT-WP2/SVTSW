@@ -113,12 +113,14 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   `The tool is not running (it ended: signal SIGKILL at <time>): wait until it runs again`. `<exit>` of #429's texts is
   `signal <name>` or `exit code <n>`.
 - Texts that the tickets do not give, made here: `command must be the name of a command: a text that is not empty`,
-  `params must be an object`, `requestId must be a text of 1 to 64 characters`, `process must be a text of 1 to 50
+  `params must be an object`, `requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID
+  fits)`, `process must be a text of 1 to 50
   characters`, `waferId must be an integer, or null` (also `probeCardId`), `orientation is required with a wafer:
   North, East, South or West`, `orientation must be a text (North, East, South or West), or null`, and for a die label
   `The mock agent has no die maps: give col and row instead of the label '<label>'`.
-- `requestId` is any text of 1 to 64 characters, as the contract says; the ticket of #430 adds the characters
-  `A-Z a-z 0-9 . _ -`. #430 decides, and changes the contract and the mock together.
+- `requestId` is 1 to 64 characters of `A-Z a-z 0-9 . _ -`, the rule of #430 that this ticket asked the mock to follow
+  (the review of #445 made it so; the pull request had accepted any text of 1 to 64 characters). The contract file says
+  it too now (`pattern` of `ExecuteCommandMessage.requestId`), so that the BFF (#435) checks the same set; a UUID fits.
 - The order of the checks of a message: its data (400) first, then `requires` in their order (as #430 says for
   `ExecuteCommand`). For `ExecuteCommand`: the data, a `requestId` taken before (409), an unknown command (404), an
   orientation sent by the caller (400), `requires`, then the parameters of an agent command (the tool checks its own

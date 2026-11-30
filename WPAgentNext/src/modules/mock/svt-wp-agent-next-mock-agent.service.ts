@@ -110,6 +110,8 @@ const NOT_CONNECTED = { connected: false, address: null, port: null, since: null
 
 /** How long the requestIds of `ExecuteCommand` are kept (#430). */
 const REQUEST_IDS_MS = 10 * 60_000
+/** A `requestId` of `ExecuteCommand` (#430, the contract): 1 to 64 characters of `A-Z a-z 0-9 . _ -`. */
+const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/
 /** How long the tool takes to start again after `_Mock toolCrash`, and after `RestartTool`, before the speed. */
 const TOOL_RESTART_AFTER_CRASH_S = 3
 const TOOL_RESTART_S = 0.5
@@ -549,8 +551,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             this.requestIds.set(id, now)
             return id
         }
-        if (typeof value !== 'string' || value.length < 1 || value.length > 64) {
-            throw badRequest('requestId must be a text of 1 to 64 characters')
+        if (typeof value !== 'string' || !REQUEST_ID.test(value)) {
+            throw badRequest('requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)')
         }
         if (this.requestIds.has(value)) {
             throw refusal(409, TEXT.takenBefore(value))

@@ -622,7 +622,11 @@ components:
               type: string
               minLength: 1
               maxLength: 64
-              description: Names this one request in the state and in the reply; never used twice. Without it the agent makes one.
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: >-
+                Names this one request in the state and in the reply; never used twice. 1 to 64 characters, each one of
+                `A-Z a-z 0-9 . _ -` (a UUID fits; #430); another one is `BadRequest`. Without it the agent makes one (a
+                UUID).
     ExecuteCommandReplyMessage:
       properties:
         type:

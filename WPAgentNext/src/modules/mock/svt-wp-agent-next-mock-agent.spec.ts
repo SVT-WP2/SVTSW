@@ -517,8 +517,14 @@ describe('SvtWpAgentNextMockAgent', () => {
                 'BadRequest',
                 'params must be an object',
             )
-            refused(await h.send('ExecuteCommand', { command: 'ShowStatus', requestId: 'x'.repeat(65) }, DEVELOPER), 'BadRequest',
-                'requestId must be a text of 1 to 64 characters')
+            const wrongRequestId = 'requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)'
+            for (const requestId of ['x'.repeat(65), '', 'r 1', 'r:1', 'r/1', 'é', 7]) {
+                refused(await h.send('ExecuteCommand', { command: 'ShowStatus', requestId }, DEVELOPER), 'BadRequest', wrongRequestId)
+            }
+            // The characters of #430: a UUID, and 64 of the set.
+            ok(await h.command('ShowStatus', DEVELOPER, {}, 'A-z_0.9'))
+            ok(await h.command('ShowStatus', DEVELOPER, {}, '6f1c0e2a-1b2c-4d5e-8f90-a1b2c3d4e5f6'))
+            ok(await h.command('ShowStatus', DEVELOPER, {}, 'x'.repeat(64)))
             refused(await h.command('Shutdown', DEVELOPER), 'NotFound', 'Unknown command: Shutdown')
             refused(await h.command('ConnectMachine', DEVELOPER), 'NotFound', 'Unknown command: ConnectMachine')
             ok(await h.command('ShowStatus', DEVELOPER, {}, 'r-1'))
