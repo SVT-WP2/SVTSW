@@ -23,7 +23,7 @@ npm run pre-pull-request   # lint + typecheck + unit tests — run this before o
 ```
 
 ```bash
-SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e   # the Kafka specs (the agent, the mock), against the e2e broker on 9185 (.env.test)
+SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e   # the specs on the e2e broker on 9185 (.env.test): the agent, the mock, the real tool
 ```
 
 ## Code style
@@ -59,6 +59,10 @@ barrel. The whole app is `strict`.
   `SvtWpAgentNextInstanceService.onActive`, a step it gives up into `onInactive`.
 - **Nothing stops the agent (A15).** An error is a reply or a state. The broker or the DB agent being away is a state;
   the agent keeps trying and says so. No step of the start ends the process because the DB agent is away.
+- **The tool is a child process (A4)**, `wptool serve`, owned by `SvtWpAgentNextToolProcess` (`src/modules/tool/`): every
+  request to the tool goes through its `request()`, one at a time, never retried. The agent never sends `Initialize` by
+  itself (A15). The client follows the rules of `WPTool/wptool/client.py`; a change of them is a change of the tool's
+  contract. Never change `WPTool/` in an agent ticket (A20).
 - **The start and the stop are in one place**, `src/app/svt-wp-agent-next-lifecycle.service.ts`, in their order. A
   later ticket puts its steps there.
 - **The state changes only through `SvtWpAgentNextStateService.update(change)`.** It compares before and after; a real
@@ -90,6 +94,13 @@ barrel. The whole app is `strict`.
   send `{ type, data }` objects, or `JSON.stringify` a message class first.
 - **kafkajs starts again at the end of the topic after every rebalance** (the group has no stored offset): a request
   produced while a second instance joins or leaves can be lost. A sender has a timeout.
+- **The specs start the fake tool**, `test/fake-tool/fake-tool.mjs` (its commands and variables are at its top), as
+  `[process.execPath, <its path>]` (`src/modules/tool/testing`); the broker harness gives it to every agent unless a spec
+  names another tool. Only `test-e2e/tool/` runs the real one (Python 3.12 and `pip install -r requirements.txt` in
+  `WPTool/`).
+- **Windows and the tool**: `python3` may be the Microsoft Store's stand-in, and a path with a space needs the JSON form
+  of `SVT_WP_AGENT_NEXT_TOOL_COMMAND` (`["python", "-m", "wptool"]`). No signal reaches the tool there: the stop kills it
+  with `taskkill /T /F` after its 20 s.
 - `.env.development`, `.env.test` and `.env.production` **are committed**; no secrets there. The app reads
   `.env.<NODE_ENV>` from the working directory, so run it from this folder.
 - The pre-commit hook (`../UI/.husky/pre-commit`) runs this folder's lint-staged for staged `.ts` files here; it fails

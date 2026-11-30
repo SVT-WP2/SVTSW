@@ -6,8 +6,8 @@ name: WPAgent Next
 # publishing and the deploy come with #434.
 #
 # The app also compiles the contract types of Shared/svt-ts-types (path
-# aliases of WPAgentNext/tsconfig.json), so the path filter covers both
-# folders.
+# aliases of WPAgentNext/tsconfig.json), and its tool spec runs the WP tool
+# (WPTool/, with Shared/svt-wp-core), so the path filter covers them all.
 on:
   push:
     branches:
@@ -15,11 +15,15 @@ on:
     paths:
       - 'WPAgentNext/**'
       - 'Shared/svt-ts-types/**'
+      - 'WPTool/**'
+      - 'Shared/svt-wp-core/**'
       - '.github/workflows/wp-agent-next.yml'
   pull_request:
     paths:
       - 'WPAgentNext/**'
       - 'Shared/svt-ts-types/**'
+      - 'WPTool/**'
+      - 'Shared/svt-wp-core/**'
       - '.github/workflows/wp-agent-next.yml'
 
 concurrency:
@@ -36,11 +40,16 @@ defaults:
 
 jobs:
   # Lint, type-check, unit-test and build the app natively (fast, npm-cached),
-  # then run the Kafka spec against a real broker: WPAgentNext/.env.test points
+  # then run the specs against a real broker: WPAgentNext/.env.test points
   # at localhost:9185, which the service below provides (the broker of
-  # Dev/docker-compose.e2e.yml and of ui-e2e.yml).
+  # Dev/docker-compose.e2e.yml and of ui-e2e.yml). The tool spec
+  # (test-e2e/tool/) runs `python -m wptool serve --mock`: Python 3.12 and the
+  # tool are installed for it; with CI set it fails when it cannot start the
+  # tool, instead of being skipped.
   ci:
     runs-on: ubuntu-latest
+    # A tool process that never ends must not hold a runner for 6 hours.
+    timeout-minutes: 30
     services:
       kafka:
         image: confluentinc/cp-kafka:7.4.0
@@ -75,13 +84,20 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: WPAgentNext/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the WP tool for the tool spec (requirements.txt names its paths relative to WPTool/)
+        working-directory: WPTool
+        run: python -m pip install -r requirements.txt
       - run: npm ci --prefer-offline
       # The agent's own config; Shared/ is linted by ui.yml (npm run lint:shared).
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # The spec of the Kafka layer against the broker of the service above.
+      # The specs of the Kafka layer, of the mock and of the tool, against the
+      # broker of the service above.
       - run: npm run e2e
         env:
           SVT_WP_AGENT_NEXT_E2E_KAFKA: '1'

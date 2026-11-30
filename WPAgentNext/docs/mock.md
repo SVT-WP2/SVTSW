@@ -24,9 +24,10 @@ agent and the prober, `src/modules/mock/`:
   restart, as the real agent closes its session at a restart.
 - Its machine (`SvtWpAgentNextMockMachine`) imitates the tool with its simulator closely enough to drive the page: moves
   change the position and the area, long commands take time and report progress, refusals have the tool's texts.
-- `GetCommands` gives the list that the real agent will give, from a copy of `wptool describe`
-  (`src/modules/mock/data/wptool-describe.json`), built by `src/modules/commands/`, which the real agent uses too
-  ([#429](https://github.com/SVT-WP2/SVTSW/issues/429)), plus the mock's test command `_Mock`.
+- `GetCommands` gives the list that the real agent gives, from a copy of `wptool describe`
+  (`src/modules/mock/data/wptool-describe.json`), built by `src/modules/commands/`, which the real agent feeds with the
+  `describe` of its tool at run time ([#429](https://github.com/SVT-WP2/SVTSW/issues/429)), plus the mock's test
+  command `_Mock`.
 
 **It is not** the agent. It decides nothing about real machines, and it does not simulate what the plan leaves to the
 machine ([below](#what-it-does-not-simulate)).
@@ -200,7 +201,8 @@ The mock is useful only while it behaves like the contract (A22):
   ```
 
   (without `WPTOOL_TESTING=1`: the test commands of the tool are not the mock's). Then run `npm test`: the specs of the
-  command list say what changed. A new command of the tool needs nothing more (it succeeds and changes nothing);
+  command list say what changed. The tool spec (`test-e2e/tool/`, in CI) fails while the copy differs from the
+  `describe` of `WPTool/` of the checkout, so the copy cannot fall behind the tool unseen. A new command of the tool needs nothing more (it succeeds and changes nothing);
   `SvtWpAgentNextMockMachine` gets its effect when the page needs one.
 
 ## Tests

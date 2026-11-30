@@ -16,9 +16,11 @@ flowchart LR
     RW["reply writer"]
   end
   DIS["modules/dispatch<br/>dispatcher"]
-  H["modules/handlers<br/>GetState"]
+  H["modules/handlers<br/>GetState, GetCommands"]
   ST["modules/state<br/>state service + publisher"]
   DB["modules/db<br/>DB client + reader"]
+  TO["modules/tool<br/>tool process + client,<br/>command list"]
+  WT["wptool serve<br/>child process"]
   HE["modules/health"]
   LC["app/lifecycle<br/>start and stop"]
 
@@ -32,7 +34,11 @@ flowchart LR
   INS -- "active" --> DB
   INS -- "active" --> ST
   DB -- "update(change)" --> ST
-  LC --> TOP & PRO & CON & ST & DB
+  H -- "the list" --> TO
+  TO -- "JSON lines" --> WT
+  TO -- "update(change)" --> ST
+  ST -- "tick" --> TO
+  LC --> TOP & PRO & CON & ST & DB & TO
 ```
 
 | Module | What it holds |
@@ -40,11 +46,12 @@ flowchart LR
 | `config/` | The environment class (`class-validator`) and the typed configuration. A wrong value ends the start. |
 | `modules/kafka/` | `SvtWpAgentNextKafkaTopics` (creates the topics), `SvtWpAgentNextKafkaProducer` (the one producer), `SvtWpAgentNextRequestConsumer` (the consumer of requests, the routing and the checks), the reply writer, `SvtWpAgentNextInstanceService` (active or standby), the partition assigner, the health indicator. |
 | `modules/dispatch/` | `SvtWpAgentNextDispatcher`: finds the handlers by their decorator and turns every outcome into a reply envelope. Free of Kafka. |
-| `modules/handlers/` | One folder per group of messages: here `state/` (`GetState`). |
+| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
 | `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/`) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data). |
 | `modules/health/` | `GET /health` with one indicator, `kafka`. |
-| `modules/commands/` | The command list (#441, used by the agent from #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. |
+| `modules/tool/` | The tool (#429, [below](#the-tool)): `SvtWpAgentNextToolProcess` (starts `wptool serve`, keeps it running, gives it the requests, stops it; the state's `tool` and `connection`), `SvtWpAgentNextToolClient` (one run of the tool and its JSON lines), `runSvtWpAgentNextToolDescribe` and `SvtWpAgentNextToolCommands` (the command list of `GetCommands`), and in `testing/` the path of the fake tool of the specs (`test/fake-tool/fake-tool.mjs`). |
+| `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. |
 | `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
 | `modules/mock/` | The mock agent (#441, [mock.md](mock.md)): the second entry point's module, its machine, its memory and its handlers. Not part of the agent's bundle. |
 | `app/` | The app module and `SvtWpAgentNextLifecycle`: the start and the stop, in their order. |
@@ -147,6 +154,62 @@ not start the consumer again (`restart: false`), the client is closed and a new 
 `ClientKafka` is a small subclass that reports the join and the crash of its consumer: `setConsumerAssignments` and
 `registerConsumerEventListeners`.)
 
+## The tool
+
+The agent starts the WP tool as a child process (A4) and is its only caller. The tool connects to nothing by itself, and
+the agent sends it no `Initialize` by itself (A15): after every start it is not connected.
+
+**The process** (`SvtWpAgentNextToolProcess`):
+
+- It runs `<SVT_WP_AGENT_NEXT_TOOL_COMMAND> serve [--mock] --no-log-file --log-level <level>` (no `--config`: the tool
+  gets the address with each `Initialize`, A3), with no shell, in the temporary folder of the system, with pipes for
+  the three streams and the environment of the agent (plus `WPTOOL_TESTING=1` when `SVT_WP_AGENT_NEXT_TOOL_TESTING` is
+  true). On Linux the tool leads a process group of its own (`detached`): a signal to the group reaches all it started,
+  and Ctrl+C of the agent's terminal does not reach it. On Windows `windowsHide`: no window, and a console of its own.
+- `ready` sets `tool.running`, `tool.version`, `tool.startedAt`; `tool.restarts` counts the starts after the first.
+- A `status` event sets `connection.connected` (and `since` when it turns true). `address` and `port` come from the
+  event only while they are null: they say what the agent asked for (#430 sets them with `Initialize`); the simulator
+  reports `mock:0`. When the connection turns false and the event did not follow the reply of `Disconnect`,
+  `lastError` is `The connection to the machine was lost` (the texts: [messages.md](messages.md#4-the-state-event)).
+- **An end that the agent did not ask for** (any exit code, any signal; also a start that failed): the request in
+  flight and the waiting ones are rejected, the state says `tool.running: false`, `tool.lastExit`, not connected, and
+  why; then the tool is started again after 1 s, 2 s, 5 s, 10 s, then every 30 s. A run of 60 s starts the schedule
+  again.
+- `request(command, params, { onProgress })` gives a request to the tool; it rejects with
+  `SvtWpAgentNextToolEndedError` while the tool does not run. `onReady` and `onStatus` tell the rest of the agent.
+
+**The client** (`SvtWpAgentNextToolClient`, one per run of the tool) follows the rules of the Python client
+(`WPTool/wptool/client.py`):
+
+- The output is split into whole lines at `\n` (a trailing `\r` dropped, empty lines skipped; a chunk that ends in a
+  line or in a character of several bytes waits for the rest). A line that is not a JSON object is logged and dropped.
+  A line with `event` is an event; else one with `status` `Success` or `Error` is a reply.
+- The error output is always read, line by line, into the log of the agent with the prefix `[wptool]`, at the level of
+  the tool's log line (`WARNING` → warn, `ERROR` and `CRITICAL` → error, `DEBUG` → debug, else log). Every stream and
+  the process have an `error` listener.
+- The start waits for `ready` at most 30 s; else the process is killed and the start counts as failed.
+- **One request in flight**: a request is written when every earlier one was answered; the others wait in order. A
+  reply with the id of the request in flight, or without an id (the tool could not read the line), is its reply; one
+  with another id is logged and dropped. A `progress` event with its id goes to `onProgress`. An `Error` reply is a
+  value. No time limit for a reply (the tool answers every request, at worst after its own 900 s), no retry.
+- **The end of the tool** is the end of its output (`close`), or 2 s after the `exit` event when the output does not end
+  (a child of the tool holds it). Only then is the request in flight rejected: the reply of `Shutdown`, and of the
+  last command after the input was closed, come just before the exit, and the `exit` event can come before them. A
+  write to a broken pipe is logged; the end of the tool answers its request.
+
+**The stop of the tool** (`stop()`, in the stop of the agent): the requests that wait are rejected (the one in flight
+is not) and later ones refused; while a request runs, only the input of the tool is closed (it ends after that
+request); else `Shutdown` (the tool gives the machine back) and the end of the input. After 20 s, `terminate()`: on
+Linux `SIGTERM` to the process group (the tool cuts its command and gives the machine back) and 10 s, then `SIGKILL` to
+the group with a warning that SENTIO may be left in remote mode; on Windows `taskkill /pid <pid> /T /F` at once (no
+signal reaches a tool with a console of its own). `terminate()` is the way of `RestartTool` (#430), followed by
+`start()`: an end that the agent asked for starts nothing by itself.
+
+**The command list** (`SvtWpAgentNextToolCommands`): `<SVT_WP_AGENT_NEXT_TOOL_COMMAND> describe` as a short process of
+its own, at most 10 s, at the start, after every later start of the tool, and at every tick of the state timer while
+it has never worked; one run at a time. `buildSvtWpAgentNextCommandList` of `modules/commands` makes the list
+([messages.md](messages.md#3-getcommands)).
+
 ## Start and stop
 
 `SvtWpAgentNextLifecycle` (`src/app/`), called by `main.ts` after `app.init()` (which registers the handlers):
@@ -156,7 +219,19 @@ not start the consumer again (`restart: false`), the client is closed and a new 
 3. the client of the DB agent, in the background;
 4. the consumer of requests (it joins its group; the first read from the DB comes when it becomes active);
 5. the timer of the state;
-6. `main.ts` listens on the HTTP port.
+6. the tool: `wptool serve` (it runs on its own from here, restarts included) and `describe` for the command list. A
+   standby instance runs its tool too;
+7. `main.ts` listens on the HTTP port.
 
-The stop (`enableShutdownHooks`, `beforeApplicationShutdown`): the consumer of requests, the timer, the client of the DB
-agent, the producer. `main.ts` also logs an unhandled rejection instead of letting it end the process.
+The stop (`enableShutdownHooks`, `beforeApplicationShutdown`), in this order:
+
+1. the consumer of requests, so that no new command arrives (the instance is not active after it);
+2. a run of `describe` that is still going ends;
+3. the tool ([above](#the-tool)): the waiting requests rejected, `Shutdown` or the end of its input, 20 s, the signals;
+4. the reply of the request that was in flight (`SvtWpAgentNextRequestConsumer.settle`, at most 5 s), and one last state
+   event when the instance was active as the stop began (`SvtWpAgentNextStatePublisher.last`, which also ends the
+   timer);
+5. the client of the DB agent, the producer.
+
+The mock (#441) uses the same lifecycle with no tool module: step 6 of the start and steps 2 and 3 of the stop are
+skipped. `main.ts` also logs an unhandled rejection instead of letting it end the process.
