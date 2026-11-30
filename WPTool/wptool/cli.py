@@ -1,10 +1,10 @@
 """The command line of the tool:
 
     wptool describe
-    wptool shell  [--config FILE] [--mock] [--log-level LEVEL]
-    wptool run    FILE [--config FILE] [--mock] [--log-level LEVEL]
-    wptool serve  [--config FILE] [--mock] [--log-level LEVEL]
-    wptool call   [--config FILE] [--mock] [--log-level LEVEL] <Command> [key=value ...]
+    wptool shell  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+    wptool run    FILE [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+    wptool serve  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+    wptool call   [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file] <Command> [key=value ...]
 
 Exit codes: 0 a normal end (call: a Success reply); 2 a wrong command line, config or script file; 1 a failed step of
 run, an Error reply of call, or any other failure; 130 Ctrl+C; 128 plus the signal number after SIGTERM (143), SIGHUP
@@ -46,6 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--log-level", metavar="LEVEL", type=str.upper, choices=LEVELS, default="INFO",
         help="the level of the log on the error output (the log file always gets DEBUG); default INFO",
     )
+    common.add_argument(
+        "--no-log-file", action="store_true",
+        help="open no log file, also when the config names one: the log goes only to the error output (a service)",
+    )
     modes = parser.add_subparsers(dest="mode", required=True, metavar="MODE")
     modes.add_parser("describe", help="print the command list as JSON and end")
     modes.add_parser("shell", parents=[common], help="read a command line, print the reply, repeat")
@@ -69,13 +73,18 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         print(e, file=sys.stderr, flush=True)
         return 2
+    # --no-log-file wins over the config key log (#426): no file is opened, whatever the config says.
+    log_file = None if args.no_log_file else config.log
     try:
-        logs = setup_logging(args.log_level, config.log)
+        logs = setup_logging(args.log_level, log_file)
     except OSError as e:
         print(f"config: log: cannot open {config.log}: {e.strerror or e}", file=sys.stderr, flush=True)
         return 2
     try:
-        log.debug("%s %s: mode %s, config %s, mock %s", TOOL_NAME, __version__, args.mode, config.path, config.mock)
+        log.debug(
+            "%s %s: mode %s, config %s, mock %s, log file %s",
+            TOOL_NAME, __version__, args.mode, config.path, config.mock, log_file or "none (--no-log-file)",
+        )
         # SIGTERM, SIGHUP, SIGBREAK raise SystemExit(128 + number): the modes' finally blocks give the machine back.
         with handle_signals():
             return _run_mode(args, config)

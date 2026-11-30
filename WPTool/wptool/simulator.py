@@ -20,6 +20,13 @@ Test hooks:
 - `calls`: every call as `(method, args)`, in order, the calls of the links (`is_alive`, `disconnect`) too.
 - `position_text`: when set, the text that `get_chuck_position()` reports (any `In <value>`, or `Error: ...`).
 - `drop_connections()`: every link is lost (a restarted machine): `is_alive()` gives false.
+- `go_away()` (#426): the machine went away (a power cut, a pulled cable): `gone` is set and every link is dropped;
+  while `gone` is set, a new link is dropped from the start, and `Connection.open` with --mock answers 503 "not
+  reachable". `restore()` clears `gone`, every delay and every pending `fail_next`; dropped links stay dead, as after a
+  restart of a machine: only a new connection works.
+- `delay(method_name, seconds)` (#426): every call of that method takes `seconds` more, until `restore()`.
+- The test command `_Sim` (`wptool/commands/_testing.py`, only with WPTOOL_TESTING=1) drives these hooks from outside
+  the process: `dropConnection`, `failNext`, `delay`, `restore`.
 - Every value is a plain attribute that a test can set: `x`, `y`, `z`, `area`, `contact_height`, `col`, `row`, ...
 """
 
@@ -28,6 +35,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import time
 from pathlib import Path
 
 log = logging.getLogger("wptool.simulator")
@@ -118,6 +126,12 @@ class SimulatorError(Exception):
     """What SENTIO would refuse: a die that is not on the map, a reference that does not exist."""
 
 
+def check_method(method_name: str) -> None:
+    """A method of the SENTIO driver that the simulator has, or `ValueError`."""
+    if method_name not in METHODS and method_name not in LIBRARY_METHODS:
+        raise ValueError(f"The simulator has no method {method_name}")
+
+
 def map_die_range() -> tuple[int, int, int, int]:
     """(col_min, col_max, row_min, row_max): every die of the two map files of the shared package, widened.
 
@@ -154,6 +168,8 @@ class SimulatedProber:
         self.calls: list[tuple[str, tuple]] = []
         self.links: list[SimulatorLink] = []
         self._fail: dict[str, BaseException] = {}
+        self.gone = False  # go_away(): the machine went away (#426)
+        self.delays: dict[str, float] = {}  # delay(): the seconds that each call of a method takes (#426)
         self.move_error_um: tuple[float, float] = (0.0, 0.0)
         self.position_text: str | None = None
         self.local_mode_calls = 0
@@ -192,13 +208,19 @@ class SimulatedProber:
 
     def fail_next(self, method_name: str, exception: BaseException) -> None:
         """The next call of `method_name` raises `exception` (once)."""
-        if method_name not in METHODS and method_name not in LIBRARY_METHODS:
-            raise ValueError(f"The simulator has no method {method_name}")
+        check_method(method_name)
         self._fail[method_name] = exception
 
+    def delay(self, method_name: str, seconds: float) -> None:
+        """Every call of `method_name` takes `seconds` (after it is recorded), until `restore()` (#426)."""
+        check_method(method_name)
+        self.delays[method_name] = float(seconds)
+
     def link(self) -> SimulatorLink:
-        """A new connection to this simulator."""
+        """A new connection to this simulator; dropped from the start while the machine is gone (#426)."""
         link = SimulatorLink(self)
+        if self.gone:
+            link.connected = False
         self.links.append(link)
         return link
 
@@ -207,8 +229,24 @@ class SimulatedProber:
         for link in self.links:
             link.connected = False
 
+    def go_away(self) -> None:
+        """Test hook (#426): the machine went away. Every connection is lost, a new one is dropped from the start, and
+        an Initialize with --mock answers 503 "not reachable", until `restore()`."""
+        self.gone = True
+        self.drop_connections()
+
+    def restore(self) -> None:
+        """Test hook (#426): the machine is back. Clears `gone`, every delay and every pending `fail_next`. The links
+        that were dropped stay dead, as after a restart of a machine: only a new connection works."""
+        self.gone = False
+        self.delays.clear()
+        self._fail.clear()
+
     def _call(self, method: str, *args) -> None:
         self.calls.append((method, args))
+        seconds = self.delays.get(method)
+        if seconds:
+            time.sleep(seconds)
         exception = self._fail.pop(method, None)
         if exception is not None:
             raise exception

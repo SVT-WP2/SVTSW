@@ -113,11 +113,24 @@ def test_another_reference_is_a_value_error_and_nothing_is_sent(reference):
 
 
 def test_any_call_marks_the_machine_touched():
-    for name in ("is_alive", "local_mode", "get_chuck_position", "move_chuck_wide", "disconnect"):
+    for name in ("local_mode", "get_chuck_position", "move_chuck_wide", "disconnect"):
         machine, _ = machine_with(get_chuck_position="In Default", is_alive=True)
         assert machine.touched is False
         getattr(machine, name)()
         assert machine.touched is True, name
+
+
+@pytest.mark.parametrize("alive", [True, False])
+def test_the_alive_check_does_not_mark_the_machine_touched(alive):
+    """#426: `is_alive()` sends nothing to SENTIO, so the engine must not send local_mode() because of it."""
+    machine, driver = machine_with(is_alive=alive, get_chuck_position="In Default")
+    assert machine.is_alive() is alive
+    assert machine.touched is False
+    assert driver.calls == [("is_alive", ())]
+    # alive_checked: true after a check that found the connection alive, until the next call.
+    assert machine.alive_checked is alive
+    machine.get_chuck_position()
+    assert machine.touched is True and machine.alive_checked is False
 
 
 def test_a_failed_call_marks_the_machine_touched_too():

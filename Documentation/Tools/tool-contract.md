@@ -105,9 +105,10 @@ sees it.
 | `context` | The data from outside that the command needs, by name (see below) |
 | `params` | The parameters, with their type, whether they are required, and their default, choices and limits when they have them. The types are `string`, `number`, `integer`, `boolean`, `object` and `array` |
 
-A tool may add fields of its own to a command. The WP tool adds `kind` (`OFFLINE` or `MACHINE`), `movesChuck` and
-`long`, and `"ignoreCase": true` to a parameter whose choices it accepts in any case (it passes on the form of the
-list: `west` becomes `West`), so that a host that checks the requests does not refuse `west`.
+A tool may add fields of its own to a command. The WP tool adds `kind` (`OFFLINE` or `MACHINE`), `movesChuck`, `long`
+and `needsConnection` (without a connection the command gets 503, so a host can refuse it early with a clear reason),
+and `"ignoreCase": true` to a parameter whose choices it accepts in any case (it passes on the form of the list:
+`west` becomes `West`), so that a host that checks the requests does not refuse `west`.
 
 ## Data from outside
 
@@ -137,7 +138,9 @@ The codes 401, 403 and 423 never come from a tool. They belong to the host: no s
 1. No Kafka, no database, no users. A tool does not know who sent a command.
 2. A command runs from start to end and then replies. It does not reply half-way.
 3. A tool reports every change of its state as a `status` event. The less state, the better: the WP tool keeps only its
-   connection.
+   connection, and sends the event after the reply of a request that connected, disconnected, or found the connection
+   dead (after a request that failed, or in `ShowStatus`; `ShowStatus { "facts": false }` checks the connection and
+   sends nothing to the machine).
 4. The same request gives the same result in every mode.
 5. The command names and the parameter names are those that the service accepts today, where the tool takes over a
    command of a service. Where they differ from the Kafka contract of the service, the code of the service wins.

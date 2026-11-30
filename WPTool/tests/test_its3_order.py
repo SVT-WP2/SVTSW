@@ -131,7 +131,7 @@ def test_the_order_without_the_separation_before_the_undo_is_refused(mock_engine
         "code": 409,
         "message": "The chuck is not in separation (SENTIO reports 'In Contact'): run MoveChuckSeparation first",
     }
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
 
 
 def test_the_start_of_the_script_with_the_chuck_at_contact_is_refused(mock_engine):
@@ -146,7 +146,7 @@ def test_the_start_of_the_script_with_the_chuck_at_contact_is_refused(mock_engin
         "code": 409,
         "message": "The chuck is not in separation (SENTIO reports 'In Contact'): run MoveChuckSeparation first",
     }
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
     assert sim.project is None
 
 

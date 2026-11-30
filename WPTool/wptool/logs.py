@@ -44,26 +44,32 @@ class LogSetup:
         root.setLevel(self.level)
 
 
-def setup_logging(level: str, log_file: str) -> LogSetup:
+def setup_logging(level: str, log_file: str | None) -> LogSetup:
     """A handler on the error output at `level`, and one on `log_file` at DEBUG, on the root logger.
 
     The root logger, so that the logs of the libraries (the SENTIO library, #408) reach the file too.
+    `log_file` None (`--no-log-file`, #426): no file is opened, only the error output gets the log.
     Raises `OSError` when the file cannot be opened.
     """
     root = logging.getLogger()
     setup = LogSetup(level=root.level)
     formatter = logging.Formatter(FORMAT)
-    # backslashreplace: a lone surrogate in a value (from a JSON escape, or from argv on Linux) is written as \udc80,
-    # and never drops the line from the file.
-    file_handler = logging.FileHandler(log_file, encoding="utf-8", errors="backslashreplace")
-    file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(formatter)
+    handlers: list[logging.Handler] = []
+    if log_file is not None:
+        # backslashreplace: a lone surrogate in a value (from a JSON escape, or from argv on Linux) is written as
+        # \udc80, and never drops the line from the file.
+        file_handler = logging.FileHandler(log_file, encoding="utf-8", errors="backslashreplace")
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(formatter)
+        handlers.append(file_handler)
     # sys.stderr as it is now (UTF-8 with errors="replace", use_utf8); serve and call point sys.stdout to it later.
     error_handler = logging.StreamHandler(sys.stderr)
     error_handler.setLevel(level)
     error_handler.setFormatter(formatter)
-    for handler in (file_handler, error_handler):
+    handlers.append(error_handler)
+    for handler in handlers:
         root.addHandler(handler)
         setup.handlers.append(handler)
-    root.setLevel(logging.DEBUG)
+    # Without a file, nothing below the level of the error output is written anywhere.
+    root.setLevel(logging.DEBUG if log_file is not None else level)
     return setup

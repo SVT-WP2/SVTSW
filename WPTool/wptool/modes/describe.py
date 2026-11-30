@@ -1,7 +1,8 @@
 """describe: the command list of the tool contract as one JSON object. No config needed.
 
-The WP tool adds `kind`, `movesChuck` and `long` to each command, and `ignoreCase` to a parameter whose choices are
-accepted in any case (a host that checks requests with the list must know it).
+The WP tool adds `kind`, `movesChuck`, `long` and `needsConnection` (#426: without a connection the command gets 503,
+so a host can refuse it early) to each command, and `ignoreCase` to a parameter whose choices are accepted in any case
+(a host that checks requests with the list must know it).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ def describe_command(spec: CommandSpec) -> dict:
         "kind": spec.kind.value,
         "movesChuck": spec.moves_chuck,
         "long": spec.long,
+        "needsConnection": spec.needs_connection,
     }
 
 

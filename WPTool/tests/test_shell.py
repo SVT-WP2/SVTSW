@@ -117,8 +117,17 @@ def test_help(config):
 
 
 def test_help_of_a_command(config):
-    code, out, _ = shell(config, ["help ShowStatus", "help _Echo", "help MoveChuckAsic", "help a b", "exit"])
-    assert out[1:4] == ["ShowStatus: Show the tool and its connection to the machine", "  kind: MACHINE, level: User", "  parameters: none"]
+    code, out, _ = shell(config, ["help ShowStatus", "help Shutdown", "help _Echo", "help MoveChuckAsic", "help a b", "exit"])
+    # ShowStatus has the parameter facts (#426).
+    assert out[1:5] == [
+        "ShowStatus: Show the tool and its connection to the machine",
+        "  kind: MACHINE, level: User",
+        "  parameters:",
+        "    facts: boolean, optional, default True: false: only check that the connection is alive, which sends nothing "
+        "to SENTIO (no facts, SENTIO stays in local mode)",
+    ]
+    shutdown = out.index("Shutdown: Give the machine back, close the connection and end the tool")
+    assert out[shutdown + 1:shutdown + 3] == ["  kind: OFFLINE, level: User", "  parameters: none"]
     assert "    mode: string, optional, default normal, one of normal, fast" in out
     assert "    orientation: string, optional, one of West, East, North, South (any case)" in out
     assert "    number: number, optional: any number" in out

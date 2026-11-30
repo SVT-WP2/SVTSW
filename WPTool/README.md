@@ -20,6 +20,7 @@ The tool is built ticket by ticket (the plan, "Tickets and order"):
 | #410 | the XY moves, the precise move, the production flows as script files |
 | #411 | the Python client (`wptool.client`, `wptool.compat`) |
 | #413 | the settings and heights |
+| #426 | what a host needs (the WP agent of #425): a lost connection is found and said, the 30 s limit on Linux, `ShowStatus { facts: false }`, `--no-log-file`, `needsConnection` in `describe`, the test command `_Sim` |
 
 Today the tool has the 32 commands of step 1 of the plan: `Initialize`, `Disconnect`, `LocalMode`, `ShowStatus`,
 `Shutdown` (#407, #408), the 15 commands of the project, the alignment, the die and the contact (#409): `OpenProject`,
@@ -39,7 +40,10 @@ wptool> UserLogIn
 ERROR 404: UserLogIn is not a command of the WP tool: users belong to the agent (phase 2).
 ```
 
-`wptool describe` lists the commands with their parameters.
+`wptool describe` lists the commands with their parameters. Besides the fields of the tool contract, each command has
+`kind` (`OFFLINE` or `MACHINE`), `movesChuck` (the separation check runs before it), `long` (it can take more than
+30 s) and `needsConnection` (#426: without a connection it gets `503 Not connected to a machine: run Initialize
+first`, so a host can refuse it early); a parameter whose choices are accepted in any case has `"ignoreCase": true`.
 
 ## Install
 
@@ -233,8 +237,9 @@ error output.
 - A blank line is not a request: the tool skips it, with no reply, so that the replies stay in the order of the
   requests. A UTF-8 BOM at the start of the input is dropped.
 - One request at a time: the host waits for the reply before it sends the next one.
-- A `status` event comes after a reply when the connection changed (a connect or a disconnect). None comes after the
-  reply of `Shutdown`: the tool ends, and that is the news (as in the example session of the tool contract).
+- A `status` event comes after a reply when the connection changed: a connect, a disconnect, or a connection that the
+  tool found dead (#426, see "A lost connection"). None comes after the reply of `Shutdown`: the tool ends, and that
+  is the news (as in the example session of the tool contract).
 - `Shutdown` replies and the tool ends with exit code 0. The end of the input does the same without a reply.
   Ctrl+C, while a command runs or while the tool waits for a request, gives the machine back and ends with exit code
   130, without a reply.
@@ -300,7 +305,37 @@ wptool call --config wpmit.yaml LocalMode
 - `Initialize` of another machine than the connected one connects to it, also without `force` (the old connection is
   closed after the new one is open).
 - Without a connection, every command of the machine except `Initialize` and `Disconnect` gets `503 Not connected to a
-  machine: run Initialize first`.
+  machine: run Initialize first` (`needsConnection` in `describe`).
+
+### A lost connection (#426)
+
+The tool finds out that SENTIO went away (switched off, restarted, a cable), and says so. For a host that runs
+`wptool serve` for a long time, such as the WP agent of #425:
+
+- **After a request that went wrong** (an `Error` reply, or facts with `errors`), when the request touched the
+  connection (or was `Initialize`), the tool checks whether its connection is still alive. The check is the driver's
+  `is_alive()`: it looks at the socket and **sends nothing** to SENTIO, so no `local_mode()` follows it. A dead
+  connection is closed (the lock is released), and a `status` event with `proberConnected: false` follows the reply;
+  `machine` stays. The reply itself does not change. A request that did not touch the machine (a parameter error, an
+  offline command) is not checked.
+- **`ShowStatus` checks the connection first**, and again when its read of the facts gave errors. A dead connection:
+  the reply of a tool that is not connected (`machine` kept, `proberConnected: false`, no `facts`) with the message
+  `Tool: wp-tool 0.1.0 | Machine: <address>:<port>, not connected (the connection to the machine was lost)`, and the
+  `status` event.
+- **`ShowStatus { "facts": false }` only checks the connection**: no query, no `local_mode()`, so SENTIO stays in local
+  mode, and a person at its screen is not disturbed. Its reply has `message`, `machine` and `proberConnected`, never
+  `facts`. A host sends it every few seconds to see a lost machine also while nobody sends commands; the tool itself
+  does not watch the connection between requests.
+- **A failed `Initialize`** (the new machine is not reachable) keeps the old connection when it is alive, and closes it
+  when it is dead (with the `status` event).
+- After the close, every machine command answers `503 Not connected to a machine: run Initialize first`, as after
+  `Disconnect`.
+
+```text
+> {"id": "7", "command": "ShowStatus", "params": {"facts": false}}
+< {"id": "7", "status": "Success", "data": {"message": "Tool: wp-tool 0.1.0 | Machine: 192.0.2.10:35555, not connected (the connection to the machine was lost)", "machine": {"address": "192.0.2.10", "port": 35555}, "proberConnected": false}}
+< {"event": "status", "data": {"machine": {"address": "192.0.2.10", "port": 35555}, "proberConnected": false}}
+```
 
 ### One computer drives one machine (D20)
 
@@ -356,7 +391,7 @@ message.
 - A query that fails gives `null` for its facts and a text in `errors`; **it never changes the status of the reply**:
   the command has run. An `Error` reply has no facts: send `ShowStatus` after one to see the machine.
 - Reading the facts is seven queries, and every query puts SENTIO into remote mode for a moment: do not poll
-  `ShowStatus`.
+  `ShowStatus`. Poll `ShowStatus { "facts": false }` instead: it sends nothing to SENTIO (#426).
 
 ### The separation check (D11)
 
@@ -371,7 +406,8 @@ chuck is, and refuses unless SENTIO reports one of these pairs:
 - Any other answer is `409 The chuck is not in separation (SENTIO reports '<hint>' in <area>): run MoveChuckSeparation
   first`. The work area is asked only when the hint alone does not decide (`In Default`); for `In Contact` the
   message has no area.
-- An error of the query is `503 No answer from the machine to the position query: <text>`.
+- An error of the query is `503 No answer from the machine to the position query: <text>` (a timeout, or a connection
+  that was lost, has its own 503 text: see "When SENTIO does not answer").
 - Nothing switches it off. Nothing is sent to the machine after a refusal (but `local_mode()`).
 - The run on WPMIT confirms the pairs; a pair is added only from such a run.
 
@@ -404,10 +440,27 @@ only catches a SENTIO that is gone or frozen, never a slow command. Then:
   `*LOCAL`, which waits for no answer; then the connection is closed (a `status` event says so);
 - the next command needs `Initialize`.
 
-While the tool waits, `is_alive()` still says the connection is alive (the socket is open), and on Windows Ctrl+C and
-Ctrl+Break do not reach the tool until the wait ends. What a person does: wait for the 15 minutes, or end the tool
-(close its window, or end its process); then give SENTIO back on its own screen (local mode), because the tool could
-not send `*LOCAL` while it waited.
+**A machine that vanished (#426).** After a power cut or a pulled cable, a request sent to SENTIO does not fail: the
+operating system repeats the data that SENTIO does not acknowledge for about 15 minutes, and the keepalive of the
+socket does not run while data waits. So on Linux the tool sets `TCP_USER_TIMEOUT` on the socket of the SENTIO driver:
+data that SENTIO does not acknowledge for 30 s (`UNACKNOWLEDGED_TIMEOUT_S = 30` in `wptool/connection.py`) ends the
+read. A long command is not touched: its request was acknowledged, only its answer takes long, and the 15 minutes stay.
+Windows has no such option in the same form: there the tool sets nothing (one DEBUG line in the log says so), and a
+vanished machine is found by the keepalive of the shared driver while nothing waits, or after the 15 minutes.
+
+**An early end.** When the operating system ends a read before the 15 minutes with its timeout error (`ETIMEDOUT`: on
+Linux the keepalive of the socket, or the 30 s above, found SENTIO gone), the request answers `503 The connection to
+SENTIO was lost: <error>. Run Initialize again.` instead of the text of the 15 minutes, and the connection is closed in
+the same way (`*LOCAL`, the close, a `status` event). The position query (`get_chuck_position`, the first query of the
+separation check before every move) is read the same way, although the SENTIO driver gives its error as a text
+(`Error: [Errno 110] Connection timed out`, `Error: [WinError 10060] ...`). On Windows the keepalive ends a read with
+another error (Windows documents `WSAENETRESET`): that is an ordinary failure, and the alive check after the request
+closes the connection, with the same `status` event.
+
+While the tool waits for an answer of a machine that is still there, `is_alive()` still says the connection is alive
+(the socket is open), and on Windows Ctrl+C and Ctrl+Break do not reach the tool until the wait ends. What a person
+does: wait for the 15 minutes, or end the tool (close its window, or end its process); then give SENTIO back on its own
+screen (local mode), because the tool could not send `*LOCAL` while it waited.
 
 ## Project, alignment, die and contact (#409)
 
@@ -904,7 +957,8 @@ log: wptool.log
 - `machine`: `address` (a text) and `port` (an integer from 1 to 65535), both needed when `machine` is given. Without
   it, `Initialize` needs `address` and `port` as parameters (or `--mock`).
 - `log`: the log file, by default `wptool.log` in the working directory. A relative path is relative to the working
-  directory. The file gets every log line at DEBUG.
+  directory. The file gets every log line at DEBUG. It is opened in append mode and never cut; with `--no-log-file`
+  there is no file at all.
 - A wrong config stops the tool at start, with a message that names the key (for example
   `config: machine.port must be an integer from 1 to 65535`) and exit code 2.
 
@@ -912,6 +966,9 @@ Options of every mode except `describe`:
 
 - `--mock`: the machine is the simulator, no hardware, no TCP connection, no lock (see "The simulator").
 - `--log-level LEVEL`: the level of the log on the error output: `DEBUG`, `INFO` (the default), `WARNING`, `ERROR`.
+- `--no-log-file` (#426): no log file is opened or written, also when the config has `log` (the option wins; it is not
+  an error). The log on the error output does not change. For a service whose error output is collected (a container),
+  where a file would grow without limit; a working directory that cannot be written then does not stop the tool.
 
 ## Error codes
 
@@ -921,7 +978,7 @@ Options of every mode except `describe`:
 | 404 | not a command of the tool: unknown, not in the tool yet (step 2), or dropped |
 | 409 | not allowed now, because of the state of the machine: the separation check, the contact check, a die move whose `projectName` is not the project that SENTIO has open, or a machine that another `wptool` uses |
 | 500 | the command failed in the tool or on the machine |
-| 503 | the machine is not reachable, the tool is not connected, no answer to the position query, or no answer of SENTIO within 15 minutes |
+| 503 | the machine is not reachable, the tool is not connected, no answer to the position query, no answer of SENTIO within 15 minutes, or the connection to SENTIO was lost |
 
 A failed command does not block the tool: the next command runs.
 
@@ -946,9 +1003,31 @@ wptool describe
 ```
 
 The tests need no network and no prober: they run on the simulator. The test-only commands (`_Echo`, `_Fail`,
-`_Print`, `_Progress`, `_Wait`, `_Interrupt`, `_Move`, `_Query`, `_Pid`) are registered only when the environment
-variable `WPTOOL_TESTING=1` is set; the tests set it. With `WPTOOL_TESTING=1` two more variables are read, and
-ignored otherwise:
+`_Print`, `_Progress`, `_Wait`, `_Interrupt`, `_Move`, `_Query`, `_Pid`, `_Sim`) are registered only when the
+environment variable `WPTOOL_TESTING=1` is set; the tests set it, and `describe` lists them only then.
+
+`_Sim` (#426) drives the simulator from outside the process, for a host that tests what it does when the machine is
+lost or slow (the hooks of the simulator are attributes inside the tool process). It works only on the simulator
+(`--mock`, or the seam below), else `400 _Sim works only on the simulator`. It does not use the connection: no
+separation check, no `local_mode()`, no facts.
+
+| `action` | Parameters | Does |
+|---|---|---|
+| `dropConnection` | none | the machine went away: every connection of the simulator is dropped (a call fails as on a closed socket, `is_alive()` is false), and while it is gone `Initialize` with `--mock` answers `503 The machine at mock:0 is not reachable` |
+| `failNext` | `method`, `message` (optional) | the next call of that method of the SENTIO driver raises `ConnectionError(message)`, once |
+| `delay` | `method`, `seconds` (0 to 3600) | every call of that method takes `seconds` more, until `restore` (a command that runs; a read that hangs) |
+| `restore` | none | the machine is back: ends `dropConnection` and every `delay`, clears a pending `failNext`. Dropped connections stay dead, as after a restart of a machine: only a new `Initialize` connects |
+
+A `method` that the simulator does not have, a parameter that the action needs and is missing, or one that it does
+not take, is 400. With `WPTOOL_TEST_MACHINE=sim-over-tcp` the TCP check of `Initialize` is real, so `dropConnection`
+only makes the simulator fail; the test that owns the listener closes it.
+
+```text
+> {"id": "1", "command": "_Sim", "params": {"action": "delay", "method": "move_chuck_xy", "seconds": 5}}
+< {"id": "1", "status": "Success", "data": {"message": "Every call of move_chuck_xy takes 5 s"}}
+```
+
+With `WPTOOL_TESTING=1` two more variables are read, and ignored otherwise:
 
 - `WPTOOL_TEST_MACHINE=sim-over-tcp`: a real address works as for a real machine (the TCP check, the lock, the
   address in the state), but the simulator is behind it. The tests start a local TCP listener as the machine.

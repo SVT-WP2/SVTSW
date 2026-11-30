@@ -13,10 +13,14 @@ The path of a request:
    (the separation check before a command with `moves_chuck`, then the contact check before a command with
    `to_contact`, D11: 409, or 503 without an answer);
 5. the command runs; a `ToolError` keeps its code, any other `Exception` is 500 with the traceback in the log;
-6. the hook `on_finish`: `local_mode()` is the last call of a request that touched the machine, whatever its result,
-   when that connection is still open (D16);
-7. the reply; 8. a `status` event after the reply when the connection changed (none after the reply of Shutdown:
-   the end of the tool is the news); 9. one log line.
+6. the hook `on_finish`: first the alive check (#426): after a reply that is an `Error`, or has facts with errors,
+   when a connection is open and the request touched it (or was `Initialize`), the engine asks the driver layer
+   whether the connection is still alive (`is_alive()`: it sends nothing, and it does not count as touching the
+   machine), and a dead connection is closed (`Connection.check_alive`); the reply does not change. Then
+   `local_mode()` is the last call of a request that touched the machine, whatever its result, when that connection is
+   still open (D16);
+7. the reply; 8. a `status` event after the reply when the connection changed (a connect, a disconnect, a connection
+   found dead; none after the reply of Shutdown: the end of the tool is the news); 9. one log line.
 
 The Shutdown path (`shutdown()`, the hook `on_shutdown`) closes the connection: `local_mode()`, then the close. It
 runs once, and it never raises (`Connection.close`).
@@ -177,7 +181,20 @@ class Engine:
             check_contact(self.connection.require())
 
     def on_finish(self, request: Request, reply: Reply) -> None:
-        """After every request, whatever its result: `local_mode()` when it touched the machine (D16)."""
+        """After every request, whatever its result: the alive check after a failure (#426), then `local_mode()` when
+        the request touched the machine (D16).
+
+        `Initialize` is checked also when it did not touch the open connection: a failed connect to a new machine leaves
+        the old connection as it was, and it may be dead. A command that checked the connection after its last call
+        (`ShowStatus`) is not checked again."""
+        machine = self.connection.machine
+        if (
+            machine is not None
+            and _went_wrong(reply)
+            and (machine.touched or request.command == "Initialize")
+            and not machine.alive_checked
+        ):
+            self.connection.check_alive()
         self.connection.give_back()
 
     def on_shutdown(self) -> None:
@@ -218,6 +235,14 @@ def _raise_interruption(error: Exception) -> None:
     if cause is not None:
         log.warning("%s came out as %s: it is handled as %s", type(cause).__name__, type(error).__name__, type(cause).__name__)
         raise cause
+
+
+def _went_wrong(reply: Reply) -> bool:
+    """An `Error` reply, or a `Success` whose machine facts have errors (a failed read never fails the command)."""
+    if not reply.ok:
+        return True
+    facts = (reply.data or {}).get("facts")
+    return isinstance(facts, dict) and bool(facts.get("errors"))
 
 
 def _check_data(data: object) -> None:

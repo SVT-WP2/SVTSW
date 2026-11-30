@@ -207,8 +207,9 @@ def test_a_failed_move_of_the_safe_position_stops_it(engine, method, sent):
     sim.fail_next(method, RuntimeError("SENTIO refused"))
     reply = execute(engine, "MoveChuckSafePosition")
     assert reply.error == {"code": 500, "message": "MoveChuckSafePosition failed: SENTIO refused"}
-    # Nothing after the failed move, and no facts: the machine is given back.
-    assert names(sim) == SEPARATION_OFF_AXIS + sent + ["local_mode"]
+    # Nothing after the failed move, and no facts: the alive check after a failed request (#426: it sends nothing),
+    # and the machine is given back.
+    assert names(sim) == SEPARATION_OFF_AXIS + sent + ["is_alive", "local_mode"]
 
 
 # SetContactHeight
@@ -268,7 +269,7 @@ def test_a_failed_read_after_the_contact_height_was_set_says_so(engine):
         "has now could not be read.",
     }
     assert sim.contact_height == 10050.456
-    assert names(sim) == ["get_current_working_area", "set_contact_height", "get_contact_height", "local_mode"]
+    assert names(sim) == ["get_current_working_area", "set_contact_height", "get_contact_height", "is_alive", "local_mode"]
 
 
 def test_set_contact_height_at_contact_has_no_separation_check(engine):
@@ -335,8 +336,8 @@ def test_set_contact_height_in_the_off_axis_area_is_400_and_sets_nothing(engine)
     assert sim.area == "OffAxisCamera"
     reply = execute(engine, "SetContactHeight", contactHeight=10050)
     assert reply.error == {"code": 400, "message": OFF_AXIS_TEXT}
-    # Only the query of the work area, then the machine is given back.
-    assert names(sim) == ["get_current_working_area", "local_mode"]
+    # Only the query of the work area, the alive check (#426), then the machine is given back.
+    assert names(sim) == ["get_current_working_area", "is_alive", "local_mode"]
     assert sim.contact_height == CONTACT_HEIGHT_UM
     only_the_connection(engine)
 
@@ -375,7 +376,7 @@ def test_an_error_of_the_area_query_is_503_and_sets_nothing(engine, error):
     sim.fail_next("get_current_working_area", error)
     reply = execute(engine, "SetContactHeight", contactHeight=10050)
     assert reply.error == {"code": 503, "message": f"No answer from the machine to the position query: {error}"}
-    assert names(sim) == ["get_current_working_area", "local_mode"]
+    assert names(sim) == ["get_current_working_area", "is_alive", "local_mode"]
     assert sim.contact_height == CONTACT_HEIGHT_UM
 
 
@@ -388,7 +389,7 @@ def test_a_failed_setting_of_the_contact_height_is_500(engine):
         "code": 500,
         "message": "SetContactHeight failed: Contact/separation/overtravel value out of motion range",
     }
-    assert names(sim) == ["get_current_working_area", "set_contact_height", "local_mode"]
+    assert names(sim) == ["get_current_working_area", "set_contact_height", "is_alive", "local_mode"]
     assert execute(engine, "MoveChuckSeparation").ok
 
 
@@ -447,7 +448,7 @@ def test_a_failed_gap_after_the_overtravel_was_switched_on_says_so(engine):
         "switched on before the gap was set, so it is on now, with the gap it had before.",
     }
     assert (sim.overtravel_enabled, sim.overtravel_gap) == (True, 12.0)
-    assert names(sim) == SEPARATION_PROBING + ["enable_overtravel", "set_overtravel", "local_mode"]
+    assert names(sim) == SEPARATION_PROBING + ["enable_overtravel", "set_overtravel", "is_alive", "local_mode"]
 
 
 def test_a_failed_switch_after_the_gap_of_disable_overtravel_says_so(engine):
@@ -524,7 +525,7 @@ def test_a_failed_switch_of_the_overtravel_sets_no_gap(engine):
     sim.fail_next("enable_overtravel", RuntimeError("SENTIO refused"))
     reply = execute(engine, "SetChuckOvertravel", overtravelGap=20)
     assert reply.error == {"code": 500, "message": "SetChuckOvertravel failed: SENTIO refused"}
-    assert names(sim) == SEPARATION_PROBING + ["enable_overtravel", "local_mode"]
+    assert names(sim) == SEPARATION_PROBING + ["enable_overtravel", "is_alive", "local_mode"]
     assert sim.overtravel_gap == 0.0
 
 
@@ -601,7 +602,7 @@ def test_a_failed_gap_of_disable_overtravel_does_not_switch_it_on(engine):
     sim.fail_next("set_overtravel", RuntimeError("SENTIO refused"))
     reply = execute(engine, "DisableOvertravel")
     assert reply.error == {"code": 500, "message": "DisableOvertravel failed: SENTIO refused"}
-    assert names(sim) == SEPARATION_PROBING + ["set_overtravel", "local_mode"]
+    assert names(sim) == SEPARATION_PROBING + ["set_overtravel", "is_alive", "local_mode"]
     assert sim.overtravel_enabled is False
 
 
@@ -642,9 +643,11 @@ def test_every_move_is_refused_unless_the_chuck_is_in_separation(engine, command
     else:
         assert reply.error["code"] == 409
         assert reply.error["message"].startswith("The chuck is not in separation (SENTIO reports '")
-    # Only the queries of the check, then the machine is given back: nothing moves, nothing is set.
+    # Only the queries of the check, the alive check (#426), then the machine is given back: nothing moves, nothing is
+    # set.
     assert moves(sim) == []
-    assert names(sim)[-1] == "local_mode" and set(names(sim)) <= {"get_chuck_position", "get_current_working_area", "local_mode"}
+    assert names(sim)[-2:] == ["is_alive", "local_mode"]
+    assert set(names(sim)) <= {"get_chuck_position", "get_current_working_area", "is_alive", "local_mode"}
     assert (_settings(sim), sim.x, sim.y, sim.area, sim.at_contact) == before
 
 
@@ -655,7 +658,7 @@ def test_every_move_at_contact_is_409_with_only_the_position_query(engine, comma
     sim.go_to_contact()
     sim.calls.clear()
     assert execute(engine, command, **params).error == {"code": 409, "message": AT_CONTACT_TEXT}
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
     assert sim.at_contact
 
 

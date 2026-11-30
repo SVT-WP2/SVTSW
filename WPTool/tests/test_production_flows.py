@@ -343,10 +343,10 @@ def test_a_flow_stops_at_a_failed_step_of_the_machine(config_copy, caplog, monke
         "Initialize", "MoveChuckSeparation", "OpenProject", "InitProbing", "MoveChuckRowColumn", "SetPTPA", "RunPTPA",
     ]
     calls = _calls(caplog)
-    # Nothing after the failed step but giving the machine back and the close at the end of the run: no wide move,
-    # no contact.
+    # Nothing after the failed step but the alive check (#426: it sends nothing), giving the machine back and the close
+    # at the end of the run: no wide move, no contact.
     after = calls[calls.index("run_ptpa()") + 1:]
-    assert after == ["local_mode()", "local_mode()", "disconnect()"]
+    assert after == ["is_alive()", "local_mode()", "local_mode()", "disconnect()"]
     assert "go_to_contact()" not in calls
 
 
