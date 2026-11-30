@@ -7,9 +7,11 @@ import {
     SVT_WP_AGENT_NEXT_DEFAULT_DB_TIMEOUT_MS,
     SVT_WP_AGENT_NEXT_DEFAULT_HTTP_PORT,
     SVT_WP_AGENT_NEXT_DEFAULT_STATE_INTERVAL_MS,
+    SVT_WP_AGENT_NEXT_DEFAULT_TOOL_LOG_LEVEL,
     SvtWpAgentNextConfig,
 } from './svt-wp-agent-next-config.models'
 import { SvtWpAgentNextEnvVars, SvtWpAgentNextLoggerVerbosity } from './svt-wp-agent-next-env.models'
+import { svtWpAgentNextToolCommandWords } from './svt-wp-agent-next-tool-command'
 
 
 const LOG_LEVELS_BY_VERBOSITY: Record<SvtWpAgentNextLoggerVerbosity, LogLevel[]> = {
@@ -63,6 +65,9 @@ export function createSvtWpAgentNextConfig(source: Record<string, unknown>): Svt
             brokers: [env.SVT_WP_AGENT_NEXT_KAFKA_BROKER],
         },
         toolMock: isTrue(env.SVT_WP_AGENT_NEXT_TOOL_MOCK),
+        toolCommand: svtWpAgentNextToolCommandWords(env.SVT_WP_AGENT_NEXT_TOOL_COMMAND),
+        toolLogLevel: env.SVT_WP_AGENT_NEXT_TOOL_LOG_LEVEL ?? SVT_WP_AGENT_NEXT_DEFAULT_TOOL_LOG_LEVEL,
+        toolTesting: isTrue(env.SVT_WP_AGENT_NEXT_TOOL_TESTING),
         version: versionOf(source),
     }
 }

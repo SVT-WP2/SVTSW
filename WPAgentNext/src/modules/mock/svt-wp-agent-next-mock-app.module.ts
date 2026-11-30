@@ -5,7 +5,8 @@ import { ConfigModule } from '@nestjs/config'
 // agent's `ConfigModule.forRoot` (it reads and checks the environment of the agent) in the mock too.
 import { SvtWpAgentNextLifecycle } from '../../app/svt-wp-agent-next-lifecycle.service'
 import { SvtWpAgentNextDispatchModule } from '../dispatch'
-import { SvtWpAgentNextHandlersModule } from '../handlers'
+// The state handlers only: the mock answers the other messages itself, and the agent's GetCommands needs the tool.
+import { SvtWpAgentNextStateHandlersModule } from '../handlers/state'
 import { SvtWpAgentNextHealthModule } from '../health'
 import { SvtWpAgentNextKafkaModule } from '../kafka'
 import { SvtWpAgentNextStateModule } from '../state'
@@ -16,9 +17,9 @@ import { SvtWpAgentNextMockModule } from './svt-wp-agent-next-mock.module'
 
 /**
  * The application of the mock (`main.mock.ts`): the Kafka layer, the dispatcher, the state and its publisher, `GetState`
- * and the health check of #428 as they are, the start and the stop of #428 (`SvtWpAgentNextLifecycle`), and the mock in
- * place of the DB module and of the agent's later modules. The configuration is the agent's with the mock's three
- * variables.
+ * and the health check of #428 as they are, the start and the stop (`SvtWpAgentNextLifecycle`: with no tool module here,
+ * it skips its steps of the tool), and the mock in place of the DB module, the tool module and the agent's later
+ * modules. The configuration is the agent's with the mock's three variables.
  *
  * A file of its own: `ConfigModule.forRoot` reads and checks the environment as soon as this file is imported.
  */
@@ -34,7 +35,7 @@ import { SvtWpAgentNextMockModule } from './svt-wp-agent-next-mock.module'
         SvtWpAgentNextDispatchModule,
         SvtWpAgentNextKafkaModule,
         SvtWpAgentNextStateModule,
-        SvtWpAgentNextHandlersModule,
+        SvtWpAgentNextStateHandlersModule,
         SvtWpAgentNextHealthModule,
         SvtWpAgentNextMockModule,
     ],

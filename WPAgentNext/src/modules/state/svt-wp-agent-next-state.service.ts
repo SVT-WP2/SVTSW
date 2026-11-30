@@ -60,6 +60,11 @@ export class SvtWpAgentNextStateService {
         return this.currentSeq
     }
 
+    /** The document of this moment without `seq` and `sentAt`, to read a part of it; it changes only through {@link update}. */
+    get current(): Readonly<SvtWpAgentNextStateBody> {
+        return this.body
+    }
+
     /**
      * True once the DB agent has answered a read of the machine since the start: with the record, or with "no such
      * record". Later tickets answer "not read yet" apart from "no record".

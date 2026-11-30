@@ -24,9 +24,10 @@ agent and the prober, `src/modules/mock/`:
   restart, as the real agent closes its session at a restart.
 - Its machine (`SvtWpAgentNextMockMachine`) imitates the tool with its simulator closely enough to drive the page: moves
   change the position and the area, long commands take time and report progress, refusals have the tool's texts.
-- `GetCommands` gives the list that the real agent will give, from a copy of `wptool describe`
-  (`src/modules/mock/data/wptool-describe.json`), built by `src/modules/commands/`, which the real agent uses too
-  ([#429](https://github.com/SVT-WP2/SVTSW/issues/429)), plus the mock's test command `_Mock`.
+- `GetCommands` gives the list that the real agent gives, from a copy of `wptool describe`
+  (`src/modules/mock/data/wptool-describe.json`), built by `src/modules/commands/`, which the real agent feeds with the
+  `describe` of its tool at run time ([#429](https://github.com/SVT-WP2/SVTSW/issues/429)), plus the mock's test
+  command `_Mock`.
 
 **It is not** the agent. It decides nothing about real machines, and it does not simulate what the plan leaves to the
 machine ([below](#what-it-does-not-simulate)).
@@ -146,7 +147,7 @@ bundle (`npm run lint` refuses an import of `modules/mock/` outside the mock). I
 | `action` | Other parameters | Does |
 |---|---|---|
 | `dropConnection` | | The machine is lost: `connection.connected` false with `The connection to the machine was lost`; `Initialize` answers `503 The machine at <address>:<port> is not reachable` until `restore`. |
-| `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone; after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
+| `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone (`lastError`: the warning about remote mode when it was connected, which a later end does not replace until a new connection); after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
 | `failNext` | `code` (400, 404, 409, 500 or 503; 500), `message` | The next tool command (also `Initialize` and `Disconnect`) fails with that code and message, after the checks of the tool. |
 | `hangNext` | `seconds` (0 to 3600; 30) | The next tool command waits that long (not times the speed) before it runs: a command that runs, and the `202` path of the BFF (it waits 20 s). |
 | `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s), and `Initialize` and every command that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |
@@ -200,7 +201,8 @@ The mock is useful only while it behaves like the contract (A22):
   ```
 
   (without `WPTOOL_TESTING=1`: the test commands of the tool are not the mock's). Then run `npm test`: the specs of the
-  command list say what changed. A new command of the tool needs nothing more (it succeeds and changes nothing);
+  command list say what changed. The tool spec (`test-e2e/tool/`, in CI) fails while the copy differs from the
+  `describe` of `WPTool/` of the checkout, so the copy cannot fall behind the tool unseen. A new command of the tool needs nothing more (it succeeds and changes nothing);
   `SvtWpAgentNextMockMachine` gets its effect when the page needs one.
 
 ## Tests

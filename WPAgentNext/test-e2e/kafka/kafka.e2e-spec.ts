@@ -6,6 +6,7 @@ import { firstValueFrom, timeout, toArray } from 'rxjs'
 import { EpicWpAgentState } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
+import { svtWpAgentNextReplyProblems } from '../../src/modules/contract'
 import { fakeWpMachineOperatingData } from '../../src/modules/db/testing'
 import { SvtWpAgentNextReply } from '../../src/modules/dispatch'
 import { SvtWpAgentNextTestAgent } from '../utils'
@@ -269,6 +270,20 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
             data: null,
             error: { code: 400, message: 'Unknown request type: MoveTheMoon' },
         })
+    })
+
+    it('answers GetCommands with the command list of its tool (the fake tool here), with no user', async () => {
+        await vi.waitFor(() => expect(agentA.commands.everWorked).toBe(true), { timeout: 15_000 })
+        const correlationId = await send(SvtWpAgentNextKafka.MessageType.GetCommands, MACHINE_A)
+        const [record] = await repliesWithin(correlationId)
+
+        expect(record.reply).toMatchObject({ type: 'GetCommandsReply', status: 'Success', error: { code: 0, message: '' } })
+        const data = record.reply.data as SvtWpAgentNextKafka.GetCommandsReplyMessageData
+        expect(data.toolVersion).toBe('9.9.9')
+        const names = data.commands.map(({ name }) => name)
+        expect(names).toEqual(expect.arrayContaining(['Initialize', 'Disconnect', 'RestartTool', 'ShowStatus', 'MoveChuckXY']))
+        expect(names).not.toContain('Shutdown')
+        expect(svtWpAgentNextReplyProblems(SvtWpAgentNextKafka.MessageType.GetCommands, record.reply)).toEqual([])
     })
 
     it('publishes its state on the state topic with the machine name as the key', async () => {

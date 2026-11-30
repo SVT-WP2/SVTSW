@@ -9,11 +9,15 @@ import { SvtWpAgentNextFakeDbClient } from '../../src/modules/db/testing'
 import { SvtWpAgentNextDispatcher } from '../../src/modules/dispatch'
 import { SvtWpAgentNextInstanceRole, SvtWpAgentNextInstanceService } from '../../src/modules/kafka'
 import { SvtWpAgentNextStateService } from '../../src/modules/state'
+import { SvtWpAgentNextToolCommands, SvtWpAgentNextToolProcess } from '../../src/modules/tool'
+import { svtWpAgentNextFakeToolCommand } from '../../src/modules/tool/testing'
 
 
 /**
  * One agent in this process, as `main.ts` starts it, for one machine name, with the fake client of the DB agent (or the
- * real one) and the broker of `.env.test`. Several of them can run side by side: each has its own configuration.
+ * real one) and the broker of `.env.test`. Several of them can run side by side: each has its own configuration. Its
+ * tool is the fake tool of the specs (`test/fake-tool/fake-tool.mjs`) unless `env` names another one
+ * (`SVT_WP_AGENT_NEXT_TOOL_COMMAND`: the tool spec runs the real `wptool`).
  */
 export class SvtWpAgentNextTestAgent {
 
@@ -37,10 +41,18 @@ export class SvtWpAgentNextTestAgent {
         return this.app.get(SvtWpAgentNextStateService)
     }
 
+    get tool(): SvtWpAgentNextToolProcess {
+        return this.app.get(SvtWpAgentNextToolProcess)
+    }
+
+    get commands(): SvtWpAgentNextToolCommands {
+        return this.app.get(SvtWpAgentNextToolCommands)
+    }
+
     /**
      * Starts an agent; resolves once its consumer of requests has joined its group. `db`: the fake client of the DB
      * agent, or `null` for the real client (`SvtWpAgentNextKafkaDbClient`, on the same broker). `env` overrides variables
-     * of `.env.test`.
+     * of `.env.test`; the tool is the fake tool unless it names `SVT_WP_AGENT_NEXT_TOOL_COMMAND`.
      */
     static async start(
         machineName: string,
@@ -49,6 +61,7 @@ export class SvtWpAgentNextTestAgent {
     ): Promise<SvtWpAgentNextTestAgent> {
         const config: SvtWpAgentNextConfig = createSvtWpAgentNextConfig({
             ...process.env,
+            SVT_WP_AGENT_NEXT_TOOL_COMMAND: svtWpAgentNextFakeToolCommand(),
             ...env,
             SVT_WP_AGENT_NEXT_MACHINE_NAME: machineName,
         })

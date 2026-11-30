@@ -11,8 +11,8 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#426](https://github.com/SVT-WP2/SVTSW/issues/426) W1 | done | [#440](https://github.com/SVT-WP2/SVTSW/pull/440), squash-merged into `405-wp-tool` as `6baaffcb` | its notes are in `Documentation/Tools/wp-tool/progress.md` |
 | [#427](https://github.com/SVT-WP2/SVTSW/issues/427) D1 | done | [#442](https://github.com/SVT-WP2/SVTSW/pull/442), squash-merged into `425-wp-agent-next` as `e282f693` | migration 7, the four messages, the guard |
 | [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | done | [#444](https://github.com/SVT-WP2/SVTSW/pull/444), squash-merged into `425-wp-agent-next` as `e63acf40` | the app, the Kafka layer, `GetState`, the state and its events, the read of the DB, the whole contract and its types, CI |
-| [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | in review | [#445](https://github.com/SVT-WP2/SVTSW/pull/445) | the mock agent (`npm run start:mock`), the builder of the command list, `_Mock`, the shapes of the contract for the specs |
-| [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | not started | | |
+| [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | done | [#445](https://github.com/SVT-WP2/SVTSW/pull/445), squash-merged into `425-wp-agent-next` as `21230862` | the mock agent (`npm run start:mock`), the builder of the command list, `_Mock`, the shapes of the contract for the specs |
+| [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | in review | [#447](https://github.com/SVT-WP2/SVTSW/pull/447) | the tool process `wptool serve` and its client of the JSON lines, the restarts and the stop, `GetCommands` from `describe`, the fake tool, the tool spec, Python in CI |
 | [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | not started | | |
 | [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | not started | | |
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | not started | | |
@@ -137,6 +137,46 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   and checks the environment as soon as its file is imported, which a unit spec must not do.
 - `docs/mock-users.example.json`: the users of the UI's mock DB agent, for a mock next to it. `.github/workflows` did
   not change: the job `ci` builds both bundles and runs `test-e2e/mock/` with the Kafka spec.
+
+**#429 (N2).** The tool process, its client, the restarts, the stop and the command list are as the ticket says.
+Additions and fixes:
+
+- **The `status` event and `Disconnect`.** The ticket: "when `connected` turns false and no `Disconnect` was the request
+  in flight". The tool writes the event after the reply line, when no request is in flight any more; the client gives
+  each `status` event the command whose reply came just before it (`onStatus(status, after)`), and `Disconnect` is
+  checked there.
+- **The connection after it ends**: `address`, `port`, `since` are `null` and `addressChanged` false (the contract: "null
+  while not connected"), after a `status` event that says not connected and after the end of the tool. A new connection
+  clears `lastError`; `Disconnect` keeps the one that was there.
+- **A start that failed** (no process, no `ready` within 30 s, an end before `ready`) counts as an end that the agent did
+  not ask for (the schedule of the restarts); its `connection.lastError` is `The tool did not start: <reason>` (a text the
+  ticket does not give; the mock never fails a start). `tool.restarts` grows at each start after the first, also one
+  that fails.
+- **`describe` runs at the start of the agent and after every *later* start of the tool** (`start > 1` of
+  `onReady`), so that the first start does not run it twice; and at every tick while it never worked. A later run that
+  fails keeps the last list.
+- **The handlers are one module per group** (`handlers/state/`, `handlers/commands/`), imported by
+  `SvtWpAgentNextHandlersModule`. The mock imported that module and answers `GetCommands` itself: two handlers of one type
+  end the start. The mock's app module and its test harness import `handlers/state` only.
+- **The lifecycle takes the tool and the command list as `@Optional()`**: the mock uses the same lifecycle with no tool
+  module, and skips the steps of the tool. The mock's bundle has the tool's code (not run).
+- **The stop**: consumer → the run of `describe` that goes on → the tool → `SvtWpAgentNextRequestConsumer.settle(5000)`
+  (the reply of the request that was in flight) → `SvtWpAgentNextStatePublisher.last(wasActive)` (one last event) → the
+  DB client → the producer. `last` sends although the instance is no more active: the consumer leaves its group first, and
+  the publisher sends nothing for an instance that is not active.
+- **The error output of the tool** goes to the log at the level of the tool's log line (`WARNING` → warn, `ERROR` and
+  `CRITICAL` → error, `DEBUG` → debug, else log), with the prefix `[wptool]`.
+- **The variables**: `SVT_WP_AGENT_NEXT_TOOL_COMMAND` blank is the default; its JSON form must be a list of texts whose first
+  is not empty. `SVT_WP_AGENT_NEXT_TOOL_LOG_LEVEL` is one of `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` (any case).
+- **The tool spec needs the broker too** (`SVT_WP_AGENT_NEXT_E2E_KAFKA=1`): it runs real agents through the harness of
+  #428. `SVT_WP_AGENT_NEXT_E2E_TOOL_COMMAND` names another program than `python -m wptool` (a venv). It also checks that
+  the mock's copy of `describe` equals the tool's (the ask of the #441 review).
+- **The Kafka spec runs the fake tool**: the broker harness gives every agent `test/fake-tool/fake-tool.mjs` unless a spec
+  names another tool; it got a case `GetCommands` over Kafka.
+- **Windows**: steps 3 and 4 of the stop are one, `taskkill /pid <pid> /T /F`, after the 20 s (as the ticket says).
+- Smaller: `SvtWpAgentNextStateService.current` (the document, to read a part); the times of the tool are the token
+  `SVT_WP_AGENT_NEXT_TOOL_SETTINGS` (a spec gives shorter ones); `SvtWpAgentNextToolProcess.createClient` is the seam of the
+  spec of the schedule (fake timers); the CI job got `timeout-minutes: 30`.
 
 ## Notes for later tickets
 
@@ -319,6 +359,65 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - Windows PowerShell 5.1: `>` of a native program writes UTF-16, so `python -m wptool describe > file` there gives a
     file that is not the tool's JSON; `cmd /c "python -m wptool describe > file"` keeps the bytes (docs/mock.md).
 
+- **#429: the tool.** Where things are: [architecture.md](../architecture.md#the-tool), [messages.md](../messages.md)
+  (`GetCommands`, the texts of `connection.lastError`), `src/modules/tool/`.
+  - **#430: send to the tool with `SvtWpAgentNextToolProcess.request(command, params, { onProgress })`.** It resolves with
+    the reply (`{ status: 'Success', data }` or `{ status: 'Error', error: { code, message } }`) and rejects only with
+    `SvtWpAgentNextToolEndedError` (`command`, `exit` or null): the tool is not running, it ended before the reply, or the
+    agent stops. `running`, `busyWith`, `pid`, `startCount`, `onReady(ready, start)`, `onStatus(status, after)`.
+  - **#430: `RestartTool` is `terminate()` then `start()`.** `terminate()` asks for the end (no automatic start after
+    it); the request in flight and the waiting ones are rejected when the tool ends.
+  - **#430: `Initialize`** sets `connection.address` and `port` (from the DB) before it sends the tool's `Initialize`: the
+    `status` event takes them from the tool only while they are null (the simulator says `mock:0`). The event sets
+    `connected` and `since` and clears `lastError`; a failed `Initialize` is #430's to write into `lastError`.
+  - **#430: the requests of the agent's own** (`ShowStatus { facts: false }` and the others) go through the same
+    `request()`: one request at a time is the client's rule, whoever sends.
+  - **#434: the image.** The default command `python3 -m wptool` fits an image whose `python3` has the tool. The tool
+    leads a process group of its own (`detached`); A17's init process reaps it. The stop can take the consumer's leave
+    (about 4 s locally) plus up to 20 + 10 s of the tool: give the service a `stop_grace_period` of about 45 s (Docker's
+    default is 10 s, then `SIGKILL`, and SENTIO may be left in remote mode).
+  - **Tests**: the fake tool `test/fake-tool/fake-tool.mjs` (its commands and variables are at its top) and its `describe`
+    (`describe.json`: a part of the real one, `FlyToTheMoon` and `_Echo`); `src/modules/tool/testing` has its path and a
+    logger that records. `test-e2e/tool/` is the spec with the real tool.
+- **#429 review.** One must-fix, fixed; the fixes are on the branch of [#447](https://github.com/SVT-WP2/SVTSW/pull/447),
+  with the findings in its "Review" section.
+  - **CI was red on Linux**, so `npm run build` and the tool spec had never run there: the client spec "1 MB of error
+    output" expected every line of the error output in the log when the reply came, but the two pipes have no order (in
+    CI 105 of 4333 lines had come). The fake tool now writes a reply after a log line in the callback of that write (a
+    host that leaves the error output unread never gets the reply), and the specs wait for the lines. CI on Linux now
+    runs every unit case (none skipped) and the tool spec with Python 3.12 (9 cases), and they pass.
+  - **What is left of the tool's process group is killed at its end (Linux).** A process that the tool started and that
+    still runs when the end of the tool is counted (`close`, or 2 s after `exit` while it holds the output) gets
+    `SIGKILL`, with a warning in the log: else each restart could leave one more process behind, holding the old output
+    (and maybe the machine). The Python client waits for the whole group in its stop for the same reason.
+    `svtWpAgentNextToolGroupAlive` is in `svt-wp-agent-next-tool-spawn.ts`.
+  - **Specs that passed with the feature broken**, now checked: that SIGTERM and the kill reach *everything the tool
+    started* (the fake tool's `_Orphan { stay: true }`: a child that holds the output; the end must come at once, not
+    after the 2 s rule); that two calls of `refresh()` run one `describe` (counted with `FAKE_TOOL_START`, which
+    `describe` of the fake tool writes too); that `onReady` gets the number of the start (`describe` runs again on
+    `start > 1`).
+  - `The tool did not start: <reason>` stays, with plain reasons: `the program <program> was not found: check
+    SVT_WP_AGENT_NEXT_TOOL_COMMAND` (not `spawn python3 ENOENT`), `it ended before it was ready (<exit>): its lines in
+    the log of the agent ([wptool]) say why`, `it sent no ready event within 30 s`.
+  - The command list runs no `describe` after its `stop()` (a tick or a restart of the tool could start one during the
+    stop of the agent). The line splitter keeps the pieces of a long line and joins them once at its end (it copied the
+    whole pending line at each chunk).
+  - Left as it is: the mock's bundle has the code of the tool (not run: the lifecycle's constructor names the classes).
+  - **The warning about remote mode stays until a new connection** (a rule changed by the owner's answer on #447,
+    2026-11-30; the ticket had a later end replace it). Once `connection.lastError` is `The tool ended while connected
+    (<exit>): SENTIO may be left in remote mode. ...`, a later end of the tool or a start that fails does not replace
+    it; only a new connection clears it. Their texts go to the log; `tool.running`, `tool.lastExit` and `tool.restarts`
+    show them. The agent (`svtWpAgentNextIsRemoteModeWarning`, `SvtWpAgentNextToolProcess.ended`) and the mock
+    (`endTool`) do the same, the contract and `messages.md` say it.
+  - **#430**: a failed `Initialize` puts `connection.address` and `port` back to `null` (#430 sets them before it sends
+    `Initialize`; the contract says `null` while not connected). The mock writes the message of a failed `Initialize`
+    into `lastError`, which replaces the warning about remote mode; by the owner's rule above the warning stays until a
+    new connection, so #430 decides with the owner whether a failed `Initialize` keeps it (its reply carries the
+    reason anyway), and changes the mock with it.
+  - **#435**: the last state event of an instance that stops goes out after the stop of its tool (up to about 35 s
+    after the stop began). A standby instance of the same name may have taken over and sent its own events by then, so
+    for up to one period the BFF can show the old instance's last state.
+
 ## Facts
 
 What was learned on the machine, or from a library, that the simulator or the plan had wrong or did not know.
@@ -346,6 +445,22 @@ What was learned on the machine, or from a library, that the simulator or the pl
   file that calls it is imported (a wrong environment is a rejected promise there).
 - **class-transformer 0.5.1** (#441): `@Type(() => Number)` converts before `@Transform` runs; a transform that must see
   the raw text (a blank variable) reads `obj[key]`.
+- **Node 22 on Windows** (#429): a child started with `windowsHide: true` and three pipes gets `CREATE_NO_WINDOW` (libuv):
+  a console of its own (a `conhost.exe` child of the tool was seen), so Ctrl+C of the agent's console does not reach the
+  tool, and no signal can be sent to it. A process ended with `Stop-Process -Force` shows exit code 4294967295 in Node's
+  `exit` event. The kill of a venv's `python.exe` (a launcher) ends the real Python behind it too.
+- **The WP tool on its simulator** (#429, `wptool serve --mock` with no config): `Initialize` with no parameters connects
+  to `mock:0`; after `_Sim dropConnection`, `ShowStatus` answers `Success` with `proberConnected: false` and a `status`
+  event follows with `machine` kept (`mock:0`); `_Wait { seconds: 2 }` answers `Waited 2.0 s`. Its start until `ready`
+  took about 0.5 s on Windows (Python 3.15 in a venv).
+- **The stop on the local broker** (#429, `node dist/main.js` and Ctrl+C): the consumer of requests took about 4 s to
+  leave its group; then `Shutdown`, and the tool ended with exit code 0 within 50 ms.
+- **`npm start` on Windows and Ctrl+C** (#429 review, Nest CLI 11.0.24): the agent stops as cleanly as under `node`:
+  the consumer leaves (about 5 s), `Shutdown`, `The tool ended (exit code 0)`, no tool process left. `cmd` then asks
+  `Terminate batch job (Y/N)?`.
+- **The two pipes of a child have no order** (#429 review, CI on Linux): a reply that the fake tool wrote to its output
+  after 1 MB of error output reached the agent when 105 of the 4333 lines of the error output had; Node queues the
+  writes of a child to a pipe. A spec that needs a log line of the tool before a reply waits for it.
 
 ## Open points
 

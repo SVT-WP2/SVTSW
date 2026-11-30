@@ -68,6 +68,8 @@ export class SvtWpAgentNextRequestConsumer {
     private readonly groupId: string
     private readonly seen = new SvtWpAgentNextSeenRequests()
     private readonly pause = new SvtWpAgentNextPause()
+    /** The requests that are being handled or answered: the stop waits for their replies (`settle`). */
+    private readonly handling = new Set<Promise<void>>()
     private kafka?: Kafka
     private consumer?: Consumer
     /** The number of the current consumer: the events of an older one are ignored. */
@@ -111,6 +113,25 @@ export class SvtWpAgentNextRequestConsumer {
         this.leave()
         await consumer?.disconnect()
             .catch((error: unknown) => this.logger.debug(`The consumer did not disconnect cleanly: ${errorText(error)}`))
+    }
+
+    /**
+     * Waits until every request that was taken has been answered (its reply sent, or found not sendable), at most
+     * `limitMs`. The stop calls it after the stop of the tool: the reply of the command that was in flight still goes out.
+     */
+    async settle(limitMs: number): Promise<void> {
+        if (!this.handling.size) {
+            return
+        }
+        let timer: NodeJS.Timeout | undefined
+        const limit = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, limitMs)
+        })
+        await Promise.race([Promise.allSettled([...this.handling]), limit])
+        clearTimeout(timer)
+        if (this.handling.size) {
+            this.logger.warn(`${this.handling.size} request(s) not answered within ${limitMs / 1000} s of the stop`)
+        }
     }
 
     /**
@@ -241,12 +262,18 @@ export class SvtWpAgentNextRequestConsumer {
         }
         const refusal = ageRefusal(record.timestampMs, receivedAt.getTime())
         if (refusal) {
-            void this.answer(record, failureReply(replyTypeOf(record.type), EpicWpAgentReplyStatus.Unavailable, refusal), receivedAt)
+            this.track(this.answer(record, failureReply(replyTypeOf(record.type), EpicWpAgentReplyStatus.Unavailable, refusal), receivedAt))
             return
         }
-        this.run(record, receivedAt).catch((error: unknown) => {
+        this.track(this.run(record, receivedAt).catch((error: unknown) => {
             this.logger.error(`${typeForLog(record.type)} failed`, error instanceof Error ? error.stack : String(error))
-        })
+        }))
+    }
+
+    /** Keeps a request that is being handled until it is answered; the promise never rejects. */
+    private track(handled: Promise<void>): void {
+        this.handling.add(handled)
+        void handled.finally(() => this.handling.delete(handled))
     }
 
     private async run(record: SvtWpAgentNextRequestRecord, receivedAt: Date): Promise<void> {

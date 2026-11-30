@@ -105,6 +105,9 @@ const MESSAGE_LEVELS: Readonly<Record<string, EpicUserRole>> = {
     [Kafka.MessageType.SetInstalledProbeCard]: EpicUserRole.Expert,
 }
 
+/** `TEXT.endedWhileConnected`: it stays in `connection.lastError` until a new connection. */
+const REMOTE_MODE_WARNING = /^The tool ended while connected \(.*\): SENTIO may be left in remote mode\./
+
 /** The connection after a disconnect, a lost machine or the end of the tool (`lastError` aside). */
 const NOT_CONNECTED = { connected: false, address: null, port: null, since: null, addressChanged: false, lastError: null } as const
 
@@ -876,19 +879,23 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         })
     }
 
-    /** The tool process ends: a command in flight gets the 503 of #430, the connection is gone (#429). */
+    /**
+     * The tool process ends: a command in flight gets the 503 of #430, the connection is gone (#429). A warning that SENTIO
+     * may be left in remote mode stays in `lastError` until a new connection (the owner, 2026-11-30): a later end does not
+     * replace it.
+     */
     private endTool(signal: 'SIGKILL' | 'SIGTERM', reason: 'crash' | 'restart'): void {
-        const wasConnected = this.current.connection.connected
+        const { connected: wasConnected, lastError: previous } = this.current.connection
         const exit = { code: null, signal, at: new Date().toISOString() }
         this.endReason = reason
         this.toolRunning = false
         this.machine.endTool()
+        const lastError = wasConnected
+            ? TEXT.endedWhileConnected(exitText(exit))
+            : previous !== null && REMOTE_MODE_WARNING.test(previous) ? previous : TEXT.ended(exitText(exit))
         this.update({
             tool: { ...this.current.tool, running: false, lastExit: exit },
-            connection: {
-                ...NOT_CONNECTED,
-                lastError: wasConnected ? TEXT.endedWhileConnected(exitText(exit)) : TEXT.ended(exitText(exit)),
-            },
+            connection: { ...NOT_CONNECTED, lastError },
         })
     }
 
