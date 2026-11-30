@@ -13,8 +13,8 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | done | [#444](https://github.com/SVT-WP2/SVTSW/pull/444), squash-merged into `425-wp-agent-next` as `e63acf40` | the app, the Kafka layer, `GetState`, the state and its events, the read of the DB, the whole contract and its types, CI |
 | [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | done | [#445](https://github.com/SVT-WP2/SVTSW/pull/445), squash-merged into `425-wp-agent-next` as `21230862` | the mock agent (`npm run start:mock`), the builder of the command list, `_Mock`, the shapes of the contract for the specs |
 | [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | done | [#447](https://github.com/SVT-WP2/SVTSW/pull/447), squash-merged into `425-wp-agent-next` as `4e1eb931` | the tool process `wptool serve` and its client of the JSON lines, the restarts and the stop, `GetCommands` from `describe`, the fake tool, the tool spec, Python in CI |
-| [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | in review | [#448](https://github.com/SVT-WP2/SVTSW/pull/448) | `ExecuteCommand`, the requirement checks and the operation slot, `Initialize`, `Disconnect`, `RestartTool`, the reads of the agent's own, the live view (`facts`, `hints`, `addressChanged`, `operation`, `lastResult`) |
-| [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | not started | | |
+| [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | done | [#448](https://github.com/SVT-WP2/SVTSW/pull/448), squash-merged into `425-wp-agent-next` as `e706abbf` | `ExecuteCommand`, the requirement checks and the operation slot, `Initialize`, `Disconnect`, `RestartTool`, the reads of the agent's own, the live view (`facts`, `hints`, `addressChanged`, `operation`, `lastResult`) |
+| [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | in review | (this pull request) | the consumer of the old WPAgent's heartbeats, `oldAgent` of the state, the check `noOldAgent`; the connection kept across a restart of the consumer of requests (the owner, 2026-12-01) |
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | not started | | |
 | [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | not started | | |
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
@@ -246,6 +246,47 @@ are as the ticket says. Additions and fixes:
   changed with it).
 - `Shared/svt-ts-types`: `userId` of `EpicWpAgentStateOperation` and `EpicWpAgentStateLastResult` is `number | null`;
   the comments of `requestId` and `EpicWpAgentStateAgent.mock` follow the contract now (the #441 review's note).
+
+**#431 (N4).** The consumer of heartbeats, `oldAgent` and the check `noOldAgent` are as the ticket says. Additions and
+fixes:
+
+- **The owner's decision of 2026-12-01 (from the review of #430): the connection is kept across a restart of the
+  consumer of requests.** Before, a crash of that consumer (kafkajs starts it again, for example after a restart of the
+  broker) made the instance `joining`, and the agent sent `Disconnect` at once: a person had to send `Initialize`
+  again, even in a session. Now the instance keeps its machine for 30 s (`SvtWpAgentNextInstanceService.keepsMachine`,
+  `SVT_WP_AGENT_NEXT_KEEP_MACHINE_MS`): it runs nothing meanwhile (a command whose checks end then, or that waited for a
+  read of its own, is `503 This agent instance does not serve <name> at this moment: send the command again in a few
+  seconds` and never sent; no read of its own), and sends no state event. Active again within 30 s, it goes on. It gives
+  the machine up (`onRelease`, which replaced `onInactive`; the pipeline sends `Disconnect` when connected) when it
+  becomes standby, when the agent stops (`stop()`, called by the stop of the consumer of requests), and when it is not
+  active again within 30 s. The contract, `messages.md` and `architecture.md` say it; the mock did not send the
+  standby `Disconnect` before and does not now (`mock.md`).
+- **The consumer of heartbeats runs while the instance keeps its machine**, from its activation until it gives the
+  machine up, also during the 30 s above (the ticket: "only an active agent runs it"). So a short restart of the consumer
+  of requests does not cost the 6 s of "cannot tell yet", and a listener of the old agent that starts meanwhile is seen.
+- **`oldAgent.seenAt` is the time the agent got the heartbeat**, by its own clock, not the `timestamp` of the heartbeat
+  (the clock of the old agent's host). A new group starts at the end of the topic, so a heartbeat that it reads is new.
+- **A change of `oldAgent.seenAt` alone makes no event**, as `db.checkedAt` (the state service compares without both):
+  else every heartbeat would be an event every 2 s. An event comes when `active` changes, as the ticket says.
+- **The group is new for each consumer** that the agent builds (also the one after a crash that kafkajs did not start
+  again), not only at each start of the agent: `svt-wp-agent-next.<machine>.old-agent.<8 hex>`.
+- **kafkajs 2.2.4: `allowAutoTopicCreation` is an option of `kafka.consumer()`** (and of `producer()`), not of the client
+  (`new Kafka`) as the ticket says; the consumer has it. Its look for the topic is `listTopics` of an admin client, whose
+  metadata requests never create a topic. While the broker does not answer that look, it tries again every 5 s (the
+  ticket gives the 30 s of a missing topic only).
+- **"In its group for less than 6 s"** counts from the consumer's last `GROUP_JOIN`: a rejoin after a crash starts the 6 s
+  again. `<n>` of the 503 is the rest of the 6 s rounded up, or 6 while the consumer is no member of its group (also
+  before the agent looked for the topic).
+- The name of a heartbeat is trimmed too (`WPAgent/utilities/WPMachineName.py` does so); `wpMachineId` counts only as a
+  number equal to `machine.id` (no record read yet: the name only).
+- The command list already had `noOldAgent` in `requires` (#441, #429): nothing changed there. The check comes after
+  `machineRecord` for `Initialize` and before `connected` for a tool command, so a move while not connected gets the
+  409 first.
+- **The broker spec** (`test-e2e/old-agent/`) has two cases: the topic missing (the agent does not create it, and
+  `Initialize` runs), then the topic created before the start of a second agent (it subscribes at once), heartbeats every
+  2 s (409 for `Initialize` and `MoveChuckXY`; the fake tool has no `MoveChuckWide`), and `Initialize` again 10 s after
+  the last one. The look every 30 s for a topic that appears later is in the unit spec, so the broker spec does not wait
+  30 s. It deletes the topic before and after it runs.
 
 ## Notes for later tickets
 
@@ -538,9 +579,38 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     request log, the check `user` and the mock (there were three copies, two exported with that name).
   - **A crash of the consumer of requests gives the machine back**: kafkajs starts the consumer again, but meanwhile the
     instance is `joining`, so it stops being active and sends `Disconnect`; after a broker restart a person connects
-    again. Left as it is; a question for the owner on #448.
+    again. Left as it is; a question for the owner on #448. (Changed in #431: the owner decided on 2026-12-01 to keep
+    the connection while the consumer is back within 30 s.)
   - The two questions of the pull request were answered by the owner on #448 while the review ran (`90136433`,
     `9711c8cd`, above); the review checked those two commits too.
+
+- **#431: the old WPAgent, and keeping the machine.** Where things are: [architecture.md](../architecture.md#the-old-wpagent)
+  and [Active and standby](../architecture.md#active-and-standby), [messages.md](../messages.md) (`noOldAgent`, "While
+  the instance is not active"), `src/modules/old-agent/`, `SvtWpAgentNextInstanceService` (`keepsMachine`, `onRelease`,
+  `stop()`).
+  - **`onInactive` is gone**: a step that an instance gives up goes into `onRelease(why)` (`standby`, `stop`, `not active
+    again`), which runs when it becomes standby, when the agent stops, and 30 s after it lost the partition without
+    getting it back. **#432**: do not close or forget the session in such a moment, and `onActive` with `first: false`
+    is also a return within those 30 s (the open session is this run's own). The read during a session is a read of the
+    agent's own: `SvtWpAgentNextOwnReads` already starts none while the instance is not active.
+  - **#432, #433: the session and setup messages** come from the consumer only while the instance is active, but their
+    checks await the DB agent: before they write, refuse with `SVT_WP_AGENT_NEXT_COMMAND_TEXT.notActive(<name>)` (503)
+    when the instance is not active any more, as the pipeline does.
+  - **A spec on a broker that has `svt.wp-agent.heartbeat`** gets the 503 of `noOldAgent` for `Initialize` and the moves
+    for about 6 s after the start of its agent (the e2e broker has no such topic; the spec of #431 deletes it before and
+    after it runs). The local broker (`Dev/docker-compose.kafka-local.yml`) has it once an old WPAgent ran there.
+  - **#434**: the guard sees an old listener on the same broker only. A listener of the old agent for the machine on
+    another broker (the production broker, seen from the dev stack or a laptop) is not seen: write the rule for people
+    into `runtime-and-deployment.md`. A new agent on the dev broker of a machine whose old agent runs there refuses to
+    connect, as it must.
+  - **#436 (the page)**: `oldAgent.active` is the flag to show (with `seenAt`), and the 409 text says what to do. For the
+    first 6 s after a start the commands that change the machine get `503 The agent cannot tell yet whether an old WPAgent
+    runs: try again in <n> s`. While the instance has lost its partition (up to 30 s) the agent sends no state event: the
+    BFF may count it offline after 15 s, and its commands get the 503 of "does not serve ... at this moment".
+  - **Tests**: `SvtWpAgentNextOldAgentGuard` takes the consumer as a port (`topic`, `listeningSince`, `start`, `stop`,
+    `onHeartbeat`): its spec uses a fake and `SvtWpAgentNextPipelineHarness` to run the check through `ExecuteCommand`.
+    The pipeline spec plays a restart of the consumer with `harness.instance.left()` and `assigned([0])`, standby with
+    `assigned([])`, the stop with `stop()`; it fakes only `setTimeout` for the 30 s, so that `flush` still runs.
 
 ## Facts
 

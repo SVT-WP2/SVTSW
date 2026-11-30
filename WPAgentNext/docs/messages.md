@@ -78,7 +78,7 @@ What the state holds today:
 | `wpMachineName`, `agent` | from the configuration and the start (`agent.mock` is `SVT_WP_AGENT_NEXT_TOOL_MOCK`) |
 | `db` | the last read of the DB agent: `ok`, `lastError`, `checkedAt` |
 | `machine`, `setup`, `alignment`, `session` | from the last read that was answered (below); `session.userName` is `null` until #432 |
-| `oldAgent` | `{ active: false, seenAt: null }` until #431 |
+| `oldAgent` | the heartbeats of the old WPAgent for this machine (#431, [below](#6-executecommand), `noOldAgent`): `seenAt` the time the agent got the last one, `active` while it is less than 10 s old. Only a change of `active` makes an event |
 | `tool` | the tool process (#429): `running` once it sent `ready`, its `version` and `startedAt`, `restarts` (the starts after the first), `lastExit` `{ code, signal, at }` after it ended ([architecture](architecture.md#the-tool)) |
 | `connection` | from the `status` events of the tool (#429) and from `Initialize` and `Disconnect` (#430, [below](#6-executecommand)): `connected`, `since` when it turned true, `address` and `port` while connected (what the agent sent with `Initialize`; the simulator's tool reports `mock:0`), `addressChanged` (the record of the last read of the DB has another address, trimmed, or port than the connection), `lastError` (below). The agent sends no `Initialize` by itself |
 | `operation` | the command that runs (#430): set when every check passed, with the `progress` events of the tool; `null` when it ended |
@@ -160,8 +160,9 @@ that needs no `await` runs at once, so nothing changes between `session`, `toolR
 | `toolRunning` | 503 `The tool is not running`; after an end of the tool `The tool is not running (it ended: <exit> at <time>): wait until it runs again` |
 | `idle` | 409 `<what> is running since <time>: wait for it to end`. It takes the operation slot in the same step; a check after it that fails frees it |
 | `machineRecord` (`Initialize`) | a read of the DB now (`GetWpMachineOperatingData`), not the copy of the state; its answer changes the state as the periodic read does. 404 `The DB has no WP machine named <name>`; 503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another status); 409 `The record of <name> has no address` (`hostName` empty after trimming, or a port that is not 1 to 65535) |
+| `noOldAgent` (`Initialize`, and every command with `changesMachine`; #431) | It reads the state only, in this order: 409 `An old WPAgent listener runs for <name> (heartbeat <n> s ago): stop it first` (`oldAgent.active`: a heartbeat for this machine in the last 10 s); met when the broker has no topic `svt.wp-agent.heartbeat`; 503 `The agent cannot tell yet whether an old WPAgent runs: try again in <n> s` while the consumer of heartbeats has been in its group for less than 6 s, or is not in it (`<n>` is the rest of the 6 s, or 6); else met. Which heartbeat is for this machine, and the consumer: [architecture](architecture.md#the-old-wpagent) |
 | `connected` | 503 `Not connected to the machine: run Initialize first` |
-| `role`, `session`, `noOldAgent`, `waferLoaded`, `aligned` | no check yet: they pass (#431, #432, #433). The agent logs once at its start which keys are not enforced |
+| `role`, `session`, `waferLoaded`, `aligned` | no check yet: they pass (#432, #433). The agent logs once at its start which keys are not enforced |
 
 **The run** of every command but `RestartTool` (it holds the slot that `idle` took):
 
@@ -215,15 +216,24 @@ it: 503 `The tool was restarted during <command>: ...` with the same end. An err
   to SENTIO; the tool closes a dead connection, and its `status` event makes the state say `connected: false` with `The
   connection to the machine was lost`.
 - They hold no slot and set no `operation`; none starts while the slot is held, while another one waits for its reply,
-  or while the tool does not run.
+  while the tool does not run, or while the instance is not active.
 - One that has no reply after 30 s: `connection.lastError` is `The machine does not answer since <time>` (one event),
   and commands get the 503 of step 2. When the reply comes, the text that it replaced is back. `RestartTool` ends it.
 
-**When the instance stops being the active one** (#428: it gets no more requests) while connected, the agent sends the
-tool `Disconnect`, so that the machine is given back. The tool takes one request at a time: it goes after the command
-in flight. A command that holds the slot then and connects after it (an `Initialize` still in its checks) is followed by
-`Disconnect` at its end. One `Disconnect` at a time; none once the stop of the tool began (its `Shutdown`, or the end of
-its input after the command in flight, gives the machine back).
+**While the instance is not active** (#428: joining or standby) it runs nothing. A command whose checks end then, or
+that waited for a read of the agent's own (step 2), is 503 `This agent instance does not serve <name> at this moment:
+send the command again in a few seconds`, and was never sent to the tool (the first sets no `lastResult`, as a refusal
+of the checks; the second does, as step 2). No read of its own goes out.
+
+**When the instance gives the machine up** while connected, the agent sends the tool `Disconnect`, so that the machine
+is given back. It gives it up when it becomes standby (another instance holds the partition), when the agent stops (its
+consumer of requests leaves), and when it is not active again within 30 s of losing the partition. **A consumer of
+requests that is back within 30 s keeps the connection** (a crash that kafkajs starts again, for example after a
+restart of the broker): the session and the connection go on, and so do the commands once it is active again (the
+owner's decision of 2026-12-01, on #448). The tool takes one request at a time: the `Disconnect` goes after the command
+in flight. A command that is in the tool then and connects after it (an `Initialize`) is followed by `Disconnect` at its
+end. One `Disconnect` at a time; none once the stop of the tool began (its `Shutdown`, or the end of its input after the
+command in flight, gives the machine back).
 
 ## 7. The other messages
 
@@ -239,6 +249,12 @@ and the page are built against until the agent answers them.
 - A request produced while no agent of its machine runs, or in the moment of a restart or of a change of the group
   (a second instance joining or leaving), gets no reply: its sender times out.
 - Two instances with one machine name are a mistake of configuration: one serves, the other waits and says so.
+- The guard against the old WPAgent (`noOldAgent`) sees an old listener on the same broker only. One that runs for the
+  machine on another broker (the production broker, seen from the dev stack or from a laptop) is not seen: that stays a
+  rule for people (#434, #438).
+- For the first 6 s after its consumer of heartbeats joined its group (the first activation, a crash of that consumer,
+  a return after more than 30 s without the partition), `Initialize` and the commands that change the machine get the
+  503 of `noOldAgent` on a broker that has the topic of the heartbeats.
 - The correlation ids that the agent took live in the memory of its run: a second copy of a request (a sender's
   producer that sent again) that reaches the topic only after a restart of the agent, or after the partition went to
   another instance, is run there. The producer of a sender sends again within seconds, so this needs a restart in
