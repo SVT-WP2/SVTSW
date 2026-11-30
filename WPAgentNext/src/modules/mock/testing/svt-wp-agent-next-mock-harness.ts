@@ -11,7 +11,7 @@ import { EpicWpAgentState } from 'svt-ts-types'
 
 import { shapeOfStateEvent, svtWpAgentNextReplyProblems } from '../../contract'
 import { SvtWpAgentNextDispatcher, SvtWpAgentNextDispatchModule, SvtWpAgentNextReply } from '../../dispatch'
-import { SvtWpAgentNextHandlersModule } from '../../handlers'
+import { SvtWpAgentNextStateHandlersModule } from '../../handlers/state'
 import { SvtWpAgentNextInstanceService, SvtWpAgentNextKafkaProducer } from '../../kafka'
 import { SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../../state'
 import { SvtWpAgentNextMockAgent } from '../svt-wp-agent-next-mock-agent.service'
@@ -120,7 +120,7 @@ export class SvtWpAgentNextMockHarness {
             imports: [
                 SvtWpAgentNextMockHarnessConfigModule,
                 SvtWpAgentNextDispatchModule,
-                SvtWpAgentNextHandlersModule,
+                SvtWpAgentNextStateHandlersModule,
                 SvtWpAgentNextMockModule,
             ],
         })

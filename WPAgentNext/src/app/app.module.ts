@@ -8,6 +8,7 @@ import { SvtWpAgentNextHandlersModule } from '../modules/handlers'
 import { SvtWpAgentNextHealthModule } from '../modules/health'
 import { SvtWpAgentNextKafkaModule } from '../modules/kafka'
 import { SvtWpAgentNextStateModule } from '../modules/state'
+import { SvtWpAgentNextToolModule } from '../modules/tool'
 
 import { SvtWpAgentNextLifecycle } from './svt-wp-agent-next-lifecycle.service'
 
@@ -26,6 +27,7 @@ import { SvtWpAgentNextLifecycle } from './svt-wp-agent-next-lifecycle.service'
         SvtWpAgentNextKafkaModule,
         SvtWpAgentNextStateModule,
         SvtWpAgentNextDbModule,
+        SvtWpAgentNextToolModule,
         SvtWpAgentNextHandlersModule,
         SvtWpAgentNextHealthModule,
     ],

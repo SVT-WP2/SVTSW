@@ -438,6 +438,44 @@ describe('SvtWpAgentNextRequestConsumer', () => {
 
     })
 
+    describe('the stop (#429)', () => {
+
+        it('waits, after it stopped, for the reply of a request that was being handled', async () => {
+            let finish!: () => void
+            handle.mockImplementationOnce(() => new Promise((resolve) => {
+                finish = () => resolve({ late: true })
+            }))
+            await deliver(request('GetState'))
+            await service.stop()
+            expect(sent).toHaveLength(0)
+
+            const settled = service.settle(5000)
+            setTimeout(() => finish(), 50)
+            await settled
+
+            expect(replies().map(({ value }) => value)).toEqual([expect.objectContaining({ data: { late: true } })])
+        })
+
+        it('waits no longer than its limit, and says so', async () => {
+            handle.mockImplementationOnce(() => new Promise(() => undefined))
+            await deliver(request('GetState'))
+
+            await service.settle(50)
+
+            expect(lines(warn)).toContain('1 request(s) not answered within 0.05 s of the stop')
+            expect(sent).toHaveLength(0)
+        })
+
+        it('returns at once when no request is being handled', async () => {
+            await deliver(request('GetState'))
+
+            await service.settle(60_000)
+
+            expect(sent).toHaveLength(1)
+        })
+
+    })
+
 })
 
 describe('ageRefusal', () => {
