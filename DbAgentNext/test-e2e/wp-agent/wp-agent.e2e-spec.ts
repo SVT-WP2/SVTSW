@@ -537,6 +537,27 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
             expect((await sessionRows()).map((row) => row.open)).toEqual([true])
         })
 
+        it('refuses a close that comes at the same moment as a take-over, after it', async () => {
+            // Without the lock of the machine, the close would read session 1 as open, wait for the row, and then
+            // overwrite the `TakenOver` of the take-over (or be overwritten by it), and answer `Success`.
+            await ok(openSession(1, anna))
+
+            const [takenOver, closed] = await inOrderBehindLock(
+                'WpAgentSession',
+                () => openSession(1, bruno, { takeOver: true }),
+                () => closeSession(1, 1, 'Closed', anna),
+            )
+
+            expect(takenOver.status, takenOver.error.message).toBe('Success')
+            expect(closed).toMatchObject({
+                status: 'BadRequest', error: { message: 'Session 1 is not the open session of wafer probe machine 1' },
+            })
+            expect((await sessionRows()).map((row) => [row.id, row.open, row.closeReason, row.closedByUserId])).toEqual([
+                [1, false, 'TakenOver', bruno],
+                [2, true, null, null],
+            ])
+        })
+
         it('refuses a session that is not the open one: unknown, closed, or of another machine', async () => {
             await ok(openSession(1, anna))
             await ok(openSession(1, bruno, { takeOver: true }))
@@ -636,6 +657,24 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
             })
         })
 
+        it('refuses an alignment that comes at the same moment as a take-over, after it', async () => {
+            // Without the lock of the machine, the alignment would read session 1 as open and be written for it.
+            await ok(loadWafer(1, 1))
+            await ok(openSession(1, anna))
+
+            const [takenOver, aligned] = await inOrderBehindLock(
+                'WpAgentSession',
+                () => openSession(1, bruno, { takeOver: true }),
+                () => addAlignment(1, 1),
+            )
+
+            expect(takenOver.status, takenOver.error.message).toBe('Success')
+            expect(aligned).toMatchObject({
+                status: 'BadRequest', error: { message: 'Session 1 is not the open session of wafer probe machine 1' },
+            })
+            expect(await alignmentRows()).toEqual([])
+        })
+
         it('leaves the alignment behind after a new load of the same wafer, and after a load of another wafer', async () => {
             await ok(loadWafer(1, 1))
             await ok(openSession(1, anna))
@@ -659,16 +698,19 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
 
     describe('The guard', () => {
 
+        /** `table` is the history table that the write adds a row to. */
         const SETUP_WRITES = [
             {
                 type: 'UpdateWpMachineLoadedWafer',
                 data: { wpMachineId: 1, loadedWaferId: 1, loadedWaferOrientation: 'North' },
+                table: 'WaferLoadedInMachine',
                 written: async () => (await loadRows()).length,
                 after: { loadedWaferId: 1, loadedWaferOrientation: 'North' },
             },
             {
                 type: 'UpdateWpMachineInstalledProbeCard',
                 data: { wpMachineId: 1, installedProbeCardId: 1, installedProbeCardOrientation: 'West' },
+                table: 'ProbeCardInstalledInMachine',
                 written: async () => (await installRows()).length,
                 after: { installedProbeCardId: 1, installedProbeCardOrientation: 'West' },
             },
@@ -735,6 +777,32 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
                     expect(await machineRow(1)).toMatchObject(write.after)
                 })
 
+                it('refuses a write without sessionId that comes at the same moment as an open, after the open', async () => {
+                    // Without the lock of the machine, the write would read "no open session" and not wait for the open.
+                    const [opened, written] = await inOrderBehindLock('WpAgentSession', () => openSession(1, anna), () => setupWrite())
+
+                    expect(opened.status, opened.error.message).toBe('Success')
+                    expect(written).toMatchObject({
+                        status: 'BadRequest',
+                        error: { message: 'Wafer probe machine 1 is held by session 1: the change must carry its sessionId' },
+                    })
+                    expect(await write.written()).toBe(0)
+                    expect(await machineRow(1)).toEqual(EMPTY_MACHINE)
+                })
+
+                it('writes a write without sessionId that comes at the same moment as an open, before the open', async () => {
+                    const [written, opened] = await inOrderBehindLock(write.table, () => setupWrite(), () => openSession(1, anna))
+
+                    expect(written.status, written.error.message).toBe('Success')
+                    expect(opened.status, opened.error.message).toBe('Success')
+                    // The row of the earlier transaction has the lower transaction id (`xmin`): the setup row came first.
+                    const [order] = await setup.query<{ setupFirst: boolean }>(
+                        `select (select xmin::text::bigint from main."${write.table}")
+                              < (select xmin::text::bigint from main."WpAgentSession") as "setupFirst"`,
+                    )
+                    expect(order).toEqual({ setupFirst: true })
+                })
+
             })
 
         }
@@ -760,7 +828,7 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
             expect(await alignmentRows()).toEqual([])
         })
 
-        it('is the last check: the checks of today answer first', async () => {
+        it('is the last check: the other checks of each message answer first', async () => {
             await ok(openSession(1, anna))
             const cases: [string, Record<string, unknown>, string, string][] = [
                 ['UpdateWpMachineLoadedWafer', { wpMachineId: 1, loadedWaferId: 999, loadedWaferOrientation: 'North', sessionId: 7 },
@@ -784,6 +852,12 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
                 ],
                 ['UpdateWpMachineInstalledProbeCard', { wpMachineId: 1, installedProbeCardId: 1, session: 1 },
                     'BadRequest', 'property session should not exist'],
+                ['AddWpAgentWaferAlignment', { wpMachineId: 1, sessionId: 7, ...ALIGNMENT },
+                    'BadRequest', 'Wafer probe machine 1 has no loaded wafer with a load record: record the wafer again'],
+                ['AddWpAgentWaferAlignment', { wpMachineId: 999, sessionId: 7, ...ALIGNMENT },
+                    'NotFound', 'Wafer probe machine 999 not found'],
+                ['AddWpAgentWaferAlignment', { wpMachineId: 1, sessionId: 7, ...ALIGNMENT, alignDieCol: 1.5 },
+                    'BadRequest', 'alignDieCol must be an integer number'],
             ]
             for (const [type, data, status, message] of cases) {
                 const reply = await send(type, data, anna)
@@ -792,39 +866,7 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
             }
             expect(await loadRows()).toEqual([])
             expect(await installRows()).toEqual([])
-        })
-
-        it('refuses a setup write without sessionId that comes at the same moment as an open, after the open', async () => {
-            const [opened, loaded] = await inOrderBehindLock(
-                'WpAgentSession',
-                () => openSession(1, anna),
-                () => loadWafer(1, 1),
-            )
-
-            expect(opened.status, opened.error.message).toBe('Success')
-            expect(loaded).toMatchObject({
-                status: 'BadRequest',
-                error: { message: 'Wafer probe machine 1 is held by session 1: the change must carry its sessionId' },
-            })
-            expect(await loadRows()).toEqual([])
-            expect(await machineRow(1)).toEqual(EMPTY_MACHINE)
-        })
-
-        it('writes a setup write without sessionId that comes at the same moment as an open, before the open', async () => {
-            const [loaded, opened] = await inOrderBehindLock(
-                'WaferLoadedInMachine',
-                () => loadWafer(1, 1),
-                () => openSession(1, anna),
-            )
-
-            expect(loaded.status, loaded.error.message).toBe('Success')
-            expect(opened.status, opened.error.message).toBe('Success')
-            // The row of the earlier transaction has the lower transaction id (`xmin`): the load row came first.
-            const [order] = await setup.query<{ loadFirst: boolean }>(
-                `select (select xmin::text::bigint from main."WaferLoadedInMachine")
-                      < (select xmin::text::bigint from main."WpAgentSession") as "loadFirst"`,
-            )
-            expect(order).toEqual({ loadFirst: true })
+            expect(await alignmentRows()).toEqual([])
         })
 
     })

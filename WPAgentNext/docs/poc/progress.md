@@ -94,6 +94,21 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     e2e databases that other worktrees share, put `SVT_DB_AGENT_DB_NAME=<name>_e2e_test` in `DbAgentNext/.env.test.local`
     and `EPIC_API_E2E_DB_NAME=<name>_e2e_test` in `UI/apps/epic-measure-api/.env.test.local` (both git-ignored; the BFF
     harness creates its database, the agent's must exist).
+- **#427 review.** No must-fix; the review added tests and doc fixes in
+  [#443](https://github.com/SVT-WP2/SVTSW/pull/443), a pull request into the branch of
+  [#442](https://github.com/SVT-WP2/SVTSW/pull/442), with the findings.
+  - The race tests now cover all five writes of a machine: each fails when its `lockWpMachine` is removed. A new write
+    of a machine's session, setup or alignment takes `lockWpMachine` first, then `checkWpMachineSession` as its last
+    check, and gets a race test with `inOrderBehindLock`.
+  - The session and alignment replies give the user ids only (`userId`, `closedByUserId`, `alignedByUserId`), not the
+    names that history rows and tests give. The WP agent reads a name with the users messages when it shows one
+    (#432).
+  - **Open: the time zone of the time stamps.** `openedAt`, `closedAt` and `alignedAt` are `CURRENT_TIMESTAMP` written
+    into `timestamp without time zone`: PostgreSQL stores the wall time of the session's `TimeZone`, and the DB agent
+    sends every such value as UTC (`…Z`). On a database whose `TimeZone` is not UTC they are off by its offset (under
+    `Europe/Zurich`, `current_timestamp::timestamp` gives 13:51 when UTC is 12:51). The local Docker database is
+    `Etc/UTC`; prod uses a PostgreSQL on its host, whose zone the review could not see. `SvtUser.createdAt` and
+    `SvtTestList.createdAt` have the same dependence. A question to the owner in #442.
 
 ## Facts
 

@@ -34,7 +34,7 @@ src/
 ├── db/                     the database layer, strict (src/db/tsconfig.json)
 │   ├── orm/                SvtDbOrmModule, runtime options, SvtDbNamingStrategy
 │   └── data/<domain>/      entities, repositories, enum values service, pure domain logic (wafer-maps/)
-└── migrations/             MikroORM migrations 0 to 5 and their list, applied at start (02)
+└── migrations/             MikroORM migrations 0 to 7 and their list, applied at start (02)
 ```
 
 | Topic | Rule | Why |

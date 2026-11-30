@@ -847,7 +847,8 @@ npm run db:schema:update:dump
 
 The diff compares a check by its expression, but an index by its name only: a changed column or `WHERE` of an index
 with the same name does not show (checked on 2026-11-30, MikroORM 7.2.8). The e2e spec `test-e2e/wp-agent` therefore
-tests the two rules of `WpAgentSession` on the database itself, and the keys query below lists the definitions.
+tests the two rules of `WpAgentSession` on the database itself, and the queries below list their definitions: the check
+with the keys, the partial index with the indexes.
 
 This page against a migrated database. The query lists every column of the schema with its type, in the order of
 the tables of this page:

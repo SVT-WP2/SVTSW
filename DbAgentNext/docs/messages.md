@@ -147,7 +147,8 @@ user there (`NULL`), and so do the rows that were written before migration 6.
 - The free text `username` of the three `Update<Entity>Location` messages is stored as before, beside `userId`.
 - A reply names the user of a row with its id and its `name` (`SvtUser.name`): `userId` and `userName` in a history
   record (§2.8), `createdByUserId` and `createdByUserName` in a test (§3.16). Both are `null` for a row without a user.
-  A user who is switched off later still gives its name.
+  A user who is switched off later still gives its name. The exceptions are the session and the alignment of the WP
+  agent (§3.19): their replies give the ids only (`userId`, `closedByUserId`, `alignedByUserId`).
 - The agent reads the names with the list: at most one more query for a history or a page of tests, never one query
   for each row.
 - `UpdateSvtTestStart` and `UpdateSvtTestFinish` record no user: no service sends them with the header yet (#391).
