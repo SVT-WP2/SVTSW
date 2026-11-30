@@ -196,6 +196,8 @@ describe('SvtWpAgentNextToolProcess', { timeout: 30_000 }, () => {
 
         it('rejects the requests, says that SENTIO may be left in remote mode when connected, and starts the tool again', async () => {
             const { tool, state } = toolProcess()
+            const starts: [string, number][] = []
+            tool.onReady((ready, start) => starts.push([ready.version, start]))
             tool.start()
             await running(state)
             await tool.request('Initialize', { address: '192.0.2.10', port: 35555 })
@@ -214,6 +216,8 @@ describe('SvtWpAgentNextToolProcess', { timeout: 30_000 }, () => {
             expect(state.current.tool.lastExit).toMatchObject({ code: 3 })
             expect(state.current.connection.connected).toBe(false)
             expect(tool.startCount).toBe(2)
+            // The number of the start tells the command list to run describe again (start > 1).
+            expect(starts).toEqual([['9.9.9', 1], ['9.9.9', 2]])
         })
 
         it('says only that the tool ended when it was not connected', async () => {
