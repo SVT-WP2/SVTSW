@@ -103,9 +103,9 @@ every change, so every writer leaves them right.
 
 `<exit>` is `exit code <n>` or `signal <name>`; `Disconnect` keeps the `lastError` that was there. **The warning that
 SENTIO may be left in remote mode stays until a new connection**: a later end of the tool, a start that fails, or a
-failed `Initialize` (#430) does not replace it (the owner's answer of 2026-11-30, on #447; for `Initialize` the choice of
-#430). Their texts go to the log, and `tool.running`, `tool.lastExit`, `tool.restarts` and the reply of `Initialize`
-show them. The mock agent does the same.
+failed `Initialize` (#430) does not replace it (the owner's answers of 2026-11-30, on #447 and, for `Initialize`,
+on #448). Their texts go to the log, and `tool.running`, `tool.lastExit`, `tool.restarts` and the reply of
+`Initialize` show them. The mock agent does the same.
 
 ## 5. The read of the machine's data
 

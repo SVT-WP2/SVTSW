@@ -222,9 +222,11 @@ are as the ticket says. Additions and fixes:
   was connected to the same address and port without `force` (the tool's "Already connected"), as the mock. A failed
   `Initialize` while connected changes nothing (the tool keeps a live connection).
 - **A failed `Initialize` keeps the warning that SENTIO may be left in remote mode** (#429's open point, "#430 decides
-  with the owner"): the smallest choice by the owner's rule of 2026-11-30 (the warning stays until a new connection; the
-  reply of `Initialize` carries its reason). Else its message is `connection.lastError`. The mock does the same now
-  (`svt-wp-agent-next-mock-agent.service.ts`, a case in its actions spec). A question on the pull request.
+  with the owner"): the owner agreed on #448 (2026-11-30). The warning is still true after a failed `Initialize` (no
+  connection was made, so SENTIO was not given back), the reply of `Initialize` and `lastResult.message` carry the reason,
+  and one rule holds: the warning goes only with a new connection. Without the warning, the message of a failed
+  `Initialize` is `connection.lastError`. The mock does the same now (`svt-wp-agent-next-mock-agent.service.ts`, a case in
+  its actions spec).
 - **`Disconnect`** sets not connected at its reply (`lastError` kept), without waiting for the `status` event.
 - **`RestartTool`**: its 503 text is `The tool did not start again within 30 s: the agent keeps starting it, and its log
   says why` (the ticket gives none). It sets `lastResult` (success or 503) and no `operation`. Two at once share one
@@ -480,7 +482,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     `Initialize`; the contract says `null` while not connected). The mock writes the message of a failed `Initialize`
     into `lastError`, which replaces the warning about remote mode; by the owner's rule above the warning stays until a
     new connection, so #430 decides with the owner whether a failed `Initialize` keeps it (its reply carries the
-    reason anyway), and changes the mock with it.
+    reason anyway), and changes the mock with it. **Done in #430**: it keeps it, agent and mock (the owner, on #448).
   - **#435**: the last state event of an instance that stops goes out after the stop of its tool (up to about 35 s
     after the stop began). A standby instance of the same name may have taken over and sent its own events by then, so
     for up to one period the BFF can show the old instance's last state.
