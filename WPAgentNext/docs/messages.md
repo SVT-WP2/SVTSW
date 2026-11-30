@@ -129,9 +129,10 @@ once more, at that moment, whether the instance is active or not ([below](#6-exe
 ## 6. ExecuteCommand
 
 `{ "type": "ExecuteCommand", "data": { "wpMachineName": "<name>", "command": "<name>", "params": { ... }, "requestId": "<id>" } }`
-with the header `svt_userId` (until #432 a request without it runs with no user: `userId: null`) → `ExecuteCommandReply` with `{ requestId, command, result, warnings }`: `result` is the
-`data` of the tool's reply (or the agent's own for `RestartTool`), `warnings` a list of texts, empty when there are
-none. The code is in `src/modules/commands/pipeline/` ([architecture](architecture.md#the-run-of-a-command)).
+with the header `svt_userId` (until #432 a request without it runs with no user: `userId: null`) →
+`ExecuteCommandReply` with `{ requestId, command, result, warnings }`: `result` is the `data` of the tool's reply (or
+the agent's own for `RestartTool`), `warnings` a list of texts, empty when there are none. The code is in
+`src/modules/commands/pipeline/` ([architecture](architecture.md#the-run-of-a-command)).
 
 **Before the checks**, in this order:
 

@@ -519,10 +519,10 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
 - **#430 review.** No must-fix; the fixes are on the branch of [#448](https://github.com/SVT-WP2/SVTSW/pull/448), with
   the findings in its "Review" section.
   - **The machine is given back also after a command that connected only after the instance stopped being active.** An
-    `Initialize` that was still in its checks (the read of the record) when the instance lost its partition found the
-    tool not connected at `onInactive`, then connected: a standby instance held the machine. Now the pipeline looks
-    again at the end of every command while the instance is not active (`finish`), and sends `Disconnect`, one at a
-    time.
+    `Initialize` that was still in its checks (the read of the user or of the record) when the instance lost its
+    partition found the tool not connected at `onInactive`, then connected: a standby instance held the machine. Now the
+    pipeline looks again at the end of every command while the instance is not active (`finish`), and sends
+    `Disconnect`, one at a time.
   - **`RestartTool` starts nothing once the stop of the agent began**: `SvtWpAgentNextToolProcess.stopping` (set by
     `stop()`, cleared by `start()`). The reply is then `503 The agent stops: the tool is not started again`. Before, a
     `RestartTool` whose `terminate()` ended during the stop started a new run of the tool that outlived the stop

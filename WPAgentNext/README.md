@@ -12,8 +12,8 @@ builds the command list from `wptool describe`, and stops it cleanly. `ExecuteCo
 through it (the operation slot), with the requirement checks of this ticket; the state is the live view of the
 machine: connected or not, the command in progress, the last result, the machine facts with their read time. Who may
 send a command comes with #432 (until then a request without `svt_userId` runs with no user, and one with it must name
-a user that exists). Its Kafka contract, written whole for every
-message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
+a user that exists). Its Kafka contract, written whole for every message, is
+[`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
 The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated
 machine in memory, for building the BFF and the page without the tool, the DB agent or a prober
