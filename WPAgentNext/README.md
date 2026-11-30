@@ -5,10 +5,12 @@ The new agent of one wafer prober: a NestJS service that runs for one WP machine
 ([the plan](../Documentation/decisions/2026-11-wp-agent-next-poc.md), [start page](docs/poc/README.md),
 [progress](docs/poc/progress.md)).
 
-Today (#428) the agent has its own Kafka layer, answers `GetState`, publishes its state document on
-`svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data from the DB agent. It does
-not touch the machine yet: the tool `wptool` comes with #429, the commands with #430. Its Kafka contract, written whole
-for every message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
+Today (#429) the agent has its own Kafka layer, answers `GetState` and `GetCommands`, publishes its state document on
+`svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data from the DB agent. It runs
+the WP tool ([`WPTool/`](../WPTool/README.md)) as a child process, `wptool serve`: it keeps it running, shows in its
+state whether it runs and whether it is connected, builds the command list from `wptool describe`, and stops it
+cleanly. It sends no command to the machine yet: the commands come with #430. Its Kafka contract, written whole for
+every message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
 The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated
 machine in memory, for building the BFF and the page without the tool, the DB agent or a prober
@@ -25,7 +27,10 @@ in the one DB, through the DB agent.
 - For a local run: Kafka on `localhost:9085` (`../Dev/docker-compose.kafka-local.yml`), and the DB agent
   (`../DbAgentNext`, `npm start`) for the machine's data. Without the DB agent the agent runs and says
   `db.ok: false` in its state.
-- For the Kafka spec: the e2e broker on `localhost:9185` (`../Dev/docker-compose.e2e.yml`).
+- **The WP tool**: Python 3.12 or newer with the tool installed ([below](#the-tool-on-a-laptop)). Without it the agent
+  runs, says `tool.running: false` and why, and tries again; `GetCommands` then lists the three commands of the agent.
+- For the specs that need a broker: the e2e broker on `localhost:9185` (`../Dev/docker-compose.e2e.yml`); the tool
+  spec also needs the tool.
 
 ## Commands
 
@@ -41,14 +46,18 @@ All from this folder, after `npm ci`.
 | `npm run lint` | ESLint with `eslint.config.mjs` (the rules of `DbAgentNext`) |
 | `npm run typecheck` | `tsc` on `tsconfig.app.json` (`strict`) |
 | `npm test` | Unit tests (`vitest.config.ts`, `src/**/*.spec.ts`), no broker |
-| `npm run e2e` | The specs that need a broker (`vitest.e2e.config.ts`, `test-e2e/`): the Kafka layer, and the mock driven by a NestJS `ClientKafka`. They run only with `SVT_WP_AGENT_NEXT_E2E_KAFKA=1` |
+| `npm run e2e` | The specs that need a broker (`vitest.e2e.config.ts`, `test-e2e/`): the Kafka layer (with the fake tool of `test/fake-tool/`), the mock driven by a NestJS `ClientKafka`, and the agent with the real tool (`test-e2e/tool/`). They run only with `SVT_WP_AGENT_NEXT_E2E_KAFKA=1` |
 | `npm run pre-pull-request` | lint, typecheck, unit tests |
 
-The Kafka spec, against the e2e broker:
+The specs that need a broker, against the e2e broker:
 
 ```bash
 SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e
 ```
+
+The tool spec starts `python -m wptool`; `SVT_WP_AGENT_NEXT_E2E_TOOL_COMMAND` names another one, in the form of
+`SVT_WP_AGENT_NEXT_TOOL_COMMAND` (a venv: `["C:\\venvs\\wptool\\Scripts\\python.exe", "-m", "wptool"]`). When it cannot start
+the tool, the spec is skipped with a message that says so; in CI (`CI` set) it fails instead.
 
 To watch the state events of a local run: the Kafka UI of the local stack (<http://localhost:8087>), topic
 `svt.wp-agent-next.state`.
@@ -66,12 +75,48 @@ ends the start with a message that names the variable. Later tickets add their v
 | `SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS` | `5000` | the period of the state event and of the read from the DB, 1000 to 10000 (the BFF counts an agent as offline after 15 s without a state) |
 | `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS` | `5000` | how long the agent waits for a reply of the DB agent, 100 to 60000 |
 | `SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY` | `STANDARD` | `PRODUCTION`, `STANDARD`, `VERBOSE` or `DEBUG`, as `SVT_DB_AGENT_LOGGER_TERM_VERBOSITY` |
-| `SVT_WP_AGENT_NEXT_TOOL_MOCK` | `false` | the tool runs on its simulator; here only `agent.mock` of the state (#429 uses it) |
+| `SVT_WP_AGENT_NEXT_TOOL_MOCK` | `false` | `true` (or `1`): the tool runs on its simulator (`serve --mock`), and `agent.mock` of the state is true |
+| `SVT_WP_AGENT_NEXT_TOOL_COMMAND` | `python3 -m wptool` | the program of the tool and its first words; `serve` or `describe` and the options follow. A value that starts with `[` is a JSON list of words (a path with a space, as on Windows, needs it); else it is split at spaces |
+| `SVT_WP_AGENT_NEXT_TOOL_LOG_LEVEL` | `INFO` | the `--log-level` of the tool: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. Its log lines go to the log of the agent with the prefix `[wptool]` |
+| `SVT_WP_AGENT_NEXT_TOOL_TESTING` | `false` | `true`: the child processes get `WPTOOL_TESTING=1`, so the tool has its test commands (`_Wait`, `_Sim`, ...) and `GetCommands` lists them. For tests and the local stack only |
 | `NODE_ENV` | `development` | which `.env.<NODE_ENV>` file is read |
 | `APP_VERSION` | the version of `package.json` under npm, else `local` | `agent.version` of the state |
 
-The mock agent takes these too, and three of its own (`SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID`, `SVT_WP_AGENT_NEXT_MOCK_USERS`,
+The tool's child processes (`serve` and `describe`) get the environment of the agent, so a test can also give them
+`WPTOOL_TEST_MACHINE` or `WPTOOL_TEST_LOCK_DIR`.
+
+The mock agent takes these too (it starts no tool: the tool's command, log level and testing flag do nothing there), and three of its own (`SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID`, `SVT_WP_AGENT_NEXT_MOCK_USERS`,
 `SVT_WP_AGENT_NEXT_MOCK_SPEED`): [docs/mock.md](docs/mock.md#configuration).
+
+## The tool on a laptop
+
+The agent runs the tool on its simulator with `SVT_WP_AGENT_NEXT_TOOL_MOCK=true` (the default of `.env.development`).
+Install the tool once, with Python 3.12 or newer (`requirements.txt` names its paths relative to `WPTool/`, so run it
+from there):
+
+```bash
+cd ../WPTool
+python -m pip install -r requirements.txt
+cd ../WPAgentNext
+npm start
+```
+
+The default command is `python3 -m wptool`. On Windows the Python is usually `python` (and `python3` may be the
+Microsoft Store's stand-in), and a path with a space needs the JSON form:
+
+```powershell
+$env:SVT_WP_AGENT_NEXT_TOOL_COMMAND = '["python", "-m", "wptool"]'
+npm start
+```
+
+```powershell
+$env:SVT_WP_AGENT_NEXT_TOOL_COMMAND = '["C:\\venvs\\wptool\\Scripts\\python.exe", "-m", "wptool"]'
+npm start
+```
+
+The state events then show `tool.running: true` and the version of the tool; a killed tool shows `tool.running: false`
+and `tool.lastExit`, then runs again a second later with `tool.restarts: 1`. Ctrl+C of the agent ends the tool with
+exit code 0 (`The tool ended (exit code 0)` in the log).
 
 ## The mock
 
@@ -112,14 +157,16 @@ WPAgentNext/
 │   └── modules/
 │       ├── kafka/                  the topics, the producer, the consumer of requests, the reply writer, active and standby
 │       ├── dispatch/               the dispatcher and the handler registry (free of Kafka)
-│       ├── handlers/state/         GetState
+│       ├── handlers/               GetState (state/), GetCommands (commands/)
 │       ├── state/                  the state document and its publisher
 │       ├── db/                     the client of the DB agent (and its fake in testing/), the periodic read
 │       ├── health/                 GET /health
+│       ├── tool/                   the tool process wptool serve, its client of the JSON lines, the command list of describe
 │       ├── commands/               the command list built from wptool describe (the agent's from #429, the mock's)
 │       ├── contract/               the types of the contract checked at run time, for the specs
 │       └── mock/                   the mock agent: its machine, its memory, its handlers, data/wptool-describe.json
-├── test-e2e/                       the specs that need a broker
+├── test/fake-tool/                 the fake tool of the specs: fake-tool.mjs (its commands are listed at its top), describe.json
+├── test-e2e/                       the specs that need a broker (kafka/, mock/, tool/)
 ├── docs/                           architecture.md, messages.md, mock.md, poc/ (the notes of the proof of concept)
 ├── tsconfig.json  tsconfig.app.json  tsconfig.spec.json
 └── nest-cli.json  webpack.config.js  eslint.config.mjs  vitest.config.ts  vitest.e2e.config.ts  vitest.shared.ts
@@ -131,7 +178,7 @@ How it works inside: [docs/architecture.md](docs/architecture.md). What it does 
 ## CI
 
 [`.github/workflows/wp-agent-next.yml`](../.github/workflows/wp-agent-next.yml): on pull requests and pushes to
-`master` that touch this folder, `Shared/svt-ts-types` or the workflow: install, lint, typecheck, unit tests, build
-(both entry points), then the specs of the Kafka layer and of the mock against a broker service (one KRaft node on
-`localhost:9185`). The image, its publishing and the
+`master` that touch this folder, `Shared/svt-ts-types`, `WPTool`, `Shared/svt-wp-core` or the workflow: Python 3.12
+and the tool, install, lint, typecheck, unit tests, build (both entry points), then the specs of the Kafka layer, of the
+mock and of the tool against a broker service (one KRaft node on `localhost:9185`). The image, its publishing and the
 deploy come with #434.

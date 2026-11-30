@@ -33,6 +33,8 @@ export class SvtWpAgentNextStatePublisher {
     private sending = false
     private another = false
     private failing = false
+    /** The event on its way, while one is. */
+    private inFlight?: Promise<void>
 
     constructor(
         configService: ConfigService<SvtWpAgentNextConfig, true>,
@@ -81,31 +83,62 @@ export class SvtWpAgentNextStatePublisher {
             return
         }
         this.sending = true
-        const state = this.state.nextEvent()
-        const event = new SvtWpAgentNextKafka.WpMachineStateEvent({ state })
-        this.producer.send({
-            topic: SvtWpAgentNextKafka.TopicName.State,
-            messages: [{ key: this.machineName, value: JSON.stringify({ type: event.type, data: event.data }) }],
-        })
-            .then(() => {
-                if (this.failing) {
-                    this.failing = false
-                    this.logger.log(`State events are sent again (seq ${state.seq})`)
-                }
-            })
-            .catch((error: unknown) => {
-                if (!this.failing) {
-                    this.failing = true
-                    this.logger.warn(`A state event was not sent (${errorText(error)}); events are dropped until the broker takes them`)
-                }
-            })
+        this.inFlight = this.send()
             .finally(() => {
                 this.sending = false
+                this.inFlight = undefined
                 if (this.another) {
                     this.another = false
                     this.publish()
                 }
             })
+    }
+
+    /**
+     * The last event of a stop: the timer ends, and when the instance was active as the stop began (its consumer has
+     * left the group since, so it counts as active no more), one event with the document of this moment is sent after
+     * the one on its way, and waited for (at most `limitMs`).
+     */
+    async last(wasActive: boolean, limitMs = 5000): Promise<void> {
+        this.stop()
+        if (!wasActive) {
+            return
+        }
+        let timer: NodeJS.Timeout | undefined
+        const limit = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, limitMs)
+        })
+        const sent = (async () => {
+            while (this.inFlight) {
+                await this.inFlight
+            }
+            this.another = false
+            await this.send()
+        })()
+        await Promise.race([sent, limit])
+        clearTimeout(timer)
+    }
+
+    /** Sends the next event; never rejects (a failure is said once in the log). */
+    private async send(): Promise<void> {
+        const state = this.state.nextEvent()
+        const event = new SvtWpAgentNextKafka.WpMachineStateEvent({ state })
+        try {
+            await this.producer.send({
+                topic: SvtWpAgentNextKafka.TopicName.State,
+                messages: [{ key: this.machineName, value: JSON.stringify({ type: event.type, data: event.data }) }],
+            })
+            if (this.failing) {
+                this.failing = false
+                this.logger.log(`State events are sent again (seq ${state.seq})`)
+            }
+        }
+        catch (error) {
+            if (!this.failing) {
+                this.failing = true
+                this.logger.warn(`A state event was not sent (${errorText(error)}); events are dropped until the broker takes them`)
+            }
+        }
     }
 
     private tick(): void {

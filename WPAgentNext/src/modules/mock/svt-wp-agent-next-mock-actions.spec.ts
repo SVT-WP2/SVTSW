@@ -151,6 +151,31 @@ describe('the test command _Mock and RestartTool', () => {
         expect(h.state.connection.lastError).toBe('The tool ended (signal SIGKILL)')
     })
 
+    it('keeps the warning about remote mode through a second end and a RestartTool, until a new connection', async () => {
+        await connected()
+        ok(await mock({ action: 'toolCrash' }))
+        const warning = 'The tool ended while connected (signal SIGKILL): SENTIO may be left in remote mode. Connect again, or give it '
+            + 'back on its own screen.'
+        expect(h.state.connection.lastError).toBe(warning)
+        await until(() => h.state.tool.running)
+
+        // A second end, while not connected.
+        ok(await mock({ action: 'toolCrash' }))
+        expect(h.state.tool).toMatchObject({ running: false, restarts: 1 })
+        expect(h.state.connection.lastError).toBe(warning)
+        await until(() => h.state.tool.running)
+        ok(await h.command('RestartTool', DEVELOPER))
+        expect(h.state.tool).toMatchObject({ running: true, restarts: 3, lastExit: { signal: 'SIGTERM' } })
+        expect(h.state.connection.lastError).toBe(warning)
+
+        // A new connection clears it; an end after Disconnect says only that the tool ended.
+        ok(await h.command('Initialize', DEVELOPER))
+        expect(h.state.connection).toMatchObject({ connected: true, lastError: null })
+        ok(await h.command('Disconnect', DEVELOPER))
+        ok(await mock({ action: 'toolCrash' }))
+        expect(h.state.connection.lastError).toBe('The tool ended (signal SIGKILL)')
+    })
+
     it('failNext: the next tool command fails with the code and the message, and the agent reads the facts after it', async () => {
         await connected()
         ok(await mock({ action: 'failNext', code: 503, message: 'SENTIO did not answer' }))

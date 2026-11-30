@@ -1,21 +1,36 @@
-import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common'
+import { BeforeApplicationShutdown, Injectable, Logger, Optional } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 
 import { SvtWpAgentNextConfig } from '../config'
 import { SvtWpAgentNextDbClient } from '../modules/db'
-import { SvtWpAgentNextKafkaProducer, SvtWpAgentNextKafkaTopics, SvtWpAgentNextRequestConsumer } from '../modules/kafka'
+import {
+    SvtWpAgentNextInstanceService,
+    SvtWpAgentNextKafkaProducer,
+    SvtWpAgentNextKafkaTopics,
+    SvtWpAgentNextRequestConsumer,
+} from '../modules/kafka'
 import { SvtWpAgentNextStatePublisher } from '../modules/state'
+import { SvtWpAgentNextToolCommands, SvtWpAgentNextToolProcess } from '../modules/tool'
 
+
+/** The stop: how long it waits for the replies of the requests that were being handled when the tool ended. */
+const REPLIES_WAIT_MS = 5000
 
 /**
  * The start and the stop of the agent, in one place and in their order, so that a later ticket puts its steps where
  * they belong (the plan, "What can go wrong").
  *
  * Start: the topics (while the broker does not answer, every 5 s), the producer, the client of the DB agent (in the
- * background), the consumer of requests, the timer of the state. `main.ts` then listens on the HTTP port. No step ends
- * the process because the DB agent is away. The first read from the DB comes when the instance becomes active.
+ * background), the consumer of requests, the timer of the state, then the tool (#429): `describe` for the command list,
+ * and `wptool serve`, which keeps running on its own. `main.ts` then listens on the HTTP port. No step ends the process
+ * because the DB agent or the tool is away. The first read from the DB comes when the instance becomes active.
  *
- * Stop (`enableShutdownHooks`): the consumer of requests, the timer, the client of the DB agent, the producer.
+ * Stop (`enableShutdownHooks`): the consumer of requests (no new command arrives), the tool (the requests that wait are
+ * rejected; `Shutdown`, or the end of its input while a request runs; then the signals), the reply of the request that
+ * was in flight and one last state event, then the timer, the client of the DB agent, the producer.
+ *
+ * The mock (#441) uses this class too, with no tool module: it has neither `SvtWpAgentNextToolProcess` nor
+ * `SvtWpAgentNextToolCommands`, and the steps of the tool are skipped.
  */
 @Injectable()
 export class SvtWpAgentNextLifecycle implements BeforeApplicationShutdown {
@@ -30,10 +45,13 @@ export class SvtWpAgentNextLifecycle implements BeforeApplicationShutdown {
         private readonly db: SvtWpAgentNextDbClient,
         private readonly consumer: SvtWpAgentNextRequestConsumer,
         private readonly publisher: SvtWpAgentNextStatePublisher,
+        private readonly instance: SvtWpAgentNextInstanceService,
+        @Optional() private readonly tool?: SvtWpAgentNextToolProcess,
+        @Optional() private readonly commands?: SvtWpAgentNextToolCommands,
     ) {
     }
 
-    /** Resolves once the consumer of requests runs, or when the agent is stopped before. */
+    /** Resolves once the consumer of requests runs and the tool is starting, or when the agent is stopped before. */
     async start(): Promise<void> {
         this.stopping = false
         const machineName = this.configService.get('machineName', { infer: true })
@@ -52,6 +70,9 @@ export class SvtWpAgentNextLifecycle implements BeforeApplicationShutdown {
             return
         }
         this.publisher.start()
+        // A standby instance runs its tool too: the tool connects to nothing by itself.
+        void this.commands?.refresh()
+        this.tool?.start()
     }
 
     async beforeApplicationShutdown(): Promise<void> {
@@ -60,9 +81,14 @@ export class SvtWpAgentNextLifecycle implements BeforeApplicationShutdown {
 
     async stop(): Promise<void> {
         this.stopping = true
+        // The consumer leaves its group first: the instance is not active after it, but its last state event still goes.
+        const wasActive = this.instance.isActive
         this.topics.stop()
         await this.consumer.stop()
-        this.publisher.stop()
+        this.commands?.stop()
+        await this.tool?.stop()
+        await this.consumer.settle(REPLIES_WAIT_MS)
+        await this.publisher.last(wasActive)
         await this.db.stop()
         await this.producer.disconnect()
     }

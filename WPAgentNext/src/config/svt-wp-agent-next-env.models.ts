@@ -2,7 +2,22 @@
 import 'reflect-metadata'
 
 import { Transform, Type } from 'class-transformer'
-import { IsBooleanString, IsEnum, IsInt, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator'
+import {
+    IsBooleanString,
+    IsEnum,
+    IsIn,
+    IsInt,
+    IsOptional,
+    IsString,
+    Length,
+    Matches,
+    Max,
+    Min,
+    ValidateBy,
+    ValidationArguments,
+} from 'class-validator'
+
+import { SVT_WP_AGENT_NEXT_TOOL_LOG_LEVELS, svtWpAgentNextToolCommandProblem } from './svt-wp-agent-next-tool-command'
 
 
 /** Verbosity levels of the terminal log, as `SVT_DB_AGENT_LOGGER_TERM_VERBOSITY` of the DB agent, ascending. */
@@ -69,9 +84,37 @@ export class SvtWpAgentNextEnvVars {
     @IsEnum(SvtWpAgentNextLoggerVerbosity)
     SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY?: SvtWpAgentNextLoggerVerbosity
 
-    /** The tool runs on its simulator (#429); here only `agent.mock` of the state. `true`, `false`, `1` or `0`. */
+    /** The tool runs on its simulator (`serve --mock`), and `agent.mock` of the state is true. `true`, `false`, `1` or `0`. */
     @IsOptional()
     @IsBooleanString()
     SVT_WP_AGENT_NEXT_TOOL_MOCK?: string
+
+    /**
+     * The program of the tool and its first words; `serve` or `describe` and the options follow. A value that starts with
+     * `[` is a JSON list of words (a path with a space needs it), else it is split at spaces. Blank: `python3 -m wptool`.
+     */
+    @IsOptional()
+    @ValidateBy({
+        name: 'isToolCommand',
+        validator: {
+            validate: (value: unknown) => svtWpAgentNextToolCommandProblem(value) === null,
+            defaultMessage: (args?: ValidationArguments) =>
+                `SVT_WP_AGENT_NEXT_TOOL_COMMAND ${svtWpAgentNextToolCommandProblem(args?.value) ?? 'is wrong'}`,
+        },
+    })
+    SVT_WP_AGENT_NEXT_TOOL_COMMAND?: string
+
+    /** `--log-level` of the tool: what of its log reaches the log of the agent. */
+    @IsOptional()
+    @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
+    @IsIn(SVT_WP_AGENT_NEXT_TOOL_LOG_LEVELS, {
+        message: `SVT_WP_AGENT_NEXT_TOOL_LOG_LEVEL must be one of ${SVT_WP_AGENT_NEXT_TOOL_LOG_LEVELS.join(', ')}`,
+    })
+    SVT_WP_AGENT_NEXT_TOOL_LOG_LEVEL?: string
+
+    /** The child processes get `WPTOOL_TESTING=1` (the test commands of the tool). For tests and the local stack only. */
+    @IsOptional()
+    @IsBooleanString()
+    SVT_WP_AGENT_NEXT_TOOL_TESTING?: string
 
 }

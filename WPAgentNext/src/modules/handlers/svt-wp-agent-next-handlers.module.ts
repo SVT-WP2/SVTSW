@@ -1,18 +1,17 @@
 import { Module } from '@nestjs/common'
 
-import { SvtWpAgentNextStateModule } from '../state'
-
-import { SvtWpAgentNextStateHandlers } from './state'
+import { SvtWpAgentNextCommandsHandlersModule } from './commands'
+import { SvtWpAgentNextStateHandlersModule } from './state'
 
 
 /**
- * One provider per group of messages, each marked with `@SvtWpAgentNextHandlers()`; the dispatcher finds them. A ticket
- * that makes the agent answer a message adds its group here (#429 `GetCommands`, #430 `ExecuteCommand`, #432 the
- * sessions, #433 the setup).
+ * The handlers of the agent: one module per group of messages, each provider marked with `@SvtWpAgentNextHandlers()`;
+ * the dispatcher finds them. A ticket that makes the agent answer a message adds its group here (#430 `ExecuteCommand`,
+ * #432 the sessions, #433 the setup). The mock imports `SvtWpAgentNextStateHandlersModule` only: it answers the other
+ * messages itself.
  */
 @Module({
-    imports: [SvtWpAgentNextStateModule],
-    providers: [SvtWpAgentNextStateHandlers],
+    imports: [SvtWpAgentNextStateHandlersModule, SvtWpAgentNextCommandsHandlersModule],
 })
 export class SvtWpAgentNextHandlersModule {
 }

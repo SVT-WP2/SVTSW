@@ -4,6 +4,7 @@ import { LogLevel } from '@nestjs/common'
 export const SVT_WP_AGENT_NEXT_DEFAULT_HTTP_PORT = 7686
 export const SVT_WP_AGENT_NEXT_DEFAULT_STATE_INTERVAL_MS = 5000
 export const SVT_WP_AGENT_NEXT_DEFAULT_DB_TIMEOUT_MS = 5000
+export const SVT_WP_AGENT_NEXT_DEFAULT_TOOL_LOG_LEVEL = 'INFO'
 
 /** Typed configuration of the application, built once from the validated environment. */
 export type SvtWpAgentNextConfig = {
@@ -21,8 +22,14 @@ export type SvtWpAgentNextConfig = {
         /** `host:port`, the shape the Kafka client expects. */
         brokers: string[]
     }
-    /** The tool runs on its simulator: `agent.mock` of the state. */
+    /** The tool runs on its simulator (`serve --mock`), and `agent.mock` of the state is true. */
     toolMock: boolean
+    /** The program of the tool and its first words (`SVT_WP_AGENT_NEXT_TOOL_COMMAND`); `serve` or `describe` follows. */
+    toolCommand: string[]
+    /** `--log-level` of the tool, in capitals. */
+    toolLogLevel: string
+    /** The child processes (the tool and `describe`) get `WPTOOL_TESTING=1`: the test commands of the tool. */
+    toolTesting: boolean
     /** `APP_VERSION`, else the version of `package.json` when started by npm, else `local`. */
     version: string
 }

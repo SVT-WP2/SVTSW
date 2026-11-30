@@ -11,7 +11,8 @@ info:
     document, the command entry, the requirement and hint keys, the nine statuses).
 
     The whole contract is written here from the start, so that the mock agent and the UI can be built against it. The
-    real agent answers `GetState` since #428; each other message says which ticket makes the real agent answer it. Until
+    real agent answers `GetState` since #428 and `GetCommands` since #429; each other message says which ticket makes the
+    real agent answer it. Until
     then the real agent answers it `BadRequest`, `Unknown request type: <type>`. Each of those tickets takes its note out,
     and corrects this file where its work shows that it must change.
 
@@ -202,9 +203,11 @@ paths:
         `RestartTool` (level `Developer`; no parameters; ends the tool process and starts it again, also while a command
         runs: the way out when the tool hangs). `ShowStatus` stays a tool command: the "read the machine now" of the page.
         `OpenProject` and `InitProbing` are listed without `waferOrientation` and `probeCardOrientation`: the agent adds
-        the orientations of the DB. While the tool's `describe` has not worked, the list has only the three agent commands
-        and `toolVersion` is `null`. No user needed.
-        **Not answered by the real agent before #429** (`BadRequest`, `Unknown request type: GetCommands`).
+        the orientations of the DB. The agent runs `describe` as a process of its own at its start, again after every later
+        start of the tool, and every `SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS` while it has never worked. While it has not
+        worked, the list has only the three agent commands and `toolVersion` is `null`; a later run that fails keeps the
+        last list. The test commands of the tool (names that start with `_`, group `Testing`) are listed only when the
+        agent runs with `SVT_WP_AGENT_NEXT_TOOL_TESTING=true`. No user needed. Answered by the real agent since #429.
       requestBody:
         content:
           application/json:
@@ -915,7 +918,9 @@ components:
         tool:
           type: object
           required: [running, version, startedAt, restarts, lastExit]
-          description: "The tool process `wptool serve` (from #429; until then not running)."
+          description: >-
+            The tool process `wptool serve`, which the agent starts at its start and again after an end that it did not ask
+            for: after 1 s, 2 s, 5 s, 10 s, then every 30 s (a run of 60 s starts that schedule again).
           properties:
             running:
               type: boolean
@@ -929,7 +934,7 @@ components:
               nullable: true
             restarts:
               type: integer
-              description: How often the tool was started again in this run of the agent.
+              description: How often the tool was started again in this run of the agent (the starts after the first).
             lastExit:
               type: object
               nullable: true
@@ -948,14 +953,18 @@ components:
         connection:
           type: object
           required: [connected, address, port, since, addressChanged, lastError]
-          description: "The connection of the tool to the machine (from #430; until then not connected)."
+          description: >-
+            The connection of the tool to the machine, from the `status` events of the tool: `connected` follows them, and
+            the end of the tool ends it. The agent never connects by itself; `Initialize` (#430) connects.
           properties:
             connected:
               type: boolean
             address:
               type: string
               nullable: true
-              description: What the tool is connected to; `null` while not connected.
+              description: >-
+                What the tool is connected to: what the agent asked for (`Initialize`, #430), else what the tool reports
+                (`mock` on its simulator); `null` while not connected.
             port:
               type: integer
               nullable: true
@@ -969,7 +978,14 @@ components:
             lastError:
               type: string
               nullable: true
-              description: Why the connection ended or could not be made.
+              description: >-
+                Why the connection ended or could not be made; `null` from a new connection on. The texts of the tool
+                process: `The connection to the machine was lost` (the tool found it dead; not after `Disconnect`),
+                `The tool ended while connected (<exit>): SENTIO may be left in remote mode. Connect again, or give it back
+                on its own screen.` (an end that was not a clean exit code 0 while connected), `The tool ended (<exit>)`,
+                and `The tool did not start: <reason>`. `<exit>` is `exit code <n>` or `signal <name>`. The warning that
+                SENTIO may be left in remote mode stays until a new connection: a later end of the tool, or a start that
+                fails, does not replace it (`tool.running`, `tool.lastExit` and `tool.restarts` show those).
         session:
           allOf:
             - $ref: "#/components/schemas/WpAgentStateSession"
