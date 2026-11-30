@@ -5,7 +5,7 @@ import { SVT_WP_AGENT_NEXT_TESTING_GROUP } from '../commands'
 import { SVT_WP_AGENT_NEXT_MOCK_TOOL_CODES } from './svt-wp-agent-next-mock-params'
 
 
-/** The test command of the mock. The real agent does not know it: it answers 404. */
+/** The test command of the mock. The real agent does not know it: from #430 on it answers 404. */
 export const SVT_WP_AGENT_NEXT_MOCK_COMMAND = '_Mock'
 
 /** The actions of `_Mock`: each puts the mock into a state that the page must show. */

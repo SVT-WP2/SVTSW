@@ -19,8 +19,8 @@ info:
     The mock agent (#441, `WPAgentNext/docs/mock.md`) answers this whole contract with a simulated machine, and its
     sessions, setup, alignment and users in memory, with the texts of the real agent's tickets. Its state has
     `agent.mock: true`, and its command list has one command more, `_Mock` (group `Testing`), which puts it into the
-    states that a client must show; the real agent answers `_Mock` `NotFound`, `Unknown command: _Mock`. A mock and a
-    real agent never serve the same machine name on one broker.
+    states that a client must show; the real agent does not know it (from #430 on it answers `NotFound`,
+    `Unknown command: _Mock`). A mock and a real agent never serve the same machine name on one broker.
 
     ### Naming
     - A path is `/<topic>/<message type>`. The reply goes to the topic that the request names (`kafka_replyTopic`); a

@@ -89,9 +89,16 @@ SVT_WP_AGENT_NEXT_MACHINE_NAME="CERN WP" SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID=1 \
 SVT_WP_AGENT_NEXT_MOCK_USERS=docs/mock-users.example.json npm run start:mock
 ```
 
-A mock and a real agent must not serve the same machine name on one broker. How to start it next to your own database,
-the users file, `_Mock`, what it does not simulate, and how to make the copy of `wptool describe` again when the tool
-changes: [docs/mock.md](docs/mock.md). A ticket that changes the contract changes the mock in the same pull request.
+A mock named after a machine of your own local database, with the id of its record (`<id>`), and every user id an
+active `Developer` (no users file; the mock reads and writes nothing in that database):
+
+```bash
+SVT_WP_AGENT_NEXT_MACHINE_NAME=WPSIM SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID=<id> npm run start:mock
+```
+
+A mock and a real agent must not serve the same machine name on one broker. The PowerShell lines, the users file,
+`_Mock`, what it does not simulate, and how to make the copy of `wptool describe` again when the tool changes:
+[docs/mock.md](docs/mock.md). A ticket that changes the contract changes the mock in the same pull request.
 
 ## Layout
 

@@ -298,6 +298,26 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     process and its `describe`, a machine that does not answer, the 6 s of the old-agent check after a start, the DB
     agent (no record missing, no wafer without a load record), a session of the last run.
   - Windows: a heredoc with quotes inside a Bash tool call failed again ("unexpected EOF"); a script in a file works.
+- **#441 review.** No must-fix; the fixes are on the branch of [#445](https://github.com/SVT-WP2/SVTSW/pull/445), with the
+  findings in its "Review" section.
+  - `RestartTool` with a wrong parameter answered `500 Unexpected error while processing ExecuteCommand`; now the 400 of
+    the parameter check. A refusal of the mock is a `SvtWpAgentNextRequestError`: an error of another class reaches the
+    dispatcher as an unexpected one (500).
+  - **`requestId`** of `ExecuteCommand` is 1 to 64 characters of `A-Z a-z 0-9 . _ -` in the mock and in the contract
+    (`pattern`), as #430 and #441 say. **#435**: the BFF checks the same set (a UUID fits). **#430**: the comment of
+    `requestId` in `SvtWpAgentNextKafka` (`Shared/svt-ts-types`) still says only "1 to 64 characters"; align it when the
+    types change, with the comment of `EpicWpAgentStateAgent.mock` ("the tool runs on its simulator": it is true for the
+    mock agent too, as the contract says).
+  - **A lint rule keeps the mock out of the agent**: outside `src/main.mock.ts`, `src/modules/mock/` and the specs,
+    `npm run lint` refuses an import whose path has a `mock` folder. #429 works in `src/modules/commands/` next to
+    `mock/data/`: its code reads `describe` from the tool, never from the mock's copy (its specs may use the copy).
+  - The mock imports `SvtWpAgentNextLifecycle` from its file, not from the barrel `src/app`: the barrel's `AppModule`
+    runs the agent's `ConfigModule.forRoot` when it is imported. `dist/main.mock.js` has no `AppModule` now.
+  - **#429**: once CI has Python, add a spec that compares `src/modules/mock/data/wptool-describe.json` with
+    `wptool describe` of the checkout, so that the copy cannot fall behind the tool unseen. The review made the copy
+    again from `405-wp-tool` at `6baaffcb` (Python 3.15 in a venv outside the checkout): the same JSON.
+  - Windows PowerShell 5.1: `>` of a native program writes UTF-16, so `python -m wptool describe > file` there gives a
+    file that is not the tool's JSON; `cmd /c "python -m wptool describe > file"` keeps the bytes (docs/mock.md).
 
 ## Facts
 

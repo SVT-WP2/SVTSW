@@ -138,8 +138,10 @@ with a message that names the entry. Use made-up names: the repository is public
 ## The test command `_Mock`
 
 `_Mock` is in the command list of the mock only (group `Testing`, level `User`, `changesMachine: false`). It needs a user
-and nothing else, so it works while a command runs; it sets neither `operation` nor `lastResult`. The real agent answers
-it `404 Unknown command: _Mock`. Its parameter `action`:
+and nothing else, so it works while a command runs; it sets neither `operation` nor `lastResult`. The real agent does not
+know it: from [#430](https://github.com/SVT-WP2/SVTSW/issues/430) on it answers `404 Unknown command: _Mock` (before
+#430 it answers every `ExecuteCommand` `400 Unknown request type: ExecuteCommand`), and nothing of the mock is in its
+bundle (`npm run lint` refuses an import of `modules/mock/` outside the mock). Its parameter `action`:
 
 | `action` | Other parameters | Does |
 |---|---|---|
@@ -188,6 +190,13 @@ The mock is useful only while it behaves like the contract (A22):
   cd WPTool
   python -m pip install -r requirements.txt
   python -m wptool describe > ../WPAgentNext/src/modules/mock/data/wptool-describe.json
+  ```
+
+  In Windows PowerShell, let `cmd` write the file: PowerShell's own `>` writes UTF-16, which is not the JSON that the
+  tool wrote (its UTF-8 bytes, with `µ` in some summaries).
+
+  ```powershell
+  cmd /c "python -m wptool describe > ..\WPAgentNext\src\modules\mock\data\wptool-describe.json"
   ```
 
   (without `WPTOOL_TESTING=1`: the test commands of the tool are not the mock's). Then run `npm test`: the specs of the
