@@ -406,7 +406,8 @@ chuck is, and refuses unless SENTIO reports one of these pairs:
 - Any other answer is `409 The chuck is not in separation (SENTIO reports '<hint>' in <area>): run MoveChuckSeparation
   first`. The work area is asked only when the hint alone does not decide (`In Default`); for `In Contact` the
   message has no area.
-- An error of the query is `503 No answer from the machine to the position query: <text>`.
+- An error of the query is `503 No answer from the machine to the position query: <text>` (a timeout, or a connection
+  that was lost, has its own 503 text: see "When SENTIO does not answer").
 - Nothing switches it off. Nothing is sent to the machine after a refusal (but `local_mode()`).
 - The run on WPMIT confirms the pairs; a pair is added only from such a run.
 
@@ -450,11 +451,11 @@ vanished machine is found by the keepalive of the shared driver while nothing wa
 **An early end.** When the operating system ends a read before the 15 minutes with its timeout error (`ETIMEDOUT`: on
 Linux the keepalive of the socket, or the 30 s above, found SENTIO gone), the request answers `503 The connection to
 SENTIO was lost: <error>. Run Initialize again.` instead of the text of the 15 minutes, and the connection is closed in
-the same way (`*LOCAL`, the close, a `status` event). Two cases keep the text of an ordinary failure, and the alive
-check after the request closes the connection all the same, with the same `status` event: the position query
-(`get_chuck_position`, the first query of the separation check before every move), whose error the SENTIO driver
-turns into a text (`503 No answer from the machine to the position query: [Errno 110] Connection timed out`); and on
-Windows the keepalive, which ends a read with another error (Windows documents `WSAENETRESET`).
+the same way (`*LOCAL`, the close, a `status` event). The position query (`get_chuck_position`, the first query of the
+separation check before every move) is read the same way, although the SENTIO driver gives its error as a text
+(`Error: [Errno 110] Connection timed out`, `Error: [WinError 10060] ...`). On Windows the keepalive ends a read with
+another error (Windows documents `WSAENETRESET`): that is an ordinary failure, and the alive check after the request
+closes the connection, with the same `status` event.
 
 While the tool waits for an answer of a machine that is still there, `is_alive()` still says the connection is alive
 (the socket is open), and on Windows Ctrl+C and Ctrl+Break do not reach the tool until the wait ends. What a person

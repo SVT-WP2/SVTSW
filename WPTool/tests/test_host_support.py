@@ -26,7 +26,7 @@ from wptool import connection as connection_module
 from wptool import driver as driver_module
 from wptool.config import Config
 from wptool.connection import UNACKNOWLEDGED_TIMEOUT_S, Connection
-from wptool.driver import Machine, MachineTimeout, lost_text, timeout_text
+from wptool.driver import Machine, MachineTimeout, is_early_end, lost_text, timeout_text
 from wptool.engine import Engine, Request
 from wptool.simulator import SimulatedProber
 from wptool.state import ToolState
@@ -329,7 +329,8 @@ def os_timeout() -> TimeoutError:
 
 class EndsEarly:
     """A driver with a real TCP socket that answers the facts, until `ends` names a method: that call raises `error`
-    after `after_s`, as a read that the operating system ends."""
+    after `after_s`, as a read that the operating system ends. An `error` that is a text is the answer instead, as the
+    SENTIO driver's `get_chuck_position` gives an error ("Error: <error>")."""
 
     ANSWERS = {
         "get_current_index": "0,0,0",
@@ -360,6 +361,8 @@ class EndsEarly:
             self.calls.append(name)
             if name == self.ends:
                 time.sleep(self.after_s)
+                if isinstance(self.error, str):
+                    return self.error
                 raise self.error
             return self.ANSWERS.get(name)
 
@@ -397,18 +400,95 @@ def test_an_error_of_the_system_before_the_limit_is_a_lost_connection(early, sin
     assert sink.events == [status({"address": "127.0.0.1", "port": listener.port}, False)]
 
 
-def test_an_early_end_of_the_position_query_is_its_own_503_and_the_alive_check_closes(early, sink, listener):
-    """The SENTIO driver turns an error of `get_chuck_position` into the text "Error: <error>" (it catches every error),
-    so the separation check answers with its own 503, not the text of an early end. The alive check after the request
-    finds the socket dead, and the connection is closed with the status event all the same. (Whether the driver layer
-    should read that text as an early end is a question of the review of #426.)"""
-    driver = early.driver
-    driver.ANSWERS = {**EndsEarly.ANSWERS, "get_chuck_position": f"Error: {os_timeout()}", "is_alive": False}
+# The texts of an early end, as the SENTIO driver's get_chuck_position answers them ("Error: " and str() of the
+# exception), in the form of each system. Both forms are read on every system (`EARLY_END_ERRORS`).
+LINUX_EARLY_END = "[Errno 110] Connection timed out"
+WINDOWS_EARLY_END = (
+    "[WinError 10060] A connection attempt failed because the connected party did not properly respond after a period "
+    "of time, or established connection failed because connected host has failed to respond"
+)
+
+
+@pytest.mark.parametrize("error", [LINUX_EARLY_END, WINDOWS_EARLY_END], ids=["linux", "windows"])
+def test_an_early_end_of_the_position_query_is_a_lost_connection(early, sink, listener, error):
+    """The SENTIO driver turns an error of `get_chuck_position` (the first query of the separation check) into the
+    answer "Error: <error>". Before the limit, the text of the timeout error of the system is an early end, as for every
+    other read (review of #426): the lost text, nothing more sent, the connection closed, the status event."""
+    early.driver.error = f"Error: {error}"
+    early.driver.after_s = 0.1
+    early.driver.ends = "get_chuck_position"
     reply = execute(early, "_Move", x=15)
-    assert reply.error == {"code": 503, "message": f"No answer from the machine to the position query: {os_timeout()}"}
-    assert driver.calls[-4:] == ["get_chuck_position", "is_alive", "local_mode", "disconnect"]
+    assert reply.error == {"code": 503, "message": f"The connection to SENTIO was lost: {error}. Run Initialize again."}
+    # The connection is closed as after a timeout, without an alive check: nothing more but *LOCAL and the close.
+    assert early.driver.calls[-3:] == ["get_chuck_position", "local_mode", "disconnect"]
     assert not early.connection.is_open
     assert sink.events == [status({"address": "127.0.0.1", "port": listener.port}, False)]
+
+
+def test_an_early_end_of_the_position_query_in_the_facts_stops_the_read(early, sink, listener):
+    """In the read of the facts, the queries after the early end are not sent; the command keeps its Success."""
+    early.driver.error = f"Error: {LINUX_EARLY_END}"
+    early.driver.after_s = 0.0
+    early.driver.ends = "get_chuck_position"
+    reply = execute(early, "LocalMode")
+    assert reply.ok, reply
+    lost = lost_text(LINUX_EARLY_END)
+    assert reply.data["facts"]["errors"][0] == f"get_chuck_position: {lost}"
+    assert all(text.endswith(lost) for text in reply.data["facts"]["errors"])
+    assert early.driver.calls[-3:] == ["get_chuck_position", "local_mode", "disconnect"]
+    assert not early.connection.is_open
+    assert sink.events == [status({"address": "127.0.0.1", "port": listener.port}, False)]
+
+
+def test_the_same_text_of_the_position_query_after_the_limit_is_the_timeout(early):
+    early.connection.machine.answer_timeout_s = 0.5
+    early.driver.error = f"Error: {LINUX_EARLY_END}"
+    early.driver.after_s = 1.0
+    early.driver.ends = "get_chuck_position"
+    reply = execute(early, "_Move", x=15)
+    assert reply.error == {"code": 503, "message": timeout_text(0.5)}
+    assert not early.connection.is_open
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        # SENTIO's own refusal, with no errno.
+        "The chuck position is not known",
+        # An error of the system that is not its timeout: an ordinary failure, the alive check decides.
+        "[Errno 104] Connection reset by peer",
+        "[WinError 10054] An existing connection was forcibly closed by the remote host",
+    ],
+)
+def test_another_error_of_the_position_query_is_still_the_503_of_the_separation_check(early, sink, error):
+    early.driver.error = f"Error: {error}"
+    early.driver.after_s = 0.0
+    early.driver.ends = "get_chuck_position"
+    reply = execute(early, "_Move", x=15)
+    assert reply.error == {"code": 503, "message": f"No answer from the machine to the position query: {error}"}
+    # The alive check found the connection alive (the fake's answer): it stays, no event, the machine given back.
+    assert early.driver.calls[-3:] == ["get_chuck_position", "is_alive", "local_mode"]
+    assert early.connection.is_open
+    assert not early.connection.machine.timed_out
+    assert sink.events == []
+
+
+@pytest.mark.parametrize(
+    "text, early_end",
+    [
+        (LINUX_EARLY_END, True),
+        (WINDOWS_EARLY_END, True),
+        ("[Errno 104] Connection reset by peer", False),
+        ("[WinError 10054] An existing connection was forcibly closed by the remote host", False),
+        ("[WinError 10052] The connection has been broken due to keep-alive activity", False),
+        ("timed out", False),
+        ("Errno 110 Connection timed out", False),
+        ("The chuck failed [Errno 110]", False),
+        ("", False),
+    ],
+)
+def test_the_texts_of_an_early_end(text, early_end):
+    assert is_early_end(text) is early_end
 
 
 def test_the_same_error_after_the_limit_is_the_timeout(early, monkeypatch):

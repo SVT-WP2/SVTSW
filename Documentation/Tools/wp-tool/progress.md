@@ -594,9 +594,11 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   `tests/test_xy_commands.py::test_a_timeout_in_the_middle_of_the_loop_is_503_and_nothing_more_is_sent` fakes it at
   once, and with the time alone it would read as an early end. The text is in `MachineTimeout(seconds, lost)`
   (`wptool/driver.py`, `lost_text`), so the separation check keeps it, and later calls of the same request are refused
-  with it (`Machine.lost`). The answer `Error: ...` of the SENTIO driver's `get_chuck_position` (it catches every
-  error) is read as before: an `ETIMEDOUT` there is a failed query (503 of the position query, or an error of the
-  facts), and the alive check after it finds the connection dead.
+  with it (`Machine.lost`). The answer `Error: <error>` of the SENTIO driver's `get_chuck_position` (it catches every
+  error) is read the same way since the review of #440 (the owner's answer): the text of the system's timeout error
+  before the limit (`[Errno 110] ...` on Linux, `[WinError 10060] ...` on Windows; `wptool.driver.EARLY_END_ERRORS`,
+  `is_early_end`) is an early end, `Error: timed out` or any `Error:` answer after the limit the timeout, any other
+  `Error:` answer an ordinary failure (`MachineError`).
 - **#426: a dead connection is closed with `Connection.close()`**, as on the timeout path: `*LOCAL` (it waits for no
   answer; on a dead socket it fails at once, and the driver layer logs it), `disconnect()`, the lock. On the simulator
   the dropped link refuses `*LOCAL`, so the calls are `is_alive`, `disconnect`.
@@ -987,14 +989,13 @@ reuse.
   (`wptool.simulator.METHODS` and `LIBRARY_METHODS`), not `is_alive` nor `disconnect`.
 - **#426, the Python client:** `wptool.client.WpToolClient` has no option for `--no-log-file`; its `command` option can
   pass it. Nothing else of the client changed.
-- **#426 review, for the agent: the `status` event is the signal of a lost machine, not the text of the reply.** An
-  early end of the position query (`get_chuck_position`, the first query of the separation check before every move)
-  answers `503 No answer from the machine to the position query: [Errno 110] Connection timed out`, not `The connection
-  to SENTIO was lost: ...`: the SENTIO driver catches every error of that query and gives it as the text `Error:
-  <error>`. The alive check after the request closes the connection all the same, and the `status` event with
-  `proberConnected: false` follows. Whether the driver layer should read that text as an early end is an open question
-  of the review of #440. On Windows the keepalive ends a read with `WSAENETRESET` (an `OSError`, not a `TimeoutError`):
-  an ordinary failure, then the same close by the alive check.
+- **#426 review, for the agent: the early end of the position query.** `get_chuck_position` (the first query of the
+  separation check before every move) gives its error as the text `Error: <error>` (the SENTIO driver catches every
+  error of that query); the driver layer reads the timeout error of the system in it as an early end, like every other
+  read: `503 The connection to SENTIO was lost: [Errno 110] Connection timed out. Run Initialize again.` The text of a
+  reply is still not the only signal: on Windows the keepalive ends a read with `WSAENETRESET` (an `OSError`, not a
+  `TimeoutError`), an ordinary failure, and the alive check after the request closes the connection. In every case the
+  `status` event with `proberConnected: false` follows: take it as the signal of a lost machine.
 - **#426 review, tests to reuse:** `FakeSentio.refused` of `tests/test_timeout.py` makes the fake SENTIO refuse a
   command with an error code (the SENTIO library then raises `ProberException`), so the alive check of the real shared
   driver (select and a peek) is tested on a live connection there, not only the simulator's flag. The fixture

@@ -9,7 +9,7 @@ only place in the tool that reaches it.
 - It returns Python values: it reads the text answers of the SENTIO driver (`get_current_index()` gives
   "index,col,row", the layer gives `(index, col, row)`; `get_dies_number()` gives "n" or "n,...", the layer gives n).
 - The answer `Error: ...` of `get_chuck_position()` (the SENTIO driver returns it when the query raises) becomes a
-  `MachineError`, as an exception of any other query.
+  `MachineError`, as an exception of any other query; a timeout or an early end in it is read as below.
 - `touched` becomes true at the first call of any method but `is_alive()`: the engine then gives the machine back with
   `local_mode()` at the end of the request (D16). `is_alive()` sends nothing to SENTIO (the SENTIO driver looks at its
   socket), so it does not count as touching the machine (#426): the alive check after a failed request never makes
@@ -28,8 +28,11 @@ only place in the tool that reaches it.
   keepalive of the socket or `TCP_USER_TIMEOUT` gives when the peer is gone) is not "no answer within 900 s": the call
   raises `MachineTimeout` with the text `The connection to SENTIO was lost: <error>. Run Initialize again.` (503), and
   the connection is closed as after a timeout. Python's own socket timeout has no errno: it always comes at the limit.
-  The answer `Error: [Errno 110] ...` of `get_chuck_position()` (the SENTIO driver turns the error into a text) is a
-  `MachineError` as before: the alive check of the engine after the request closes that connection.
+  The SENTIO driver turns every error of `get_chuck_position()` into the answer `Error: <error>`; the layer reads it
+  the same way: `Error: timed out` (Python's own timeout), or any `Error:` answer after the limit, is the timeout; the
+  text of the operating system's timeout error before the limit (`[Errno 110] Connection timed out` on Linux,
+  `[WinError 10060] ...` on Windows: `EARLY_END_ERRORS`) is an early end. Any other `Error:` answer is a
+  `MachineError`, as above.
 - On Linux the layer also limits how long SENTIO may leave data unacknowledged (`TCP_USER_TIMEOUT`, #426;
   `wptool.connection.UNACKNOWLEDGED_TIMEOUT_S`): after a power cut or a pulled cable the system would repeat a request
   for about 15 minutes, and the keepalive does not run while data waits for an acknowledgement. A long command is not
@@ -40,7 +43,9 @@ Only the methods that the commands of step 1 need. A step-2 command that needs a
 
 from __future__ import annotations
 
+import errno
 import logging
+import re
 import socket
 import sys
 import time
@@ -57,6 +62,13 @@ NO_ANSWER = ("local_mode", "disconnect")
 LAST_SEND_TIMEOUT_S = 2.0
 # The text of Python's socket timeout, which the SENTIO driver returns as "Error: timed out" from get_chuck_position.
 TIMED_OUT_TEXT = "timed out"
+# The errors of the operating system that end a read because the peer is gone (#426), by the form in which Python
+# writes them ("[Errno 110] Connection timed out", "[WinError 10060] ..."): ETIMEDOUT (110 on Linux, and the errno of
+# this system) and WSAETIMEDOUT (10060, Windows); on its own system Python makes each a `TimeoutError` with its errno.
+# Both forms are read on every system (a text of the other form never comes there). The SENTIO driver returns them as
+# "Error: <error>" from get_chuck_position.
+EARLY_END_ERRORS = {"Errno": frozenset({110, errno.ETIMEDOUT}), "WinError": frozenset({10060})}
+OS_ERROR_TEXT = re.compile(r"\[(Errno|WinError) (\d+)\]")
 
 
 def _sentio_get_project(driver: Any) -> Any:
@@ -111,6 +123,13 @@ def timeout_text(seconds: float) -> str:
 
 def lost_text(error: str) -> str:
     return f"The connection to SENTIO was lost: {error}. Run Initialize again."
+
+
+def is_early_end(error: str) -> bool:
+    """True for the text of an error of the operating system that ends a read because the peer is gone (#426):
+    `[Errno 110] Connection timed out`, `[WinError 10060] ...` (`EARLY_END_ERRORS`), as `str()` of the exception."""
+    match = OS_ERROR_TEXT.match(error)
+    return match is not None and int(match.group(2)) in EARLY_END_ERRORS[match.group(1)]
 
 
 class Machine:
@@ -210,14 +229,16 @@ class Machine:
         except Exception as e:
             log.warning("machine: %s(%s) failed: %s", method, shown, _text(e))
             raise
-        if (
-            self.answer_timeout_s is not None
-            and isinstance(answer, str)
-            and answer.startswith("Error:")
-            and (answer[len("Error:"):].strip() == TIMED_OUT_TEXT or time.monotonic() - started >= self.answer_timeout_s)
-        ):
-            # get_chuck_position of the SENTIO driver turns its exception into the text "Error: <text>".
-            self._timeout(method, shown)
+        if self.answer_timeout_s is not None and isinstance(answer, str) and answer.startswith("Error:"):
+            # get_chuck_position of the SENTIO driver turns its exception into the text "Error: <text>": read as the
+            # exception itself would be (see the module).
+            error = answer[len("Error:"):].strip()
+            if error == TIMED_OUT_TEXT or time.monotonic() - started >= self.answer_timeout_s:
+                self._timeout(method, shown)
+            if is_early_end(error):
+                # The read ended before the limit (#426): the peer is gone, not slow.
+                self.lost = error
+                self._timeout(method, shown)
         return answer
 
     def _function(self, method: str) -> Callable[..., Any]:
