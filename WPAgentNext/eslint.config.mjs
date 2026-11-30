@@ -160,4 +160,19 @@ export default tseslint.config(
             'unused-imports/no-unused-imports': 'error',
         },
     },
+    {
+        // The agent imports nothing of the mock agent (A22, #441): only the mock's entry point, the mock's own files and
+        // the specs may import from `modules/mock/`, so that `dist/main.js` never carries it.
+        files: ['src/**/*.ts'],
+        ignores: ['src/main.mock.ts', 'src/modules/mock/**', 'src/**/*.spec.ts'],
+        rules: {
+            'no-restricted-imports': ['error', {
+                paths: [RXJS_RX_RESTRICTED_PATH],
+                patterns: [{
+                    group: ['**/mock', '**/mock/**'],
+                    message: 'The agent imports nothing of modules/mock/ (A22): the mock is the second entry point only (docs/mock.md).',
+                }],
+            }],
+        },
+    },
 )

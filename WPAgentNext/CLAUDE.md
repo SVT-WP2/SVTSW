@@ -15,11 +15,15 @@ npm start                  # watch build + run, .env.development (machine WPSIM,
 ```
 
 ```bash
+npm run start:mock         # the mock agent (docs/mock.md): the same app with a simulated machine in memory
+```
+
+```bash
 npm run pre-pull-request   # lint + typecheck + unit tests — run this before opening a PR
 ```
 
 ```bash
-SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e   # the Kafka spec, against the e2e broker on 9185 (.env.test)
+SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e   # the Kafka specs (the agent, the mock), against the e2e broker on 9185 (.env.test)
 ```
 
 ## Code style
@@ -44,7 +48,12 @@ barrel. The whole app is `strict`.
 - **The contract file is the authority.** `../Documentation/Kafka/svt.wp-agent-next.kafka.yaml` is the Kafka interface
   of this agent: a change of the behaviour changes it in the same pull request, with its types in
   `../Shared/svt-ts-types` (`SvtWpAgentNextKafka` in `kafka/`, the shapes that the UI shows in `main/src/wp-agent/`).
-  A change of the contract changes the mock agent (#441) too (A22).
+  A change of the contract changes the mock agent (#441, `src/modules/mock/`, [docs/mock.md](docs/mock.md)) in the
+  same pull request (A22). The specs check every reply against the shapes of `src/modules/contract/`, which follow the
+  types.
+- **Two entry points.** `src/main.ts` is the agent, `src/main.mock.ts` the mock agent; every build makes both. The
+  agent imports nothing of `modules/mock/` (`npm run lint` refuses such an import outside the mock and the specs). The
+  command list is built in one place, `src/modules/commands/`, for both.
 - **One instance serves a machine.** Only an active instance (its consumer holds the partition of the request topic)
   sends state events and reads the DB; a standby one waits. A start step of an active agent goes into the listeners of
   `SvtWpAgentNextInstanceService.onActive`, a step it gives up into `onInactive`.
