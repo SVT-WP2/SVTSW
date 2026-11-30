@@ -18,7 +18,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | not started | | |
 | [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | not started | | |
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
-| [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | not started | | |
+| [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | not started | | |
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | not started | | |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
@@ -287,6 +287,48 @@ fixes:
   2 s (409 for `Initialize` and `MoveChuckXY`; the fake tool has no `MoveChuckWide`), and `Initialize` again 10 s after
   the last one. The look every 30 s for a topic that appears later is in the unit spec, so the broker spec does not wait
   30 s. It deletes the topic before and after it runs.
+
+**#435 (U1).** The BFF module `UI/apps/epic-measure-api/src/modules/wp-agent/`, its routes, the consumer of the state
+events and the stream are as the ticket says. Additions and fixes:
+
+- **The general send helper** is `sendEpicKafkaRequest(client, topic, message)` (with `toEpicKafkaRecord` and
+  `EpicKafkaRecord`) in `src/common/kafka/epic-kafka-request.models.ts`. `sendEpicDbAgentRequest` and
+  `toEpicDbAgentKafkaRecord` call it; their callers and their spec did not change.
+- **The connect check** reads the reply topics of each client from NestJS's protected `responsePatterns`
+  (`epicKafkaClientReplyTopics`): a client is ready when it holds a partition of each of them (a client with none is
+  ready). Its unit spec got the reply topic on its fake clients, and two cases.
+- **The topics** are `EPIC_MEASURE_API_KAFKA_TOPICS` (the BFF) and `E2E_KAFKA_TOPICS` (the harness), the WP agent's from
+  `SvtWpAgentNextKafka.TOPIC_SETTINGS`. The unit spec of `ensureEpicMeasureApiKafkaTopics` got the WP topics in the
+  lists of the broker of its two cases, and a third case.
+- **The waits are a provider** (`EpicWpAgentSettings`, token `EpicWpAgentSvc.SETTINGS`, the values of the ticket in
+  `EPIC_WP_AGENT_SETTINGS`), so that the e2e spec sets short ones. `TestSetup.init(customize)` takes a change of the
+  testing module; `TestSetup.provider(token)` and `TestSetup.url` are new. **`TestSetup.close()` stops the consumer of
+  the state events together with the Kafka clients**: else its stop (kafkajs waits for the fetch in flight) came after
+  theirs, and every spec file closed in 9.4 s instead of 4.8 s.
+- **The machine name** is trimmed, and the BFF sends the trimmed name. Its rule (`EPIC_WP_AGENT_MACHINE_NAME_MAX_LENGTH`,
+  100) and the rule of a `requestId` (`EPIC_WP_AGENT_REQUEST_ID_PATTERN`) are in `svt-ts-types`, `wp-agent/rules/`.
+- **The BFF checks only the shape of a body** (with `TransformKeepPlainValue` on every member): a text `process`, a
+  boolean `takeOver`, an integer or `null` for `waferId` and `probeCardId` (the key is required), a text or `null` for
+  `orientation`, an object `params`. The values (the process of 1 to 50 characters after trimming, the orientations, the
+  command and its parameters) are the agent's to check, with its texts.
+- **The types**: `EpicWpAgentExecuteCommandRequest`, `EpicWpAgentOpenSessionRequest`, `EpicWpAgentSetLoadedWaferRequest`,
+  `EpicWpAgentSetInstalledProbeCardRequest`; `EpicWpAgentMachineState` (`GET state` and the data of the stream),
+  `EpicWpAgentCommandList`, `EpicWpAgentExecuteCommandResponse` (`...Done | ...Pending`), `EpicWpAgentSessionResponse`,
+  `EpicWpAgentSetLoadedWaferResponse`, `EpicWpAgentSetInstalledProbeCardResponse`, `EPIC_WP_AGENT_EVENTS_PING`. The
+  answer DTOs exist for Swagger only (the state as `object`); the BFF answers the keys of the type, never extra keys of
+  a reply. The state document is passed on as the agent sent it.
+- **A reply of `GetState` that an event overtook is not kept**: a state of the same run (`agent.startedAt`) with a
+  lower `seq` than the one kept. `GET state` then answers what is kept.
+- **Texts the ticket does not give**: `The WP agent of <name> is not online: it sent no state in the last 15 s. Check
+  that it runs, then send the command again` (503 of `POST commands`); `The WP agent of <name> sent a reply that the BFF
+  cannot read` (500: no envelope, a `Success` without data, a `GetState` without a readable state); `The WP agent of
+  <name> answered <status>` (a refusal without a message); `wpMachineName must be the name of a machine: 1 to 100
+  characters after trimming` (400); the text of a wrong `requestId` is the mock's.
+- **The consumer of the state events** tries again every 5 s after a start that failed or a crash that kafkajs does not
+  restart, and says so once; kafkajs's own log is off for it. It ends the streams when the module stops (`stopped$`),
+  so that the HTTP server can close.
+- **nginx**: a `location` of its own for the events route (a regular expression, so it wins over `/api/`).
+- The title of the Routes spec did not change; no test of the existing routes changed.
 
 ## Notes for later tickets
 
@@ -630,6 +672,44 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - Docs: the contract's empty lines, long lines of README.md and architecture.md, and `noOldAgent` in messages.md (it
     reads the consumer's `topic` and join time too, not only the state).
 
+- **#435: the BFF.** Where things are: [UI/docs/ARCHITECTURE.md §11](../../../UI/docs/ARCHITECTURE.md#11-the-wp-agent)
+  (the routes, the statuses, "online", the stream and its format, nginx, the DB agent away),
+  `UI/apps/epic-measure-api/src/modules/wp-agent/`, the types in `Shared/svt-ts-types/main/src/wp-agent/`
+  (`requests/`, `responses/`, `rules/`), the DTOs in `UI/libs/epic/entities/src/wp-agent/`, the recipe "A route that
+  talks to the WP agent" (Recipe 7 of `UI/docs/RECIPES.md`).
+  - **#436: the routes** take the `name` of the machine record, URL-encoded (`encodeURIComponent`); the page
+    `/wp-machines/details/:wpMachineId` reads the record first. Every answer type is in `svt-ts-types` (`EpicWpAgent*`);
+    Angular code never imports `svt-ts-types/kafka`.
+  - **#436: the stream** is `new EventSource('/api/wp-agent/machines/<name>/events')` (same origin: the cookie goes with
+    it). A state is the `onmessage` event (no type), its data the JSON of `EpicWpAgentMachineState`
+    (`{ online, receivedAt, state }`, `state` may be `null`). The `ping` events have no data, so an `EventSource`
+    dispatches nothing for them. The first event is the state that the BFF has now; `online: false` comes once after
+    15 s without a state. An answer that is not a stream (a `401` without a session, the `502` of nginx while the BFF is
+    down) ends the `EventSource` (`readyState` `CLOSED`, the browser does not try again): then ask `GET .../state`
+    every 2 s (A18), and open the stream again later. After a dropped connection the `EventSource` connects again by
+    itself, and the first event is again the state now (the BFF ignores `Last-Event-ID`).
+    The interceptor of the UI does not see the stream: a `401` of it must be handled by the page.
+  - **#437: `POST commands`** answers `200` with the reply or `202 { requestId, pending: true }` after 20 s; `pending`
+    tells them apart without the status. The result of a pending command arrives in `lastResult` of the state with the
+    same `requestId` (and `operation.requestId` while it runs). The page may send its own `requestId`
+    (`crypto.randomUUID()`) to match it before the answer comes. While the agent is not online (no state in 15 s),
+    `503` at once and nothing is sent.
+  - **The statuses of the agent are HTTP statuses** with the agent's text as `message`; `Unauthorized` is `403`, never
+    `401`. No reply: `503 The WP agent of <name> does not answer` (3 s for the reads, 10 s for the session and the
+    setup).
+  - **When the DB agent is away** every route of the BFF answers `503` after the 30 s of the guard's cache, these too;
+    an open stream stays open and its states keep coming. A stream open when the session ends stays open.
+  - **Try it** with the mock agent next to the mock DB agent ([mock.md](../mock.md)): `npm run start::db-agent` and
+    `npm run start::api` in `UI/`, `npm run start:mock` in `WPAgentNext/` with `CERN WP`, id 1 and
+    `docs/mock-users.example.json`; log in as `admin` / `admin`. `_Mock hangNext` with `seconds: 30`, then any tool
+    command, gives the `202`. Two BFFs on one broker share the fixed reply groups (`epic-ui.*-client`): run one.
+  - **Tests**: the unit specs build the services by hand with a fake `ClientKafka` (`FakeWpAgentClient` in
+    `epic-wp-agent.service.spec.ts`) and fake timers; `src/modules/wp-agent/testing/` has a whole state document and a
+    reply. The e2e spec `test-e2e/wp-agent/` has a fake agent (`E2eFakeWpAgent`: a kafkajs consumer and producer)
+    and short waits through `TestSetup.init(customize)`.
+  - The last state event of an agent instance that stops can still come after a standby instance took over (#429);
+    the BFF keeps the newest state of the same run only, and takes a state of another run as it comes.
+
 ## Facts
 
 What was learned on the machine, or from a library, that the simulator or the plan had wrong or did not know.
@@ -685,6 +765,29 @@ What was learned on the machine, or from a library, that the simulator or the pl
   `mock:0`; after `_Sim dropConnection`, `Initialize` answers `503 The machine at mock:0 is not reachable`. With
   `WPTOOL_TEST_MACHINE=sim-over-tcp` and a listener of the test on `127.0.0.1`, `Initialize` replies with the address and
   port that it was sent.
+
+- **NestJS 11.0.12 `@Sse`** (#435, read in `@nestjs/core/router/sse-stream.js` and `router-response-controller.js`): the
+  response gets `Content-Type: text/event-stream`, `Connection: keep-alive`, `Cache-Control: private, no-cache,
+  no-store, must-revalidate, max-age=0, no-transform`, `Pragma: no-cache`, `Expire: 0`, `X-Accel-Buffering: no`, and a
+  first `\n`. Each event is `event: <type>` (only with a type), then `id: <n>` (a counter per stream when the event has
+  none), then `data:` lines only when `data` is truthy (an object as JSON), then a blank line: a `ping` with `data: ''`
+  is `event: ping\nid: <n>\n\n`. `request.on('close')` unsubscribes the Observable; an error becomes `event: error`
+  and ends the response. No comment line can be written.
+- **`EventSource`** (the HTML standard): an event whose data is empty is not dispatched; an answer that is not `200`
+  with `text/event-stream` ends it (`CLOSED`, no retry); a dropped connection is opened again.
+- **kafkajs 2.2.4** (#435): `consumer.disconnect()` waits for the fetch in flight (up to `maxWaitTimeInMs`, 5 s): two
+  consumers stopped one after the other take twice as long as two stopped together.
+- **ClientKafka** (NestJS 11.0.12): the reply topics of a client are in the protected `responsePatterns` (one entry per
+  `subscribeToResponseOf`, repeated when services share a client); the teardown of `send` removes the pending request
+  from `routingMap`, so the rxjs `timeout` drops it and a later reply finds nothing.
+- **nginx** (1.30.8 in the image): a `location ~` (regular expression) wins over the prefix `location /api/`, which has
+  no `^~`. `proxy_pass` without a URI in it passes the request URI unchanged (`CERN%20WP`). nginx takes
+  `X-Accel-Buffering` from the upstream and does not pass it to the browser.
+- **Measured on a laptop** (#435, the mock agent, the local broker): the stream through the nginx of the image for
+  150 s: 31 states 5 s apart and 9 pings, each state 40 to 43 ms after `receivedAt` (the clock of the container), none in
+  blocks; through the dev proxy of `npm run start::ui` for 130 s: 27 states and 8 pings, at most 1 ms after
+  `receivedAt`. `GET state` of a stopped agent: `online: false` in 3.02 s; `POST commands` then `503` in 85 ms. A BFF on a
+  new broker with no agent created the five topics and answered after 8 s.
 
 ## Open points
 
