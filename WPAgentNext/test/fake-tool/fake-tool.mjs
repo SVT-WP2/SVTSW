@@ -26,8 +26,9 @@
 //                                  character of several bytes (at: 'char')
 //   _Progress                      two progress events with the id, one with another id, then the reply
 //   _CloseInput { ms }             stops reading its input (a write to it is a broken pipe), replies, ends after ms
-//   _Orphan { ms }                 starts a child that keeps the output open for ms, then ends with exit code 5 and no
-//                                  reply: the output does not end with the process
+//   _Orphan { ms, stay }           starts a child that keeps the output open for ms, then ends with exit code 5 and no
+//                                  reply: the output does not end with the process. With stay: true it does not end
+//                                  (as _Hang), and logs `_Orphan: child <pid> runs` once the child runs
 //   anything else                  an Error 404 reply
 //
 // The environment:
@@ -99,7 +100,8 @@ function serve() {
     const reply = (request, data) => write({ id: request.id, status: 'Success', data })
     const failure = (request, code, message) => write({ id: request.id, status: 'Error', error: { code, message } })
     const status = () => write({ event: 'status', data: { machine: connected, proberConnected: connected !== null } })
-    const log = (level, text) => process.stderr.write(`2026-11-30 12:00:00,000 ${level} fake-tool: ${text}\n`)
+    // `then` runs once the line is in the pipe: a reply or an exit after it cannot overtake it.
+    const log = (level, text, then) => process.stderr.write(`2026-11-30 12:00:00,000 ${level} fake-tool: ${text}\n`, then)
     const record = (command, early) => {
         if (env.FAKE_TOOL_REQUESTS) {
             appendFileSync(env.FAKE_TOOL_REQUESTS, `${JSON.stringify({ command, early })}\n`)
@@ -209,16 +211,21 @@ function serve() {
         _Flood: (request) => {
             const line = `2026-11-30 12:00:00,000 DEBUG fake-tool: ${'x'.repeat(200)}\n`
             const lines = Math.ceil((request.params.bytes ?? 1024 * 1024) / line.length)
-            for (let i = 0; i < lines; i++) {
+            for (let i = 1; i < lines; i++) {
                 process.stderr.write(line)
             }
-            reply(request, { message: `Flooded ${lines} lines` })
-            done()
+            // The reply only once the last line is in the pipe (the callback of its write), as a tool whose writes block:
+            // a host that left the error output unread would never get it. Node may queue the writes of a pipe in memory.
+            process.stderr.write(line, () => {
+                reply(request, { message: `Flooded ${lines} lines` })
+                done()
+            })
         },
         _Log: (request) => {
-            log(request.params.level ?? 'INFO', request.params.text ?? 'a line')
-            reply(request, { message: 'Logged' })
-            done()
+            log(request.params.level ?? 'INFO', request.params.text ?? 'a line', () => {
+                reply(request, { message: 'Logged' })
+                done()
+            })
         },
         _ReplyAndExit: (request) => {
             // The exit right after the write (its callback: the bytes are in the pipe), so that the agent can see the
@@ -243,10 +250,17 @@ function serve() {
             done()
         },
         _Orphan: (request) => {
-            spawn(process.execPath, ['-e', `setTimeout(() => undefined, ${request.params.ms ?? 3000})`], {
+            const child = spawn(process.execPath, ['-e', `setTimeout(() => undefined, ${request.params.ms ?? 3000})`], {
                 stdio: ['ignore', 'inherit', 'inherit'],
                 windowsHide: true,
             })
+            if (request.params.stay) {
+                // The tool stays too, as _Hang: what ends it must end its child as well, or the output stays open.
+                hanging = true
+                setInterval(() => undefined, 1000)
+                child.on('spawn', () => log('INFO', `_Orphan: child ${child.pid} runs`))
+                return
+            }
             setTimeout(() => process.exit(5), 100)
         },
         _CloseInput: (request) => {
@@ -284,8 +298,8 @@ function serve() {
 `)
         }
         if (env.FAKE_TOOL_EXIT_AT_START) {
-            log('ERROR', 'exit at start')
-            process.exit(Number(env.FAKE_TOOL_EXIT_AT_START))
+            log('ERROR', 'exit at start', () => process.exit(Number(env.FAKE_TOOL_EXIT_AT_START)))
+            return
         }
         if (env.FAKE_TOOL_NO_READY === '1') {
             setInterval(() => undefined, 1000)

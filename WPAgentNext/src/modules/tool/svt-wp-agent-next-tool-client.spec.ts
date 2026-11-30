@@ -245,8 +245,10 @@ describe('SvtWpAgentNextToolClient', { timeout: 20_000 }, () => {
 
             const lines = Number(/Flooded (\d+) lines/.exec(String(data['message']))?.[1])
             expect(lines).toBeGreaterThan(4000)
-            const flood = logger.of('debug').filter((line) => line.startsWith('[wptool] 2026-11-30 12:00:00,000 DEBUG fake-tool: xxx'))
-            expect(flood).toHaveLength(lines)
+            // The reply and the error output come through two pipes: the last lines of the error output can come after the
+            // reply (Linux in CI: 105 of 4333 lines had come).
+            const flood = () => logger.of('debug').filter((line) => line.startsWith('[wptool] 2026-11-30 12:00:00,000 DEBUG fake-tool: xxx'))
+            await vi.waitFor(() => expect(flood()).toHaveLength(lines), { timeout: 5000 })
         })
 
         it('writes each line of the tool\'s log at its level', async () => {
@@ -256,9 +258,12 @@ describe('SvtWpAgentNextToolClient', { timeout: 20_000 }, () => {
             await client.request('_Log', { level: 'CRITICAL', text: 'broken' })
             await client.request('_Log', { level: 'INFO', text: 'news' })
 
-            expect(logger.of('warn')).toContain('[wptool] 2026-11-30 12:00:00,000 WARNING fake-tool: careful')
-            expect(logger.of('error')).toContain('[wptool] 2026-11-30 12:00:00,000 CRITICAL fake-tool: broken')
-            expect(logger.of('log')).toContain('[wptool] 2026-11-30 12:00:00,000 INFO fake-tool: news')
+            // The error output is a pipe of its own: a line of it can come just after the reply.
+            await vi.waitFor(() => {
+                expect(logger.of('warn')).toContain('[wptool] 2026-11-30 12:00:00,000 WARNING fake-tool: careful')
+                expect(logger.of('error')).toContain('[wptool] 2026-11-30 12:00:00,000 CRITICAL fake-tool: broken')
+                expect(logger.of('log')).toContain('[wptool] 2026-11-30 12:00:00,000 INFO fake-tool: news')
+            })
         })
 
         it('tells each status event with the command whose reply came before it', async () => {
