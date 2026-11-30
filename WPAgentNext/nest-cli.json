@@ -6,6 +6,7 @@
     "compilerOptions": {
         "builder": "webpack",
         "tsConfigPath": "tsconfig.app.json",
-        "deleteOutDir": true
+        "deleteOutDir": true,
+        "webpackConfigPath": "webpack.config.js"
     }
 }
