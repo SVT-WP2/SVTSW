@@ -2,7 +2,12 @@ import { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
 import { SvtWpAgentNextLineSplitter } from './svt-wp-agent-next-line-splitter'
-import { killSvtWpAgentNextToolTree, signalSvtWpAgentNextToolGroup, spawnSvtWpAgentNextToolChild } from './svt-wp-agent-next-tool-spawn'
+import {
+    killSvtWpAgentNextToolTree,
+    signalSvtWpAgentNextToolGroup,
+    spawnSvtWpAgentNextToolChild,
+    svtWpAgentNextToolGroupAlive,
+} from './svt-wp-agent-next-tool-spawn'
 import {
     svtWpAgentNextExitText,
     SvtWpAgentNextToolCommandName,
@@ -64,6 +69,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * - **The end of the tool** is the end of its output (`close`), or `endWaitMs` (2 s) after the `exit` event when the
  *   output does not end. Only then is the request in flight rejected: the reply of `Shutdown`, and of the last command
  *   after the input was closed, are written just before the exit, and the `exit` event can come before the last data.
+ *   On Linux, what still runs of the tool's process group then (a process that it started) is killed.
  * - **The start** waits for `ready`, at most `readyTimeoutMs` (30 s); without it the process is killed.
  * - **One request in flight.** A request is written when every earlier one has been answered; callers that come early
  *   wait in order. A reply with the id of the request in flight, or without an id (the tool could not read the line),
@@ -143,7 +149,8 @@ export class SvtWpAgentNextToolClient {
     /** Why the start failed (no process, no `ready` in time, or an end before it), for the log and the state. */
     startReason(): string {
         const exit = this.endOfTool ?? { code: null, signal: null }
-        return this.startError ?? `it ended before it was ready (${svtWpAgentNextExitText(exit)})`
+        return this.startError
+            ?? `it ended before it was ready (${svtWpAgentNextExitText(exit)}): its lines in the log of the agent ([wptool]) say why`
     }
 
     /** Called once with the `ready` event. Returns the function that removes the listener. */
@@ -248,7 +255,7 @@ export class SvtWpAgentNextToolClient {
         child.on('error', (error: Error) => {
             if (child.pid === undefined) {
                 // The program cannot run (`spawn python3 ENOENT`): no process, no `exit` to wait for.
-                this.startError = error.message
+                this.startError = cannotRun(error, this.options.words[0])
                 this.finish(null)
                 return
             }
@@ -289,6 +296,12 @@ export class SvtWpAgentNextToolClient {
         }
         this.endOfTool = exit
         const ended = svtWpAgentNextExitText(exit)
+        if (svtWpAgentNextToolGroupAlive(this.child)) {
+            // Linux: the tool has ended, but a process that it started still runs in its group (it may hold the output,
+            // and so the end came by the 2 s rule). Nothing of a run may live on beside the next one.
+            this.logger.warn(`Processes of the tool's group still run after its end (${ended}): they are killed`)
+            signalSvtWpAgentNextToolGroup(this.child, 'SIGKILL')
+        }
         const requests = [...(this.inflight ? [this.inflight] : []), ...this.waiting.splice(0)]
         this.inflight = null
         for (const request of requests) {
@@ -518,6 +531,18 @@ export class SvtWpAgentNextToolClient {
         }
     }
 
+}
+
+/** Why the program of the tool cannot run, in plain words and with what to do (`spawn python3 ENOENT` says little). */
+function cannotRun(error: NodeJS.ErrnoException, program: string): string {
+    switch (error.code) {
+        case 'ENOENT':
+            return `the program ${program} was not found: check SVT_WP_AGENT_NEXT_TOOL_COMMAND`
+        case 'EACCES':
+            return `the program ${program} may not be run (no permission): check SVT_WP_AGENT_NEXT_TOOL_COMMAND`
+        default:
+            return `the program ${program} cannot be run (${error.message}): check SVT_WP_AGENT_NEXT_TOOL_COMMAND`
+    }
 }
 
 /** The reply of a line: `data` of a `Success` (null when it has none), `error` of an `Error` as the tool wrote it. */

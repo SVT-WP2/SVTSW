@@ -245,7 +245,9 @@ describe('SvtWpAgentNextToolProcess', { timeout: 30_000 }, () => {
 
             await vi.waitFor(() => expect(state.current.tool.lastExit).toMatchObject({ code: 7 }))
             expect(state.current.tool.running).toBe(false)
-            expect(state.current.connection.lastError).toBe('The tool did not start: it ended before it was ready (exit code 7)')
+            expect(state.current.connection.lastError).toBe(
+                'The tool did not start: it ended before it was ready (exit code 7): its lines in the log of the agent ([wptool]) say why',
+            )
             delete process.env['FAKE_TOOL_EXIT_AT_START']
             await vi.waitFor(() => expect(state.current.tool.running).toBe(true), { timeout: 8000 })
             expect(state.current.tool.restarts).toBeGreaterThanOrEqual(1)

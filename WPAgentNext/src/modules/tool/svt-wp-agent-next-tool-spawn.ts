@@ -56,6 +56,24 @@ export function signalSvtWpAgentNextToolGroup(child: ChildProcess, signal: NodeJ
 }
 
 /**
+ * Linux: a process of the child's process group still runs (the child itself, or something it started). False on
+ * Windows (no groups), and once the group is gone. The id of a group is not given to a new process while the group has
+ * a member, so a group that is gone cannot be mistaken for another one.
+ */
+export function svtWpAgentNextToolGroupAlive(child: ChildProcess): boolean {
+    if (SVT_WP_AGENT_NEXT_WINDOWS || child.pid === undefined) {
+        return false
+    }
+    try {
+        process.kill(-child.pid, 0)
+        return true
+    }
+    catch {
+        return false
+    }
+}
+
+/**
  * Kills the child and everything it started: `SIGKILL` to its process group on Linux; `taskkill /pid <pid> /T /F` on
  * Windows (a venv's `python.exe` is a launcher that starts the real Python as its child). Resolves when the kill was
  * sent; the end of the child is its `close` event.

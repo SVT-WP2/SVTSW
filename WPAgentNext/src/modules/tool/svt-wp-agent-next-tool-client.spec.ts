@@ -129,7 +129,9 @@ describe('SvtWpAgentNextToolClient', { timeout: 20_000 }, () => {
         it('fails a start that ends before ready, with its exit code, and logs its error output', async () => {
             const { client, logger } = start({ FAKE_TOOL_EXIT_AT_START: '7' })
 
-            await expect(client.ready).rejects.toThrow('The tool did not start: it ended before it was ready (exit code 7)')
+            await expect(client.ready).rejects.toThrow(
+                'The tool did not start: it ended before it was ready (exit code 7): its lines in the log of the agent ([wptool]) say why',
+            )
             expect((await client.ended).code).toBe(7)
             expect(logger.of('error')).toContain('[wptool] 2026-11-30 12:00:00,000 ERROR fake-tool: exit at start')
         })
@@ -137,7 +139,9 @@ describe('SvtWpAgentNextToolClient', { timeout: 20_000 }, () => {
         it('fails the start of a program that cannot run, without a process', async () => {
             const { client } = start({}, { words: ['no-such-program-of-ticket-429'] })
 
-            await expect(client.ready).rejects.toThrow(/The tool did not start: spawn no-such-program-of-ticket-429 ENOENT/)
+            await expect(client.ready).rejects.toThrow(
+                'The tool did not start: the program no-such-program-of-ticket-429 was not found: check SVT_WP_AGENT_NEXT_TOOL_COMMAND',
+            )
             await expect(client.ended).resolves.toMatchObject({ code: null, signal: null })
             await expect(endedError(client.request('ShowStatus'))).resolves.toMatchObject({ command: 'ShowStatus' })
         })
@@ -331,6 +335,18 @@ describe('SvtWpAgentNextToolClient', { timeout: 20_000 }, () => {
             expect(Date.now() - before).toBeLessThan(3000)
         })
 
+        it.runIf(LINUX)('kills what still runs of its process group after its end', async () => {
+            const { client, logger } = start({}, { endWaitMs: 300 })
+            await client.ready
+            const group = -(client.pid ?? 0)
+
+            await endedError(client.request('_Orphan', { ms: 30_000 }))
+
+            expect(logger.of('warn')).toContain('Processes of the tool\'s group still run after its end (exit code 5): they are killed')
+            // The child of the tool would run 30 s more.
+            await vi.waitFor(() => expect(() => process.kill(group, 0)).toThrow(), { timeout: 5000 })
+        })
+
         it('does not end the agent on a broken pipe: the request is answered when the tool ends', async () => {
             const { client } = await ready()
             expect(success(await client.request('_CloseInput', { ms: 500 }))).toEqual({ message: 'The input is closed' })
@@ -408,6 +424,34 @@ describe('SvtWpAgentNextToolClient', { timeout: 20_000 }, () => {
 
             const exit = (await hanging).exit
             expect(LINUX ? exit?.signal : exit?.code).toBe(LINUX ? 'SIGKILL' : 1)
+        })
+
+        /** A tool that runs a child, which holds the output; the end of the tool counts only 15 s after its exit. */
+        async function withChild(): Promise<{ client: SvtWpAgentNextToolClient; hanging: Promise<SvtWpAgentNextToolEndedError> }> {
+            const { client, logger } = start({}, { endWaitMs: 15_000 })
+            await client.ready
+            const hanging = endedError(client.request('_Orphan', { ms: 30_000, stay: true }))
+            await vi.waitFor(() => expect(logger.of('log').some((line) => line.includes('_Orphan: child'))).toBe(true))
+            return { client, hanging }
+        }
+
+        it(`kills everything the tool started (${LINUX ? 'SIGKILL to its group' : 'taskkill /T'}): the output ends at once`, async () => {
+            const { client, hanging } = await withChild()
+
+            await client.kill()
+
+            // Only the end of the child too closes the output before the 15 s.
+            expect(await client.waitForEnd(5000)).toBe(true)
+            expect((await hanging).exit).toMatchObject(LINUX ? { signal: 'SIGKILL' } : { code: 1 })
+        })
+
+        it.runIf(LINUX)('reaches everything the tool started with SIGTERM to its group', async () => {
+            const { client, hanging } = await withChild()
+
+            expect(client.terminate()).toBe(true)
+
+            expect(await client.waitForEnd(5000)).toBe(true)
+            expect((await hanging).exit).toMatchObject({ code: 143, signal: null })
         })
 
     })

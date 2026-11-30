@@ -37,8 +37,8 @@
 //   FAKE_TOOL_NO_READY=1           never send `ready` (and stay until killed)
 //   FAKE_TOOL_EXIT_AT_START=<code> end with this code before `ready`
 //   FAKE_TOOL_IGNORE_TERM=1        SIGTERM does not end it
-//   FAKE_TOOL_START=<file>         write { args, cwd, testing } there at the start: its words after the program, its
-//                                  working directory, and WPTOOL_TESTING
+//   FAKE_TOOL_START=<file>         append { args, cwd, testing } there at each start (serve or describe): its words
+//                                  after the program, its working directory, and WPTOOL_TESTING
 //   FAKE_TOOL_REQUESTS=<file>      append one JSON line per request read: { command, early } (early: it came while
 //                                  another one ran)
 //   FAKE_TOOL_DESCRIBE             describe: `fail` (exit code 1), `slow` (never ends), `garbage` (not JSON); else the
@@ -54,6 +54,10 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const env = process.env
 const mode = process.argv[2]
+
+if (env.FAKE_TOOL_START) {
+    appendFileSync(env.FAKE_TOOL_START, `${JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), testing: env.WPTOOL_TESTING ?? null })}\n`)
+}
 
 if (mode === 'describe') {
     describe()
@@ -293,10 +297,6 @@ function serve() {
     }
 
     const start = () => {
-        if (env.FAKE_TOOL_START) {
-            appendFileSync(env.FAKE_TOOL_START, `${JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), testing: env.WPTOOL_TESTING ?? null })}
-`)
-        }
         if (env.FAKE_TOOL_EXIT_AT_START) {
             log('ERROR', 'exit at start', () => process.exit(Number(env.FAKE_TOOL_EXIT_AT_START)))
             return
