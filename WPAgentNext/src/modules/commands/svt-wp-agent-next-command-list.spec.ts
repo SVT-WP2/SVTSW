@@ -10,7 +10,7 @@ import { SVT_WP_AGENT_NEXT_GROUP_ORDER, svtWpAgentNextStateHints } from './svt-w
 import { readSvtWpAgentNextToolDescribe, SvtWpAgentNextToolDescribe } from './svt-wp-agent-next-tool-describe.models'
 
 
-/** The fixture: the copy of `wptool describe` that the mock reads (`mock/data/wptool-tool.json`). */
+/** The fixture: the copy of `wptool describe` that the mock reads (`mock/data/wptool-describe.json`). */
 const tool = readSvtWpAgentNextToolDescribe(describeDocument)
 
 function byName(commands: EpicWpAgentCommand[], name: string): EpicWpAgentCommand {

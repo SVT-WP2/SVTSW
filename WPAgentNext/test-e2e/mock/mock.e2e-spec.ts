@@ -252,6 +252,22 @@ describeWithBroker('the mock agent over Kafka (e2e, a real broker)', () => {
             (state) => state.lastResult?.message === 'The stage stuck',
         )
 
+        // hangNext: the next tool command waits (1 s, not times the speed); it shows as a command that runs, a second
+        // command meanwhile gets 409, and the reply of the first one comes after the wait.
+        await step('ExecuteCommand', { command: '_Mock', params: { action: 'hangNext', seconds: 1 } }, SECOND, 'Success')
+        const beforeHang = states.length
+        const running = (state: EpicWpAgentState) => state.operation?.command === 'MoveChuckOffAxis'
+        const hung = request('ExecuteCommand', { command: 'MoveChuckOffAxis' }, OWNER)
+        const hangDeadline = Date.now() + 10_000
+        while (!states.slice(beforeHang).some(running) && Date.now() < hangDeadline) {
+            await sleep(20)
+        }
+        expect(states.slice(beforeHang).some(running), 'the command that waits is the operation of the state').toBe(true)
+        const busy = await request('ExecuteCommand', { command: 'ShowStatus' }, OWNER)
+        expect(busy).toMatchObject({ status: 'Conflict', error: { code: 409 } })
+        expect(busy.error.message).toMatch(/^MoveChuckOffAxis is running since \S+: wait for it to end$/)
+        expect(await hung).toMatchObject({ status: 'Success' })
+
         // The tool runs again after 3 s times the speed, not connected.
         await step(
             'ExecuteCommand',
@@ -261,9 +277,12 @@ describeWithBroker('the mock agent over Kafka (e2e, a real broker)', () => {
             (state) => !state.tool.running,
         )
         const before = states.length
-        while (!states.slice(before).some((state) => state.tool.running && state.tool.restarts === 1)) {
+        const restarted = (state: EpicWpAgentState) => state.tool.running && state.tool.restarts === 1
+        const crashDeadline = Date.now() + 10_000
+        while (!states.slice(before).some(restarted) && Date.now() < crashDeadline) {
             await sleep(20)
         }
+        expect(states.slice(before).some(restarted), 'the tool runs again after toolCrash').toBe(true)
         expect(states.at(-1)?.connection.connected).toBe(false)
         await step('ExecuteCommand', { command: 'ShowStatus' }, OWNER, 'Success', (state) => state.lastResult?.command === 'ShowStatus')
 

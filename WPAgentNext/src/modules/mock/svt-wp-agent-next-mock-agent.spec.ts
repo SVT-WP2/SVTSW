@@ -144,8 +144,9 @@ describe('SvtWpAgentNextMockAgent', () => {
             await other.close()
         })
 
-        it('checks in the order of the plan: 401, 403, 423, 503, 409', async () => {
+        it('checks in the order of requires: 401, 403, 423, then 409 of idle before 503 of connected', async () => {
             const move = { x: 0, y: 0, position: 'Zero' }
+            // Each step has the requirement that it names and every later one unmet: the first one is the reply.
             // 401 before 403: an unknown user is not asked for its role.
             refused(await h.command('MoveChuckXY', 99, move), 'Unauthorized', 'Unknown user: 99')
             // 403 before 423: no session, and the role is too low.
@@ -157,16 +158,19 @@ describe('SvtWpAgentNextMockAgent', () => {
                 'MoveChuckXY needs a session: take control first (OpenSession)',
             )
             ok(await h.send('OpenSession', {}, DEVELOPER))
-            // 503: not connected.
+            // 409 of idle before 503 of connected: a command runs (ShowStatus needs no connection), and nothing is connected.
+            ok(await h.command('_Mock', DEVELOPER, { action: 'hangNext', seconds: 0.3 }))
+            const running = h.command('ShowStatus', DEVELOPER)
+            await until(() => h.state.operation !== null)
+            expect(h.state.connection.connected).toBe(false)
+            refused(await h.command('MoveChuckXY', DEVELOPER, move), 'Conflict', /^ShowStatus is running since \S+: wait for it to end$/)
+            ok(await running)
+            // 503: not connected, all else met.
             refused(await h.command('MoveChuckXY', DEVELOPER, move), 'Unavailable', 'Not connected to the machine: run Initialize first')
             ok(await h.command('Initialize', DEVELOPER))
-            // 409 before 503: a command runs, and the next one would also find the tool not running.
-            ok(await h.command('_Mock', DEVELOPER, { action: 'hangNext', seconds: 0.3 }))
-            const running = h.command('MoveChuckWide', DEVELOPER)
-            await until(() => h.state.operation !== null)
-            refused(await h.command('MoveChuckXY', DEVELOPER, move), 'Conflict', /^MoveChuckWide is running since \S+: wait for it to end$/)
-            ok(await running)
             ok(await h.command('MoveChuckXY', DEVELOPER, move))
+            // The 503 of toolRunning before the 409 of idle cannot meet in the mock: the end of the tool frees the slot in the
+            // same step. Their order is that of `requires` (the spec of the command list).
         })
 
     })
@@ -233,7 +237,10 @@ describe('SvtWpAgentNextMockAgent', () => {
             expect(h.state.facts?.readAt).not.toBe(before)
         })
 
-        it('keeps a session whose owner was switched off: the owner gets 403, an Expert takes it over', async () => {
+        // The mock's users do not change while it runs, so a session whose owner is switched off later cannot happen in it
+        // (#432 tests that for the agent). This is what the mock can show: a switched-off user gets 403, also for
+        // OpenSession, and an Expert takes over another user's session.
+        it('refuses a user that is switched off, also OpenSession, and lets an Expert take over another Expert\'s session', async () => {
             const other = await SvtWpAgentNextMockHarness.start(
                 { users: { ...USERS, 7: { name: 'Leaving Example', role: 'Developer', isActive: false } } },
             )
