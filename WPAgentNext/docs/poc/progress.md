@@ -12,7 +12,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#427](https://github.com/SVT-WP2/SVTSW/issues/427) D1 | done | [#442](https://github.com/SVT-WP2/SVTSW/pull/442), squash-merged into `425-wp-agent-next` as `e282f693` | migration 7, the four messages, the guard |
 | [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | done | [#444](https://github.com/SVT-WP2/SVTSW/pull/444), squash-merged into `425-wp-agent-next` as `e63acf40` | the app, the Kafka layer, `GetState`, the state and its events, the read of the DB, the whole contract and its types, CI |
 | [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | done | [#445](https://github.com/SVT-WP2/SVTSW/pull/445), squash-merged into `425-wp-agent-next` as `21230862` | the mock agent (`npm run start:mock`), the builder of the command list, `_Mock`, the shapes of the contract for the specs |
-| [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | in review | PR_LINK_429 | the tool process `wptool serve` and its client of the JSON lines, the restarts and the stop, `GetCommands` from `describe`, the fake tool, the tool spec, Python in CI |
+| [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | in review | [#447](https://github.com/SVT-WP2/SVTSW/pull/447) | the tool process `wptool serve` and its client of the JSON lines, the restarts and the stop, `GetCommands` from `describe`, the fake tool, the tool spec, Python in CI |
 | [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | not started | | |
 | [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | not started | | |
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | not started | | |
