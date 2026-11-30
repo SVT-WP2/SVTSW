@@ -247,7 +247,8 @@ describe('SvtWpAgentNextToolClient', { timeout: 20_000 }, () => {
             expect(lines).toBeGreaterThan(4000)
             // The reply and the error output come through two pipes: the last lines of the error output can come after the
             // reply (Linux in CI: 105 of 4333 lines had come).
-            const flood = () => logger.of('debug').filter((line) => line.startsWith('[wptool] 2026-11-30 12:00:00,000 DEBUG fake-tool: xxx'))
+            const prefix = '[wptool] 2026-11-30 12:00:00,000 DEBUG fake-tool: xxx'
+            const flood = () => logger.of('debug').filter((line) => line.startsWith(prefix))
             await vi.waitFor(() => expect(flood()).toHaveLength(lines), { timeout: 5000 })
         })
 
