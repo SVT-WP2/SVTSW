@@ -91,7 +91,7 @@ What the state holds today:
 | a `status` event says not connected, and it did not follow the reply of `Disconnect` | `The connection to the machine was lost` |
 | the tool ended while connected, not by a clean end with exit code 0 (a crash, a kill, a signal) | `The tool ended while connected (<exit>): SENTIO may be left in remote mode. Connect again, or give it back on its own screen.` |
 | the tool ended otherwise (also at the stop of the agent: `exit code 0`) | `The tool ended (<exit>)` |
-| the tool did not start (no process, no `ready` within 30 s, an end before it) | `The tool did not start: <reason>` |
+| the tool did not start (no process, no `ready` within 30 s, an end before it) | `The tool did not start: <reason>`, the reason one of `the program <program> was not found: check SVT_WP_AGENT_NEXT_TOOL_COMMAND` (also `may not be run (no permission)`, `cannot be run (<why>)`), `it sent no ready event within 30 s`, `it ended before it was ready (<exit>): its lines in the log of the agent ([wptool]) say why` |
 
 `<exit>` is `exit code <n>` or `signal <name>`; `Disconnect` keeps the `lastError` that was there.
 

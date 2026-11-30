@@ -379,6 +379,37 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - **Tests**: the fake tool `test/fake-tool/fake-tool.mjs` (its commands and variables are at its top) and its `describe`
     (`describe.json`: a part of the real one, `FlyToTheMoon` and `_Echo`); `src/modules/tool/testing` has its path and a
     logger that records. `test-e2e/tool/` is the spec with the real tool.
+- **#429 review.** One must-fix, fixed; the fixes are on the branch of [#447](https://github.com/SVT-WP2/SVTSW/pull/447),
+  with the findings in its "Review" section.
+  - **CI was red on Linux**, so `npm run build` and the tool spec had never run there: the client spec "1 MB of error
+    output" expected every line of the error output in the log when the reply came, but the two pipes have no order (in
+    CI 105 of 4333 lines had come). The fake tool now writes a reply after a log line in the callback of that write (a
+    host that leaves the error output unread never gets the reply), and the specs wait for the lines. CI on Linux now
+    runs every unit case (none skipped) and the tool spec with Python 3.12 (9 cases), and they pass.
+  - **What is left of the tool's process group is killed at its end (Linux).** A process that the tool started and that
+    still runs when the end of the tool is counted (`close`, or 2 s after `exit` while it holds the output) gets
+    `SIGKILL`, with a warning in the log: else each restart could leave one more process behind, holding the old output
+    (and maybe the machine). The Python client waits for the whole group in its stop for the same reason.
+    `svtWpAgentNextToolGroupAlive` is in `svt-wp-agent-next-tool-spawn.ts`.
+  - **Specs that passed with the feature broken**, now checked: that SIGTERM and the kill reach *everything the tool
+    started* (the fake tool's `_Orphan { stay: true }`: a child that holds the output; the end must come at once, not
+    after the 2 s rule); that two calls of `refresh()` run one `describe` (counted with `FAKE_TOOL_START`, which
+    `describe` of the fake tool writes too); that `onReady` gets the number of the start (`describe` runs again on
+    `start > 1`).
+  - `The tool did not start: <reason>` stays, with plain reasons: `the program <program> was not found: check
+    SVT_WP_AGENT_NEXT_TOOL_COMMAND` (not `spawn python3 ENOENT`), `it ended before it was ready (<exit>): its lines in
+    the log of the agent ([wptool]) say why`, `it sent no ready event within 30 s`.
+  - The command list runs no `describe` after its `stop()` (a tick or a restart of the tool could start one during the
+    stop of the agent). The line splitter keeps the pieces of a long line and joins them once at its end (it copied the
+    whole pending line at each chunk).
+  - Left as they are: the mock's bundle has the code of the tool (not run: the lifecycle's constructor names the
+    classes). A later end of the tool, or a start that fails, replaces the warning that SENTIO may be left in remote
+    mode (the ticket's rule): a question for the owner in #447.
+  - **#430**: a failed `Initialize` puts `connection.address` and `port` back to `null` (#430 sets them before it sends
+    `Initialize`; the contract says `null` while not connected).
+  - **#435**: the last state event of an instance that stops goes out after the stop of its tool (up to about 35 s
+    after the stop began). A standby instance of the same name may have taken over and sent its own events by then, so
+    for up to one period the BFF can show the old instance's last state.
 
 ## Facts
 
@@ -417,6 +448,12 @@ What was learned on the machine, or from a library, that the simulator or the pl
   took about 0.5 s on Windows (Python 3.15 in a venv).
 - **The stop on the local broker** (#429, `node dist/main.js` and Ctrl+C): the consumer of requests took about 4 s to
   leave its group; then `Shutdown`, and the tool ended with exit code 0 within 50 ms.
+- **`npm start` on Windows and Ctrl+C** (#429 review, Nest CLI 11.0.24): the agent stops as cleanly as under `node`:
+  the consumer leaves (about 5 s), `Shutdown`, `The tool ended (exit code 0)`, no tool process left. `cmd` then asks
+  `Terminate batch job (Y/N)?`.
+- **The two pipes of a child have no order** (#429 review, CI on Linux): a reply that the fake tool wrote to its output
+  after 1 MB of error output reached the agent when 105 of the 4333 lines of the error output had; Node queues the
+  writes of a child to a pipe. A spec that needs a log line of the tool before a reply waits for it.
 
 ## Open points
 

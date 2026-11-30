@@ -195,7 +195,9 @@ the agent sends it no `Initialize` by itself (A15): after every start it is not 
 - **The end of the tool** is the end of its output (`close`), or 2 s after the `exit` event when the output does not end
   (a child of the tool holds it). Only then is the request in flight rejected: the reply of `Shutdown`, and of the
   last command after the input was closed, come just before the exit, and the `exit` event can come before them. A
-  write to a broken pipe is logged; the end of the tool answers its request.
+  write to a broken pipe is logged; the end of the tool answers its request. On Linux, what still runs of the tool's
+  process group at its end (a process that the tool started) is killed, with a warning in the log: nothing of a run
+  lives on beside the next one.
 
 **The stop of the tool** (`stop()`, in the stop of the agent): the requests that wait are rejected (the one in flight
 is not) and later ones refused; while a request runs, only the input of the tool is closed (it ends after that
@@ -226,7 +228,7 @@ it has never worked; one run at a time. `buildSvtWpAgentNextCommandList` of `mod
 The stop (`enableShutdownHooks`, `beforeApplicationShutdown`), in this order:
 
 1. the consumer of requests, so that no new command arrives (the instance is not active after it);
-2. a run of `describe` that is still going ends;
+2. a run of `describe` that is still going ends, and none starts after it;
 3. the tool ([above](#the-tool)): the waiting requests rejected, `Shutdown` or the end of its input, 20 s, the signals;
 4. the reply of the request that was in flight (`SvtWpAgentNextRequestConsumer.settle`, at most 5 s), and one last state
    event when the instance was active as the stop began (`SvtWpAgentNextStatePublisher.last`, which also ends the
