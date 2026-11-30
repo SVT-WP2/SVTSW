@@ -31,8 +31,10 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
         vi.clearAllMocks()
     })
 
+    const WP_AGENT_TOPICS = ['svt.wp-agent-next.request', 'svt.wp-agent-next.request.reply', 'svt.wp-agent-next.state']
+
     it('creates the consumed topics that the broker has not got', async () => {
-        admin.listTopics.mockResolvedValue(['svt.db-agent.request'])
+        admin.listTopics.mockResolvedValue(['svt.db-agent.request', ...WP_AGENT_TOPICS])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
 
@@ -43,8 +45,33 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
         expect(admin.disconnect).toHaveBeenCalled()
     })
 
-    it('creates nothing when the broker has every consumed topic', async () => {
+    it('creates the topics of the WP agent with the settings that the agent gives them', async () => {
         admin.listTopics.mockResolvedValue(['svt.db-agent.request', 'svt.db-agent.request.reply'])
+
+        await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
+
+        expect(admin.createTopics).toHaveBeenCalledWith({
+            waitForLeaders: true,
+            topics: [
+                {
+                    topic: 'svt.wp-agent-next.request',
+                    numPartitions: 1,
+                    replicationFactor: 1,
+                    configEntries: [{ name: 'message.timestamp.type', value: 'LogAppendTime' }],
+                },
+                { topic: 'svt.wp-agent-next.request.reply', numPartitions: 1, replicationFactor: 1 },
+                {
+                    topic: 'svt.wp-agent-next.state',
+                    numPartitions: 1,
+                    replicationFactor: 1,
+                    configEntries: [{ name: 'retention.ms', value: '3600000' }, { name: 'segment.ms', value: '600000' }],
+                },
+            ],
+        })
+    })
+
+    it('creates nothing when the broker has every consumed topic', async () => {
+        admin.listTopics.mockResolvedValue(['svt.db-agent.request', 'svt.db-agent.request.reply', ...WP_AGENT_TOPICS])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
 
@@ -56,13 +83,15 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
 
 describe('connectEpicMeasureApiKafkaClients', () => {
 
-    function fakeClient(assigned: boolean, seen: string[]): ClientKafka {
+    /** A client of the services that subscribed to the replies of `replyTopic` (twice: two services share a client). */
+    function fakeClient(assigned: boolean, seen: string[], replyTopic = 'svt.db-agent.request.reply'): ClientKafka {
         return Object.assign(Object.create(ClientKafka.prototype) as ClientKafka, {
+            responsePatterns: [replyTopic, replyTopic],
             connect: vi.fn(() => {
                 seen.push(EpicRequestContext.capture() ? 'in a request context' : 'outside')
                 return Promise.resolve()
             }),
-            getConsumerAssignments: () => (assigned ? { 'svt.db-agent.request.reply': 0 } : {}),
+            getConsumerAssignments: () => (assigned ? { [replyTopic]: 0 } : {}),
         })
     }
 
@@ -87,6 +116,29 @@ describe('connectEpicMeasureApiKafkaClients', () => {
         const seen: string[] = []
 
         const result = await connectEpicMeasureApiKafkaClients(fakeApp(fakeClient(true, seen), fakeClient(false, seen)), 100)
+
+        expect(result.unassigned).toBe(1)
+    })
+
+    it('waits for the reply topic of each client: the WP agent client holds svt.wp-agent-next.request.reply', async () => {
+        const seen: string[] = []
+        const wpAgent = 'svt.wp-agent-next.request.reply'
+
+        const ready = await connectEpicMeasureApiKafkaClients(fakeApp(fakeClient(true, seen), fakeClient(true, seen, wpAgent)), 100)
+        const waiting = await connectEpicMeasureApiKafkaClients(fakeApp(fakeClient(false, seen, wpAgent)), 100)
+
+        expect(ready.unassigned).toBe(0)
+        expect(waiting.unassigned).toBe(1)
+    })
+
+    it('counts a client that holds a partition of another topic, not of its reply topic, as waiting', async () => {
+        const client = Object.assign(Object.create(ClientKafka.prototype) as ClientKafka, {
+            responsePatterns: ['svt.wp-agent-next.request.reply'],
+            connect: () => Promise.resolve(),
+            getConsumerAssignments: () => ({ 'svt.db-agent.request.reply': 0 }),
+        })
+
+        const result = await connectEpicMeasureApiKafkaClients(fakeApp(client), 100)
 
         expect(result.unassigned).toBe(1)
     })
