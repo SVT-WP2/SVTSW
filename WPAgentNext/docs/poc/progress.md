@@ -9,8 +9,8 @@ Where this page and a ticket differ, this page wins: it is newer.
 | Ticket | Status | Pull request | Note |
 |---|---|---|---|
 | [#426](https://github.com/SVT-WP2/SVTSW/issues/426) W1 | done | [#440](https://github.com/SVT-WP2/SVTSW/pull/440), squash-merged into `405-wp-tool` as `6baaffcb` | its notes are in `Documentation/Tools/wp-tool/progress.md` |
-| [#427](https://github.com/SVT-WP2/SVTSW/issues/427) D1 | in review | [#442](https://github.com/SVT-WP2/SVTSW/pull/442) | migration 7, the four messages, the guard |
-| [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | not started | | |
+| [#427](https://github.com/SVT-WP2/SVTSW/issues/427) D1 | done | [#442](https://github.com/SVT-WP2/SVTSW/pull/442), squash-merged into `425-wp-agent-next` as `e282f693` | migration 7, the four messages, the guard |
+| [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | in review | (pull request) | the app, the Kafka layer, `GetState`, the state and its events, the read of the DB, the whole contract and its types, CI |
 | [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | not started | | |
 | [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | not started | | |
 | [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | not started | | |
@@ -55,6 +55,45 @@ What a ticket did differently from its text, and why. Later tickets build on wha
 - The review (#443), on the owner's answer: `openedAt`, `closedAt` and `alignedAt` are stamped with
   `now() AT TIME ZONE 'utc'`, not `CURRENT_TIMESTAMP` as the ticket said ("as `SvtUser.createdAt`"), so that they are
   UTC whatever the `TimeZone` of the database. The columns stay `timestamp without time zone`.
+
+**#428 (N1).** The app, the Kafka layer, the contract and the types are as the ticket says. Additions and fixes:
+
+- **The partition stays with its holder.** kafkajs's own assigner gives the one partition of the request topic to the
+  first member id in sorted order, and the broker makes member ids at random: a second instance with the same machine
+  name would take the partition from the active one in half of the cases (A2 says the second one waits). The request
+  consumer uses its own assigner, `svtWpAgentNextHolderAssigner` (`src/modules/kafka/`): each member says in its join
+  what it holds, and the leader leaves it there; a partition that nobody holds goes round robin, as before. The Kafka
+  spec checks that the first instance stays active and the second is standby, and that the standby one takes over when
+  the active one stops.
+- **The group of the DB client has an instance id**: `svt-wp-agent-next.<machine>.<8 hex of the run>-client` (the
+  ticket: `svt-wp-agent-next.<machine>-client`; the client id is as the ticket says). The reply topic of the DB agent has
+  one partition and a `ClientKafka` can send only while its consumer holds it: with one group for the active and the
+  standby instance, one of the two clients would never be ready, and an instance that becomes active could be left
+  without one. The client never commits (`run: { autoCommit: false }`), so the broker forgets the group of a run that
+  ended, and a new client starts at the end of the reply topic.
+- **Three parts, not two**: `joining` (the consumer is no member of its group: the start, a crash, the stop) besides
+  `active` and `standby`. `joining` acts as standby; the "this one waits" line is logged only in `standby`.
+- **A change of `db.checkedAt` alone is no real change**: it makes no event (the next one carries it). Else every
+  read of the DB would make a second event every 5 s.
+- **An event when the instance becomes active**, so that the BFF sees the state at once.
+- **One event at a time.** A change while an event is on its way makes one more event after it, with the document of
+  that moment (never a queue: at most one waits). An event that goes out cancels the event that a change had planned for
+  the same turn.
+- `GetState` gives `sentAt` now, and `seq` of the last event (0 before the first one).
+- A record without `kafka_correlationId` is run (nothing to drop it by); a request without `kafka_replyTopic` is run
+  and gets no reply, as the ticket says.
+- The config: the machine name is 1 to 50 characters after trimming (the column of the DB); the broker is `host:port`
+  with a port 1 to 65535; `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS` is 100 to 60000 (the ticket gave no range).
+- `SvtWpAgentNextDbClient` has `start()` and `stop()` besides `request()` (empty ones in the abstract class): the
+  lifecycle starts and stops the real client in its order. "Ever read" is `SvtWpAgentNextStateService.dbEverRead`; a
+  `NotFound` counts as read.
+- The start and the stop are one class, `SvtWpAgentNextLifecycle` (`src/app/`), not in the layout of the ticket.
+- kafkajs logs a normal rebalance ("The group is rebalancing, so a rejoin is needed") as an error: the agent writes it
+  at debug level.
+- The whole app is `strict` (DbAgentNext is strict in `src/db` only).
+- The Kafka spec has three cases more than the ticket: the reply headers and partition, an unknown type, and the
+  handover to the standby instance.
+- `UI/tsconfig.base.json` did not change: the new folders are reached through the existing barrels.
 
 ## Notes for later tickets
 
@@ -118,11 +157,61 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - A database that ran migration 7 before this change (the private e2e databases of the #427 worktrees) keeps the old
     defaults, and `npm run db:schema:update:dump` then shows them: recreate such a database.
 
+- **#428: the app.** Where things are: [WPAgentNext/README.md](../../README.md), [architecture.md](../architecture.md),
+  [messages.md](../messages.md), the contract `Documentation/Kafka/svt.wp-agent-next.kafka.yaml` (written whole; each
+  ticket takes the "Not answered by the real agent before #…" note of its messages out).
+  - **A new message**: a class with `@SvtWpAgentNextHandlers()` and `getHandlerDefinitions()` in
+    `src/modules/handlers/<group>/`, added to `SvtWpAgentNextHandlersModule`. A handler gets `(data, { userId,
+    correlationId, receivedAt })`; `userId` is the raw text of `svt_userId` (`undefined` without the header, `null` for a
+    header without text). It returns the `data` of a `Success` and throws `SvtWpAgentNextRequestError(status, message)`
+    for a refusal; the dispatcher writes the code of the status (`EPIC_WP_AGENT_REPLY_CODE`).
+  - **The state**: `SvtWpAgentNextStateService.update(change)` with whole top-level values (`{ tool: {...} }`, not a
+    part of `tool`); `unmet` follows from `tool.running`, `connection.connected`, `operation`, `setup.wafer.loadId` and
+    `alignment`, so a ticket sets those and `unmet` is right. `hints` is set by whoever sets `facts` (#430).
+  - **The read of the DB replaces `machine`, `setup`, `alignment` and `session` every 5 s** (`stateOfOperatingData`
+    in `src/modules/db/`), with `session.userName: null`. #432 must fill the name there (or the name is lost at the next
+    read), and #430 sets `connection.addressChanged` by comparing `machine` with `connection` after each read.
+  - **Start and stop steps** go into `SvtWpAgentNextLifecycle` (`src/app/`), in the order of the plan. **Steps of an
+    active agent** go into the listeners of `SvtWpAgentNextInstanceService.onActive` (with `{ first }`: the first
+    activation of the process, for #432's close of the session of the last run; a later one is a return after a crash or
+    a change of the group, when the open session is this run's own) and `onInactive` (#430: let the tool give the
+    machine back).
+  - **Tests**: the fake DB client is `SvtWpAgentNextFakeDbClient` in `src/modules/db/testing/` (`setMachine`, `answer`,
+    `hang`, `ready`, `requests`, and builders of rows). The broker harness is `SvtWpAgentNextTestAgent.start(name, db)`
+    in `test-e2e/utils/`: a real app in the process, with its own configuration (it overrides `ConfigService`), so several
+    agents run side by side. The Kafka spec takes 50 s; every case waits until the agent answers `GetState` first.
+  - **For the mock agent (#441)**: the Kafka layer (`modules/kafka`), the dispatcher and the state service know nothing
+    of the tool or the DB agent. A mock registers handlers for all eight types and uses the fake DB client or none.
+  - **For the BFF (#435)**: create the three topics with `SvtWpAgentNextKafka.TOPIC_SETTINGS` (one partition,
+    `LogAppendTime` on the request topic; the agent warns otherwise). NestJS's `KafkaRequestSerializer` sends a class
+    instance as `[object Object]` (it JSON-encodes plain objects and arrays only): send `{ type, data }` objects, or
+    `{ value: JSON.stringify(message) }` as `toEpicDbAgentKafkaRecord` does. A request for a machine with no agent gets no
+    reply: always a timeout. The reply codes are those of the status (400, 409, ...), not `-1` as the DB agent's.
+  - **A request can be lost, never doubled**: the consumer starts at the end of the topic after every change of its
+    group (a second instance joining or leaving, a restart). The spec of a sender must wait until the agent answers.
+  - **Windows**: `kill` of a Git Bash background job does not end its `node.exe`; end a local agent with
+    `Stop-Process` (PowerShell). The pre-commit hook of a worktree lints nothing (#427): run `npm run lint` here by hand.
+
 ## Facts
 
 What was learned on the machine, or from a library, that the simulator or the plan had wrong or did not know.
 
-Nothing yet.
+- **NestJS 11.0.12 `ClientKafka`** (#428, read in `@nestjs/microservices`): it pairs a reply with its request by
+  `kafka_correlationId` (`routingMap`); a reply with the header `kafka_nest-is-disposed` (any value) gives its value to
+  the caller and completes the observable; `kafka_nest-err` makes it an error; without either it waits for more values.
+  It puts the lowest partition that its consumer holds of `<topic>.reply` into `kafka_replyPartition` and refuses to send
+  (`InvalidKafkaClientTopicException`) before its consumer holds one. Its parser turns a value or header that starts with
+  `{` or `[` into JSON, and keeps one that starts with a zero byte as a `Buffer`. A failed `connect()` stays failed.
+- **kafkajs 2.2.4** (#428, read in `src/consumer`): with `autoCommit: false` the runner never commits; `setDefaultOffset`
+  (after `OFFSET_OUT_OF_RANGE` only) commits the marker `-1`, which is no offset, so a group of the agent never gets a
+  stored offset. Every sync of the group makes a new offset manager, so after every rebalance a group without offsets
+  starts at the end of the topic (`fromBeginning: false`). On a crash kafkajs disconnects the consumer itself, then
+  emits `consumer.crash` with `restart` true when the error can be retried (`KafkaJSNumberOfRetriesExceeded` or a
+  retriable cause), and starts it again after `retryTime`. `GROUP_JOIN` carries `memberAssignment`, `{}` for a member
+  without a partition. Its own assigner sorts the member ids (random, made by the broker).
+- **Measured on the local broker** (#428): a consumer of a new group joins in about 3 s (the broker's
+  `group.initial.rebalance.delay.ms`; 0 on the e2e broker); the state events of a local run came every 5.00 s (±10 ms),
+  also while the DB agent was stopped.
 
 ## Open points
 

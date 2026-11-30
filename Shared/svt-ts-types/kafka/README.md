@@ -1,7 +1,7 @@
 # svt-ts-types/kafka
 
 The Kafka contract between `epic-measure-api` (the BFF) and the DB agent (`svt-db-agent-next`, and the mock
-`epic-db-agent`), as plain TypeScript. `Documentation/Kafka/svt.db-agent-next.kafka.yaml` (repository root) is the
+`epic-db-agent`), and the contract of the WP agent (`svt-wp-agent-next`, `wp-agent-next/`), as plain TypeScript. `Documentation/Kafka/svt.db-agent-next.kafka.yaml` (repository root) is the
 authority; this is its TypeScript mirror. (`svt.db-agent.kafka.yaml` next to it is the contract of the frozen C++
 agent.)
 
@@ -20,9 +20,12 @@ decorators, **no** `@nestjs/*`, `class-validator`, `rxjs`, and **no** imports fr
 ```
 src/
 ├── common/                 message envelope: EpicKafkaMessage(Class), EpicKafkaReplyMessage(Class), reply status / error
-└── db-agent/
-    ├── kafka-messages/     one `SvtDbAgentKafka<X>` namespace per domain + the topic names (`SvtDbAgentKafka`)
-    └── models/             wire types that differ from the HTTP shape, and the Kafka filters
+├── db-agent/
+│   ├── kafka-messages/     one `SvtDbAgentKafka<X>` namespace per domain + the topic names (`SvtDbAgentKafka`)
+│   └── models/             wire types that differ from the HTTP shape, and the Kafka filters
+└── wp-agent-next/
+    └── kafka-messages/     `SvtWpAgentNextKafka`: the topics and their settings, the headers, the eight message types,
+                            their request and reply classes, and the state event
 ```
 
 ## Wire types
@@ -33,6 +36,14 @@ two differ: `EpicSvtTestEntity` (no `status` — the BFF derives it), the `*Loca
 the `data` of `Update<Entity>LocationMessage` adds the entity id and has none of the reply-only `userId` and `userName`
 of a history record: the user travels in the header `svt_userId`), the WP machine updates (extra `wpMachineId`), the Kafka-only `EpicSvtTestStartUpdate` / `EpicSvtTestFinishUpdate`
 and the `EpicGetAll<X>QueryFilter` filters.
+
+## The WP agent
+
+`SvtWpAgentNextKafka` mirrors `Documentation/Kafka/svt.wp-agent-next.kafka.yaml`. Its replies have nine statuses with
+their codes (`EpicWpAgentReplyStatus` and `EPIC_WP_AGENT_REPLY_CODE` of `svt-ts-types`, not the four of
+`EpicKafkaReplyStatus`), so its reply classes extend `SvtWpAgentNextKafka.ReplyMessageClass`, which writes the four
+keys in the order of the wire. The state document and the command entry are `svt-ts-types` types, because the UI shows
+them.
 
 What needs RxJS or NestJS around the contract — `mapEpicKafkaMessageData()`, `processKafkaReplyError()`, the
 decorated DTOs — stays in `UI/libs/epic/entities`.

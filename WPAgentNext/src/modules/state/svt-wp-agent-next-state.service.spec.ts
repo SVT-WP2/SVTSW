@@ -162,6 +162,18 @@ describe('SvtWpAgentNextStatePublisher', () => {
         expect(events()[0].value.data.state).toMatchObject({ machine: { address: '192.0.2.10' }, session: { id: 88 } })
     })
 
+    it('makes no second event for a change that the event of a tick already carried', async () => {
+        instance.assigned([0])
+        await flush()
+        sent.length = 0
+
+        state.update({ machine: { id: 1, address: '192.0.2.10', port: 35555 } })
+        publisher.publish()
+        await flush()
+
+        expect(events().map(({ value }) => [value.data.state.seq, value.data.state.machine?.address])).toEqual([[2, '192.0.2.10']])
+    })
+
     it('sends nothing while standby, neither a change nor a tick', async () => {
         vi.useFakeTimers()
         instance.assigned([])

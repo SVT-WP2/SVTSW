@@ -67,8 +67,12 @@ export class SvtWpAgentNextStatePublisher {
         return () => this.tickListeners.delete(listener)
     }
 
-    /** One event now (when active). */
+    /** One event now (when active). It carries every change so far: an event that a change had planned is not needed. */
     publish(): void {
+        if (this.immediate) {
+            clearImmediate(this.immediate)
+            this.immediate = undefined
+        }
         if (!this.instance.isActive) {
             return
         }

@@ -1,13 +1,13 @@
 # svt-ts-types
 
 The TypeScript contract types of SVTSW, compiled into more than one deployable: the Angular SPA, the BFF and the
-mock DB agent of `UI/`, and the NestJS DB agent. It lives outside `UI/` because its consumers are not all in
+mock DB agent of `UI/`, the NestJS DB agent, and the NestJS WP agent (`WPAgentNext/`). It lives outside `UI/` because its consumers are not all in
 that workspace ([the layout decision](../../Documentation/decisions/2026-11-repository-layout.md)).
 
 | Entry point | Alias | Holds | Consumers |
 |---|---|---|---|
-| [`main/`](main/README.md) | `svt-ts-types` | HTTP contract: request bodies, query strings, responses | SPA, BFF, DB agents |
-| [`kafka/`](kafka/README.md) | `svt-ts-types/kafka` | Kafka contract: envelope, `SvtDbAgentKafka<X>` messages, wire types | Node apps only |
+| [`main/`](main/README.md) | `svt-ts-types` | HTTP contract: request bodies, query strings, responses; the shapes of the WP agent that the UI shows (`wp-agent/`) | SPA, BFF, DB agents, WP agent |
+| [`kafka/`](kafka/README.md) | `svt-ts-types/kafka` | Kafka contract: envelope, `SvtDbAgentKafka<X>` messages, wire types; the `SvtWpAgentNextKafka` messages | Node apps only |
 
 ## The rule
 
@@ -41,7 +41,8 @@ too.
 
 ## What a consumer must do
 
-Found in the spike of 2026-11-14 (step 5 of the layout plan). Each point is set up in `UI/`:
+Found in the spike of 2026-11-14 (step 5 of the layout plan). Each point is set up in `UI/`, and in `DbAgentNext/` and
+`WPAgentNext/` the same way:
 
 - **No `rootDir`** that excludes this folder (TS6059).
 - **`"importHelpers": false` in every tsconfig that compiles to CommonJS.** The `export *` of the barrels then
