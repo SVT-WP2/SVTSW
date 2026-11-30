@@ -30,7 +30,7 @@ export class EpicDbAgentWpMachinesService {
             id: 2,
             name: 'Prague WP',
             serialNumber: 'PR 1241-1-124',
-            hostName: '10.88.254.10',
+            hostName: '192.0.2.10',
             connectionType: getEnumsCollection().wpConnectionType[0],
             connectionPort: 123,
             generalLocation: getEnumsCollection().wpGeneralLocation[1],
