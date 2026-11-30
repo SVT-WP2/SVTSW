@@ -44,6 +44,8 @@ classDiagram
     class SvtTestTemplate
     class SvtTest
     class User
+    class WpAgentSession
+    class WaferAlignment
 
     WaferType "1" --> "1" WaferTypeMap
     WaferType "1" --> "*" Wafer
@@ -65,10 +67,15 @@ classDiagram
     SvtTest ..> Chip : device under test
     SvtTest ..> ChipBlock : device under test
     SvtTest "*" --> "0..1" User : created by
+    WaferProbeMachine "1" --> "*" WpAgentSession : at most one open
+    WpAgentSession "*" --> "1" User : owner
+    WaferProbeMachine "1" --> "*" WaferAlignment
+    WaferAlignment "*" --> "0..1" User : aligned by
 ```
 
 The history rows of a location, a load and an install also point to the `User` of the request (§4.5). They are not
-entities of their own, so the diagram does not show them.
+entities of their own, so the diagram does not show them. A wafer alignment points to the load row it was made for
+(§4.3).
 
 ## 2. Entities
 
@@ -94,6 +101,8 @@ not change after creation. No message deletes an entity.
 | Test template | `SvtTestTemplate` | DUT type + test type configuration | `CreateSvtTestTemplate` | `UpdateSvtTestTemplate` (`isEnabled`) |
 | Test | `SvtTestList`, `SvtTestListToEntityName`, `SvtTestListToEntityId` | none | `CreateSvtTest` | `UpdateSvtTestStart`, `UpdateSvtTestFinish` |
 | User | `SvtUser` | `login`, in lower case | `CreateUser`; the first Admin is entered in the database | `UpdateUser` (`name`, `role`, `isActive`), `UpdateUserPassword` |
+| WP agent session | `WpAgentSession` | none; at most one open session per machine | `OpenWpAgentSession` | `CloseWpAgentSession`, `OpenWpAgentSession` with `takeOver` (both close it) |
+| Wafer alignment | `WpAgentWaferAlignment` | none | `AddWpAgentWaferAlignment` | |
 
 Two more sets of rows are configuration data without a message: which block types a family type has
 (`AsicFamilyTypeBlockList`), and the values of the enum types ([database-schema.md §6](database-schema.md#6-enum-types)).
@@ -122,6 +131,12 @@ Two more sets of rows are configuration data without a message: which block type
 | Test → device under test | exactly one | nothing: the link rows have no foreign key to the device | It writes one kind row and one id row, and it checks that the device exists. **Open.** |
 | Location, load or install row → user | at most one | foreign key, nullable | The user of the header `svt_userId` must exist (the dispatcher checks it before the handler). |
 | Test → the user who created it | at most one | foreign key, nullable | The same. |
+| Session → machine | exactly one | foreign key, `NOT NULL` | The machine must exist. |
+| Session → owner | exactly one | foreign key, `NOT NULL` | The owner is the user of the header; `OpenWpAgentSession` refuses a request without it. |
+| Session → the user who closed it | at most one | foreign key, nullable | The user of the request, when it has one. |
+| Machine → open session | at most one | a unique index on the rows where `closedAt` is `NULL` | It refuses a second open session, unless the request takes the machine over. The writes of one machine run one at a time (a lock in the database). |
+| Alignment → load | exactly one | foreign key to `WaferLoadedInMachine.id`, `NOT NULL` | It is the current load of the machine at the write; a machine without one gets no alignment. |
+| Alignment → machine, user | exactly one machine, at most one user | foreign keys; the user nullable | The machine must exist; the user is the one of the header. |
 
 Where the agent checks that a parent exists, the reply for a missing parent is a clear error and no row is written.
 The exact status and text of each check are in [messages.md](messages.md).
@@ -186,6 +201,31 @@ stateDiagram-v2
   loaded wafer or the installed probe card.
 - Probe cards and their family types are read-only for the agent. A wafer probe project is created once and does
   not change.
+
+What the WP agent (WPAgentNext) keeps of a machine ([messages.md §3.19](messages.md#319-wp-agent-sessions-and-wafer-alignments)):
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free
+    Free --> Held : open a session
+    Held --> Held : take over (the open session is closed as TakenOver, a new one opened)
+    Held --> Free : close (Closed, or AgentRestart)
+```
+
+- **A session holds the machine.** A machine has at most one open session, with an owner (the user who opened it)
+  and a process name. The database enforces it with a unique index on the open rows. A session is closed by its
+  close, by a take-over, or by the WP agent at its next start (`AgentRestart`); it is never deleted. The DB agent
+  checks no role: who may open or take over a session is the WP agent's rule.
+- **The guard.** While a session holds the machine, a change of the loaded wafer, of the installed probe card, or an
+  alignment must carry the id of that session; without an open session, such a change must carry none. The old
+  WPAgent and the WP machines page send none, so they work while no session is open and are refused while one is.
+- **The current load.** The newest load row of the machine, when it is a `Loaded` row of the wafer on the machine;
+  else none (a wafer recorded before the load history existed).
+- **An alignment belongs to one load.** It is recorded only for the current load, and it points to that load row. A
+  new load, also of the same wafer, or an unload, leaves it behind: the machine then has no alignment, with no write.
+  "Aligned" means that an alignment was recorded for this load, not that the prober is aligned now.
+- **The writes of one machine run one at a time** (open, close, the two setup changes, the alignment): each takes a
+  lock of the machine in the database first, and decides on what it reads after the lock.
 
 ### 4.4 Testing
 
@@ -265,6 +305,8 @@ A reply has fields that are not columns of the table of the entity. The agent co
 | `dutEntityName` and `dutId` of a test | The two link rows of the test, or `null`. |
 | `userName` of a history record | The `name` of the user of the row, or `null`. |
 | `createdByUserName` of a test | The `name` of the user who created the test, or `null`. |
+| `loadedWaferLoadId` of a machine (`GetWpMachineOperatingData`) | The current load (§4.3), or `null`. |
+| `session` and `alignment` of a machine (`GetWpMachineOperatingData`) | The open session, and the newest alignment of the current load; each `null` when there is none. |
 
 ## 6. Rules for all entities
 
@@ -283,7 +325,8 @@ Rights per page or per message: the model has the four roles only (§4.5). Which
 only the history rows and the tests record a user (§4.5). The content of a test result: the model has only the path
 to it. The outcome of wafer
 probing. The list of equipment of a test setup: the table `SvtTestSetupEquipList` exists, and nothing reads or
-writes it. Modules. An audit trail other than the location, load and install histories.
+writes it. Modules. An audit trail other than the location, load and install histories, the sessions of the WP
+agent and the alignments. The commands that the WP agent ran on a machine.
 
 ## 8. Open points
 
