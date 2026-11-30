@@ -18,7 +18,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | not started | | |
 | [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | not started | | |
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
-| [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
+| [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | not started | | |
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | not started | | |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
@@ -709,6 +709,12 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     and short waits through `TestSetup.init(customize)`.
   - The last state event of an agent instance that stops can still come after a standby instance took over (#429);
     the BFF keeps the newest state of the same run only, and takes a state of another run as it comes.
+  - **Windows, a worktree: the pre-commit hook runs the main checkout's.** The `config.worktree` of a worktree can set
+    `core.hooksPath` to the main checkout's `UI/.husky/_`; lint-staged then runs in the main checkout against the
+    worktree's index, fails with new files ("Unstaged changes could not be restored due to a merge conflict"), blocks the
+    commit and leaves empty folders there. What worked: `npm ci` in the worktree's `UI/`, stage, `git checkout --` the
+    staged paths (the working files in CRLF, as the index gives them), then `git -c core.hooksPath=UI/.husky/_ commit`:
+    the same hook, on the worktree.
 
 ## Facts
 
