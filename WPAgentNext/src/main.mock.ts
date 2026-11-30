@@ -2,7 +2,8 @@ import { Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
 
-import { SvtWpAgentNextLifecycle } from './app'
+// The file, not the barrel `./app`, whose `AppModule` would run the agent's `ConfigModule.forRoot` in the mock.
+import { SvtWpAgentNextLifecycle } from './app/svt-wp-agent-next-lifecycle.service'
 import { getSvtWpAgentNextLogLevels } from './config'
 import { SvtWpAgentNextMockAppModule, SvtWpAgentNextMockConfig } from './modules/mock'
 

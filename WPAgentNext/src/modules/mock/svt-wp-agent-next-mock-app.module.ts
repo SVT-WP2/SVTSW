@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
 
-import { SvtWpAgentNextLifecycle } from '../../app'
+// The file, not the barrel `../../app`: the barrel also exports the agent's `AppModule`, and importing that file runs the
+// agent's `ConfigModule.forRoot` (it reads and checks the environment of the agent) in the mock too.
+import { SvtWpAgentNextLifecycle } from '../../app/svt-wp-agent-next-lifecycle.service'
 import { SvtWpAgentNextDispatchModule } from '../dispatch'
 import { SvtWpAgentNextHandlersModule } from '../handlers'
 import { SvtWpAgentNextHealthModule } from '../health'
