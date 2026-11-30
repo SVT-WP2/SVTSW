@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from wptool import TOOL_NAME, __version__
 from wptool.facts import read_machine_facts
-from wptool.registry import CommandContext, Kind, Level, command
+from wptool.registry import CommandContext, Kind, Level, Param, command
 from wptool.state import connection_text
+
+# The end of the message of ShowStatus when it found the connection dead (#426).
+LOST = "(the connection to the machine was lost)"
 
 
 @command(
@@ -17,21 +20,45 @@ from wptool.state import connection_text
     level=Level.USER,
     needs_connection=False,
     changes_machine=False,
+    params={
+        "facts": Param(
+            "boolean",
+            default=True,
+            description=(
+                "false: only check that the connection is alive, which sends nothing to SENTIO (no facts, SENTIO stays "
+                "in local mode)"
+            ),
+        ),
+    },
 )
-def show_status(ctx: CommandContext) -> dict:
+def show_status(ctx: CommandContext, facts: bool) -> dict:
+    connection = ctx.connection
+    # The alive check (#426): it sends nothing; a dead connection is closed, and the status event follows the reply.
+    if connection.is_open and not connection.check_alive():
+        return _status(ctx, lost=True)
+    data = _status(ctx)
+    machine = connection.machine
+    if machine is None or not facts:
+        return data
+    # Connected: the machine facts, read live (about seven queries; a host does not poll ShowStatus). A failed read is
+    # not an error of ShowStatus. The engine gives the machine back after it.
+    read = read_machine_facts(machine)
+    if read["errors"] and not connection.check_alive():
+        # The read failed because the machine is gone: the reply of a tool that is not connected.
+        return _status(ctx, lost=True)
+    data["facts"] = read
+    chuck = read["chuckZPositionState"] or "unknown"
+    area = read["cameraMountPoint"] or "unknown"
+    data["message"] = f"{data['message']} | Chuck: {chuck} | Area: {area}"
+    return data
+
+
+def _status(ctx: CommandContext, lost: bool = False) -> dict:
     snapshot = ctx.state.snapshot()
     message = f"Tool: {TOOL_NAME} {__version__} | Machine: {connection_text(snapshot)}"
-    data = {"message": message, **snapshot}
-    machine = ctx.connection.machine
-    if machine is not None:
-        # Connected: the machine facts, read live (about six queries; a host does not poll ShowStatus). A failed read
-        # is not an error of ShowStatus. The engine gives the machine back after it.
-        facts = read_machine_facts(machine)
-        data["facts"] = facts
-        chuck = facts["chuckZPositionState"] or "unknown"
-        area = facts["cameraMountPoint"] or "unknown"
-        data["message"] = f"{message} | Chuck: {chuck} | Area: {area}"
-    return data
+    if lost:
+        message = f"{message} {LOST}"
+    return {"message": message, **snapshot}
 
 
 @command(

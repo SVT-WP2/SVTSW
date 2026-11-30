@@ -203,7 +203,7 @@ def test_a_project_that_sentio_does_not_have_open_is_409_and_nothing_moves(engin
         "code": 409,
         "message": f"projectName '{SEG}' is not the open project '{BAM}': open it first (OpenProject)",
     }
-    assert names(sim) == SEPARATION_OFF_AXIS + ["get_project", "local_mode"]
+    assert names(sim) == SEPARATION_OFF_AXIS + ["get_project", "is_alive", "local_mode"]
 
 
 def test_no_open_project_is_409(engine):
@@ -231,7 +231,7 @@ def test_a_failed_project_query_is_500_and_nothing_moves(engine):
     sim.fail_next("get_project", RuntimeError("unknown command"))
     reply = move(engine, label="SEG3", projectName=SEG)
     assert reply.error == {"code": 500, "message": "Cannot read the open project from SENTIO: unknown command"}
-    assert names(sim) == SEPARATION_OFF_AXIS + ["get_project", "local_mode"]
+    assert names(sim) == SEPARATION_OFF_AXIS + ["get_project", "is_alive", "local_mode"]
 
 
 @pytest.mark.parametrize(
@@ -284,4 +284,4 @@ def test_a_timeout_of_the_project_query_keeps_its_503_and_nothing_moves(engine):
     reply = move(engine, label="SEG3", projectName=SEG)
     assert reply.error == {"code": 503, "message": timeout_text(900)}
     assert moves(sim) == []
-    assert names(sim) == SEPARATION_OFF_AXIS + ["get_project", "local_mode"]
+    assert names(sim) == SEPARATION_OFF_AXIS + ["get_project", "is_alive", "local_mode"]

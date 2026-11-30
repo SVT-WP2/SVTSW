@@ -96,8 +96,9 @@ def test_at_contact_is_409(engine, sim):
         "code": 409,
         "message": "The chuck is not in separation (SENTIO reports 'In Contact'): run MoveChuckSeparation first",
     }
-    # The hint alone decides: the area is not asked. Then the machine is given back.
-    assert sim.calls == [("get_chuck_position", ()), ("local_mode", ())]
+    # The hint alone decides: the area is not asked. Then the alive check after a failed request (#426: it sends
+    # nothing), and the machine is given back.
+    assert sim.calls == [("get_chuck_position", ()), ("is_alive", ()), ("local_mode", ())]
 
 
 @pytest.mark.parametrize("hint", ["In Hover", "In Lift", "In Transfer", "In Overtravel", "In 3.0", "In separation", "Separation", ""])

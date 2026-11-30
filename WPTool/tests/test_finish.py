@@ -36,7 +36,7 @@ def test_an_exception_of_the_machine_gives_500_and_local_mode(engine, sim):
     sim.fail_next("move_chuck_xy", RuntimeError("SENTIO refused the move"))
     reply = engine.execute(Request(command="_Move", params={"x": 5}))
     assert reply.error == {"code": 500, "message": "_Move failed: SENTIO refused the move"}
-    assert names(sim)[-2:] == ["move_chuck_xy", "local_mode"]
+    assert names(sim)[-3:] == ["move_chuck_xy", "is_alive", "local_mode"]
 
 
 def test_a_409_of_the_separation_check_the_query_then_local_mode(engine, sim):
@@ -44,13 +44,13 @@ def test_a_409_of_the_separation_check_the_query_then_local_mode(engine, sim):
     sim.go_to_contact()
     sim.calls.clear()
     assert engine.execute(Request(command="_Move")).error["code"] == 409
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
 
 
 def test_a_503_of_the_position_query_then_local_mode(engine, sim):
     sim.position_text = "Error: busy"
     assert engine.execute(Request(command="_Move")).error["code"] == 503
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
 
 
 @pytest.mark.parametrize(

@@ -28,8 +28,9 @@ def test_contact_in_the_off_axis_area_is_409_and_nothing_moves(engine):
     assert sim.area == "OffAxisCamera"
     reply = execute(engine, "MoveChuckContact")
     assert reply.error == {"code": 409, "message": OFF_AXIS_TEXT}
-    # Only the query of the area, then the machine is given back.
-    assert names(sim) == ["get_current_working_area", "local_mode"]
+    # Only the query of the area, the alive check after a failed request (#426: it sends nothing), then the machine is
+    # given back.
+    assert names(sim) == ["get_current_working_area", "is_alive", "local_mode"]
     assert not sim.at_contact
 
 
@@ -80,7 +81,7 @@ def test_an_error_of_the_area_query_is_503_and_nothing_moves(engine):
     sim.fail_next("get_current_working_area", RuntimeError("no hint"))
     reply = execute(engine, "MoveChuckContact")
     assert reply.error == {"code": 503, "message": "No answer from the machine to the position query: no hint"}
-    assert names(sim) == ["get_current_working_area", "local_mode"]
+    assert names(sim) == ["get_current_working_area", "is_alive", "local_mode"]
 
 
 def test_no_separation_check_before_it(engine):

@@ -78,8 +78,9 @@ def test_every_xy_move_gets_the_separation_check_and_sends_no_move(engine, comma
     before = (sim.x, sim.y)
     reply = execute(engine, command, **params)
     assert reply.error == {"code": 409, "message": text}
-    # Only the queries of the check, then the machine is given back: no read of the precise move, no move.
-    assert names(sim) == queries + ["local_mode"]
+    # Only the queries of the check, the alive check (#426), then the machine is given back: no read of the precise
+    # move, no move.
+    assert names(sim) == queries + ["is_alive", "local_mode"]
     assert (sim.x, sim.y) == before
 
 
@@ -89,7 +90,7 @@ def test_an_error_of_the_position_query_is_503_and_nothing_moves(engine, command
     sim.position_text = "Error: socket closed"
     reply = execute(engine, command, **params)
     assert reply.error == {"code": 503, "message": "No answer from the machine to the position query: socket closed"}
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
 
 
 @pytest.mark.parametrize("command, params", XY_MOVES, ids=XY_IDS)
@@ -289,7 +290,7 @@ def test_not_reached_is_500_the_chuck_has_moved_and_the_next_command_runs(engine
     }
     # The chuck has moved (the ITS3 script relies on it), and the machine is given back.
     assert (sim.x, sim.y) == pytest.approx((X, Y + 11.5))
-    assert names(sim) == SEPARATION_OFF_AXIS + ["get_chuck_xy", "move_chuck_xy", "get_chuck_xy", "local_mode"]
+    assert names(sim) == SEPARATION_OFF_AXIS + ["get_chuck_xy", "move_chuck_xy", "get_chuck_xy", "is_alive", "local_mode"]
     # An Error reply carries no facts: ShowStatus tells where the chuck is now.
     status = execute(engine, "ShowStatus")
     assert (status.data["facts"]["x"], status.data["facts"]["y"]) == pytest.approx((X, Y + 11.5))
@@ -434,7 +435,7 @@ def test_a_correction_above_the_limit_is_500_and_is_not_sent(engine):
             "y=21474.965); the correction was not sent."
         ),
     }
-    assert names(sim) == SEPARATION_OFF_AXIS + ["get_chuck_xy", "move_chuck_xy", "get_chuck_xy", "local_mode"]
+    assert names(sim) == SEPARATION_OFF_AXIS + ["get_chuck_xy", "move_chuck_xy", "get_chuck_xy", "is_alive", "local_mode"]
     assert (sim.x, sim.y) == HOME_XY
     assert execute(engine, "GetChuckXY").ok
 

@@ -8,8 +8,10 @@ from conftest import run_tool
 
 from wptool import __version__
 from wptool.modes.describe import describe_tool
+from wptool.registry import REGISTRY
 
-COMMAND_FIELDS = ["name", "summary", "level", "changesMachine", "context", "params", "kind", "movesChuck", "long"]
+# needsConnection: #426.
+COMMAND_FIELDS = ["name", "summary", "level", "changesMachine", "context", "params", "kind", "movesChuck", "long", "needsConnection"]
 
 
 def test_describe_without_the_test_commands(tmp_path):
@@ -148,8 +150,20 @@ def test_describe_without_the_test_commands(tmp_path):
     assert "Zero reference" in commands["MoveChuckZ"]["params"]["z"]["description"]
     # The odd behaviour of WPAgent is said where a host reads it.
     assert "stays switched ON" in commands["DisableOvertravel"]["summary"]
+    # #426: ShowStatus can check the connection without reading the machine.
+    assert commands["ShowStatus"]["params"] == {
+        "facts": {
+            "type": "boolean",
+            "required": False,
+            "default": True,
+            "description": (
+                "false: only check that the connection is alive, which sends nothing to SENTIO (no facts, SENTIO stays "
+                "in local mode)"
+            ),
+        },
+    }
     for name in (
-        "Disconnect", "LocalMode", "ShowStatus", "Shutdown", "FindHome", "AutoFocus", "RunPTPA", "MoveChuckCenter",
+        "Disconnect", "LocalMode", "Shutdown", "FindHome", "AutoFocus", "RunPTPA", "MoveChuckCenter",
         "MoveChuckOffAxis", "MoveChuckWide", "MoveChuckContact", "MoveChuckSeparation", "MoveChuckHome", "GetChuckPosition",
         "GetChuckXY", "MoveChuckTopLeft", "MoveChuckTopRight", "MoveChuckBottomLeft", "MoveChuckBottomRight",
         # WPAgent's fixed position, and no overtravelGap (#413).
@@ -160,6 +174,25 @@ def test_describe_without_the_test_commands(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_needs_connection_for_every_command(tmp_path):
+    """#426: a host refuses early a command that needs a connection, with a clear reason."""
+    result = run_tool(["describe"], cwd=tmp_path, testing=False)
+    assert result.returncode == 0, result.stderr
+    commands = {command["name"]: command for command in json.loads(result.stdout.decode("utf-8"))["commands"]}
+    assert len(commands) == 32
+    assert all(isinstance(command["needsConnection"], bool) for command in commands.values())
+    for name in ("ShowStatus", "Initialize", "Disconnect", "Shutdown"):
+        assert commands[name]["needsConnection"] is False, name
+    for name in ("MoveChuckXY", "LocalMode"):
+        assert commands[name]["needsConnection"] is True, name
+    # Every other command is a machine command that needs the connection: only those four do not.
+    assert {name for name, command in commands.items() if not command["needsConnection"]} == {
+        "ShowStatus", "Initialize", "Disconnect", "Shutdown",
+    }
+    # The value of the registry.
+    assert all(command["needsConnection"] is REGISTRY[name].needs_connection for name, command in commands.items())
+
+
 def test_describe_ends_its_lines_with_newline_only(tmp_path):
     result = run_tool(["describe"], cwd=tmp_path, testing=False)
     assert b"\r\n" not in result.stdout
@@ -168,7 +201,7 @@ def test_describe_ends_its_lines_with_newline_only(tmp_path):
 
 def test_the_test_commands_and_every_field_of_a_parameter():
     commands = {command["name"]: command for command in describe_tool()["commands"]}
-    assert {"_Echo", "_Fail", "_Print", "_Progress", "_Wait", "_Interrupt", "_Move", "_Query"} <= set(commands)
+    assert {"_Echo", "_Fail", "_Print", "_Progress", "_Wait", "_Interrupt", "_Move", "_Query", "_Sim"} <= set(commands)
     assert commands["_Move"]["movesChuck"] is True
     params = commands["_Echo"]["params"]
     assert params["text"] == {"type": "string", "required": False}

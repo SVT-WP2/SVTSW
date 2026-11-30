@@ -6,6 +6,7 @@ the separation check; `*RCS 1` and `*LOCAL` get no answer, as with SENTIO.
 """
 
 import socket
+import sys
 import threading
 import time
 
@@ -95,6 +96,15 @@ class FakeSentio:
         deadline = time.monotonic() + timeout
         while line not in self.lines[after:] and time.monotonic() < deadline:
             time.sleep(0.02)
+
+    def hang_up(self):
+        """End every connection, as a SENTIO that stopped: the tool sees the end of its connection (#426)."""
+        for conn in self._conns:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            conn.close()
 
     def close(self):
         try:
@@ -191,6 +201,50 @@ def test_after_a_timeout_nothing_more_is_sent(engine, sentio):
     machine.local_mode()
     sentio.wait_for("*LOCAL", after=count)
     assert sentio.lines[count:] == ["*LOCAL"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="TCP_USER_TIMEOUT is an option of Linux")
+def test_the_unacknowledged_limit_is_on_the_socket_of_the_sentio_driver(engine, sentio):
+    """#426: data that SENTIO does not acknowledge ends the read after 30 s, on the real socket of the shared driver."""
+    assert engine.execute(Request(command="Initialize")).ok
+    machine = engine.connection.machine
+    assert machine.unacknowledged_timeout_s == connection_module.UNACKNOWLEDGED_TIMEOUT_S == 30.0
+    assert machine._driver._socket().getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) == 30000
+
+
+def test_a_sentio_that_hung_up_is_found_after_the_failed_request(engine, sentio, sink):
+    """#426: the alive check of the real shared driver (select and a peek: it sends nothing) finds the end of the
+    connection after a failed request; the connection is closed and the status event says so."""
+    assert engine.execute(Request(command="Initialize")).ok
+    sentio.wait_for("*LOCAL")
+    sink.events.clear()
+    sentio.hang_up()
+    reply = engine.execute(Request(command="_Move", params={"x": 15}))
+    # The error of today: the separation check gets no answer.
+    assert reply.error["code"] == 503
+    assert reply.error["message"].startswith("No answer from the machine to the position query"), reply.error
+    assert not engine.connection.is_open
+    assert sink.events == [{"event": "status", "data": {"machine": {"address": "127.0.0.1", "port": sentio.port}, "proberConnected": False}}]
+    assert engine.execute(Request(command="LocalMode")).error["code"] == 503
+    assert engine.execute(Request(command="Initialize")).ok
+
+
+def test_show_status_without_facts_sends_nothing_to_sentio(engine, sentio, sink):
+    """#426: the alive check of the real shared driver sends nothing, and no *LOCAL follows it."""
+    assert engine.execute(Request(command="Initialize")).ok
+    sentio.wait_for("*LOCAL")
+    count = len(sentio.lines)
+    sink.events.clear()
+    reply = engine.execute(Request(command="ShowStatus", params={"facts": False}))
+    assert reply.data["proberConnected"] is True and "facts" not in reply.data
+    time.sleep(0.3)
+    assert sentio.lines[count:] == []
+    assert sink.events == []
+    sentio.hang_up()
+    reply = engine.execute(Request(command="ShowStatus", params={"facts": False}))
+    assert reply.data["proberConnected"] is False
+    assert reply.data["message"].endswith("not connected (the connection to the machine was lost)")
+    assert sink.events[-1]["data"]["proberConnected"] is False
 
 
 def test_the_simulator_has_no_limit_and_its_timeout_error_is_an_ordinary_failure(mock_engine):

@@ -227,7 +227,7 @@ def test_get_chuck_position_with_an_error_answer_is_503(engine):
     sim.position_text = "Error: socket closed"
     reply = execute(engine, "GetChuckPosition")
     assert reply.error == {"code": 503, "message": "No answer from the machine to the position query: socket closed"}
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
 
 
 def test_get_chuck_position_with_an_exception_is_503(engine):
@@ -257,8 +257,9 @@ def test_each_move_at_contact_is_409_and_sends_no_move(engine, command, params, 
         "code": 409,
         "message": "The chuck is not in separation (SENTIO reports 'In Contact'): run MoveChuckSeparation first",
     }
-    # Only the position query, then the machine is given back.
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    # Only the position query, the alive check after a failed request (#426: it sends nothing), then the machine is
+    # given back.
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
     assert sim.at_contact and sim.project is None
 
 
@@ -270,7 +271,7 @@ def test_a_label_move_at_contact_is_409_too(engine):
     sim.calls.clear()
     reply = execute(engine, "MoveChuckRowColumn", label="SEG3", projectName=SEG)
     assert reply.error["code"] == 409
-    assert names(sim) == ["get_chuck_position", "local_mode"]
+    assert names(sim) == ["get_chuck_position", "is_alive", "local_mode"]
 
 
 def test_the_moves_are_those_of_the_plan():

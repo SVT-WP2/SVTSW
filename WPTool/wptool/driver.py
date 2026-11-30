@@ -10,8 +10,11 @@ only place in the tool that reaches it.
   "index,col,row", the layer gives `(index, col, row)`; `get_dies_number()` gives "n" or "n,...", the layer gives n).
 - The answer `Error: ...` of `get_chuck_position()` (the SENTIO driver returns it when the query raises) becomes a
   `MachineError`, as an exception of any other query.
-- `touched` becomes true at the first call of any method: the engine then gives the machine back with `local_mode()`
-  at the end of the request (D16).
+- `touched` becomes true at the first call of any method but `is_alive()`: the engine then gives the machine back with
+  `local_mode()` at the end of the request (D16). `is_alive()` sends nothing to SENTIO (the SENTIO driver looks at its
+  socket), so it does not count as touching the machine (#426): the alive check after a failed request never makes
+  the engine send `local_mode()`. `alive_checked` is true after an `is_alive()` that found the connection alive, until
+  the next call: the engine does not check again what a command checked last (`ShowStatus`).
 - Every call is logged at DEBUG as `machine: <method>(<args>)`, and its error at WARNING.
 - A text argument with a line break (`\r`, `\n`) is refused with 400 before anything is sent (#409): the SENTIO
   library sends each command as one line, so the rest of the text would reach SENTIO as more commands. The commands
@@ -21,6 +24,14 @@ only place in the tool that reaches it.
   layer refuses every later call at once, without sending it, except `local_mode()` and `disconnect()`, which wait for
   no answer: a late answer must never be read as the answer of another command. The connection closes the machine at
   the end of the request (`Connection.give_back`).
+- An error of the operating system that ends a read before that limit (#426: a `TimeoutError` with an errno, which the
+  keepalive of the socket or `TCP_USER_TIMEOUT` gives when the peer is gone) is not "no answer within 900 s": the call
+  raises `MachineTimeout` with the text `The connection to SENTIO was lost: <error>. Run Initialize again.` (503), and
+  the connection is closed as after a timeout. Python's own socket timeout has no errno: it always comes at the limit.
+- On Linux the layer also limits how long SENTIO may leave data unacknowledged (`TCP_USER_TIMEOUT`, #426;
+  `wptool.connection.UNACKNOWLEDGED_TIMEOUT_S`): after a power cut or a pulled cable the system would repeat a request
+  for about 15 minutes, and the keepalive does not run while data waits for an acknowledgement. A long command is not
+  touched: its request was acknowledged, only its answer takes long. Windows has no such option: nothing is set there.
 
 Only the methods that the commands of step 1 need. A step-2 command that needs another one adds it here.
 """
@@ -28,6 +39,8 @@ Only the methods that the commands of step 1 need. A step-2 command that needs a
 from __future__ import annotations
 
 import logging
+import socket
+import sys
 import time
 from typing import Any, Callable
 
@@ -81,15 +94,21 @@ class MachineError(Exception):
 
 
 class MachineTimeout(ToolError):
-    """SENTIO did not answer within the limit: 503, and the connection is closed at the end of the request."""
+    """SENTIO did not answer within the limit, or (`lost`, #426) an error of the operating system ended the read before
+    it: 503, and the connection is closed at the end of the request."""
 
-    def __init__(self, seconds: float):
-        super().__init__(UNAVAILABLE, timeout_text(seconds))
+    def __init__(self, seconds: float, lost: str | None = None):
+        super().__init__(UNAVAILABLE, timeout_text(seconds) if lost is None else lost_text(lost))
         self.seconds = seconds
+        self.lost = lost
 
 
 def timeout_text(seconds: float) -> str:
     return f"SENTIO did not answer within {seconds:g} s: the connection is closed. Run Initialize again."
+
+
+def lost_text(error: str) -> str:
+    return f"The connection to SENTIO was lost: {error}. Run Initialize again."
 
 
 class Machine:
@@ -97,20 +116,48 @@ class Machine:
         self._driver = driver  # private: no command reaches the driver, nor its SENTIO library object (D19)
         self.where = where  # "192.0.2.10:35555", or "mock:0"
         self.touched = False
+        # True after is_alive() found the connection alive, until the next call (#426): no second check is needed.
+        self.alive_checked = False
         self.answer_timeout_s: float | None = None  # None: no socket (the simulator), or no limit set
+        # The limit on data that SENTIO does not acknowledge (TCP_USER_TIMEOUT, #426); None: not set (not Linux).
+        self.unacknowledged_timeout_s: float | None = None
+        # True once SENTIO did not answer in time, or a read ended early (`lost`): nothing more is sent but *LOCAL.
         self.timed_out = False
+        self.lost: str | None = None  # the error of the operating system that ended a read early (#426)
 
     def __repr__(self) -> str:
         return f"Machine({self.where})"
 
-    def limit_answer_wait(self, seconds: float) -> bool:
-        """The read timeout of the SENTIO driver's socket (its `_socket()`); False when the driver has none."""
+    def limit_answer_wait(self, seconds: float, unacknowledged_s: float | None = None) -> bool:
+        """The read timeout of the SENTIO driver's socket (its `_socket()`); False when the driver has none.
+
+        With `unacknowledged_s`, also `TCP_USER_TIMEOUT` on Linux (#426): data that SENTIO does not acknowledge
+        within that time ends the read with an error of the operating system (see the module)."""
         sock = self._socket()
         if sock is None:
             return False
         sock.settimeout(seconds)
         self.answer_timeout_s = seconds
         log.debug("machine: the wait for an answer of SENTIO is at most %g s", seconds)
+        if unacknowledged_s is not None:
+            self._limit_unacknowledged(sock, unacknowledged_s)
+        return True
+
+    def _limit_unacknowledged(self, sock: Any, seconds: float) -> bool:
+        option = getattr(socket, "TCP_USER_TIMEOUT", None)
+        if not sys.platform.startswith("linux") or option is None:
+            log.debug(
+                "machine: no limit on data that SENTIO does not acknowledge: TCP_USER_TIMEOUT is an option of Linux "
+                "(this is %s)", sys.platform,
+            )
+            return False
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, option, round(seconds * 1000))
+        except OSError as e:
+            log.warning("machine: TCP_USER_TIMEOUT could not be set on the socket: %s", _text(e))
+            return False
+        self.unacknowledged_timeout_s = seconds
+        log.debug("machine: data that SENTIO does not acknowledge ends the read after %g s (TCP_USER_TIMEOUT)", seconds)
         return True
 
     def _socket(self) -> Any:
@@ -122,7 +169,7 @@ class Machine:
         except Exception:
             return None
 
-    def _call(self, method: str, *args: Any) -> Any:
+    def _call(self, method: str, *args: Any, touch: bool = True) -> Any:
         shown = ", ".join(repr(arg) for arg in args)
         if any(isinstance(arg, str) and ("\r" in arg or "\n" in arg) for arg in args):
             # The last guard (#409): the SENTIO library sends a command as one line, so a line break in a text would
@@ -130,11 +177,13 @@ class Machine:
             # Nothing is sent: the request was not touched by it.
             log.warning("machine: %s(%s) not sent: a text with a line break", method, shown)
             raise bad_request(f"{method}: a text with a line break cannot be sent to SENTIO (it would be more than one command)")
-        self.touched = True
+        if touch:
+            self.touched = True
+        self.alive_checked = False
         if self.timed_out:
             if method not in NO_ANSWER:
-                log.warning("machine: %s(%s) not sent: SENTIO did not answer before", method, shown)
-                raise MachineTimeout(self.answer_timeout_s)
+                log.warning("machine: %s(%s) not sent: SENTIO did not answer before, or the connection was lost", method, shown)
+                raise MachineTimeout(self.answer_timeout_s, self.lost)
             sock = self._socket()
             if sock is not None:
                 try:
@@ -146,9 +195,13 @@ class Machine:
         try:
             answer = self._function(method)(*args)
         except TimeoutError as e:
-            # socket.timeout is TimeoutError. Only with a limit on the socket: a TimeoutError of the simulator is an
+            # socket.timeout is TimeoutError, and so is an error of the operating system with the errno ETIMEDOUT (the
+            # keepalive, TCP_USER_TIMEOUT). Only with a limit on the socket: a TimeoutError of the simulator is an
             # ordinary failure.
             if self.answer_timeout_s is not None and method not in NO_ANSWER:
+                if e.errno is not None and time.monotonic() - started < self.answer_timeout_s:
+                    # The read ended before the limit (#426): the peer is gone, not slow.
+                    self.lost = _text(e)
                 self._timeout(method, shown)
             log.warning("machine: %s(%s) failed: %s", method, shown, _text(e))
             raise
@@ -177,8 +230,9 @@ class Machine:
 
     def _timeout(self, method: str, shown: str) -> None:
         self.timed_out = True
-        log.warning("machine: %s(%s): %s", method, shown, timeout_text(self.answer_timeout_s))
-        raise MachineTimeout(self.answer_timeout_s) from None
+        ended = MachineTimeout(self.answer_timeout_s, self.lost)
+        log.warning("machine: %s(%s): %s", method, shown, ended.message)
+        raise ended from None
 
     def _read(self, method: str, parse: Callable[[Any], Any]) -> Any:
         """A query and the reading of its answer; an answer that cannot be read is a `MachineError`."""
@@ -195,8 +249,11 @@ class Machine:
         self._call("disconnect")
 
     def is_alive(self) -> bool:
-        """Sends nothing to the machine (a command would put SENTIO into remote mode)."""
-        return bool(self._call("is_alive"))
+        """Sends nothing to the machine (a command would put SENTIO into remote mode), so it does not count as
+        touching it: no `local_mode()` follows it (#426)."""
+        alive = bool(self._call("is_alive", touch=False))
+        self.alive_checked = alive
+        return alive
 
     def local_mode(self) -> None:
         self._call("local_mode")

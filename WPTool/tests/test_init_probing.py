@@ -31,6 +31,9 @@ SAME = [
     ("find_home", ()),
 ]
 
+# The end of a failed InitProbing: the alive check after a failed request (#426: it sends nothing), then local_mode().
+FAILED_GIVE_BACK = [("is_alive", ()), ("local_mode", ())]
+
 
 @pytest.fixture
 def engine(mock_engine):
@@ -149,7 +152,7 @@ def test_a_failed_alignment_opens_the_project_again_and_does_not_find_home(engin
         "code": 500,
         "message": "InitProbing failed at step 7 of 9 (Align the wafer on die col=-1, row=1): align_wafer failed",
     }
-    assert sim.calls == SWITCHED[:7] + [("open_project", (SEG,)), ("local_mode", ())]
+    assert sim.calls == SWITCHED[:7] + [("open_project", (SEG,)), *FAILED_GIVE_BACK]
     assert sim.project == SEG
     # The tool stays usable: the next command runs.
     assert execute(engine, "MoveChuckSeparation").ok
@@ -160,7 +163,7 @@ def test_a_failed_alignment_on_the_project_itself_does_not_open_it_again(engine)
     sim, reply = _fail_and_run(engine, "align_wafer", {"projectName": BAM, "alignmentProject": BAM})
     assert reply.error["code"] == 500
     assert reply.error["message"] == "InitProbing failed at step 6 of 7 (Align the wafer on die col=-1, row=1): align_wafer failed"
-    assert sim.calls == SAME[:6] + [("local_mode", ())]
+    assert sim.calls == SAME[:6] + FAILED_GIVE_BACK
 
 
 @pytest.mark.parametrize(
@@ -176,20 +179,20 @@ def test_a_failure_before_the_switch_opens_nothing_more(engine, method, step, wh
     sim, reply = _fail_and_run(engine, method, {"projectName": SEG, "alignmentProject": BAM})
     assert reply.error == {"code": 500, "message": f"InitProbing failed at step {step} of 9 ({what}): {method} failed"}
     # The alignment project was never opened: no reopen, no find_home.
-    assert sim.calls == SWITCHED[:step] + [("local_mode", ())]
+    assert sim.calls == SWITCHED[:step] + FAILED_GIVE_BACK
 
 
 def test_a_failed_first_open_of_the_project(engine):
     sim, reply = _fail_and_run(engine, "open_project", {"projectName": SEG, "alignmentProject": BAM})
     assert reply.error["message"] == f"InitProbing failed at step 2 of 9 (Open project {SEG}): open_project failed"
-    assert sim.calls == SWITCHED[:2] + [("local_mode", ())]
+    assert sim.calls == SWITCHED[:2] + FAILED_GIVE_BACK
 
 
 def test_a_failed_open_of_the_alignment_project_opens_the_project_again(engine):
     # WPAgent sets "switch attempted" before the open (line 775): the user's project is opened again.
     sim, reply = _fail_and_run(engine, "open_project", {"projectName": SEG, "alignmentProject": BAM}, nth=2)
     assert reply.error["message"] == f"InitProbing failed at step 6 of 9 (Open the alignment project {BAM}): open_project failed"
-    assert sim.calls == SWITCHED[:6] + [("open_project", (SEG,)), ("local_mode", ())]
+    assert sim.calls == SWITCHED[:6] + [("open_project", (SEG,)), *FAILED_GIVE_BACK]
 
 
 def test_a_failed_reopen_says_which_project_may_be_open(engine):
@@ -202,13 +205,13 @@ def test_a_failed_reopen_says_which_project_may_be_open(engine):
         ),
     }
     # No find_home after a failed reopen.
-    assert sim.calls == SWITCHED[:8] + [("local_mode", ())]
+    assert sim.calls == SWITCHED[:8] + FAILED_GIVE_BACK
 
 
 def test_a_failed_find_home(engine):
     sim, reply = _fail_and_run(engine, "find_home", {"projectName": SEG, "alignmentProject": BAM})
     assert reply.error == {"code": 500, "message": "InitProbing failed at step 9 of 9 (Find home): find_home failed"}
-    assert sim.calls == SWITCHED + [("local_mode", ())]
+    assert sim.calls == SWITCHED + FAILED_GIVE_BACK
 
 
 def test_a_failed_alignment_and_a_failed_reopen_are_both_in_the_message(engine):
@@ -238,7 +241,7 @@ def test_sentio_that_does_not_answer_ends_it_at_once_with_503(engine):
     reply = init(engine, projectName=SEG, alignmentProject=BAM)
     assert reply.error["code"] == 503
     # Nothing more is tried after a timeout.
-    assert sim.calls == SWITCHED[:5] + [("local_mode", ())]
+    assert sim.calls == SWITCHED[:5] + FAILED_GIVE_BACK
 
 
 def test_ctrl_c_in_a_step_is_not_a_failed_step(engine):

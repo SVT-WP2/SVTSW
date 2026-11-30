@@ -135,7 +135,7 @@ def test_a_good_request_at_contact_still_gets_the_409_of_the_separation_check(mo
     sim.calls.clear()
     reply = execute(mock_engine, "MoveChuckRowColumn", label="SEG3", projectName=SEG)
     assert reply.error["code"] == 409
-    assert [name for name, _ in sim.calls] == ["get_chuck_position", "local_mode"]
+    assert [name for name, _ in sim.calls] == ["get_chuck_position", "is_alive", "local_mode"]
 
 
 # call: a request that its precheck refuses does not connect.

@@ -9,9 +9,11 @@ from __future__ import annotations
 import os
 import time
 
+from wptool.connection import simulated_over_tcp
 from wptool.facts import finish
 from wptool.registry import CommandContext, Kind, Level, Param, command
-from wptool.replies import ToolError
+from wptool.replies import ToolError, bad_request
+from wptool.simulator import check_method
 
 
 @command(
@@ -136,3 +138,59 @@ def pid(ctx: CommandContext) -> dict:
 )
 def query(ctx: CommandContext) -> dict:
     return finish(ctx, {"message": "Read the machine facts"})
+
+
+# _Sim (#426): the parameters that each action needs, and the ones it takes.
+SIM_NEEDS = {"dropConnection": (), "failNext": ("method",), "delay": ("method", "seconds"), "restore": ()}
+SIM_TAKES = {"dropConnection": (), "failNext": ("method", "message"), "delay": ("method", "seconds"), "restore": ()}
+SIM_FAIL_TEXT = "The simulator failed this call on purpose (_Sim failNext)"
+SIM_ONLY = "_Sim works only on the simulator"
+
+
+def check_sim(action: str, method: str | None, seconds: float | None, message: str | None) -> None:
+    """The parameters of the action: each that it needs, none that it does not take, and a method of the simulator."""
+    given = {"method": method, "seconds": seconds, "message": message}
+    for name in SIM_NEEDS[action]:
+        if given[name] is None:
+            raise bad_request(f"_Sim {action} needs the parameter {name}")
+    for name, value in given.items():
+        if value is not None and name not in SIM_TAKES[action]:
+            raise bad_request(f"_Sim {action} does not take the parameter {name}")
+    if method is not None:
+        try:
+            check_method(method)
+        except ValueError as e:
+            raise bad_request(str(e)) from None
+
+
+@command(
+    name="_Sim",
+    summary="Test: drive the simulator from outside: drop the connection, fail or delay a method, restore",
+    # It sets the simulator's test hooks, and talks to no machine through the connection: no separation check, no
+    # local_mode(), no facts.
+    kind=Kind.OFFLINE,
+    level=Level.DEVELOPER,
+    params={
+        "action": Param("string", required=True, choices=list(SIM_NEEDS)),
+        "method": Param("string", description="a method of the SENTIO driver (failNext, delay)"),
+        "seconds": Param("number", minimum=0, maximum=3600, description="how long each call of the method takes (delay)"),
+        "message": Param("string", description=f"the text of the ConnectionError (failNext); default: {SIM_FAIL_TEXT}"),
+    },
+)
+def sim(ctx: CommandContext, action: str, method: str | None, seconds: float | None, message: str | None) -> dict:
+    check_sim(action, method, seconds, message)
+    if not (ctx.config.mock or simulated_over_tcp()):
+        raise bad_request(SIM_ONLY)
+    simulator = ctx.connection.simulator
+    if action == "dropConnection":
+        # With the test seam the TCP check of Initialize is real: the test that owns the listener closes it.
+        simulator.go_away()
+        return {"message": "The simulator went away: every connection is dropped, and Initialize finds no machine"}
+    if action == "failNext":
+        simulator.fail_next(method, ConnectionError(message if message is not None else SIM_FAIL_TEXT))
+        return {"message": f"The next call of {method} fails"}
+    if action == "delay":
+        simulator.delay(method, seconds)
+        return {"message": f"Every call of {method} takes {seconds:g} s"}
+    simulator.restore()
+    return {"message": "The simulator is back: Initialize connects again"}
