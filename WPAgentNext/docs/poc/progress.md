@@ -530,6 +530,10 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     tool gives the machine back.
   - **The mock's `Disconnect` keeps `connection.lastError`**, as the agent does: while not connected it cleared the
     warning about remote mode, which stays until a new connection (the owner's rule).
+  - **A command refused because a read of the agent's own hangs finds the state saying so.** Two timers of 30 s ran
+    from the same moment: the read's own (it writes `The machine does not answer since <time>`) and the command's wait.
+    When the wait came first, the command was refused while `connection.lastError` was still empty (a broker spec of
+    the commands failed so once on Windows). Now the wait writes the text itself when it gives up, once.
   - **One rule for the form of the header `svt_userId`**: `svtWpAgentNextUserIdOf` of `modules/dispatch`, used by the
     request log, the check `user` and the mock (there were three copies, two exported with that name).
   - **A crash of the consumer of requests gives the machine back**: kafkajs starts the consumer again, but meanwhile the

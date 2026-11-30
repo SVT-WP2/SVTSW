@@ -406,6 +406,24 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             expect(harness.state.current.connection.lastError).toBeNull()
         })
 
+        it('says that the machine does not answer at the latest when it refuses a command for it (no race of the timers)', async () => {
+            make({ ownReadLimitMs: 500 })
+            harness.connect()
+            // The read went out 1 s ago by its clock: the command's wait is over at once, before the read's own timer.
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 1000)
+            harness.tick()
+            clock.mockRestore()
+
+            const refusal = failure(await harness.send({ command: 'MoveChuckWide' }))
+
+            expect(refusal).toMatchObject({ status: 'Unavailable', code: 503 })
+            expect(harness.state.current.connection.lastError).toMatch(/^The machine does not answer since \d{4}-.+Z$/)
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+            await harness.flush()
+            expect(harness.state.current.connection.lastError).toBeNull()
+        })
+
         it('checks the connection at every tick while connected and no session is open; one read at a time', async () => {
             harness.tick()
             expect(harness.tool.requests).toEqual([])

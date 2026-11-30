@@ -107,7 +107,13 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
         })
         const answered = await Promise.race([read.done.then(() => true), limit])
         clearTimeout(timer)
-        return answered ? { ok: true } : { ok: false, since: new Date(read.startedAt).toISOString() }
+        if (answered) {
+            return { ok: true }
+        }
+        // The limit is reached: the state says so before the command is refused, whichever of the two timers (this
+        // one and the read's own) came first.
+        this.noAnswer(read)
+        return { ok: false, since: new Date(read.startedAt).toISOString() }
     }
 
     private start(kind: SvtWpAgentNextOwnReadKind): boolean {
@@ -143,9 +149,9 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
         }
     }
 
-    /** The read has no reply after the limit: the state says so, and commands are refused until it has one. */
+    /** The read has no reply after the limit: the state says so (once), and commands are refused until it has one. */
     private noAnswer(read: OwnRead): void {
-        if (this.pending !== read) {
+        if (this.pending !== read || read.noAnswer) {
             return
         }
         const text = TEXT.noAnswerSince(new Date(read.startedAt).toISOString())
