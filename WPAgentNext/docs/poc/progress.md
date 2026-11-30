@@ -416,7 +416,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     (`pattern`), as #430 and #441 say. **#435**: the BFF checks the same set (a UUID fits). **#430**: the comment of
     `requestId` in `SvtWpAgentNextKafka` (`Shared/svt-ts-types`) still says only "1 to 64 characters"; align it when the
     types change, with the comment of `EpicWpAgentStateAgent.mock` ("the tool runs on its simulator": it is true for the
-    mock agent too, as the contract says).
+    mock agent too, as the contract says). (Done in #430.)
   - **A lint rule keeps the mock out of the agent**: outside `src/main.mock.ts`, `src/modules/mock/` and the specs,
     `npm run lint` refuses an import whose path has a `mock` folder. #429 works in `src/modules/commands/` next to
     `mock/data/`: its code reads `describe` from the tool, never from the mock's copy (its specs may use the copy).
@@ -516,6 +516,27 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     `harness.events` the state events. `test-e2e/commands/` runs the real tool (with the broker, as the tool spec); its
     case of `WPTOOL_TEST_MACHINE=sim-over-tcp` sets the variable in `process.env` before it starts its agent (the tool
     gets the agent's environment).
+- **#430 review.** No must-fix; the fixes are on the branch of [#448](https://github.com/SVT-WP2/SVTSW/pull/448), with
+  the findings in its "Review" section.
+  - **The machine is given back also after a command that connected only after the instance stopped being active.** An
+    `Initialize` that was still in its checks (the read of the record) when the instance lost its partition found the
+    tool not connected at `onInactive`, then connected: a standby instance held the machine. Now the pipeline looks
+    again at the end of every command while the instance is not active (`finish`), and sends `Disconnect`, one at a
+    time.
+  - **`RestartTool` starts nothing once the stop of the agent began**: `SvtWpAgentNextToolProcess.stopping` (set by
+    `stop()`, cleared by `start()`). The reply is then `503 The agent stops: the tool is not started again`. Before, a
+    `RestartTool` whose `terminate()` ended during the stop started a new run of the tool that outlived the stop
+    (`start()` also cleared `stopped`). No standby `Disconnect` is sent once the stop began either: the stop of the
+    tool gives the machine back.
+  - **The mock's `Disconnect` keeps `connection.lastError`**, as the agent does: while not connected it cleared the
+    warning about remote mode, which stays until a new connection (the owner's rule).
+  - **One rule for the form of the header `svt_userId`**: `svtWpAgentNextUserIdOf` of `modules/dispatch`, used by the
+    request log, the check `user` and the mock (there were three copies, two exported with that name).
+  - **A crash of the consumer of requests gives the machine back**: kafkajs starts the consumer again, but meanwhile the
+    instance is `joining`, so it stops being active and sends `Disconnect`; after a broker restart a person connects
+    again. Left as it is; a question for the owner on #448.
+  - The two questions of the pull request were answered by the owner on #448 while the review ran (`90136433`,
+    `9711c8cd`, above); the review checked those two commits too.
 
 ## Facts
 

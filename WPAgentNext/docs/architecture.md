@@ -112,7 +112,9 @@ start, a crash, the stop) an instance is **joining**, and acts as standby.
   `restart: true` and served again about 20 s later; the other one stayed standby; at no moment did both serve.
 - When an instance becomes active, the listeners of `onActive` run (today: the first read from the DB, and a state
   event). When an active instance stops being active, the listeners of `onInactive` run: the pipeline of the commands
-  sends `Disconnect` when the tool is connected (#430), after the command in flight, so that the machine is given back.
+  sends `Disconnect` when the tool is connected (#430), after the command in flight, so that the machine is given back;
+  a command that held the slot then and connected after it (an `Initialize` still in its checks) is followed by
+  `Disconnect` at its end.
 - A clean stop of the active instance leaves the group at once, and the standby one gets the partition. After a crash
   the broker waits for the session timeout of the consumer, 10 s.
 - After every change of the group the active consumer starts at the end of the topic (the group has no stored
@@ -122,7 +124,9 @@ start, a crash, the stop) an instance is **joining**, and acts as standby.
 
 kafkajs starts a consumer again by itself when its error can be retried (`consumer.crash` with `restart: true`): the
 agent does nothing. When it does not (`restart: false`), the agent disconnects that consumer, waits 5 s, and builds one
-new consumer with the same group. The events of an old consumer are ignored; there is never more than one.
+new consumer with the same group. The events of an old consumer are ignored; there is never more than one. Either way
+the instance is `joining` until the consumer joins again, so it stops being active: when the tool is connected, the
+pipeline of the commands sends `Disconnect` (#430), and a person connects again once the instance serves.
 
 ## The state
 
@@ -132,8 +136,9 @@ start. It changes only through `update(change)`: a change gives the keys that ch
 `unmet` has `idle` while the operation slot is held (`setSlotHeld`, which the slot calls). So the tool process, the
 read of the DB, the pipeline and the mock never set them by hand: `hints` are those of the copy of the facts while
 connected (`svtWpAgentNextStateHints` of `modules/commands`), `addressChanged` is true while connected and the record
-of the last read has another address (trimmed) or port. `update` compares before and after; a real change tells the publisher, which sends one
-event for all the changes of one turn of the event loop. A change of `db.checkedAt` alone is no real change.
+of the last read has another address (trimmed) or port. `update` compares before and after; a real change tells the
+publisher, which sends one event for all the changes of one turn of the event loop. A change of `db.checkedAt` alone is
+no real change.
 
 `SvtWpAgentNextStatePublisher`:
 
@@ -267,8 +272,10 @@ flowchart LR
   one change, the reply, the read after a 409, 500 or 503 of a command with `needsConnection`). `Initialize` takes the
   record that `machineRecord` read and keeps it only for that request (A3). `RestartTool` is `terminate()` and
   `start()` of the tool process, without the slot; a command cut by it gets its own text (the pipeline keeps the
-  numbers of the starts of the tool that `RestartTool` ended). It listens to `onInactive` of the instance: a standby
-  instance that is connected sends `Disconnect`.
+  numbers of the starts of the tool that `RestartTool` ended). Once the stop of the agent began (`stopping` of the tool
+  process, set by its `stop()`), it starts nothing. It listens to `onInactive` of the instance, and looks again at the
+  end of every command while the instance is not active: an instance that is not active and is connected sends
+  `Disconnect`, one at a time, and none once the stop of the tool began.
 - The times (30 s for a read of its own and for the `ready` after `RestartTool`) are the token
   `SVT_WP_AGENT_NEXT_COMMAND_SETTINGS`; a spec gives shorter ones.
 - **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher and pipeline

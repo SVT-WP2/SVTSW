@@ -203,7 +203,8 @@ it: 503 `The tool was restarted during <command>: ...` with the same end. An err
   answers after the new `ready`: `{ result: { message: 'The tool was restarted', toolVersion }, warnings }`, `warnings`
   `SENTIO may be left in remote mode: connect again, or give it back on its own screen.` when the tool was connected.
   Without `ready` within 30 s: 503 `The tool did not start again within 30 s: the agent keeps starting it, and its log
-  says why`. Both set `lastResult`. A second `RestartTool` meanwhile waits for the same restart.
+  says why`. When the stop of the agent began while the tool ended, it is not started again: 503 `The agent stops: the
+  tool is not started again`. Each sets `lastResult`. A second `RestartTool` meanwhile waits for the same restart.
 
 **Reads of the agent's own** (`SvtWpAgentNextOwnReads`): the requests that the agent sends the tool by itself.
 
@@ -219,7 +220,9 @@ it: 503 `The tool was restarted during <command>: ...` with the same end. An err
 
 **When the instance stops being the active one** (#428: it gets no more requests) while connected, the agent sends the
 tool `Disconnect`, so that the machine is given back. The tool takes one request at a time: it goes after the command
-in flight.
+in flight. A command that holds the slot then and connects after it (an `Initialize` still in its checks) is followed by
+`Disconnect` at its end. One `Disconnect` at a time; none once the stop of the tool began (its `Shutdown`, or the end of
+its input after the command in flight, gives the machine back).
 
 ## 7. The other messages
 
