@@ -1,0 +1,1329 @@
+openapi: "3.0.1"
+info:
+  title: SVT WP Agent Next
+  description: |
+    The Kafka interface of `svt-wp-agent-next` (`WPAgentNext/`): the agent of one wafer probe machine. It runs side by
+    side with the old WPAgent, whose topics (`svt.wp-agent.*`) do not change. This file is the authority for the
+    interface: the agent, its mock (#441) and its clients (the BFF, #435) follow it, and a change of the behaviour
+    changes this file in the same pull request. The plan is `Documentation/decisions/2026-11-wp-agent-next-poc.md`;
+    what the agent does for each message, in detail, is in `WPAgentNext/docs/messages.md`. The TypeScript mirror is
+    `SvtWpAgentNextKafka` of `svt-ts-types/kafka` (the messages, the topics) and `svt-ts-types` (`wp-agent/`: the state
+    document, the command entry, the requirement and hint keys, the nine statuses).
+
+    The whole contract is written here from the start, so that the mock agent and the UI can be built against it. The
+    real agent answers `GetState` since #428; each other message says which ticket makes the real agent answer it. Until
+    then the real agent answers it `BadRequest`, `Unknown request type: <type>`. Each of those tickets takes its note out,
+    and corrects this file where its work shows that it must change.
+
+    ### Naming
+    - A path is `/<topic>/<message type>`. The reply goes to the topic that the request names (`kafka_replyTopic`); a
+      NestJS client names `svt.wp-agent-next.request.reply` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)).
+    - A request body describes the value of the Kafka record; the response describes the value of the reply record.
+
+    ### Topics
+    The agent creates them at its start when the broker has not got them, each with one partition. The names have no
+    environment suffix: dev and prod are different brokers.
+
+    | Topic | What | Key | Settings |
+    |---|---|---|---|
+    | `svt.wp-agent-next.request` | the requests to every agent | none | `message.timestamp.type=LogAppendTime`: the age of a request is measured with the broker's clock |
+    | `svt.wp-agent-next.request.reply` | the reply topic that a NestJS client names | none | |
+    | `svt.wp-agent-next.state` | the state events of every agent | the machine name | `retention.ms=3600000`, `segment.ms=600000` |
+
+    The agent also creates `svt.db-agent.request.reply` when it is missing: its own client of the DB agent reads it. A
+    request topic with more than one partition, or without `LogAppendTime`, is a warning in the log of the agent, and
+    the agent works on.
+
+    ### One agent per machine
+    An agent serves one `WaferProbeMachine.name`, its only identity (`SVT_WP_AGENT_NEXT_MACHINE_NAME`). The address of
+    the machine is read from the DB, never kept. The consumer group of the request topic is
+    `svt-wp-agent-next.<machine name in lower case>`. The topic has one partition and the broker gives it to one member
+    of the group, so a second agent with the same machine name on the same broker gets no request: it waits (standby)
+    and says so in its log, until the first one stops. A clean stop hands the partition over at once; after a crash it
+    takes about 10 s. A standby agent sends no state event. Two agents with one machine name are a mistake of
+    configuration.
+
+    ### Routing
+    Every active agent reads every request. An agent acts only on a request whose `data.wpMachineName` names its machine
+    (trimmed, compared without case); it ignores every other request and sends no reply for it. A record that cannot be
+    read (not JSON, no text `type`, no text `data.wpMachineName`) is logged and ignored, with no reply. So a request for
+    a machine with no running agent gets no reply: **a sender always uses a timeout.**
+
+    ### At most once
+    A request runs at most once: never twice, never after a restart of the agent, never late.
+    - The consumer group never commits an offset. At every join of the group the agent starts at the end of the topic:
+      a request that was sent while no agent of the machine ran is never run, and a request sent in the moment of a
+      restart or of a change of the group can be lost (its sender times out). A record is never read twice.
+    - **A sender never uses a correlation id twice** (nor a `requestId`). The producer of a sender sends a record again
+      when the answer of the broker was lost, so one request can be in the topic twice: the agent keeps the correlation
+      ids of the requests that it took for its machine for 10 minutes (at most 1000), and drops a record with a known id
+      without a run and without a reply. The ids live in the memory of one run of one agent: a second copy that reaches
+      the topic only after a restart of the agent, or after the partition went to another instance, is not known there.
+    - A request older than 30 s by the broker's time stamp is answered `Unavailable` (503), `The request is too old
+      (<n> s): send it again`, and not run. One more than 30 s in the future is answered `Unavailable`, `The clocks of
+      the broker and the agent differ by <n> s`.
+    - A command is never retried, by nobody, at no level. A second command while one runs is refused (`Conflict`), not
+      queued.
+
+    ### Headers
+    | Header | From | Meaning |
+    |---|---|---|
+    | `kafka_correlationId` | sender | copied into the reply; never used twice |
+    | `kafka_replyTopic` | sender | where the reply goes; a request without it is run and gets no reply |
+    | `kafka_replyPartition` | sender | the partition of the reply; a NestJS client sends the partition that it reads |
+    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). A message that changes something needs it (from #432) |
+    | `kafka_nest-is-disposed` | agent, on every reply | one zero byte: a NestJS `ClientKafka` ends its wait after this one reply |
+
+    A header value is read as the UTF-8 text of its value. A header that a record has twice, or that has an empty value,
+    is a header without text.
+
+    ### Envelope
+    Request: `{ "type": "<MessageType>", "data": { "wpMachineName": "<name>", ... } }`.
+
+    Reply: `{ "type": "<MessageType>Reply", "status": "<status>", "data": <object or null>, "error": { "code": <number>, "message": "<text>" } }`:
+    the four keys always present, in this order. A `Success` has `error: { "code": 0, "message": "" }`; any other status
+    has `data: null`. Every refusal says what to do next.
+
+    | Status | `error.code` | When |
+    |---|---|---|
+    | `Success` | 0 | |
+    | `BadRequest` | 400 | the request, a parameter or an orientation is wrong (also from the tool); an unknown `type` (`Unknown request type: <type>`). A record whose `data` is not an object names no machine: it gets no reply (see "Routing") |
+    | `Unauthorized` | 401 | no `svt_userId`, a header that is not a user id, an unknown user |
+    | `Forbidden` | 403 | the user is switched off, or the role is below the level of the command |
+    | `NotFound` | 404 | an unknown command (also the tool's "not in the WP tool yet"), or the machine has no record in the DB |
+    | `Conflict` | 409 | a command is running; a state rule of the agent (no wafer loaded, not aligned, an old WPAgent runs); a refusal of the tool (not in separation, contact outside the probing area, another tool holds the machine) |
+    | `Locked` | 423 | the machine is held by another session, or the command needs a session and the sender has none |
+    | `UnexpectedError` | 500 | the command failed on the machine, in the tool or in the agent (`Unexpected error while processing <type>` for an error that the agent did not expect; the error itself goes to its log only) |
+    | `Unavailable` | 503 | the tool is not running, the machine is not connected or not reachable, the DB agent does not answer, the request is too old |
+
+    The codes of the tool pass through unchanged (400, 404, 409, 500, 503); 401, 403 and 423 come only from the agent.
+    `Success`, `BadRequest`, `NotFound` and `UnexpectedError` are the statuses of the DB agent too; the other five are
+    new. (The DB agent writes `-1` as the code of every failure; this agent writes the code of the status.)
+
+    ### Requirements
+    What the agent checks before a request runs, in this order; the first one that is not met is the reply. The keys
+    are `Requirement` below; the command list gives them for each command (`requires`).
+
+    | Key | Met when | Else | Applies to |
+    |---|---|---|---|
+    | `user` | `svt_userId` is the id of a user | 401 | everything but `GetState`, `GetCommands` |
+    | `role` | the user is switched on, and its role is at least the level | 403 | the same |
+    | `session` | the sender owns the open session of the machine | 423 | every command with `changesMachine: true`, `Initialize`, `Disconnect`, `SetLoadedWafer`, `SetInstalledProbeCard` |
+    | `toolRunning` | the tool process runs and has sent `ready` | 503 | `ExecuteCommand`, but not `RestartTool` |
+    | `idle` | the operation slot is free; this check takes it | 409 | `ExecuteCommand` (but not `RestartTool`), `CloseSession`, `TakeOverSession`, `SetLoadedWafer`, `SetInstalledProbeCard` |
+    | `machineRecord` | the DB has the record of the machine | 404, or 503 when the DB agent does not answer | `Initialize` |
+    | `noOldAgent` | no heartbeat of the old WPAgent for this machine in the last 10 s, and the agent has listened for at least 6 s | 409, or 503 while it cannot tell yet | `Initialize`, every command with `changesMachine: true` |
+    | `connected` | the tool is connected to the machine | 503 | every tool command that the tool lists with `needsConnection: true` |
+    | `waferLoaded` | the machine record has a loaded wafer with a load record (`setup.wafer.loadId`) | 409 | `InitProbing`, `AlignWafer`, `MoveChuckRowColumn`, `MoveChuckContact` |
+    | `aligned` | the loaded wafer has an alignment for its current load | 409 | `MoveChuckRowColumn` |
+
+    A command that only reads (`ShowStatus`, `GetChuckPosition`, `GetChuckXY`) needs a user but no session. Which
+    commands need `waferLoaded` and `aligned` is one table in one file of the agent; the run on the machine (#438) may
+    change it.
+
+    Hints are never enforced by the agent: `separation` on every command with `movesChuck: true` (the tool refuses
+    unless the chuck is in separation), `probingArea` on `MoveChuckContact`. The state lists the hints that its copy of
+    the machine facts says are not met (`hints`).
+
+    ### State events
+    The agent publishes its whole state document (`WpAgentState`) on `svt.wp-agent-next.state` after every change, when
+    it becomes active, and every `SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS` (5 s), changed or not. All the changes of one turn
+    of its event loop are one event. A change of `db.checkedAt` alone makes no event: the next one carries it. `seq`
+    grows by one with every event of a run of the agent (a new run starts again at 1); an event that cannot be sent is
+    dropped, not queued, so a receiver can see a gap. The BFF counts an agent as offline after 15 s without a state.
+
+    ### Health
+    `GET /health` (HTTP, port `SVT_WP_AGENT_NEXT_HTTP_PORT`, 7686 by default), Terminus format, one indicator `kafka`:
+    the agent is healthy while it can talk to its broker, whatever else is down, also when it is standby.
+  version: 0.1.0
+tags:
+  - name: State
+    description: The state of the machine and of the agent.
+  - name: Commands
+    description: The commands of the machine (from the tool) and of the agent.
+  - name: Sessions
+    description: The session that holds the machine.
+  - name: Setup
+    description: The loaded wafer and the installed probe card of the machine record.
+  - name: Events
+    description: The records that the agent publishes without a request.
+#
+paths:
+  /svt.wp-agent-next.request/GetState:
+    post:
+      tags:
+        - State
+      summary: The state document of this moment
+      description: >-
+        The state document of this moment, with the `seq` of the last event and `sentAt` now. It reads nothing from the
+        machine and makes no event. No user needed. Answered by the real agent since #428.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/GetStateMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/GetStateReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/GetCommands:
+    post:
+      tags:
+        - Commands
+      summary: The commands that ExecuteCommand takes, with their parameters
+      description: >-
+        One entry per command that `ExecuteCommand` takes (`Command`). The tool commands are those of `wptool describe`
+        at run time, without `Shutdown` (the agent owns the life of the tool) and without the tool's `Initialize` and
+        `Disconnect`, which the agent replaces by its own with the same names. The agent commands are `Initialize` (level
+        `User`; only `force`, a boolean; the address comes from the DB), `Disconnect` (level `User`; no parameters) and
+        `RestartTool` (level `Developer`; no parameters; ends the tool process and starts it again, also while a command
+        runs: the way out when the tool hangs). `ShowStatus` stays a tool command: the "read the machine now" of the page.
+        `OpenProject` and `InitProbing` are listed without `waferOrientation` and `probeCardOrientation`: the agent adds
+        the orientations of the DB. While the tool's `describe` has not worked, the list has only the three agent commands
+        and `toolVersion` is `null`. No user needed.
+        **Not answered by the real agent before #429** (`BadRequest`, `Unknown request type: GetCommands`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/GetCommandsMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/GetCommandsReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/ExecuteCommand:
+    post:
+      tags:
+        - Commands
+      summary: Run one command of the machine or of the agent
+      description: >-
+        Runs one command of `GetCommands`. Needs `svt_userId`; the role must be at least the `level` of the command. The
+        agent checks the `requires` of the command in their order (see "Requirements"); the first one that is not met is
+        the reply. An unknown command is `NotFound`. The check `idle` takes the one operation slot: a second command while
+        one runs is `Conflict`, not queued. The command is never retried. `operation` of the state shows it while it runs
+        (with the `progress` of the tool), and `lastResult` after it. The reply has the code and the message of the tool's
+        reply; `result` is the `data` of the tool's reply (with its `facts`), or the agent's own for an agent command.
+        `requestId` is the one of the request, or one that the agent made; `warnings` is a list of texts, empty when
+        there are none (for example an alignment that could not be recorded in the DB). For `OpenProject` and
+        `InitProbing` the agent adds the orientations of the recorded wafer and probe card. A command can take minutes:
+        a sender waits for its reply, or follows `operation` and `lastResult` of the state.
+        **Not answered by the real agent before #430** (`BadRequest`, `Unknown request type: ExecuteCommand`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/ExecuteCommandMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/ExecuteCommandReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/OpenSession:
+    post:
+      tags:
+        - Sessions
+      summary: Take the machine for the sender
+      description: >-
+        Needs `svt_userId` (role `User` or higher). No session is open: the DB opens one for the sender, with `process`
+        (`Manual` when absent). The sender's own open session is open: it is returned as it is. Another user's session is
+        open: `Locked`, `The machine is held by <name> (<process>) since <time>`. Opening a session reads the machine
+        fresh when it is connected. A session is not the connection: opening one connects nothing. A session has no time
+        limit; a stop or a restart of the agent closes it.
+        **Not answered by the real agent before #432** (`BadRequest`, `Unknown request type: OpenSession`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/OpenSessionMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/OpenSessionReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/CloseSession:
+    post:
+      tags:
+        - Sessions
+      summary: Give the machine free
+      description: >-
+        Needs `svt_userId`: only the owner of the open session closes it (`Locked` for anybody else, who takes it over
+        first). Not while a command runs (`Conflict`). Closing a session disconnects nothing. The reply has the session as
+        it was closed.
+        **Not answered by the real agent before #432** (`BadRequest`, `Unknown request type: CloseSession`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/CloseSessionMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/CloseSessionReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/TakeOverSession:
+    post:
+      tags:
+        - Sessions
+      summary: Take the machine from the owner of its session
+      description: >-
+        Needs `svt_userId` with the role `Expert` or higher. For the owner it does nothing and returns the session. For
+        anybody else the DB closes the old session (`TakenOver`) and opens a new one for the sender in one step. With no
+        session open it opens one. Refused while a command runs (`Conflict`): the command ends first. After it the old
+        owner's next command gets `Locked`, `The machine is held by <name> (<process>) since <time>`.
+        **Not answered by the real agent before #432** (`BadRequest`, `Unknown request type: TakeOverSession`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/TakeOverSessionMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/TakeOverSessionReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/SetLoadedWafer:
+    post:
+      tags:
+        - Setup
+      summary: Record the wafer that is loaded now, or that none is
+      description: >-
+        Needs `svt_userId` (role `User` or higher) and the sender's open session; not while a command runs (`Conflict`).
+        Writes the machine record through the DB agent (`UpdateWpMachineLoadedWafer`, with the id of the session) and
+        then reads the machine's data again. It sends nothing to the machine: the physical load is done by hand at the
+        machine, and the agent only records it. `waferId: null` unloads. The orientation is required with a wafer.
+        A new load, or an unload, leaves the alignment behind: `alignment` is `null` after it.
+        **Not answered by the real agent before #433** (`BadRequest`, `Unknown request type: SetLoadedWafer`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/SetLoadedWaferMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/SetLoadedWaferReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/SetInstalledProbeCard:
+    post:
+      tags:
+        - Setup
+      summary: Record the probe card that is installed now, or that none is
+      description: >-
+        Needs `svt_userId` with the role `Expert` or higher, and the sender's open session; not while a command runs
+        (`Conflict`). Writes the machine record through the DB agent (`UpdateWpMachineInstalledProbeCard`, with the id of
+        the session) and then reads the machine's data again. It sends nothing to the machine. `probeCardId: null` removes
+        the probe card.
+        **Not answered by the real agent before #433** (`BadRequest`, `Unknown request type: SetInstalledProbeCard`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/SetInstalledProbeCardMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/SetInstalledProbeCardReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.state:
+    post:
+      tags:
+        - Events
+      summary: The state event of an agent
+      description: >-
+        Published by an active agent after every change, when it becomes active, and every 5 s; nothing is expected back.
+        The key of the record is the machine name (as the configuration of the agent gives it); the record has no
+        headers. See "State events" above. Published since #428.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WpMachineStateEvent"
+        required: true
+      responses:
+        "204":
+          description: No reply
+
+components:
+  schemas:
+    # ENVELOPE
+    RequestMessage:
+      type: object
+      required:
+        - type
+        - data
+      properties:
+        type:
+          type: string
+        data:
+          $ref: "#/components/schemas/MachineRequestData"
+    MachineRequestData:
+      type: object
+      required:
+        - wpMachineName
+      properties:
+        wpMachineName:
+          type: string
+          description: The machine (`WaferProbeMachine.name`); trimmed and compared without case. Only its agent answers.
+    ReplyMessage:
+      type: object
+      required:
+        - type
+        - status
+        - data
+        - error
+      description: The four keys always present, in this order.
+      properties:
+        type:
+          type: string
+          description: "`<request type>Reply`."
+        status:
+          $ref: "#/components/schemas/ReplyStatus"
+        data:
+          type: object
+          nullable: true
+          description: The reply payload on `Success`, `null` on every other status.
+        error:
+          $ref: "#/components/schemas/ReplyError"
+    ReplyStatus:
+      type: string
+      description: The status of a reply; each has one `error.code` (see "Envelope").
+      enum:
+        - Success
+        - BadRequest
+        - Unauthorized
+        - Forbidden
+        - NotFound
+        - Conflict
+        - Locked
+        - UnexpectedError
+        - Unavailable
+    ReplyError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: integer
+          description: "`0` on `Success`; else the code of the status: 400, 401, 403, 404, 409, 423, 500 or 503."
+          enum: [0, 400, 401, 403, 404, 409, 423, 500, 503]
+        message:
+          type: string
+          description: Empty on `Success`; else the reason, and what to do next.
+
+    # MESSAGES
+    GetStateMessage:
+      properties:
+        type:
+          type: string
+          default: "GetState"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+    GetStateReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "GetStateReply"
+        data:
+          type: object
+          required:
+            - state
+          properties:
+            state:
+              $ref: "#/components/schemas/WpAgentState"
+    GetCommandsMessage:
+      properties:
+        type:
+          type: string
+          default: "GetCommands"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+    GetCommandsReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "GetCommandsReply"
+        data:
+          type: object
+          required:
+            - toolVersion
+            - commands
+          properties:
+            toolVersion:
+              type: string
+              nullable: true
+              description: The version of the tool whose `describe` made the list; `null` while it has not worked.
+            commands:
+              type: array
+              items:
+                $ref: "#/components/schemas/Command"
+    ExecuteCommandMessage:
+      properties:
+        type:
+          type: string
+          default: "ExecuteCommand"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+            - command
+          properties:
+            wpMachineName:
+              type: string
+            command:
+              type: string
+              description: The `name` of a command of `GetCommands`.
+            params:
+              type: object
+              description: The parameters of the command, as its `params` describe them; absent or `{}` for none.
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: Names this one request in the state and in the reply; never used twice. Without it the agent makes one.
+    ExecuteCommandReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "ExecuteCommandReply"
+        data:
+          type: object
+          required:
+            - requestId
+            - command
+            - result
+            - warnings
+          properties:
+            requestId:
+              type: string
+            command:
+              type: string
+            result:
+              type: object
+              description: The `data` of the tool's reply (with its `facts`), or the agent's own for an agent command.
+            warnings:
+              type: array
+              items:
+                type: string
+              description: Empty when there are none.
+    OpenSessionMessage:
+      properties:
+        type:
+          type: string
+          default: "OpenSession"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            process:
+              type: string
+              minLength: 1
+              maxLength: 50
+              default: "Manual"
+              description: What the owner runs. 1 to 50 characters after trimming; `Manual` when absent.
+    OpenSessionReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "OpenSessionReply"
+        data:
+          $ref: "#/components/schemas/SessionReplyData"
+    CloseSessionMessage:
+      properties:
+        type:
+          type: string
+          default: "CloseSession"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+    CloseSessionReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "CloseSessionReply"
+        data:
+          $ref: "#/components/schemas/SessionReplyData"
+    TakeOverSessionMessage:
+      properties:
+        type:
+          type: string
+          default: "TakeOverSession"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            process:
+              type: string
+              minLength: 1
+              maxLength: 50
+              default: "Manual"
+              description: What the new owner runs. 1 to 50 characters after trimming; `Manual` when absent.
+    TakeOverSessionReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "TakeOverSessionReply"
+        data:
+          $ref: "#/components/schemas/SessionReplyData"
+    SessionReplyData:
+      type: object
+      required:
+        - session
+      properties:
+        session:
+          $ref: "#/components/schemas/WpAgentStateSession"
+    SetLoadedWaferMessage:
+      properties:
+        type:
+          type: string
+          default: "SetLoadedWafer"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+            - waferId
+            - orientation
+          properties:
+            wpMachineName:
+              type: string
+            waferId:
+              type: integer
+              nullable: true
+              description: The wafer that is loaded now; `null` unloads.
+            orientation:
+              type: string
+              nullable: true
+              description: Enum value of `waferMapOrientation`; required with a wafer, `null` without one.
+    SetLoadedWaferReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "SetLoadedWaferReply"
+        data:
+          type: object
+          required:
+            - setup
+            - alignment
+          properties:
+            setup:
+              $ref: "#/components/schemas/WpAgentStateSetup"
+            alignment:
+              allOf:
+                - $ref: "#/components/schemas/WpAgentStateAlignment"
+              nullable: true
+              description: A new load leaves the alignment behind, so this is `null` after a new load or an unload.
+    SetInstalledProbeCardMessage:
+      properties:
+        type:
+          type: string
+          default: "SetInstalledProbeCard"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+            - probeCardId
+            - orientation
+          properties:
+            wpMachineName:
+              type: string
+            probeCardId:
+              type: integer
+              nullable: true
+              description: The probe card that is installed now; `null` removes it.
+            orientation:
+              type: string
+              nullable: true
+              description: Enum value of `waferMapOrientation`, or `null`.
+    SetInstalledProbeCardReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "SetInstalledProbeCardReply"
+        data:
+          type: object
+          required:
+            - setup
+          properties:
+            setup:
+              $ref: "#/components/schemas/WpAgentStateSetup"
+
+    # THE STATE EVENT
+    WpMachineStateEvent:
+      type: object
+      required:
+        - type
+        - data
+      properties:
+        type:
+          type: string
+          enum:
+            - WpMachineState
+        data:
+          type: object
+          required:
+            - state
+          properties:
+            state:
+              $ref: "#/components/schemas/WpAgentState"
+
+    # THE STATE DOCUMENT
+    WpAgentState:
+      type: object
+      description: >-
+        The state of one machine and of its agent: the answer to `GetState` and the body of every state event. Every key
+        is always present, in this order; a part that the agent does not know yet is `null` or its empty value. Times are
+        ISO 8601 date-times in UTC. The copy of the machine facts is for showing, never for deciding (the agent decides
+        from the machine).
+      required:
+        - wpMachineName
+        - seq
+        - sentAt
+        - agent
+        - db
+        - machine
+        - oldAgent
+        - tool
+        - connection
+        - session
+        - operation
+        - lastResult
+        - setup
+        - alignment
+        - facts
+        - unmet
+        - hints
+      properties:
+        wpMachineName:
+          type: string
+          description: The machine that this agent serves, as its configuration says it.
+        seq:
+          type: integer
+          description: Grows by one with every state event of this run of the agent; `GetState` gives the value of the last event (0 before the first one).
+        sentAt:
+          type: string
+          format: date-time
+          description: When this document left the agent (the event, or the reply of `GetState`).
+        agent:
+          type: object
+          required: [version, startedAt, mock]
+          properties:
+            version:
+              type: string
+            startedAt:
+              type: string
+              format: date-time
+            mock:
+              type: boolean
+              description: The tool runs on its simulator (`SVT_WP_AGENT_NEXT_TOOL_MOCK`).
+        db:
+          type: object
+          required: [ok, lastError, checkedAt]
+          description: >-
+            The last read of the machine's data from the DB agent (`GetWpMachineOperatingData`), every 5 s while active.
+            `ok: false, lastError: null, checkedAt: null` before the first read.
+          properties:
+            ok:
+              type: boolean
+              description: The DB agent answered the last read, with the record or with "no such record".
+            lastError:
+              type: string
+              nullable: true
+              description: Why the last read failed (no reply, or another status of the DB agent); `null` after a read that was answered.
+            checkedAt:
+              type: string
+              format: date-time
+              nullable: true
+              description: The time of the last read.
+        machine:
+          allOf:
+            - $ref: "#/components/schemas/WpAgentStateMachine"
+          nullable: true
+          description: The record of the machine in the DB now; `null` when the DB has no record with this name, or was never read.
+        oldAgent:
+          type: object
+          required: [active, seenAt]
+          description: "The old WPAgent for the same machine (from #431; until then `active` false)."
+          properties:
+            active:
+              type: boolean
+              description: A listener of the old WPAgent for this machine sent a heartbeat in the last 10 s.
+            seenAt:
+              type: string
+              format: date-time
+              nullable: true
+        tool:
+          type: object
+          required: [running, version, startedAt, restarts, lastExit]
+          description: "The tool process `wptool serve` (from #429; until then not running)."
+          properties:
+            running:
+              type: boolean
+              description: The tool process runs and has sent `ready`.
+            version:
+              type: string
+              nullable: true
+            startedAt:
+              type: string
+              format: date-time
+              nullable: true
+            restarts:
+              type: integer
+              description: How often the tool was started again in this run of the agent.
+            lastExit:
+              type: object
+              nullable: true
+              description: How the tool ended the last time; `null` while it never ended.
+              required: [code, signal, at]
+              properties:
+                code:
+                  type: integer
+                  nullable: true
+                signal:
+                  type: string
+                  nullable: true
+                at:
+                  type: string
+                  format: date-time
+        connection:
+          type: object
+          required: [connected, address, port, since, addressChanged, lastError]
+          description: "The connection of the tool to the machine (from #430; until then not connected)."
+          properties:
+            connected:
+              type: boolean
+            address:
+              type: string
+              nullable: true
+              description: What the tool is connected to; `null` while not connected.
+            port:
+              type: integer
+              nullable: true
+            since:
+              type: string
+              format: date-time
+              nullable: true
+            addressChanged:
+              type: boolean
+              description: "The record of the machine says another address or port than the connection: connect again to use it."
+            lastError:
+              type: string
+              nullable: true
+              description: Why the connection ended or could not be made.
+        session:
+          allOf:
+            - $ref: "#/components/schemas/WpAgentStateSession"
+          nullable: true
+          description: The open session that holds the machine (from the DB), or `null`.
+        operation:
+          type: object
+          nullable: true
+          description: "The command that runs now, or `null` (from #430)."
+          required: [requestId, command, userId, startedAt, progress]
+          properties:
+            requestId:
+              type: string
+            command:
+              type: string
+            userId:
+              type: integer
+              description: The sender.
+            startedAt:
+              type: string
+              format: date-time
+            progress:
+              type: object
+              nullable: true
+              description: The last progress event of the tool for this command.
+              required: [step, of, what]
+              properties:
+                step:
+                  type: integer
+                of:
+                  type: integer
+                what:
+                  type: string
+                  nullable: true
+        lastResult:
+          type: object
+          nullable: true
+          description: "The result of the last command of this run of the agent, or `null` (from #430)."
+          required: [requestId, command, userId, status, code, message, warnings, finishedAt]
+          properties:
+            requestId:
+              type: string
+            command:
+              type: string
+            userId:
+              type: integer
+            status:
+              $ref: "#/components/schemas/ReplyStatus"
+            code:
+              type: integer
+            message:
+              type: string
+            warnings:
+              type: array
+              items:
+                type: string
+            finishedAt:
+              type: string
+              format: date-time
+        setup:
+          allOf:
+            - $ref: "#/components/schemas/WpAgentStateSetup"
+          nullable: true
+          description: The loaded wafer and the installed probe card of the machine record; `null` while the DB was never read, or has no record.
+        alignment:
+          allOf:
+            - $ref: "#/components/schemas/WpAgentStateAlignment"
+          nullable: true
+          description: The alignment recorded for the current load of the wafer, or `null`.
+        facts:
+          type: object
+          nullable: true
+          description: >-
+            The last copy of the machine facts that the tool read, with the time of the read, or `null` when they were never
+            read (from #430). A fact that was not read is `null`, and its reason is in `errors`.
+          required: [readAt, after, x, y, z, chuckZPositionState, currentWorkingArea, cameraMountPoint, waferMapDiePosition, dieIndex, totalDiesNumber, projectName, errors]
+          properties:
+            readAt:
+              type: string
+              format: date-time
+            after:
+              type: string
+              description: The command after which they were read, for example `MoveChuckWide` or `ShowStatus`.
+            x:
+              type: number
+              nullable: true
+            y:
+              type: number
+              nullable: true
+            z:
+              type: number
+              nullable: true
+            chuckZPositionState:
+              type: string
+              nullable: true
+              description: For example `In Contact`, `In Separation`.
+            currentWorkingArea:
+              type: string
+              nullable: true
+            cameraMountPoint:
+              type: string
+              nullable: true
+            waferMapDiePosition:
+              type: object
+              nullable: true
+              required: [colIndex, rowIndex]
+              properties:
+                colIndex:
+                  type: integer
+                rowIndex:
+                  type: integer
+            dieIndex:
+              type: integer
+              nullable: true
+            totalDiesNumber:
+              type: integer
+              nullable: true
+            projectName:
+              type: string
+              nullable: true
+            errors:
+              type: array
+              items:
+                type: string
+        unmet:
+          type: array
+          description: >-
+            The requirements that are not met for anybody now, in this order: `toolRunning` while the tool does not run,
+            `connected` while it is not connected, `idle` while a command runs, `waferLoaded` while the machine record has
+            no loaded wafer with a load record (also while the DB was never read), `aligned` while the current load has no
+            alignment.
+          items:
+            $ref: "#/components/schemas/StateRequirement"
+        hints:
+          type: array
+          description: >-
+            What the copy of the facts says about the hints: `separation` when the chuck is not in separation,
+            `probingArea` when it is not in the probing area. Never a refusal of the agent. Empty while there are no facts.
+          items:
+            $ref: "#/components/schemas/Hint"
+      example:
+        wpMachineName: WPMIT
+        seq: 1042
+        sentAt: "2026-12-02T14:02:31.120Z"
+        agent: { version: "0.1.0", startedAt: "2026-12-02T08:00:00.000Z", mock: false }
+        db: { ok: true, lastError: null, checkedAt: "2026-12-02T14:02:30.000Z" }
+        machine: { id: 1, address: "192.0.2.10", port: 35555 }
+        oldAgent: { active: false, seenAt: null }
+        tool: { running: true, version: "0.1.0", startedAt: "2026-12-02T08:00:01.000Z", restarts: 1, lastExit: { code: null, signal: SIGKILL, at: "2026-12-02T07:59:58.000Z" } }
+        connection: { connected: true, address: "192.0.2.10", port: 35555, since: "2026-12-02T13:55:00.000Z", addressChanged: false, lastError: null }
+        session: { id: 88, userId: 12, userName: "Ada Example", process: Manual, openedAt: "2026-12-02T13:54:10.000Z" }
+        operation: { requestId: "6f1c0e2a", command: RunPTPA, userId: 12, startedAt: "2026-12-02T14:02:20.000Z", progress: null }
+        lastResult: { requestId: "a41b77d0", command: MoveChuckWide, userId: 12, status: Success, code: 0, message: "Moved chuck to the probing area", warnings: [], finishedAt: "2026-12-02T14:02:12.000Z" }
+        setup: { wafer: { id: 24, orientation: West, loadId: 612 }, probeCard: { id: 3, orientation: West } }
+        alignment: { loadId: 612, alignedAt: "2026-12-02T13:58:40.000Z", projectName: ER2_example_NotchW_ArrowW, alignmentProject: ER2_example_align, die: { col: -1, row: 1 }, userId: 12 }
+        facts: { readAt: "2026-12-02T14:02:12.000Z", after: MoveChuckWide, x: 0.0, y: 0.0, z: 9800.0, chuckZPositionState: In Separation, currentWorkingArea: Probing, cameraMountPoint: Probing, waferMapDiePosition: { colIndex: 3, rowIndex: 2 }, dieIndex: 46, totalDiesNumber: 180, projectName: ER2_example_NotchW_ArrowW, errors: [] }
+        unmet: [idle]
+        hints: []
+    WpAgentStateMachine:
+      type: object
+      description: The record of the machine as the DB has it now. The address is read again before every connect.
+      required: [id, address, port]
+      properties:
+        id:
+          type: integer
+        address:
+          type: string
+          description: "`hostName` of the record."
+        port:
+          type: integer
+          description: "`connectionPort` of the record."
+    WpAgentStateSession:
+      type: object
+      description: The session that holds the machine (a row of `WpAgentSession`), in the shape of the state.
+      required: [id, userId, userName, process, openedAt]
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+          description: The owner.
+        userName:
+          type: string
+          nullable: true
+          description: The name of the owner; `null` while the agent has not read it (#432 reads it).
+        process:
+          type: string
+          description: What the owner runs, for example `Manual`.
+        openedAt:
+          type: string
+          format: date-time
+    WpAgentStateSetup:
+      type: object
+      required: [wafer, probeCard]
+      properties:
+        wafer:
+          type: object
+          nullable: true
+          description: The loaded wafer of the machine record; `null` when nothing is loaded.
+          required: [id, orientation, loadId]
+          properties:
+            id:
+              type: integer
+            orientation:
+              type: string
+              nullable: true
+              description: Enum value of `waferMapOrientation`.
+            loadId:
+              type: integer
+              nullable: true
+              description: The current load (`WaferLoadedInMachine.id`); `null` for a wafer with no load record.
+        probeCard:
+          type: object
+          nullable: true
+          description: The installed probe card of the machine record; `null` when none is installed.
+          required: [id, orientation]
+          properties:
+            id:
+              type: integer
+            orientation:
+              type: string
+              nullable: true
+              description: Enum value of `waferMapOrientation`.
+    WpAgentStateAlignment:
+      type: object
+      description: >-
+        The alignment recorded for a load of the wafer (a row of `WpAgentWaferAlignment`). "Aligned" means: an alignment
+        was recorded for this load. It does not say that SENTIO is aligned now.
+      required: [loadId, alignedAt, projectName, alignmentProject, die, userId]
+      properties:
+        loadId:
+          type: integer
+          description: The load that the alignment was made for.
+        alignedAt:
+          type: string
+          format: date-time
+        projectName:
+          type: string
+          description: The project that was opened for the work.
+        alignmentProject:
+          type: string
+          description: The project that the wafer was aligned with.
+        die:
+          type: object
+          required: [col, row]
+          properties:
+            col:
+              type: integer
+            row:
+              type: integer
+        userId:
+          type: integer
+          nullable: true
+          description: The user who recorded it.
+
+    # THE COMMAND LIST
+    Command:
+      type: object
+      description: One command that `ExecuteCommand` takes.
+      required: [name, origin, group, summary, level, changesMachine, movesChuck, long, needsConnection, params, requires, hints]
+      properties:
+        name:
+          type: string
+        origin:
+          type: string
+          enum: [tool, agent]
+          description: "`tool`: from `wptool describe`; `agent`: `Initialize`, `Disconnect`, `RestartTool`."
+        group:
+          type: string
+          description: For the layout of the page, from one table in the agent; `Other` for a command that the agent does not know.
+        summary:
+          type: string
+        level:
+          type: string
+          enum: [User, Expert, Developer]
+          description: The lowest role that may send the command.
+        changesMachine:
+          type: boolean
+        movesChuck:
+          type: boolean
+        long:
+          type: boolean
+          description: The command can take minutes.
+        needsConnection:
+          type: boolean
+        params:
+          type: object
+          description: The parameters by name, as `wptool describe` gives them.
+          additionalProperties:
+            $ref: "#/components/schemas/CommandParam"
+        requires:
+          type: array
+          description: Enforced by the agent, in this order (see "Requirements").
+          items:
+            $ref: "#/components/schemas/Requirement"
+        hints:
+          type: array
+          description: Checked by the tool at the machine; the agent only shows them.
+          items:
+            $ref: "#/components/schemas/Hint"
+      example:
+        name: MoveChuckXY
+        origin: tool
+        group: XY moves
+        summary: Move the chuck in X and Y
+        level: Developer
+        changesMachine: true
+        movesChuck: true
+        long: false
+        needsConnection: true
+        params:
+          x: { type: number, required: true }
+          position: { type: string, required: true, choices: [Zero, Relative, Center] }
+        requires: [user, role, session, toolRunning, idle, noOldAgent, connected]
+        hints: [separation]
+    CommandParam:
+      type: object
+      required: [type, required]
+      properties:
+        type:
+          type: string
+          enum: [string, number, integer, boolean, object]
+        required:
+          type: boolean
+        default:
+          description: The value when the parameter is not given.
+        choices:
+          type: array
+          items: {}
+          description: The values that the parameter takes.
+        ignoreCase:
+          type: boolean
+          description: The choices are accepted in any case.
+        minimum:
+          type: number
+        maximum:
+          type: number
+        description:
+          type: string
+    Requirement:
+      type: string
+      description: What the agent checks before a request runs (see "Requirements").
+      enum:
+        - user
+        - role
+        - session
+        - toolRunning
+        - idle
+        - machineRecord
+        - noOldAgent
+        - connected
+        - waferLoaded
+        - aligned
+    StateRequirement:
+      type: string
+      description: The requirements that do not depend on the sender, which `unmet` of the state lists.
+      enum:
+        - toolRunning
+        - connected
+        - idle
+        - waferLoaded
+        - aligned
+    Hint:
+      type: string
+      description: "`separation`: the tool refuses unless the chuck is in separation; `probingArea`: the tool refuses contact outside the probing area."
+      enum:
+        - separation
+        - probingArea
