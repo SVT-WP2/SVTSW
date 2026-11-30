@@ -18,8 +18,10 @@ import {
  * ticket fills is `null` or its empty value until then. The document changes only through {@link update}, which compares
  * before and after: a real change tells the listeners (the publisher makes one event of all the changes of one turn of
  * the event loop). A change of `db.checkedAt` alone is no real change: the time of a read that found the same as before
- * goes out with the next event. `unmet`, `hints` and `connection.addressChanged` follow from the rest of the document
- * (and `unmet` from the operation slot, {@link setSlotHeld}), so that every writer leaves them right.
+ * goes out with the next event. Nor is a change of `oldAgent.seenAt` alone (#431): a heartbeat of the old WPAgent
+ * every 2 s makes an event only when `oldAgent.active` changes. `unmet`, `hints` and `connection.addressChanged` follow
+ * from the rest of the document (and `unmet` from the operation slot, {@link setSlotHeld}), so that every writer leaves
+ * them right.
  */
 @Injectable()
 export class SvtWpAgentNextStateService {
@@ -112,7 +114,7 @@ export class SvtWpAgentNextStateService {
     }
 
     private apply(next: SvtWpAgentNextStateBody): boolean {
-        const changed = !isSameJson(withoutCheckTime(this.body), withoutCheckTime(next))
+        const changed = !isSameJson(withoutTimes(this.body), withoutTimes(next))
         this.body = next
         if (changed) {
             for (const listener of [...this.changeListeners]) {
@@ -129,6 +131,7 @@ export class SvtWpAgentNextStateService {
 
 }
 
-function withoutCheckTime(body: SvtWpAgentNextStateBody): SvtWpAgentNextStateBody {
-    return { ...body, db: { ...body.db, checkedAt: null } }
+/** The document without the two times whose change alone is no real change: `db.checkedAt` and `oldAgent.seenAt`. */
+function withoutTimes(body: SvtWpAgentNextStateBody): SvtWpAgentNextStateBody {
+    return { ...body, db: { ...body.db, checkedAt: null }, oldAgent: { ...body.oldAgent, seenAt: null } }
 }

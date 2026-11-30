@@ -30,6 +30,13 @@ export const SVT_WP_AGENT_NEXT_SEEN_REQUESTS_MAX = 1000
 /** How often a standby agent says that it waits. */
 export const SVT_WP_AGENT_NEXT_STANDBY_LOG_MS = 60_000
 
+/**
+ * How long an instance that lost the partition of its request topic without becoming standby (a crash of its consumer,
+ * which kafkajs starts again, for example after a restart of the broker) keeps the machine: when it is active again
+ * within this time, the connection stays (the owner's decision of 2026-12-01).
+ */
+export const SVT_WP_AGENT_NEXT_KEEP_MACHINE_MS = 30_000
+
 /** The topics that the agent creates at the start when the broker has not got them, with their settings. */
 export const SVT_WP_AGENT_NEXT_TOPICS: readonly { topic: string; settings: SvtWpAgentNextKafka.TopicSettings }[] = [
     ...Object.values(SvtWpAgentNextKafka.TopicName).map((topic) => ({ topic, settings: SvtWpAgentNextKafka.TOPIC_SETTINGS[topic] })),
