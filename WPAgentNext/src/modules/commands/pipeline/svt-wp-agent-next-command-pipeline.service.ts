@@ -1,0 +1,523 @@
+import { randomUUID } from 'node:crypto'
+
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common'
+import { ConfigService } from '@nestjs/config'
+import {
+    EPIC_WP_AGENT_REPLY_CODE,
+    EpicWpAgentCommand,
+    EpicWpAgentReplyStatus,
+    EpicWpAgentStateConnection,
+    EpicWpAgentStateOperation,
+} from 'svt-ts-types'
+import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
+
+import { SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT, SvtWpAgentNextAgentCommand } from '..'
+import { SvtWpAgentNextConfig } from '../../../config'
+import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../../dispatch'
+import { SvtWpAgentNextInstanceService, SvtWpAgentNextSeenRequests } from '../../kafka'
+import { SvtWpAgentNextStateChange, SvtWpAgentNextStateService } from '../../state'
+import {
+    svtWpAgentNextExitText,
+    svtWpAgentNextIsRemoteModeWarning,
+    SvtWpAgentNextToolCommands,
+    SvtWpAgentNextToolEndedError,
+    SvtWpAgentNextToolProcess,
+    SvtWpAgentNextToolProgress,
+    SvtWpAgentNextToolReady,
+    SvtWpAgentNextToolReply,
+} from '../../tool'
+
+import {
+    SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS,
+    SVT_WP_AGENT_NEXT_COMMAND_SETTINGS,
+    SvtWpAgentNextCommandSettings,
+} from './svt-wp-agent-next-command-settings'
+import { SVT_WP_AGENT_NEXT_COMMAND_TEXT as TEXT, svtWpAgentNextStatusOfToolCode } from './svt-wp-agent-next-command-texts'
+import { svtWpAgentNextFactsOf } from './svt-wp-agent-next-facts'
+import { SvtWpAgentNextOperationSlot, SvtWpAgentNextSlotHolder } from './svt-wp-agent-next-operation-slot.service'
+import { SvtWpAgentNextOwnReads } from './svt-wp-agent-next-own-reads.service'
+import { SvtWpAgentNextChecked, SvtWpAgentNextRequirements } from './svt-wp-agent-next-requirements.service'
+
+
+import Kafka = SvtWpAgentNextKafka
+
+/** What the pipeline uses of the tool process (a spec gives a fake with the same members). */
+export type SvtWpAgentNextToolPort =
+    Pick<SvtWpAgentNextToolProcess, 'running' | 'startCount' | 'stopping' | 'request' | 'terminate' | 'start' | 'onReady'>
+
+/** What the pipeline uses of the command list of the tool. */
+export type SvtWpAgentNextCommandSource = Pick<SvtWpAgentNextToolCommands, 'everWorked' | 'commands'>
+
+/** A `requestId` of `ExecuteCommand`: 1 to 64 characters of `A-Z a-z 0-9 . _ -` (the contract). */
+const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/
+
+/** The connection after `Disconnect` (`lastError` aside). */
+const NOT_CONNECTED: EpicWpAgentStateConnection = {
+    connected: false,
+    address: null,
+    port: null,
+    since: null,
+    addressChanged: false,
+    lastError: null,
+}
+
+/** The codes of a failed command after which the agent reads the facts (step 8): the machine may have moved. */
+const READ_AFTER_CODES: readonly number[] = [409, 500, 503]
+
+/** Accepted and ignored in every request of the tool (D13 of the tool plan), so in the agent's commands too. */
+const IGNORED_PARAMS: readonly string[] = ['user', 'waferAgentName']
+const TRUE = ['true', '1', 'yes']
+const FALSE = ['false', '0', 'no']
+
+type Operation = Pick<EpicWpAgentStateOperation, 'requestId' | 'command' | 'userId'>
+
+function isObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function badRequest(message: string): SvtWpAgentNextRequestError {
+    return SvtWpAgentNextRequestError.badRequest(message)
+}
+
+/**
+ * `ExecuteCommand` (the plan, "How a command runs"; #430): the checks of the request, the requirement checks of the
+ * command, the run, and what the state shows of it.
+ *
+ * 1. The data: `command` a text that is not empty, `params` an object, `requestId` of 1 to 64 characters of
+ *    `A-Z a-z 0-9 . _ -` (400); a `requestId` taken in the last 10 minutes (409); a name that is not in the command list
+ *    (404, never passed to the tool); a tool command while the list of the tool is not known (503).
+ * 2. The checks of `requires` ({@link SvtWpAgentNextRequirements}); `idle` takes the slot.
+ * 3. The run of a command that holds the slot: `operation`, a wait for a read of the agent's own (at most until it is
+ *    30 s old), the request to the tool with its `progress`, the facts of the reply, the slot freed with `operation`
+ *    null and `lastResult` in one change, the reply, and after a failure (409, 500, 503) of a command that needs the
+ *    connection, one read of the facts that the reply does not wait for.
+ * 4. The agent's commands: `Initialize` connects to the address of the record that `machineRecord` read now; `Disconnect`;
+ *    `RestartTool` ends the tool and starts it again, without the slot.
+ *
+ * Nothing is retried. When the instance stops being active while connected, it sends `Disconnect` (after the command in
+ * flight), so that the machine is given back.
+ */
+@Injectable()
+export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
+
+    private readonly logger = new Logger(SvtWpAgentNextCommandPipeline.name)
+    private readonly settings: SvtWpAgentNextCommandSettings
+    private readonly requestIds = new SvtWpAgentNextSeenRequests()
+    private readonly machineName: string
+    /** The `RestartTool` that runs: a second one waits for it. */
+    private restarting: Promise<SvtWpAgentNextToolReady | null> | null = null
+    /** The starts of the tool whose run `RestartTool` ended: a command in flight there was cut by the restart. */
+    private readonly restartedStarts = new Set<number>()
+    /** The `Disconnect` of an instance that is not active any more is on its way. */
+    private givingBack = false
+
+    constructor(
+        configService: ConfigService<SvtWpAgentNextConfig, true>,
+        private readonly state: SvtWpAgentNextStateService,
+        private readonly slot: SvtWpAgentNextOperationSlot,
+        private readonly requirements: SvtWpAgentNextRequirements,
+        private readonly ownReads: SvtWpAgentNextOwnReads,
+        private readonly instance: SvtWpAgentNextInstanceService,
+        @Inject(SvtWpAgentNextToolProcess) private readonly tool: SvtWpAgentNextToolPort,
+        @Inject(SvtWpAgentNextToolCommands) private readonly commands: SvtWpAgentNextCommandSource,
+        @Optional() @Inject(SVT_WP_AGENT_NEXT_COMMAND_SETTINGS) settings?: SvtWpAgentNextCommandSettings,
+    ) {
+        this.settings = settings ?? SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS
+        this.machineName = configService.get('machineName', { infer: true })
+    }
+
+    onModuleInit(): void {
+        this.instance.onInactive(() => this.giveBack())
+    }
+
+    /** `ExecuteCommand`: its reply data, or a `SvtWpAgentNextRequestError` with the refusal or the failure. */
+    async execute(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Promise<Kafka.ExecuteCommandReplyMessageData> {
+        const name = data['command']
+        if (typeof name !== 'string' || !name.trim()) {
+            throw badRequest(TEXT.badCommand)
+        }
+        const params = data['params'] ?? {}
+        if (!isObject(params)) {
+            throw badRequest(TEXT.badParams)
+        }
+        const requestId = this.takeRequestId(data['requestId'])
+        const entry = this.find(name)
+        const checked = await this.requirements.check(
+            { type: Kafka.MessageType.ExecuteCommand, what: entry.name, command: entry, level: entry.level, context },
+            entry.requires,
+        )
+        if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.RestartTool) {
+            try {
+                agentParams(entry.name, params)
+            }
+            catch (error) {
+                this.slot.free(checked.slot)
+                throw error
+            }
+            return this.restartTool(requestId, checked)
+        }
+        return this.run(entry, params, requestId, checked)
+    }
+
+    // BEFORE THE CHECKS
+
+    /** The `requestId` of the request, or a new UUID. One that was taken in the last 10 minutes is refused (409). */
+    private takeRequestId(value: unknown): string {
+        if (value === undefined || value === null) {
+            return randomUUID()
+        }
+        if (typeof value !== 'string' || !REQUEST_ID.test(value)) {
+            throw badRequest(TEXT.badRequestId)
+        }
+        if (!this.requestIds.take(value)) {
+            throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Conflict, TEXT.takenBefore(value))
+        }
+        return value
+    }
+
+    /**
+     * The entry of the command list. A name that is not in it is unknown (404); while the list of the tool is not known
+     * yet, only the agent's commands are known, and any other name may be a tool command (503). A name that the list
+     * always leaves out (`Shutdown`) is unknown either way.
+     */
+    private find(name: string): EpicWpAgentCommand {
+        const entry = this.commands.commands().commands.find((command) => command.name === name)
+        if (entry) {
+            return entry
+        }
+        const agentCommand = (Object.values(SvtWpAgentNextAgentCommand) as string[]).includes(name)
+        if (!this.commands.everWorked && !agentCommand && !SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT.includes(name)) {
+            throw SvtWpAgentNextRequestError.unavailable(TEXT.listNotKnown)
+        }
+        throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.NotFound, TEXT.unknownCommand(name))
+    }
+
+    // THE RUN OF A COMMAND
+
+    private async run(
+        entry: EpicWpAgentCommand,
+        params: Record<string, unknown>,
+        requestId: string,
+        checked: SvtWpAgentNextChecked,
+    ): Promise<Kafka.ExecuteCommandReplyMessageData> {
+        const holder = checked.slot ?? this.slot.take(entry.name)
+        if (!holder) {
+            // Every command but RestartTool has `idle` in its requires; this is the guard of the one slot.
+            const busy = this.slot.holder
+            throw new SvtWpAgentNextRequestError(
+                EpicWpAgentReplyStatus.Conflict,
+                TEXT.running(busy?.what ?? 'A command', busy?.since ?? ''),
+            )
+        }
+        let request: { command: string; params: Record<string, unknown>; force: boolean }
+        try {
+            request = this.toolRequestOf(entry, params, checked)
+        }
+        catch (error) {
+            this.slot.free(holder)
+            throw error
+        }
+        const operation: Operation = { requestId, command: entry.name, userId: checked.userId }
+        this.state.update({ operation: { ...operation, startedAt: new Date().toISOString(), progress: null } })
+
+        const waited = await this.ownReads.waitFor()
+        if (!waited.ok) {
+            return this.refuse(operation, holder, EpicWpAgentReplyStatus.Unavailable, TEXT.machineDoesNotAnswer(waited.since))
+        }
+        if (!this.tool.running) {
+            // The tool ended while the command waited: it was never sent.
+            const exit = this.state.current.tool.lastExit
+            return this.refuse(operation, holder, EpicWpAgentReplyStatus.Unavailable, exit
+                ? TEXT.toolNotRunningSince(svtWpAgentNextExitText(exit), exit.at)
+                : TEXT.toolNotRunning)
+        }
+
+        const start = this.tool.startCount
+        let reply: SvtWpAgentNextToolReply
+        try {
+            reply = await this.tool.request(request.command, request.params, {
+                onProgress: (progress) => this.progress(requestId, progress),
+            })
+        }
+        catch (error) {
+            if (error instanceof SvtWpAgentNextToolEndedError) {
+                const text = this.restartedStarts.has(start) ? TEXT.toolRestarted(entry.name) : TEXT.toolEnded(entry.name)
+                this.logger.warn(text)
+                return this.refuse(operation, holder, EpicWpAgentReplyStatus.Unavailable, text)
+            }
+            this.logger.error(`${entry.name} failed in the agent`, error instanceof Error ? error.stack : String(error))
+            return this.refuse(operation, holder, EpicWpAgentReplyStatus.UnexpectedError, TEXT.unexpected(Kafka.MessageType.ExecuteCommand))
+        }
+
+        if (reply.status === 'Error') {
+            const status = svtWpAgentNextStatusOfToolCode(reply.error.code)
+            const change: SvtWpAgentNextStateChange = {}
+            if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.Initialize) {
+                const connection = this.connectionAfterFailedInitialize(reply.error.message)
+                if (connection) {
+                    change.connection = connection
+                }
+            }
+            this.finish(operation, holder, status, reply.error.message, [], change)
+            if (READ_AFTER_CODES.includes(EPIC_WP_AGENT_REPLY_CODE[status]) && entry.needsConnection) {
+                // The reply had no facts, and the machine may have moved (state decision 8): one read of the agent's
+                // own, which the reply does not wait for.
+                this.ownReads.readFacts()
+            }
+            throw new SvtWpAgentNextRequestError(status, reply.error.message)
+        }
+
+        const data = isObject(reply.data) ? reply.data : {}
+        const change: SvtWpAgentNextStateChange = {}
+        if (isObject(data['facts'])) {
+            change.facts = svtWpAgentNextFactsOf(data['facts'], entry.name)
+        }
+        if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.Initialize) {
+            change.connection = this.connectionAfterInitialize(request, data)
+        }
+        if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.Disconnect) {
+            change.connection = { ...NOT_CONNECTED, lastError: this.state.current.connection.lastError }
+        }
+        const message = typeof data['message'] === 'string' ? data['message'] : ''
+        this.finish(operation, holder, EpicWpAgentReplyStatus.Success, message, [], change)
+        return { requestId, command: entry.name, result: data, warnings: [] }
+    }
+
+    /**
+     * What goes to the tool. A tool command goes with its parameters as they came: the tool checks them (its 400 passes
+     * through). The agent's `Initialize` goes as the tool's `Initialize` with the address and the port of the record that
+     * `machineRecord` read now (A3), and `force`; `Disconnect` as the tool's `Disconnect`.
+     */
+    private toolRequestOf(
+        entry: EpicWpAgentCommand,
+        params: Record<string, unknown>,
+        checked: SvtWpAgentNextChecked,
+    ): { command: string; params: Record<string, unknown>; force: boolean } {
+        if (entry.origin !== 'agent') {
+            return { command: entry.name, params, force: false }
+        }
+        const { force } = agentParams(entry.name, params)
+        if (entry.name !== SvtWpAgentNextAgentCommand.Initialize) {
+            return { command: entry.name, params: {}, force: false }
+        }
+        const record = checked.record
+        if (!record) {
+            // `machineRecord` is in the requires of Initialize: without its read the agent has no address to send.
+            throw new Error('Initialize ran without the read of the record (machineRecord)')
+        }
+        return { command: entry.name, params: { address: record.address.trim(), port: record.port, force }, force }
+    }
+
+    /**
+     * After a successful `Initialize`: connected to what the agent sent (also on the simulator, whose tool reports
+     * `mock:0`), `addressChanged` false, `lastError` null. `since` stays when nothing changed (connected to the same
+     * address, without `force`). The `status` event of the tool comes after the reply: the state does not wait for it.
+     */
+    private connectionAfterInitialize(
+        request: { params: Record<string, unknown>; force: boolean },
+        data: Record<string, unknown>,
+    ): EpicWpAgentStateConnection {
+        const address = request.params['address'] as string
+        const port = request.params['port'] as number
+        const machine = data['machine']
+        if (isObject(machine) && (machine['address'] !== address || machine['port'] !== port)) {
+            const reported = `${String(machine['address'])}:${String(machine['port'])}`
+            this.logger.log(`Initialize: the tool reports ${reported}; the agent sent ${address}:${port}`)
+        }
+        const connection = this.state.current.connection
+        const same = connection.connected && connection.address === address && connection.port === port && !request.force
+        return {
+            connected: true,
+            address,
+            port,
+            since: same && connection.since ? connection.since : new Date().toISOString(),
+            addressChanged: false,
+            lastError: null,
+        }
+    }
+
+    /**
+     * After a failed `Initialize` while not connected: its message is why the connection could not be made, except that a
+     * warning that SENTIO may be left in remote mode stays until a new connection (the owner's rule, #447). While
+     * connected (the tool keeps a connection that is alive), nothing changes.
+     */
+    private connectionAfterFailedInitialize(message: string): EpicWpAgentStateConnection | null {
+        const connection = this.state.current.connection
+        if (connection.connected) {
+            return null
+        }
+        const lastError = svtWpAgentNextIsRemoteModeWarning(connection.lastError) ? connection.lastError : message
+        return { ...NOT_CONNECTED, lastError }
+    }
+
+    /** A `progress` event of the tool for the command in flight: `operation.progress`. */
+    private progress(requestId: string, progress: SvtWpAgentNextToolProgress): void {
+        const operation = this.state.current.operation
+        const step = progress['step']
+        const of = progress['of']
+        if (operation?.requestId !== requestId || !Number.isInteger(step) || !Number.isInteger(of)) {
+            return
+        }
+        const what = typeof progress['what'] === 'string' ? progress['what'] : null
+        this.state.update({ operation: { ...operation, progress: { step: step as number, of: of as number, what } } })
+    }
+
+    /** The end of a command that held the slot: the slot is free, `operation` null, `lastResult` set; one event. */
+    private finish(
+        operation: Operation,
+        holder: SvtWpAgentNextSlotHolder,
+        status: EpicWpAgentReplyStatus,
+        message: string,
+        warnings: string[],
+        change: SvtWpAgentNextStateChange,
+    ): void {
+        this.slot.free(holder)
+        this.state.update({
+            ...change,
+            operation: null,
+            lastResult: {
+                requestId: operation.requestId,
+                command: operation.command,
+                userId: operation.userId,
+                status,
+                code: EPIC_WP_AGENT_REPLY_CODE[status],
+                message,
+                warnings,
+                finishedAt: new Date().toISOString(),
+            },
+        })
+        if (!this.instance.isActive) {
+            // The instance stopped being active while this command held the slot: it may have connected (an
+            // Initialize that was still in its checks), so the machine is given back now.
+            this.giveBack()
+        }
+    }
+
+    /** {@link finish} with a refusal or a failure of the agent, thrown as the reply. */
+    private refuse(operation: Operation, holder: SvtWpAgentNextSlotHolder, status: EpicWpAgentReplyStatus, message: string): never {
+        this.finish(operation, holder, status, message, [], {})
+        throw new SvtWpAgentNextRequestError(status, message)
+    }
+
+    // RESTART TOOL
+
+    /**
+     * `RestartTool`: the tool is ended from the `SIGTERM` step of its stop on (no wait for a command to end) and started
+     * again at once; the reply comes after the new `ready`, or 503 after `restartReadyMs`. A command in flight is answered
+     * `The tool was restarted during <command>: ...`. It holds no slot and sets no `operation`; a second `RestartTool`
+     * meanwhile waits for the same restart.
+     */
+    private async restartTool(requestId: string, checked: SvtWpAgentNextChecked): Promise<Kafka.ExecuteCommandReplyMessageData> {
+        const command = SvtWpAgentNextAgentCommand.RestartTool
+        const wasConnected = this.state.current.connection.connected
+        if (!this.restarting) {
+            this.restarting = this.restart().finally(() => {
+                this.restarting = null
+            })
+        }
+        const ready = await this.restarting
+        const operation: Operation = { requestId, command, userId: checked.userId }
+        if (!ready) {
+            const message = this.tool.stopping ? TEXT.agentStops : TEXT.notReadyAfterRestart(this.settings.restartReadyMs / 1000)
+            this.setLastResult(operation, EpicWpAgentReplyStatus.Unavailable, message, [])
+            throw SvtWpAgentNextRequestError.unavailable(message)
+        }
+        const warnings: string[] = wasConnected ? [TEXT.remoteMode] : []
+        this.setLastResult(operation, EpicWpAgentReplyStatus.Success, TEXT.restarted, warnings)
+        return { requestId, command, result: { message: TEXT.restarted, toolVersion: ready.version }, warnings }
+    }
+
+    private async restart(): Promise<SvtWpAgentNextToolReady | null> {
+        this.restartedStarts.add(this.tool.startCount)
+        this.logger.warn('RestartTool: the tool is ended and started again')
+        await this.tool.terminate()
+        if (this.tool.stopping) {
+            // The stop of the agent began meanwhile: a new run of the tool would outlive it.
+            this.logger.warn('RestartTool: the agent stops, so the tool is not started again')
+            return null
+        }
+        let off: () => void = () => undefined
+        let timer: NodeJS.Timeout | undefined
+        const ready = new Promise<SvtWpAgentNextToolReady | null>((resolve) => {
+            off = this.tool.onReady((event) => resolve(event))
+            timer = setTimeout(() => resolve(null), this.settings.restartReadyMs)
+        })
+        this.tool.start()
+        const event = await ready
+        off()
+        clearTimeout(timer)
+        return event
+    }
+
+    private setLastResult(operation: Operation, status: EpicWpAgentReplyStatus, message: string, warnings: string[]): void {
+        this.state.update({
+            lastResult: {
+                ...operation,
+                status,
+                code: EPIC_WP_AGENT_REPLY_CODE[status],
+                message,
+                warnings,
+                finishedAt: new Date().toISOString(),
+            },
+        })
+    }
+
+    // STANDBY
+
+    /**
+     * The instance is not the active one (#428: it gets no more requests): when the tool is connected, `Disconnect`, so
+     * that the machine is given back. Called when the instance stops being active, and at the end of every command while
+     * it is not: a command that held the slot at that moment (an `Initialize` still in its checks) may connect after it.
+     * The tool takes one request at a time, so a `Disconnect` goes after the command in flight. Nothing is sent while one
+     * is on its way, nor once the stop of the tool began (its `Shutdown`, or the end of its input, gives the machine back).
+     */
+    private giveBack(): void {
+        if (this.givingBack || this.tool.stopping || !this.state.current.connection.connected || !this.tool.running) {
+            return
+        }
+        this.givingBack = true
+        this.logger.warn(`This instance does not serve ${this.machineName} any more: Disconnect, so that the machine is given back`)
+        this.tool.request(SvtWpAgentNextAgentCommand.Disconnect)
+            .then((reply) => {
+                if (reply.status === 'Error') {
+                    this.logger.warn(`Disconnect: ${reply.error.code} ${reply.error.message}`)
+                }
+            })
+            .catch((error: unknown) => this.logger.warn(`Disconnect: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(() => {
+                this.givingBack = false
+            })
+    }
+
+}
+
+/**
+ * The parameters of an agent command (the plan: `Initialize` takes only `force`, a boolean; `Disconnect` and
+ * `RestartTool` none), with the texts of the tool's own check (`WPTool/wptool/params.py`): an unknown key, a wrong type
+ * (400). `force` is false when it is not given.
+ */
+function agentParams(command: string, params: Record<string, unknown>): { force: boolean } {
+    let force = false
+    for (const [key, value] of Object.entries(params)) {
+        if (IGNORED_PARAMS.includes(key)) {
+            continue
+        }
+        if (command !== SvtWpAgentNextAgentCommand.Initialize || key !== 'force') {
+            throw badRequest(TEXT.unknownParam(key, command))
+        }
+        if (value === null || value === undefined) {
+            continue
+        }
+        const text = typeof value === 'string' ? value.trim().toLowerCase() : null
+        if (value === true || (text !== null && TRUE.includes(text))) {
+            force = true
+        }
+        else if (value === false || (text !== null && FALSE.includes(text))) {
+            force = false
+        }
+        else {
+            throw badRequest(TEXT.wrongType(key, 'boolean'))
+        }
+    }
+    return { force }
+}

@@ -1,4 +1,6 @@
-import { EpicWpAgentRequirement, EpicWpAgentState, EpicWpAgentStateRequirement } from 'svt-ts-types'
+import { EpicWpAgentRequirement, EpicWpAgentState, EpicWpAgentStateConnection, EpicWpAgentStateRequirement } from 'svt-ts-types'
+
+import { svtWpAgentNextStateHints } from '../commands'
 
 
 /** The state document without the keys of an event (`seq`, `sentAt`): what the service keeps between events. */
@@ -6,16 +8,19 @@ export type SvtWpAgentNextStateBody = Omit<EpicWpAgentState, 'seq' | 'sentAt'>
 
 /**
  * A change of the state: the keys that change, each with its whole new value. `wpMachineName` and `agent` are fixed for
- * a run, `unmet` follows from the rest, and `seq` and `sentAt` belong to the events.
+ * a run, `unmet` and `hints` follow from the rest (and so does `connection.addressChanged`), and `seq` and `sentAt`
+ * belong to the events.
  */
-export type SvtWpAgentNextStateChange = Partial<Omit<SvtWpAgentNextStateBody, 'wpMachineName' | 'agent' | 'unmet'>>
+export type SvtWpAgentNextStateChange = Partial<Omit<SvtWpAgentNextStateBody, 'wpMachineName' | 'agent' | 'unmet' | 'hints'>>
 
 /**
  * The requirements that are not met for anybody now, in the order of the contract: `toolRunning` while the tool does
- * not run, `connected` while it is not connected, `idle` while a command runs, `waferLoaded` while no wafer with a load
- * record is on the machine record (also while the DB was never read), `aligned` while the current load has no alignment.
+ * not run, `connected` while it is not connected, `idle` while a command runs or the operation slot is held (`slotHeld`:
+ * also during the checks after `idle`, and while a session or setup message writes), `waferLoaded` while no wafer with a
+ * load record is on the machine record (also while the DB was never read), `aligned` while the current load has no
+ * alignment.
  */
-export function unmetOf(body: SvtWpAgentNextStateBody): EpicWpAgentStateRequirement[] {
+export function unmetOf(body: SvtWpAgentNextStateBody, slotHeld = false): EpicWpAgentStateRequirement[] {
     const unmet: EpicWpAgentStateRequirement[] = []
     if (!body.tool.running) {
         unmet.push(EpicWpAgentRequirement.ToolRunning)
@@ -23,7 +28,7 @@ export function unmetOf(body: SvtWpAgentNextStateBody): EpicWpAgentStateRequirem
     if (!body.connection.connected) {
         unmet.push(EpicWpAgentRequirement.Connected)
     }
-    if (body.operation !== null) {
+    if (body.operation !== null || slotHeld) {
         unmet.push(EpicWpAgentRequirement.Idle)
     }
     if (body.setup?.wafer?.loadId === null || body.setup?.wafer?.loadId === undefined) {
@@ -33,6 +38,29 @@ export function unmetOf(body: SvtWpAgentNextStateBody): EpicWpAgentStateRequirem
         unmet.push(EpicWpAgentRequirement.Aligned)
     }
     return unmet
+}
+
+/**
+ * `connection.addressChanged` (#430, A3): the agent is connected, and the record of the machine (as the last read of the
+ * DB gave it) has another address (trimmed) or port than the connection. False without a record: there is nothing to
+ * connect to. The agent does nothing else about it: a person connects again.
+ */
+export function addressChangedOf(body: Pick<SvtWpAgentNextStateBody, 'machine' | 'connection'>): boolean {
+    const { machine, connection } = body
+    return connection.connected && machine !== null
+        && (machine.address.trim() !== connection.address || machine.port !== connection.port)
+}
+
+/** The parts of the document that follow from the rest: `unmet`, `hints` and `connection.addressChanged`. */
+export function withDerived(body: SvtWpAgentNextStateBody, slotHeld = false): SvtWpAgentNextStateBody {
+    const addressChanged = addressChangedOf(body)
+    const connection: EpicWpAgentStateConnection = body.connection.addressChanged === addressChanged
+        ? body.connection
+        : { ...body.connection, addressChanged }
+    const next = { ...body, connection }
+    next.unmet = unmetOf(next, slotHeld)
+    next.hints = svtWpAgentNextStateHints(next.facts, next.connection.connected)
+    return next
 }
 
 /** The whole document, its keys in the order of the contract. */

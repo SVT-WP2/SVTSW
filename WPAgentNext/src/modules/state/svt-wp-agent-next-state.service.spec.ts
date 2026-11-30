@@ -100,6 +100,68 @@ describe('SvtWpAgentNextStateService', () => {
         expect(service.snapshot().machine).toEqual({ id: 1, address: '192.0.2.10', port: 35555 })
     })
 
+    it('has idle in unmet while the operation slot is held, also before operation is set (#430)', () => {
+        const service = new SvtWpAgentNextStateService(configService)
+        const listener = vi.fn()
+        service.onChange(listener)
+
+        expect(service.setSlotHeld(true)).toBe(true)
+        expect(service.snapshot().unmet).toEqual(['toolRunning', 'connected', 'idle', 'waferLoaded', 'aligned'])
+        expect(service.update({ db: { ok: true, lastError: null, checkedAt: null } })).toBe(true)
+        expect(service.snapshot().unmet).toContain('idle')
+
+        expect(service.setSlotHeld(false)).toBe(true)
+        expect(service.snapshot().unmet).not.toContain('idle')
+        expect(listener).toHaveBeenCalledTimes(3)
+    })
+
+    it('derives connection.addressChanged: connected, and the record (trimmed) or its port differs (#430)', () => {
+        const service = new SvtWpAgentNextStateService(configService)
+        const connected = { connected: true, address: '192.0.2.10', port: 35555, since: 'a', addressChanged: false, lastError: null }
+
+        service.update({ machine: { id: 1, address: '  192.0.2.10 ', port: 35555 }, connection: connected })
+        expect(service.snapshot().connection.addressChanged).toBe(false)
+
+        service.update({ machine: { id: 1, address: '192.0.2.20', port: 35555 } })
+        expect(service.snapshot().connection.addressChanged).toBe(true)
+        service.update({ machine: { id: 1, address: '192.0.2.10', port: 35556 } })
+        expect(service.snapshot().connection.addressChanged).toBe(true)
+        // A writer cannot set it by hand: it follows the record and the connection.
+        service.update({ connection: { ...connected, addressChanged: false } })
+        expect(service.snapshot().connection.addressChanged).toBe(true)
+
+        service.update({ machine: null })
+        expect(service.snapshot().connection.addressChanged).toBe(false)
+        service.update({ machine: { id: 1, address: '192.0.2.20', port: 35555 }, connection: { ...connected, connected: false } })
+        expect(service.snapshot().connection.addressChanged).toBe(false)
+    })
+
+    it('derives hints from the copy of the facts, only while connected and with facts (#430)', () => {
+        const service = new SvtWpAgentNextStateService(configService)
+        const facts = (chuckZPositionState: string | null, cameraMountPoint: string | null, currentWorkingArea: string | null) => ({
+            readAt: 'a', after: 'ShowStatus', x: 0, y: 0, z: 0, chuckZPositionState, currentWorkingArea, cameraMountPoint,
+            waferMapDiePosition: null, dieIndex: null, totalDiesNumber: null, projectName: null, errors: [],
+        })
+        const connected = { connected: true, address: '192.0.2.10', port: 35555, since: 'a', addressChanged: false, lastError: null }
+
+        service.update({ facts: facts('In Contact', 'Probing', 'Probing') })
+        expect(service.snapshot().hints).toEqual([])
+
+        service.update({ connection: connected })
+        expect(service.snapshot().hints).toEqual(['separation'])
+        service.update({ facts: facts('In Separation', 'Probing', 'Probing') })
+        expect(service.snapshot().hints).toEqual([])
+        service.update({ facts: facts('In Default', 'OffAxisCamera', 'OffAxis') })
+        expect(service.snapshot().hints).toEqual(['probingArea'])
+        service.update({ facts: facts('In Default', 'Probing', 'Probing') })
+        expect(service.snapshot().hints).toEqual(['separation'])
+        service.update({ facts: facts(null, null, null) })
+        expect(service.snapshot().hints).toEqual(['separation', 'probingArea'])
+
+        service.update({ facts: null })
+        expect(service.snapshot().hints).toEqual([])
+    })
+
 })
 
 describe('SvtWpAgentNextStatePublisher', () => {

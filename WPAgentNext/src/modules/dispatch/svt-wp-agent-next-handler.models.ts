@@ -23,6 +23,18 @@ export type SvtWpAgentNextRequest = {
 /** What a handler knows about a request beyond its `data`. */
 export type SvtWpAgentNextRequestContext = Omit<SvtWpAgentNextRequest, 'type' | 'data'>
 
+/** The header `svt_userId` as it must hold a user id: a positive integer in plain decimal form, up to 2147483647. */
+const USER_ID = /^[1-9][0-9]{0,9}$/
+const MAX_USER_ID = 2147483647
+
+/**
+ * The user id of a header `svt_userId` (`SvtUser.id`, a PostgreSQL `integer`), or `null` when the text is not one. The one
+ * rule of the agent, its log and the mock.
+ */
+export function svtWpAgentNextUserIdOf(header: string): number | null {
+    return USER_ID.test(header) && Number(header) <= MAX_USER_ID ? Number(header) : null
+}
+
 /**
  * One message type that the agent answers: the request `type`, the reply `type`, and the function. Its result is the
  * `data` of a `Success`; a refusal is a thrown `SvtWpAgentNextRequestError`.

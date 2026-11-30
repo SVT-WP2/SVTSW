@@ -1,5 +1,12 @@
-import { EpicWpAgentSession, EpicWpAgentWaferAlignment, EpicWpMachine, EpicWpMachineOperatingData } from 'svt-ts-types'
-import { EpicKafkaReplyStatus, SvtDbAgentKafkaWpAgent } from 'svt-ts-types/kafka'
+import {
+    EpicUser,
+    EpicUserRole,
+    EpicWpAgentSession,
+    EpicWpAgentWaferAlignment,
+    EpicWpMachine,
+    EpicWpMachineOperatingData,
+} from 'svt-ts-types'
+import { EpicKafkaReplyStatus, SvtDbAgentKafkaUsers, SvtDbAgentKafkaWpAgent } from 'svt-ts-types/kafka'
 
 import {
     SVT_WP_AGENT_NEXT_DB_NOT_READY,
@@ -23,14 +30,15 @@ export type SvtWpAgentNextFakeDbAnswer = (request: SvtWpAgentNextFakeDbRequest) 
  * A client of the DB agent in memory, for tests and for the specs that need a broker but no DB agent. It records every
  * request. `ready` false makes it reject as the real client does before it can send; setting it back to true tells the
  * listeners of `onReady`, as the real client does when its consumer gets its partition. The machines that
- * `GetWpMachineOperatingData` knows are set with {@link setMachine}; any other type is answered by {@link answer}, else
- * `BadRequest Unknown request type`.
+ * `GetWpMachineOperatingData` knows are set with {@link setMachine}, the users that `GetAllUsers` knows with
+ * {@link setUser}; any other type is answered by {@link answer}, else `BadRequest Unknown request type`.
  */
 export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
 
     readonly requests: SvtWpAgentNextFakeDbRequest[] = []
     private readyNow = true
     private readonly machines = new Map<string, EpicWpMachineOperatingData>()
+    private readonly users = new Map<number, EpicUser>()
     private readonly answers = new Map<string, SvtWpAgentNextFakeDbAnswer>()
 
     /** False: every request rejects with `The DB client is not ready`. */
@@ -58,6 +66,15 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         else {
             this.machines.set(name.toLowerCase(), structuredClone(data))
         }
+    }
+
+    /** A user that `GetAllUsers` gives (by the filter `ids`, or all of them); `removeUser` takes it away. */
+    setUser(user: EpicUser): void {
+        this.users.set(user.id, structuredClone(user))
+    }
+
+    removeUser(id: number): void {
+        this.users.delete(id)
     }
 
     /** Answers every request of this type with the function, instead of the default answer. */
@@ -92,6 +109,12 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
                 ? dbReply(`${type}Reply`, EpicKafkaReplyStatus.Success, { entity: structuredClone(machine) })
                 : dbReply(`${type}Reply`, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine '${name}' not found`))
         }
+        if (type === SvtDbAgentKafkaUsers.MessageType.GetAllUsers) {
+            const ids = (data['filter'] as { ids?: number[] } | undefined)?.ids
+            const items = [...this.users.values()].filter(({ id }) => !ids || ids.includes(id)).sort((a, b) => a.id - b.id)
+            const page = { items: structuredClone(items), totalCount: items.length }
+            return Promise.resolve(dbReply(`${type}Reply`, EpicKafkaReplyStatus.Success, page))
+        }
         return Promise.resolve(dbReply(`${type}Reply`, EpicKafkaReplyStatus.BadRequest, null, `Unknown request type: ${type}`))
     }
 
@@ -124,6 +147,19 @@ export function fakeWpMachine(changes: Partial<EpicWpMachine> = {}): EpicWpMachi
         loadedWaferOrientation: null,
         installedProbeCardId: null,
         installedProbeCardOrientation: null,
+        ...changes,
+    }
+}
+
+/** A user as the DB agent gives it (`GetAllUsers`), with a made-up name. */
+export function fakeUser(changes: Partial<EpicUser> = {}): EpicUser {
+    return {
+        id: 12,
+        login: 'ada.example',
+        name: 'Ada Example',
+        role: EpicUserRole.Developer,
+        isActive: true,
+        createdAt: '2026-11-01T08:00:00.000Z',
         ...changes,
     }
 }

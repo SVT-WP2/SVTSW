@@ -9,7 +9,7 @@ import {
     isSameJson,
     SvtWpAgentNextStateBody,
     SvtWpAgentNextStateChange,
-    unmetOf,
+    withDerived,
 } from './svt-wp-agent-next-state.models'
 
 
@@ -18,7 +18,8 @@ import {
  * ticket fills is `null` or its empty value until then. The document changes only through {@link update}, which compares
  * before and after: a real change tells the listeners (the publisher makes one event of all the changes of one turn of
  * the event loop). A change of `db.checkedAt` alone is no real change: the time of a read that found the same as before
- * goes out with the next event.
+ * goes out with the next event. `unmet`, `hints` and `connection.addressChanged` follow from the rest of the document
+ * (and `unmet` from the operation slot, {@link setSlotHeld}), so that every writer leaves them right.
  */
 @Injectable()
 export class SvtWpAgentNextStateService {
@@ -28,6 +29,7 @@ export class SvtWpAgentNextStateService {
     private body: SvtWpAgentNextStateBody
     private currentSeq = 0
     private dbRead = false
+    private slotHeld = false
 
     constructor(configService: ConfigService<SvtWpAgentNextConfig, true>) {
         const body: SvtWpAgentNextStateBody = {
@@ -51,8 +53,7 @@ export class SvtWpAgentNextStateService {
             unmet: [],
             hints: [],
         }
-        body.unmet = unmetOf(body)
-        this.body = body
+        this.body = withDerived(body)
     }
 
     /** The `seq` of the last event; 0 before the first one. */
@@ -86,8 +87,31 @@ export class SvtWpAgentNextStateService {
 
     /** Applies a change. Returns `true` when it was a real change, which the listeners hear of. */
     update(change: SvtWpAgentNextStateChange): boolean {
-        const next: SvtWpAgentNextStateBody = { ...this.body, ...structuredClone(change) }
-        next.unmet = unmetOf(next)
+        return this.apply(withDerived({ ...this.body, ...structuredClone(change) }, this.slotHeld))
+    }
+
+    /**
+     * Whether the operation slot is held (the slot of `modules/commands/pipeline` says it): `unmet` has `idle` while it
+     * is, also before `operation` is set (the checks after `idle`) and while a session or setup message writes. Returns
+     * `true` when it was a real change.
+     */
+    setSlotHeld(held: boolean): boolean {
+        this.slotHeld = held
+        return this.apply(withDerived(this.body, held))
+    }
+
+    /** Remembers that the DB agent answered a read of the machine. */
+    markDbRead(): void {
+        this.dbRead = true
+    }
+
+    /** Called after each real change. Returns the function that removes the listener. */
+    onChange(listener: () => void): () => void {
+        this.changeListeners.add(listener)
+        return () => this.changeListeners.delete(listener)
+    }
+
+    private apply(next: SvtWpAgentNextStateBody): boolean {
         const changed = !isSameJson(withoutCheckTime(this.body), withoutCheckTime(next))
         this.body = next
         if (changed) {
@@ -101,17 +125,6 @@ export class SvtWpAgentNextStateService {
             }
         }
         return changed
-    }
-
-    /** Remembers that the DB agent answered a read of the machine. */
-    markDbRead(): void {
-        this.dbRead = true
-    }
-
-    /** Called after each real change. Returns the function that removes the listener. */
-    onChange(listener: () => void): () => void {
-        this.changeListeners.add(listener)
-        return () => this.changeListeners.delete(listener)
     }
 
 }

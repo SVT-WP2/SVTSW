@@ -44,7 +44,7 @@ export type EpicWpAgentState = {
 export type EpicWpAgentStateAgent = {
     version: string
     startedAt: EpicDateTimeString
-    /** True when the tool runs on its simulator (`SVT_WP_AGENT_NEXT_TOOL_MOCK`). */
+    /** The machine is simulated: the tool runs on its simulator (`SVT_WP_AGENT_NEXT_TOOL_MOCK`), or this is the mock agent. */
     mock: boolean
 }
 
@@ -118,8 +118,8 @@ export type EpicWpAgentStateSession = {
 export type EpicWpAgentStateOperation = {
     requestId: string
     command: string
-    /** The sender. */
-    userId: number
+    /** The sender (`svt_userId`), or `null` for a request without the header. */
+    userId: number | null
     startedAt: EpicDateTimeString
     /** The last progress event of the tool for this command, or `null`. */
     progress: EpicWpAgentStateOperationProgress | null
@@ -135,7 +135,8 @@ export type EpicWpAgentStateOperationProgress = {
 export type EpicWpAgentStateLastResult = {
     requestId: string
     command: string
-    userId: number
+    /** The sender (`svt_userId`), or `null` for a request without the header. */
+    userId: number | null
     status: EpicWpAgentReplyStatus
     code: number
     message: string
