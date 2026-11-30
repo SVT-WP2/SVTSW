@@ -52,8 +52,8 @@ barrel. The whole app is `strict`.
   same pull request (A22). The specs check every reply against the shapes of `src/modules/contract/`, which follow the
   types.
 - **Two entry points.** `src/main.ts` is the agent, `src/main.mock.ts` the mock agent; every build makes both. The
-  agent imports nothing of `modules/mock/`. The command list is built in one place, `src/modules/commands/`, for
-  both.
+  agent imports nothing of `modules/mock/` (`npm run lint` refuses such an import outside the mock and the specs). The
+  command list is built in one place, `src/modules/commands/`, for both.
 - **One instance serves a machine.** Only an active instance (its consumer holds the partition of the request topic)
   sends state events and reads the DB; a standby one waits. A start step of an active agent goes into the listeners of
   `SvtWpAgentNextInstanceService.onActive`, a step it gives up into `onInactive`.
