@@ -84,6 +84,9 @@ next state, with no restart; the address is kept nowhere else.
 `SetLoadedWafer`, `SetInstalledProbeCard` (#433): the contract describes them whole; until their ticket the agent
 answers them `BadRequest` `Unknown request type: <type>`. Each ticket adds its section here.
 
+The mock agent (#441, [mock.md](mock.md)) answers all eight already, with the texts of those tickets; it is what the BFF
+and the page are built against until the agent answers them.
+
 ## 6. Known limits
 
 - A request produced while no agent of its machine runs, or in the moment of a restart or of a change of the group

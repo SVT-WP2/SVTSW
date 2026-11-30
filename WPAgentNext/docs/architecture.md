@@ -44,7 +44,24 @@ flowchart LR
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
 | `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/`) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data). |
 | `modules/health/` | `GET /health` with one indicator, `kafka`. |
+| `modules/commands/` | The command list (#441, used by the agent from #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. |
+| `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
+| `modules/mock/` | The mock agent (#441, [mock.md](mock.md)): the second entry point's module, its machine, its memory and its handlers. Not part of the agent's bundle. |
 | `app/` | The app module and `SvtWpAgentNextLifecycle`: the start and the stop, in their order. |
+
+## Two entry points
+
+The app has two entry points, and every build makes both (`webpack.config.js`, the `webpackConfigPath` of
+`nest-cli.json`):
+
+- `src/main.ts` → `dist/main.js`: the agent (`AppModule`), started with `npm start` / `npm run start:prod`.
+- `src/main.mock.ts` → `dist/main.mock.js`: the mock agent (`SvtWpAgentNextMockAppModule`), started with
+  `npm run start:mock` / `npm run start:mock:prod`. It has the Kafka layer, the dispatcher, the state and its
+  publisher, `GetState`, the health check and `SvtWpAgentNextLifecycle` of the agent as they are; in place of
+  `modules/db/` and of the agent's later modules it has `modules/mock/`, whose stand-in client of the DB agent sends
+  nothing. See [mock.md](mock.md).
+
+The agent imports nothing of `modules/mock/`; its bundle has none of it.
 
 ## How a request flows
 

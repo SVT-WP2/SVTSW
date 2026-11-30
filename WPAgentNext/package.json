@@ -6,6 +6,8 @@
     "scripts": {
         "start": "nest start --watch",
         "start:prod": "node dist/main.js",
+        "start:mock": "nest start --watch --entryFile main.mock",
+        "start:mock:prod": "node dist/main.mock.js",
         "build": "nest build",
         "lint": "eslint . --quiet",
         "lint:fix": "eslint . --quiet --fix",

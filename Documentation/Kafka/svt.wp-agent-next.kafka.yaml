@@ -15,6 +15,13 @@ info:
     then the real agent answers it `BadRequest`, `Unknown request type: <type>`. Each of those tickets takes its note out,
     and corrects this file where its work shows that it must change.
 
+    ### The mock agent
+    The mock agent (#441, `WPAgentNext/docs/mock.md`) answers this whole contract with a simulated machine, and its
+    sessions, setup, alignment and users in memory, with the texts of the real agent's tickets. Its state has
+    `agent.mock: true`, and its command list has one command more, `_Mock` (group `Testing`), which puts it into the
+    states that a client must show; the real agent does not know it (from #430 on it answers `NotFound`,
+    `Unknown command: _Mock`). A mock and a real agent never serve the same machine name on one broker.
+
     ### Naming
     - A path is `/<topic>/<message type>`. The reply goes to the topic that the request names (`kafka_replyTopic`); a
       NestJS client names `svt.wp-agent-next.request.reply` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)).
@@ -615,7 +622,11 @@ components:
               type: string
               minLength: 1
               maxLength: 64
-              description: Names this one request in the state and in the reply; never used twice. Without it the agent makes one.
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: >-
+                Names this one request in the state and in the reply; never used twice. 1 to 64 characters, each one of
+                `A-Z a-z 0-9 . _ -` (a UUID fits; #430); another one is `BadRequest`. Without it the agent makes one (a
+                UUID).
     ExecuteCommandReplyMessage:
       properties:
         type:
@@ -864,7 +875,7 @@ components:
               format: date-time
             mock:
               type: boolean
-              description: The tool runs on its simulator (`SVT_WP_AGENT_NEXT_TOOL_MOCK`).
+              description: The machine is simulated - the tool runs on its simulator (`SVT_WP_AGENT_NEXT_TOOL_MOCK`), or this is the mock agent (#441).
         db:
           type: object
           required: [ok, lastError, checkedAt]
