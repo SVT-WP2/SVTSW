@@ -63,7 +63,7 @@ def engine(mock_engine, sink):
 def drop(engine):
     """The machine goes away, through the test command, as a host does it (in the process here)."""
     reply = execute(engine, "_Sim", action="dropConnection")
-    assert reply.ok, reply
+    assert reply.data == {"message": "The simulator went away: every connection is dropped, and Initialize finds no machine"}
     engine.connection.simulator.calls.clear()
 
 
@@ -284,7 +284,14 @@ def test_with_the_test_seam_a_drop_makes_initialize_fail_only_on_the_simulator(s
     engine = Engine(Config(log=str(log_file)), events=sink)
     listener = Listener()
     try:
-        assert execute(engine, "_Sim", action="dropConnection").ok
+        reply = execute(engine, "_Sim", action="dropConnection")
+        # The reply says so: here Initialize finds the machine until the listener is closed.
+        assert reply.data == {
+            "message": (
+                "The simulator went away: every connection is dropped; the TCP check of Initialize is real here, so it "
+                "finds the machine until the listener is closed"
+            ),
+        }
         machine = {"address": "127.0.0.1", "port": listener.port}
         reply = execute(engine, "Initialize", **machine)
         # The TCP check passes (the listener is open), the link of the simulator is dead: the facts fail, the alive

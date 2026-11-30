@@ -145,6 +145,10 @@ SIM_NEEDS = {"dropConnection": (), "failNext": ("method",), "delay": ("method", 
 SIM_TAKES = {"dropConnection": (), "failNext": ("method", "message"), "delay": ("method", "seconds"), "restore": ()}
 SIM_FAIL_TEXT = "The simulator failed this call on purpose (_Sim failNext)"
 SIM_ONLY = "_Sim works only on the simulator"
+SIM_DROPPED_SEAM = (
+    "The simulator went away: every connection is dropped; the TCP check of Initialize is real here, so it finds the "
+    "machine until the listener is closed"
+)
 
 
 def check_sim(action: str, method: str | None, seconds: float | None, message: str | None) -> None:
@@ -183,9 +187,11 @@ def sim(ctx: CommandContext, action: str, method: str | None, seconds: float | N
         raise bad_request(SIM_ONLY)
     simulator = ctx.connection.simulator
     if action == "dropConnection":
-        # With the test seam the TCP check of Initialize is real: the test that owns the listener closes it.
         simulator.go_away()
-        return {"message": "The simulator went away: every connection is dropped, and Initialize finds no machine"}
+        if ctx.config.mock:
+            return {"message": "The simulator went away: every connection is dropped, and Initialize finds no machine"}
+        # With the test seam the TCP check of Initialize is real: the test that owns the listener closes it.
+        return {"message": SIM_DROPPED_SEAM}
     if action == "failNext":
         simulator.fail_next(method, ConnectionError(message if message is not None else SIM_FAIL_TEXT))
         return {"message": f"The next call of {method} fails"}
