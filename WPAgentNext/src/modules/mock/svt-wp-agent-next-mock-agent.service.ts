@@ -247,7 +247,7 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             return { requestId, command: entry.name, result, warnings: [] }
         }
         if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.RestartTool) {
-            checkSvtWpAgentNextMockParams(entry.name, entry.params, params)
+            agentParams(entry, params)
             return this.restartTool(requestId, user)
         }
         return this.runOperation(entry, params, user, requestId)
@@ -893,13 +893,7 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
     // _Mock
 
     private mockAction(entry: EpicWpAgentCommand, params: Record<string, unknown>): Record<string, unknown> {
-        let checked: Record<string, unknown>
-        try {
-            checked = checkSvtWpAgentNextMockParams(entry.name, entry.params, params)
-        }
-        catch (error) {
-            throw error instanceof SvtWpAgentNextMockToolError ? refusal(error.code, error.message) : error
-        }
+        const checked = agentParams(entry, params)
         const action = checked['action'] as SvtWpAgentNextMockAction
         const on = checked['on'] !== false
         const switched = [SvtWpAgentNextMockAction.OldAgent, SvtWpAgentNextMockAction.DbDown].includes(action)
@@ -1059,6 +1053,19 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         return seconds * 1000 * this.config.mock.speed
     }
 
+}
+
+/**
+ * The parameters of a command of the agent (`RestartTool`) or of the mock (`_Mock`) against its schema: a wrong one is a
+ * refusal with the code and the text of the parameter check (400), never an unexpected error.
+ */
+function agentParams(entry: EpicWpAgentCommand, params: Record<string, unknown>): Record<string, unknown> {
+    try {
+        return checkSvtWpAgentNextMockParams(entry.name, entry.params, params)
+    }
+    catch (error) {
+        throw error instanceof SvtWpAgentNextMockToolError ? refusal(error.code, error.message) : error
+    }
 }
 
 function userRequires(): EpicWpAgentRequirement[] {

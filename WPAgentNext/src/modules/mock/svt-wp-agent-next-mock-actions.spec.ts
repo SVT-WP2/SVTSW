@@ -259,6 +259,10 @@ describe('the test command _Mock and RestartTool', () => {
         const running = h.command('MoveChuckWide', DEVELOPER)
         await until(() => h.state.operation !== null)
         refused(await h.command('RestartTool', USER), 'Forbidden', 'RestartTool needs the role Developer; user 4 has the role User')
+        // A wrong parameter is the 400 of the parameter check, and the tool keeps running.
+        refused(await h.command('RestartTool', DEVELOPER, { force: true }), 'BadRequest', 'Unknown parameter \'force\' for RestartTool')
+        expect(h.state.tool).toMatchObject({ running: true, restarts: 0 })
+        expect(h.state.operation).toMatchObject({ command: 'MoveChuckWide' })
         const restarted = ok<{ command: string; result: unknown; warnings: string[] }>(await h.command('RestartTool', DEVELOPER))
         expect(restarted).toMatchObject(
             { command: 'RestartTool', result: { message: 'The tool was restarted', toolVersion: '0.1.0' }, warnings: [REMOTE_MODE] },
