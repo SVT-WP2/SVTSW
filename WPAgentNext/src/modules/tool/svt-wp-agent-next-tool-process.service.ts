@@ -67,6 +67,8 @@ export class SvtWpAgentNextToolProcess implements OnApplicationShutdown {
     private readyAt: number | null = null
     private restartTimer?: NodeJS.Timeout
     private stopped = true
+    /** {@link stop} was called, and no {@link start} after it. */
+    private stopAsked = false
 
     constructor(
         configService: ConfigService<SvtWpAgentNextConfig, true>,
@@ -106,6 +108,14 @@ export class SvtWpAgentNextToolProcess implements OnApplicationShutdown {
     }
 
     /**
+     * The stop of the agent has begun ({@link stop}): whoever ends the tool now (`RestartTool`, #430) must not start it
+     * again, or a new run of the tool would outlive the stop.
+     */
+    get stopping(): boolean {
+        return this.stopAsked
+    }
+
+    /**
      * Called after each start with the `ready` event and the number of the start (1 for the first). Returns the function
      * that removes the listener.
      */
@@ -123,6 +133,7 @@ export class SvtWpAgentNextToolProcess implements OnApplicationShutdown {
     /** Starts the tool, when it does not run already. It returns at once: the start, and every restart, run on their own. */
     start(): void {
         this.stopped = false
+        this.stopAsked = false
         if (this.client && !this.client.hasEnded) {
             return
         }
@@ -154,6 +165,7 @@ export class SvtWpAgentNextToolProcess implements OnApplicationShutdown {
      */
     async stop(): Promise<void> {
         this.stopped = true
+        this.stopAsked = true
         clearTimeout(this.restartTimer)
         const client = this.client
         if (!client || client.hasEnded) {

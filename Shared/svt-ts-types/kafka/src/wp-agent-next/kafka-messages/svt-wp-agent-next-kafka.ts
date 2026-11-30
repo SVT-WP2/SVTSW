@@ -216,7 +216,7 @@ export namespace SvtWpAgentNextKafka {
         command: string
         /** The parameters of the command; absent or `{}` for none. */
         params?: Record<string, unknown>
-        /** 1 to 64 characters; never used twice. Without it the agent makes one. */
+        /** 1 to 64 characters of `A-Z a-z 0-9 . _ -` (a UUID fits); never used twice. Without it the agent makes one. */
         requestId?: string
     }
 

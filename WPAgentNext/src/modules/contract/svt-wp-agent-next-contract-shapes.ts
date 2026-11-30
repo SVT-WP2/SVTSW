@@ -184,7 +184,7 @@ const progressShape = shapeOfObject<EpicWpAgentStateOperationProgress>({
 const operationShape = shapeOfObject<EpicWpAgentStateOperation>({
     requestId: shapeOfText,
     command: shapeOfText,
-    userId: shapeOfInteger,
+    userId: shapeOfNullable(shapeOfInteger),
     startedAt: shapeOfDateTime,
     progress: shapeOfNullable(progressShape),
 })
@@ -192,7 +192,7 @@ const statusShape = shapeOfOneOf(Object.values(EpicWpAgentReplyStatus))
 const lastResultShape = shapeOfObject<EpicWpAgentStateLastResult>({
     requestId: shapeOfText,
     command: shapeOfText,
-    userId: shapeOfInteger,
+    userId: shapeOfNullable(shapeOfInteger),
     status: statusShape,
     code: shapeOfInteger,
     message: shapeOfText,

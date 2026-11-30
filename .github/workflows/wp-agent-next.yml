@@ -96,8 +96,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # The specs of the Kafka layer, of the mock and of the tool, against the
-      # broker of the service above.
+      # The specs of the Kafka layer, of the mock, of the tool and of the
+      # commands (#430), against the broker of the service above.
       - run: npm run e2e
         env:
           SVT_WP_AGENT_NEXT_E2E_KAFKA: '1'

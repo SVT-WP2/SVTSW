@@ -140,13 +140,13 @@ with a message that names the entry. Use made-up names: the repository is public
 
 `_Mock` is in the command list of the mock only (group `Testing`, level `User`, `changesMachine: false`). It needs a user
 and nothing else, so it works while a command runs; it sets neither `operation` nor `lastResult`. The real agent does not
-know it: from [#430](https://github.com/SVT-WP2/SVTSW/issues/430) on it answers `404 Unknown command: _Mock` (before
-#430 it answers every `ExecuteCommand` `400 Unknown request type: ExecuteCommand`), and nothing of the mock is in its
-bundle (`npm run lint` refuses an import of `modules/mock/` outside the mock). Its parameter `action`:
+know it: it answers `404 Unknown command: _Mock` ([#430](https://github.com/SVT-WP2/SVTSW/issues/430)), and nothing
+of the mock is in its bundle (`npm run lint` refuses an import of `modules/mock/` outside the mock). Its parameter
+`action`:
 
 | `action` | Other parameters | Does |
 |---|---|---|
-| `dropConnection` | | The machine is lost: `connection.connected` false with `The connection to the machine was lost`; `Initialize` answers `503 The machine at <address>:<port> is not reachable` until `restore`. |
+| `dropConnection` | | The machine is lost: `connection.connected` false with `The connection to the machine was lost`; `Initialize` answers `503 The machine at <address>:<port> is not reachable` until `restore`, and writes that text into `connection.lastError` (a warning about remote mode stays there, as with the agent). |
 | `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone (`lastError`: the warning about remote mode when it was connected, which a later end does not replace until a new connection); after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
 | `failNext` | `code` (400, 404, 409, 500 or 503; 500), `message` | The next tool command (also `Initialize` and `Disconnect`) fails with that code and message, after the checks of the tool. |
 | `hangNext` | `seconds` (0 to 3600; 30) | The next tool command waits that long (not times the speed) before it runs: a command that runs, and the `202` path of the BFF (it waits 20 s). |
@@ -171,7 +171,9 @@ For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCom
   machine without a record and no wafer without a load record. The guard of the session (#427) holds because the mock
   checks the session before it writes.
 - A session of the last run: the mock starts with none; nothing is closed with `AgentRestart`.
-- Two instances of one machine name work as the real agent's (active and standby), each with its own memory.
+- Two instances of one machine name work as the real agent's (active and standby), each with its own memory. An instance
+  that stops being active keeps its simulated connection (the real agent sends `Disconnect`, #430): no other instance
+  shares its machine.
 
 ## Keeping it true to the contract
 

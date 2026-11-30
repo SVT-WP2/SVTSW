@@ -1,0 +1,760 @@
+// @vitest-environment node
+import { Logger } from '@nestjs/common'
+import { EpicWpAgentState } from 'svt-ts-types'
+import { EpicKafkaReplyStatus, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
+
+import { dbReply, fakeWpMachineOperatingData } from '../../db/testing'
+import { SvtWpAgentNextReply } from '../../dispatch'
+import describe_ from '../../mock/data/wptool-describe.json'
+import { toolError, toolSuccess } from '../../tool/testing'
+
+import { SvtWpAgentNextCommandSettings } from './svt-wp-agent-next-command-settings'
+import { svtWpAgentNextPipelineCommandList, SvtWpAgentNextPipelineHarness, svtWpAgentNextToolFacts } from './testing'
+
+
+const LIST = svtWpAgentNextPipelineCommandList(describe_)
+const REMOTE_MODE = 'SENTIO may be left in remote mode: connect again, or give it back on its own screen.'
+const TOOL_ENDED_WHILE_CONNECTED = 'The tool ended while connected (signal SIGKILL): SENTIO may be left in remote mode. Connect again, or '
+    + 'give it back on its own screen.'
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function failure(reply: SvtWpAgentNextReply): { status: string; code: number; message: string } {
+    return { status: reply.status, code: reply.error.code, message: reply.error.message }
+}
+
+function data(reply: SvtWpAgentNextReply): SvtWpAgentNextKafka.ExecuteCommandReplyMessageData {
+    if (reply.status !== 'Success') {
+        throw new Error(`Not a success: ${JSON.stringify(reply)}`)
+    }
+    return reply.data as SvtWpAgentNextKafka.ExecuteCommandReplyMessageData
+}
+
+describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
+
+    let harness: SvtWpAgentNextPipelineHarness
+
+    function make(settings: Partial<SvtWpAgentNextCommandSettings> = {}): SvtWpAgentNextPipelineHarness {
+        harness = new SvtWpAgentNextPipelineHarness(LIST, settings)
+        return harness
+    }
+
+    /** The state events after the first `from`. */
+    function eventsFrom(from: number): EpicWpAgentState[] {
+        return harness.events.slice(from)
+    }
+
+    beforeAll(() => Logger.overrideLogger(false))
+    afterAll(() => Logger.overrideLogger(['error', 'warn', 'log']))
+
+    beforeEach(() => {
+        make()
+    })
+
+    afterEach(() => {
+        expect(harness.problems).toEqual([])
+    })
+
+    describe('the data of the request', () => {
+
+        it('refuses a command that is not a text that is not empty, and params that are not an object (400)', async () => {
+            for (const command of [undefined, '', '   ', 5, null, ['ShowStatus']]) {
+                expect(failure(await harness.send({ command }))).toEqual({
+                    status: 'BadRequest',
+                    code: 400,
+                    message: 'command must be the name of a command: a text that is not empty',
+                })
+            }
+            for (const params of [[], 'x', 5, true]) {
+                expect(failure(await harness.send({ command: 'ShowStatus', params }))).toEqual({
+                    status: 'BadRequest',
+                    code: 400,
+                    message: 'params must be an object',
+                })
+            }
+            expect(harness.tool.requests).toEqual([])
+        })
+
+        it('takes a requestId of 1 to 64 characters of A-Z a-z 0-9 . _ - and refuses another one (400)', async () => {
+            harness.tool.answer = () => toolSuccess({ message: 'Tool: fake-tool 9.9.9' })
+            for (const requestId of ['', 'a b', 'x'.repeat(65), 'naïve', 5, '1;2']) {
+                expect(failure(await harness.send({ command: 'ShowStatus', requestId }))).toEqual({
+                    status: 'BadRequest',
+                    code: 400,
+                    message: 'requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)',
+                })
+            }
+
+            expect(data(await harness.send({ command: 'ShowStatus', requestId: 'A.b_c-9'.padEnd(64, 'z') })).requestId)
+                .toBe('A.b_c-9'.padEnd(64, 'z'))
+            expect(data(await harness.send({ command: 'ShowStatus' })).requestId).toMatch(/^[0-9a-f-]{36}$/)
+            expect(data(await harness.send({ command: 'ShowStatus', params: null })).command).toBe('ShowStatus')
+        })
+
+        it('runs a command without svt_userId with no user (userId null in operation and lastResult)', async () => {
+            const replying = harness.send({ command: 'ShowStatus', requestId: 'r-anonymous' }, { userId: undefined })
+            await harness.flush()
+            expect(harness.state.current.operation).toMatchObject({ requestId: 'r-anonymous', userId: null })
+
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool' }))
+
+            expect(data(await replying).command).toBe('ShowStatus')
+            expect(harness.state.current.lastResult).toMatchObject({ requestId: 'r-anonymous', userId: null, status: 'Success' })
+        })
+
+        it('refuses a user that the DB agent does not have (401) before anything goes to the tool', async () => {
+            expect(failure(await harness.send({ command: 'ShowStatus' }, { userId: '99' }))).toEqual({
+                status: 'Unauthorized',
+                code: 401,
+                message: 'Unknown user: 99',
+            })
+            expect(harness.tool.requests).toEqual([])
+            expect(harness.state.current.lastResult).toBeNull()
+        })
+
+        it('refuses a requestId that was taken before (409), also when its first request was refused', async () => {
+            harness.tool.answer = () => toolSuccess({ message: 'ok' })
+
+            expect(failure(await harness.send({ command: 'FlyToTheMoon', requestId: 'r-1' }))).toMatchObject({ code: 404 })
+            expect(failure(await harness.send({ command: 'ShowStatus', requestId: 'r-1' }))).toEqual({
+                status: 'Conflict',
+                code: 409,
+                message: 'The request r-1 was taken before',
+            })
+        })
+
+        it('answers 404 for a name that is not in the list, and never passes it to the tool (Shutdown, an old command)', async () => {
+            for (const command of ['FlyToTheMoon', 'Shutdown', 'MoveChuckAsic', '_Mock', 'showstatus']) {
+                expect(failure(await harness.send({ command }))).toEqual({
+                    status: 'NotFound',
+                    code: 404,
+                    message: `Unknown command: ${command}`,
+                })
+            }
+            expect(harness.tool.requests).toEqual([])
+        })
+
+        it('answers a tool command 503 while the list of the tool is not known, and takes the agent commands', async () => {
+            harness.listKnown = false
+            harness.tool.answer = (command) => command === 'Initialize' ? toolSuccess({ message: 'Initialized mock:0' }) : undefined
+
+            expect(failure(await harness.send({ command: 'ShowStatus' }))).toEqual({
+                status: 'Unavailable',
+                code: 503,
+                message: 'The command list of the tool is not known yet',
+            })
+            expect(failure(await harness.send({ command: 'Shutdown' }))).toMatchObject({ code: 404 })
+            expect(data(await harness.send({ command: 'Initialize' }))).toMatchObject({ command: 'Initialize' })
+            expect(harness.tool.commands).toEqual(['Initialize'])
+        })
+
+    })
+
+    describe('running a command', () => {
+
+        it('marks the operation, shows its progress, takes the facts, and frees the slot with lastResult: one event each', async () => {
+            harness.connect()
+            await harness.flush()
+            const start = harness.sent.length
+            const params = { projectName: 'ER2_example_NotchW_ArrowW', alignmentProject: 'ER2_example_align' }
+
+            const replying = harness.send({ command: 'InitProbing', params, requestId: 'r-init' })
+            await harness.flush()
+
+            expect(harness.tool.requests.map(({ command, params: sent }) => ({ command, sent }))).toEqual([
+                { command: 'InitProbing', sent: params },
+            ])
+            expect(eventsFrom(start)).toHaveLength(1)
+            expect(eventsFrom(start)[0]).toMatchObject({
+                operation: {
+                    requestId: 'r-init',
+                    command: 'InitProbing',
+                    userId: 12,
+                    startedAt: expect.any(String) as string,
+                    progress: null,
+                },
+                lastResult: null,
+                unmet: expect.arrayContaining(['idle']) as string[],
+            })
+
+            harness.tool.waiting[0].progress({ step: 1, of: 7, what: 'Go to separation' })
+            await harness.flush()
+            expect(eventsFrom(start)).toHaveLength(2)
+            expect(eventsFrom(start)[1].operation?.progress).toEqual({ step: 1, of: 7, what: 'Go to separation' })
+            harness.tool.waiting[0].progress({ step: 2, of: 7 })
+            await harness.flush()
+            expect(eventsFrom(start)[2].operation?.progress).toEqual({ step: 2, of: 7, what: null })
+
+            const result = { message: 'InitProbing done', projectName: params.projectName, facts: svtWpAgentNextToolFacts() }
+            harness.tool.waiting[0].reply(toolSuccess(result))
+            const reply = await replying
+            await harness.flush()
+
+            expect(data(reply)).toEqual({ requestId: 'r-init', command: 'InitProbing', result, warnings: [] })
+            expect(eventsFrom(start)).toHaveLength(4)
+            const last = eventsFrom(start)[3]
+            expect(last.operation).toBeNull()
+            expect(last.unmet).not.toContain('idle')
+            expect(last.lastResult).toEqual({
+                requestId: 'r-init',
+                command: 'InitProbing',
+                userId: 12,
+                status: 'Success',
+                code: 0,
+                message: 'InitProbing done',
+                warnings: [],
+                finishedAt: expect.any(String) as string,
+            })
+            expect(last.facts).toEqual({
+                readAt: expect.any(String) as string,
+                after: 'InitProbing',
+                x: 0,
+                y: 0,
+                z: 9800,
+                chuckZPositionState: 'In Separation',
+                currentWorkingArea: 'Probing',
+                cameraMountPoint: 'Probing',
+                waferMapDiePosition: { colIndex: 0, rowIndex: 0 },
+                dieIndex: 1,
+                totalDiesNumber: 180,
+                projectName: 'ER2_example_NotchW_ArrowW',
+                errors: [],
+            })
+            expect(Object.keys(last.facts ?? {})).toEqual([
+                'readAt', 'after', 'x', 'y', 'z', 'chuckZPositionState', 'currentWorkingArea', 'cameraMountPoint', 'waferMapDiePosition',
+                'dieIndex', 'totalDiesNumber', 'projectName', 'errors',
+            ])
+            expect(harness.slot.held).toBe(false)
+        })
+
+        it('keeps the copy of the facts for a reply without facts (GetChuckXY, Disconnect)', async () => {
+            harness.connect()
+            const facts = { ...svtWpAgentNextToolFacts(), readAt: 'a', after: 'MoveChuckWide' } as EpicWpAgentState['facts']
+            harness.state.update({ facts })
+            harness.tool.answer = () => toolSuccess({ message: 'x=0, y=0', x: 0, y: 0 })
+
+            expect(data(await harness.send({ command: 'GetChuckXY' })).result).toEqual({ message: 'x=0, y=0', x: 0, y: 0 })
+
+            expect(harness.state.current.facts?.after).toBe('MoveChuckWide')
+        })
+
+        it('passes an Error of the tool on with its code, message and the status of that code; 500 for another code', async () => {
+            harness.connect()
+            const cases: [number, string][] = [[400, 'BadRequest'], [404, 'NotFound'], [409, 'Conflict'], [500, 'UnexpectedError'],
+                [503, 'Unavailable']]
+            for (const [code, status] of cases) {
+                harness.tool.answer = (command) => command === 'MoveChuckWide' ? toolError(code, `Refused with ${code}`) : undefined
+                expect(failure(await harness.send({ command: 'MoveChuckWide' }))).toEqual({ status, code, message: `Refused with ${code}` })
+                expect(harness.state.current.lastResult)
+                    .toMatchObject({ command: 'MoveChuckWide', status, code, message: `Refused with ${code}` })
+                harness.tool.waiting.forEach((request) => request.reply(toolSuccess({ message: 'read' })))
+                await harness.flush()
+            }
+
+            harness.tool.answer = () => toolError(418, 'A code of no table')
+            expect(failure(await harness.send({ command: 'ShowStatus' }))).toEqual({
+                status: 'UnexpectedError',
+                code: 500,
+                message: 'A code of no table',
+            })
+            expect(harness.state.current.lastResult).toMatchObject({ status: 'UnexpectedError', code: 500, warnings: [] })
+            expect(harness.slot.held).toBe(false)
+        })
+
+        it('refuses a second command while one runs (409, not queued), and runs the next one after it', async () => {
+            harness.connect()
+            const first = harness.send({ command: 'MoveChuckWide' })
+            await harness.flush()
+
+            const second = await harness.send({ command: 'MoveChuckSeparation' })
+
+            expect(failure(second)).toEqual({
+                status: 'Conflict',
+                code: 409,
+                message: `MoveChuckWide is running since ${harness.slot.holder?.since ?? ''}: wait for it to end`,
+            })
+            expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Moved' }))
+            await first
+
+            harness.tool.answer = () => toolSuccess({ message: 'Separated' })
+            expect(data(await harness.send({ command: 'MoveChuckSeparation' })).result).toEqual({ message: 'Separated' })
+        })
+
+        it('sets operation only when every check has passed: not during the read of the record, while the slot is held', async () => {
+            let answer!: () => void
+            const gate = new Promise<void>((resolve) => {
+                answer = resolve
+            })
+            harness.db.answer('GetWpMachineOperatingData', async () => {
+                await gate
+                return dbReply('GetWpMachineOperatingDataReply', EpicKafkaReplyStatus.Success, { entity: fakeWpMachineOperatingData() })
+            })
+            harness.tool.answer = () => toolSuccess({ message: 'Initialized mock:0', machine: { address: 'mock', port: 0 } })
+
+            const first = harness.send({ command: 'Initialize' })
+            const second = harness.send({ command: 'Initialize' })
+            expect(failure(await second)).toEqual({
+                status: 'Conflict',
+                code: 409,
+                message: `Initialize is running since ${harness.slot.holder?.since ?? ''}: wait for it to end`,
+            })
+            expect(harness.state.current.operation).toBeNull()
+            expect(harness.state.current.unmet).toContain('idle')
+            expect(harness.tool.requests).toEqual([])
+
+            answer()
+            expect(data(await first).command).toBe('Initialize')
+            expect(harness.tool.commands).toEqual(['Initialize'])
+        })
+
+    })
+
+    describe('the read after a failed command', () => {
+
+        it('reads the facts once after 409, 500 and 503 of a command that needs the connection; the reply does not wait', async () => {
+            for (const code of [409, 500, 503]) {
+                make()
+                harness.connect()
+                harness.tool.answer = (command) => command === 'MoveChuckContact'
+                    ? toolError(code, 'Contact only in the probing area')
+                    : undefined
+
+                expect(failure(await harness.send({ command: 'MoveChuckContact' }))).toMatchObject({ code })
+
+                expect(harness.tool.requests.map(({ command, params }) => ({ command, params }))).toEqual([
+                    { command: 'MoveChuckContact', params: {} },
+                    { command: 'ShowStatus', params: {} },
+                ])
+                expect(harness.tool.waiting.map(({ command }) => command)).toEqual(['ShowStatus'])
+                expect(harness.ownReads.waiting).toMatchObject({ kind: 'facts' })
+
+                const facts = svtWpAgentNextToolFacts({ currentWorkingArea: 'OffAxis' })
+                harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', facts }))
+                await harness.flush()
+                expect(harness.state.current.facts).toMatchObject({ after: 'ShowStatus', currentWorkingArea: 'OffAxis' })
+                expect(harness.ownReads.waiting).toBeNull()
+            }
+        })
+
+        it('reads nothing after 400 or 404 (nothing ran), after a command that needs no connection, or while not connected', async () => {
+            harness.connect()
+            for (const code of [400, 404]) {
+                harness.tool.answer = () => toolError(code, 'No')
+                await harness.send({ command: 'MoveChuckContact' })
+            }
+            harness.tool.answer = () => toolError(500, 'No')
+            await harness.send({ command: '_Wait' })
+            // The tool found the connection dead during the command (its status event comes before the reply is taken).
+            harness.tool.answer = () => {
+                harness.state.update({ connection: { ...harness.state.current.connection, connected: false } })
+                return toolError(503, 'The connection to SENTIO was lost')
+            }
+            await harness.send({ command: 'MoveChuckContact' })
+
+            expect(harness.tool.commands).toEqual(['MoveChuckContact', 'MoveChuckContact', '_Wait', 'MoveChuckContact'])
+        })
+
+    })
+
+    describe('reads of the agent\'s own', () => {
+
+        it('lets a command wait for a read that is fast, then runs it', async () => {
+            harness.connect()
+            harness.tick()
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+            expect(harness.tool.requests[0].params).toEqual({ facts: false })
+
+            const replying = harness.send({ command: 'MoveChuckWide' })
+            await harness.flush()
+            expect(harness.state.current.operation).toMatchObject({ command: 'MoveChuckWide' })
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+
+            harness.tool.answer = () => toolSuccess({ message: 'Moved' })
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+
+            expect(data(await replying).result).toEqual({ message: 'Moved' })
+            expect(harness.tool.commands).toEqual(['ShowStatus', 'MoveChuckWide'])
+        })
+
+        it('says after the limit that the machine does not answer, refuses a command (never sent), clears it on the reply', async () => {
+            make({ ownReadLimitMs: 150 })
+            harness.connect()
+            harness.tick()
+            const sentAt = new Date().toISOString().slice(0, 16)
+            const replying = harness.send({ command: 'MoveChuckWide' })
+
+            await sleep(250)
+
+            expect(harness.state.current.connection.lastError).toMatch(/^The machine does not answer since \d{4}-.+Z$/)
+            expect(harness.state.current.connection.lastError).toContain(sentAt)
+            const refusal = failure(await replying)
+            expect(refusal).toMatchObject({ status: 'Unavailable', code: 503 })
+            expect(refusal.message).toMatch(/^The machine does not answer \(a read waits since \d{4}-.+Z\): wait, or send RestartTool$/)
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+            expect(harness.state.current.lastResult).toMatchObject({ command: 'MoveChuckWide', code: 503, message: refusal.message })
+            expect(harness.state.current.operation).toBeNull()
+            expect(harness.slot.held).toBe(false)
+
+            // A command that comes later is refused at once.
+            const started = Date.now()
+            expect(failure(await harness.send({ command: 'MoveChuckWide' }))).toMatchObject({ code: 503 })
+            expect(Date.now() - started).toBeLessThan(100)
+
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+            await harness.flush()
+            expect(harness.state.current.connection.lastError).toBeNull()
+        })
+
+        it('says that the machine does not answer at the latest when it refuses a command for it (no race of the timers)', async () => {
+            make({ ownReadLimitMs: 500 })
+            harness.connect()
+            // The read went out 1 s ago by its clock: the command's wait is over at once, before the read's own timer.
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 1000)
+            harness.tick()
+            clock.mockRestore()
+
+            const refusal = failure(await harness.send({ command: 'MoveChuckWide' }))
+
+            expect(refusal).toMatchObject({ status: 'Unavailable', code: 503 })
+            expect(harness.state.current.connection.lastError).toMatch(/^The machine does not answer since \d{4}-.+Z$/)
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+            await harness.flush()
+            expect(harness.state.current.connection.lastError).toBeNull()
+        })
+
+        it('checks the connection at every tick while connected and no session is open; one read at a time', async () => {
+            harness.tick()
+            expect(harness.tool.requests).toEqual([])
+
+            harness.connect()
+            harness.tick()
+            harness.tick()
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+            await harness.flush()
+            harness.tick()
+            expect(harness.tool.requests.map(({ params }) => params)).toEqual([{ facts: false }, { facts: false }])
+
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+            await harness.flush()
+            harness.state.update({
+                session: { id: 88, userId: 12, userName: null, process: 'Manual', openedAt: '2026-12-02T13:54:10.000Z' },
+            })
+            harness.tick()
+            expect(harness.tool.requests).toHaveLength(2)
+        })
+
+        it('never starts a read of its own while the slot is held', async () => {
+            harness.connect()
+            const running = harness.send({ command: 'MoveChuckWide' })
+            await harness.flush()
+
+            harness.tick()
+
+            expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Moved' }))
+            await running
+            harness.tick()
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'ShowStatus'])
+        })
+
+    })
+
+    describe('when the tool ends or is restarted', () => {
+
+        it('answers a command during which the tool ended 503, frees the slot, and runs the next one after the restart', async () => {
+            harness.connect()
+            const replying = harness.send({ command: '_Wait', requestId: 'r-wait' })
+            await harness.flush()
+
+            harness.tool.end()
+
+            const text = 'The tool ended during _Wait: the machine may have carried it out. Read the state (ShowStatus) before you '
+                + 'send it again.'
+            expect(failure(await replying)).toEqual({ status: 'Unavailable', code: 503, message: text })
+            expect(harness.state.current.lastResult).toMatchObject({ requestId: 'r-wait', command: '_Wait', code: 503, message: text })
+            expect(harness.state.current.operation).toBeNull()
+            expect(harness.slot.held).toBe(false)
+            expect(harness.tool.commands).toEqual(['_Wait'])
+
+            expect(failure(await harness.send({ command: 'ShowStatus' }))).toMatchObject({ code: 503, message: 'The tool is not running' })
+            harness.tool.ready()
+            harness.tool.answer = () => toolSuccess({ message: 'Tool' })
+            expect(data(await harness.send({ command: 'ShowStatus' })).command).toBe('ShowStatus')
+        })
+
+        it('RestartTool during a command: the command gets its text, RestartTool answers after ready, with the warning', async () => {
+            harness.connect()
+            const waiting = harness.send({ command: '_Wait' })
+            await harness.flush()
+
+            const restarting = harness.send({ command: 'RestartTool', requestId: 'r-restart' })
+
+            const text = 'The tool was restarted during _Wait: the machine may have carried it out. Read the state (ShowStatus) before '
+                + 'you send '
+                + 'it again.'
+            expect(failure(await waiting)).toEqual({ status: 'Unavailable', code: 503, message: text })
+            expect(data(await restarting)).toEqual({
+                requestId: 'r-restart',
+                command: 'RestartTool',
+                result: { message: 'The tool was restarted', toolVersion: '9.9.9' },
+                warnings: [REMOTE_MODE],
+            })
+            expect(harness.tool.terminated).toBe(1)
+            expect(harness.tool.running).toBe(true)
+            expect(harness.state.current.lastResult).toMatchObject({
+                requestId: 'r-restart',
+                command: 'RestartTool',
+                status: 'Success',
+                message: 'The tool was restarted',
+                warnings: [REMOTE_MODE],
+            })
+            expect(harness.state.current.operation).toBeNull()
+        })
+
+        it('RestartTool needs neither the tool nor the slot; no warning when the tool was not connected', async () => {
+            harness.tool.end()
+            harness.state.update({
+                tool: { ...harness.state.current.tool, running: false },
+                connection: { ...harness.state.current.connection, lastError: TOOL_ENDED_WHILE_CONNECTED },
+            })
+
+            expect(data(await harness.send({ command: 'RestartTool' }))).toMatchObject({ warnings: [] })
+            expect(harness.tool.running).toBe(true)
+        })
+
+        it('RestartTool answers 503 when the tool is not ready in time; two at once share one restart', async () => {
+            make({ restartReadyMs: 100 })
+            harness.tool.readyOnStart = false
+
+            const replies = await Promise.all([harness.send({ command: 'RestartTool' }), harness.send({ command: 'RestartTool' })])
+
+            for (const reply of replies) {
+                expect(failure(reply)).toEqual({
+                    status: 'Unavailable',
+                    code: 503,
+                    message: 'The tool did not start again within 0.1 s: the agent keeps starting it, and its log says why',
+                })
+            }
+            expect(harness.tool.terminated).toBe(1)
+            expect(harness.state.current.lastResult).toMatchObject({ command: 'RestartTool', code: 503 })
+        })
+
+        it('RestartTool does not start the tool again once the stop of the agent began during it (503)', async () => {
+            const terminate = harness.tool.terminate.bind(harness.tool)
+            const start = vi.spyOn(harness.tool, 'start')
+            harness.tool.terminate = async () => {
+                // The agent's stop begins while the tool ends.
+                harness.tool.stopping = true
+                await terminate()
+            }
+
+            expect(failure(await harness.send({ command: 'RestartTool' }))).toEqual({
+                status: 'Unavailable',
+                code: 503,
+                message: 'The agent stops: the tool is not started again',
+            })
+            expect(start).not.toHaveBeenCalled()
+            expect(harness.tool.running).toBe(false)
+            expect(harness.state.current.lastResult).toMatchObject({ command: 'RestartTool', code: 503 })
+        })
+
+        it('refuses a parameter of RestartTool (400)', async () => {
+            expect(failure(await harness.send({ command: 'RestartTool', params: { now: true } }))).toEqual({
+                status: 'BadRequest',
+                code: 400,
+                message: 'Unknown parameter \'now\' for RestartTool',
+            })
+            expect(harness.tool.terminated).toBe(0)
+        })
+
+    })
+
+    describe('Initialize and Disconnect', () => {
+
+        beforeEach(() => {
+            harness.tool.answer = (command) => command === 'Initialize'
+                ? toolSuccess({ message: 'Initialized mock:0', machine: { address: 'mock', port: 0 }, facts: svtWpAgentNextToolFacts() })
+                : command === 'Disconnect' ? toolSuccess({ message: 'Disconnected from mock:0' }) : undefined
+        })
+
+        it('connects to the address of the record read now (trimmed), and the state says what the agent sent', async () => {
+            harness.setRecord('  192.0.2.20 ', 35556)
+
+            const reply = await harness.send({ command: 'Initialize' })
+
+            expect(data(reply).result).toMatchObject({ message: 'Initialized mock:0' })
+            expect(harness.tool.requests.map(({ command, params }) => ({ command, params }))).toEqual([
+                { command: 'Initialize', params: { address: '192.0.2.20', port: 35556, force: false } },
+            ])
+            expect(harness.state.current.connection).toEqual({
+                connected: true,
+                address: '192.0.2.20',
+                port: 35556,
+                since: expect.any(String) as string,
+                addressChanged: false,
+                lastError: null,
+            })
+            expect(harness.state.current.facts).toMatchObject({ after: 'Initialize' })
+            expect(harness.state.current.machine).toEqual({ id: 1, address: '  192.0.2.20 ', port: 35556 })
+
+            await harness.reader.read()
+            expect(harness.state.current.connection.addressChanged).toBe(false)
+        })
+
+        it('shows a changed record as addressChanged with the next read, and connects to it with Initialize { force: true }', async () => {
+            await harness.send({ command: 'Initialize' })
+            const since = harness.state.current.connection.since
+
+            harness.setRecord('192.0.2.30')
+            await harness.reader.read()
+            expect(harness.state.current.connection).toMatchObject({ connected: true, address: '192.0.2.10', addressChanged: true })
+            harness.setRecord('192.0.2.10', 35560)
+            await harness.reader.read()
+            expect(harness.state.current.connection.addressChanged).toBe(true)
+            harness.setRecord('192.0.2.30')
+
+            await sleep(5)
+            expect(data(await harness.send({ command: 'Initialize', params: { force: true } })).command).toBe('Initialize')
+            expect(harness.tool.requests[1].params).toEqual({ address: '192.0.2.30', port: 35555, force: true })
+            expect(harness.state.current.connection).toMatchObject({ address: '192.0.2.30', port: 35555, addressChanged: false })
+            expect(harness.state.current.connection.since).not.toBe(since)
+        })
+
+        it('keeps since when Initialize finds the same connection without force', async () => {
+            await harness.send({ command: 'Initialize' })
+            const since = harness.state.current.connection.since
+            await sleep(5)
+
+            await harness.send({ command: 'Initialize' })
+
+            expect(harness.state.current.connection.since).toBe(since)
+        })
+
+        it('takes force as a boolean (also as the tool takes it: "yes"), and refuses another parameter or value (400)', async () => {
+            await harness.send({ command: 'Initialize', params: { force: 'yes' } })
+            expect(harness.tool.requests[0].params).toMatchObject({ force: true })
+
+            expect(failure(await harness.send({ command: 'Initialize', params: { address: '192.0.2.99' } }))).toEqual({
+                status: 'BadRequest',
+                code: 400,
+                message: 'Unknown parameter \'address\' for Initialize',
+            })
+            expect(failure(await harness.send({ command: 'Initialize', params: { force: 5 } }))).toEqual({
+                status: 'BadRequest',
+                code: 400,
+                message: 'Invalid type for \'force\': expected boolean',
+            })
+            expect(failure(await harness.send({ command: 'Disconnect', params: { force: true } }))).toMatchObject({ code: 400 })
+            expect(harness.slot.held).toBe(false)
+            expect(harness.tool.requests).toHaveLength(1)
+        })
+
+        it('writes why a failed Initialize did not connect, but keeps the warning about remote mode', async () => {
+            const notReachable = 'The machine at 192.0.2.10:35555 is not reachable'
+            harness.tool.answer = () => toolError(503, notReachable)
+
+            expect(failure(await harness.send({ command: 'Initialize' })))
+                .toEqual({ status: 'Unavailable', code: 503, message: notReachable })
+            expect(harness.state.current.connection).toMatchObject({ connected: false, address: null, port: null, lastError: notReachable })
+            expect(harness.tool.commands).toEqual(['Initialize'])
+
+            harness.state.update({ connection: { ...harness.state.current.connection, lastError: TOOL_ENDED_WHILE_CONNECTED } })
+            await harness.send({ command: 'Initialize' })
+            expect(harness.state.current.connection.lastError).toBe(TOOL_ENDED_WHILE_CONNECTED)
+        })
+
+        it('answers 404 without a record and 503 when the DB agent does not answer, and sends nothing to the tool', async () => {
+            harness.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, null)
+            expect(failure(await harness.send({ command: 'Initialize' }))).toEqual({
+                status: 'NotFound',
+                code: 404,
+                message: 'The DB has no WP machine named WPSIM',
+            })
+            harness.db.ready = false
+            expect(failure(await harness.send({ command: 'Initialize' }))).toEqual({
+                status: 'Unavailable',
+                code: 503,
+                message: 'The DB agent does not answer: The DB client is not ready',
+            })
+            expect(harness.tool.requests).toEqual([])
+            expect(harness.state.current.lastResult).toBeNull()
+        })
+
+        it('Disconnect: not connected after the reply, with the lastError that was there', async () => {
+            await harness.send({ command: 'Initialize' })
+            harness.state.update({ connection: { ...harness.state.current.connection, lastError: 'kept' } })
+
+            expect(data(await harness.send({ command: 'Disconnect' })).result).toEqual({ message: 'Disconnected from mock:0' })
+
+            expect(harness.tool.requests[1]).toMatchObject({ command: 'Disconnect', params: {} })
+            expect(harness.state.current.connection).toEqual({
+                connected: false,
+                address: null,
+                port: null,
+                since: null,
+                addressChanged: false,
+                lastError: 'kept',
+            })
+            expect(harness.state.current.hints).toEqual([])
+        })
+
+    })
+
+    describe('standby', () => {
+
+        it('sends Disconnect when the instance stops being active while connected, after the command in flight', async () => {
+            harness.connect()
+            const running = harness.send({ command: 'MoveChuckWide' })
+            await harness.flush()
+
+            harness.instance.left()
+
+            // The tool process queues it behind the command in flight (one request at a time).
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
+            harness.tool.requests[0].reply(toolSuccess({ message: 'Moved' }))
+            await running
+            // The end of the command while not active gives the machine back too: not twice.
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
+            harness.tool.requests[1].reply(toolSuccess({ message: 'Disconnected from mock:0' }))
+        })
+
+        it('gives the machine back after an Initialize that was in its checks when the instance stopped being active', async () => {
+            let answer!: () => void
+            const gate = new Promise<void>((resolve) => {
+                answer = resolve
+            })
+            harness.db.answer('GetWpMachineOperatingData', async () => {
+                await gate
+                return dbReply('GetWpMachineOperatingDataReply', EpicKafkaReplyStatus.Success, { entity: fakeWpMachineOperatingData() })
+            })
+            harness.tool.answer = (command) => command === 'Initialize'
+                ? toolSuccess({ message: 'Initialized mock:0', machine: { address: 'mock', port: 0 } })
+                : undefined
+            const initializing = harness.send({ command: 'Initialize' })
+            await harness.flush()
+
+            harness.instance.left()
+            expect(harness.tool.requests).toEqual([])
+
+            answer()
+            expect(data(await initializing).command).toBe('Initialize')
+            expect(harness.tool.commands).toEqual(['Initialize', 'Disconnect'])
+        })
+
+        it('sends nothing when it was not connected, nor once the stop of the tool began (its stop gives the machine back)', () => {
+            harness.instance.left()
+            expect(harness.tool.requests).toEqual([])
+
+            harness.instance.assigned([0])
+            harness.connect()
+            harness.tool.stopping = true
+            harness.instance.left()
+            expect(harness.tool.requests).toEqual([])
+        })
+
+    })
+
+})

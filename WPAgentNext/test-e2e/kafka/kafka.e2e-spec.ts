@@ -4,10 +4,10 @@ import { ClientKafka } from '@nestjs/microservices'
 import { ConfigResourceTypes, Consumer, EachMessagePayload, IHeaders, Kafka, logLevel, Partitioners, Producer } from 'kafkajs'
 import { firstValueFrom, timeout, toArray } from 'rxjs'
 import { EpicWpAgentState } from 'svt-ts-types'
-import { SvtDbAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
+import { SvtDbAgentKafka, SvtKafkaHeader, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { svtWpAgentNextReplyProblems } from '../../src/modules/contract'
-import { fakeWpMachineOperatingData } from '../../src/modules/db/testing'
+import { fakeUser, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../src/modules/db/testing'
 import { SvtWpAgentNextReply } from '../../src/modules/dispatch'
 import { SvtWpAgentNextTestAgent } from '../utils'
 
@@ -29,6 +29,8 @@ const MACHINE_B = `WPE2E-B-${RUN}`
 const MACHINE_C = `WPE2E-C-${RUN}`
 /** The machine of the agent with the real client of the DB agent; the spec answers its reads as the DB agent does. */
 const MACHINE_D = `WPE2E-D-${RUN}`
+/** The machine of the agent that runs a command of 40 s (#430). */
+const MACHINE_E = `WPE2E-E-${RUN}`
 const NO_AGENT = `WPE2E-NONE-${RUN}`
 
 /** How long a case waits for more replies, or for one that must not come. */
@@ -160,7 +162,7 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
     async function send(
         type: string,
         wpMachineName: string,
-        options: { correlationId?: string; copies?: number; data?: Record<string, unknown> } = {},
+        options: { correlationId?: string; copies?: number; data?: Record<string, unknown>; userId?: string } = {},
     ): Promise<string> {
         const correlationId = options.correlationId ?? randomUUID()
         const message = {
@@ -169,6 +171,7 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
                 [SvtWpAgentNextKafka.Header.CorrelationId]: correlationId,
                 [SvtWpAgentNextKafka.Header.ReplyTopic]: SvtWpAgentNextKafka.TopicName.RequestReply,
                 [SvtWpAgentNextKafka.Header.ReplyPartition]: '0',
+                ...(options.userId === undefined ? {} : { [SvtKafkaHeader.UserId]: options.userId }),
             },
         }
         await producer.send({
@@ -340,6 +343,47 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
         expect(dbReads.length).toBeGreaterThan(0)
         await stopAgent(agent)
     })
+
+    it('answers ExecuteCommand of 40 s (longer than a consumer session) exactly once, and GetState at once meanwhile', async () => {
+        const db = new SvtWpAgentNextFakeDbClient()
+        db.setUser(fakeUser())
+        const agent = await startAgent(MACHINE_E, db, { SVT_WP_AGENT_NEXT_TOOL_TESTING: 'true' })
+        await waitUntilAnswered(MACHINE_E)
+        await vi.waitFor(() => expect(agent.commands.everWorked).toBe(true), { timeout: 15_000 })
+        const requestId = `wait-${RUN}`
+
+        const command = await send(SvtWpAgentNextKafka.MessageType.ExecuteCommand, MACHINE_E, {
+            data: { command: '_Wait', params: { ms: 40_000 }, requestId },
+            userId: '12',
+        })
+        await vi.waitFor(() => expect(agent.state.current.operation).toMatchObject({ requestId, command: '_Wait', userId: 12 }), {
+            timeout: 10_000,
+            interval: 50,
+        })
+
+        const asked = Date.now()
+        const state = await send(SvtWpAgentNextKafka.MessageType.GetState, MACHINE_E)
+        await vi.waitFor(() => expect(replies.has(state)).toBe(true), { timeout: 5000, interval: 20 })
+        expect(Date.now() - asked).toBeLessThan(5000)
+        expect((replies.get(state)?.[0].reply.data as { state: EpicWpAgentState }).state.operation).toMatchObject({ requestId })
+
+        await vi.waitFor(() => expect(replies.has(command)).toBe(true), { timeout: 50_000, interval: 200 })
+        const records = await repliesWithin(command)
+        expect(records).toHaveLength(1)
+        expect(records[0].reply).toEqual({
+            type: 'ExecuteCommandReply',
+            status: 'Success',
+            data: { requestId, command: '_Wait', result: { message: 'Waited 40000 ms' }, warnings: [] },
+            error: { code: 0, message: '' },
+        })
+        expect(svtWpAgentNextReplyProblems(SvtWpAgentNextKafka.MessageType.ExecuteCommand, records[0].reply)).toEqual([])
+        expect(agent.state.current).toMatchObject({
+            operation: null,
+            lastResult: { requestId, command: '_Wait', userId: 12, status: 'Success', message: 'Waited 40000 ms' },
+        })
+        expect(agent.role).toBe('active')
+        await stopAgent(agent)
+    }, 90_000)
 
     it('runs the same record produced twice once, with one reply', async () => {
         const handle = vi.spyOn(agentA.dispatcher, 'handle')

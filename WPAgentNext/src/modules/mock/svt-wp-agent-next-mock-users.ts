@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 
 import { EpicUserRole } from 'svt-ts-types'
 
+import { svtWpAgentNextUserIdOf } from '../dispatch'
+
 
 /** A user as the mock knows it: the parts of a user that the agent checks (#432). */
 export type SvtWpAgentNextMockUser = {
@@ -10,19 +12,6 @@ export type SvtWpAgentNextMockUser = {
     name: string
     role: EpicUserRole
     isActive: boolean
-}
-
-/** The header `svt_userId`: a positive integer up to 2147483647 in plain decimal form (#432). */
-export const SVT_WP_AGENT_NEXT_USER_ID = /^[1-9][0-9]{0,9}$/
-const MAX_USER_ID = 2147483647
-
-/** A user id of the header, or `null` when the text is not one. */
-export function svtWpAgentNextUserIdOf(header: string): number | null {
-    if (!SVT_WP_AGENT_NEXT_USER_ID.test(header)) {
-        return null
-    }
-    const id = Number(header)
-    return id <= MAX_USER_ID ? id : null
 }
 
 /**

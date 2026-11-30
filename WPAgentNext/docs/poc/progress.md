@@ -12,8 +12,8 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#427](https://github.com/SVT-WP2/SVTSW/issues/427) D1 | done | [#442](https://github.com/SVT-WP2/SVTSW/pull/442), squash-merged into `425-wp-agent-next` as `e282f693` | migration 7, the four messages, the guard |
 | [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | done | [#444](https://github.com/SVT-WP2/SVTSW/pull/444), squash-merged into `425-wp-agent-next` as `e63acf40` | the app, the Kafka layer, `GetState`, the state and its events, the read of the DB, the whole contract and its types, CI |
 | [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | done | [#445](https://github.com/SVT-WP2/SVTSW/pull/445), squash-merged into `425-wp-agent-next` as `21230862` | the mock agent (`npm run start:mock`), the builder of the command list, `_Mock`, the shapes of the contract for the specs |
-| [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | in review | [#447](https://github.com/SVT-WP2/SVTSW/pull/447) | the tool process `wptool serve` and its client of the JSON lines, the restarts and the stop, `GetCommands` from `describe`, the fake tool, the tool spec, Python in CI |
-| [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | not started | | |
+| [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | done | [#447](https://github.com/SVT-WP2/SVTSW/pull/447), squash-merged into `425-wp-agent-next` as `4e1eb931` | the tool process `wptool serve` and its client of the JSON lines, the restarts and the stop, `GetCommands` from `describe`, the fake tool, the tool spec, Python in CI |
+| [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | in review | [#448](https://github.com/SVT-WP2/SVTSW/pull/448) | `ExecuteCommand`, the requirement checks and the operation slot, `Initialize`, `Disconnect`, `RestartTool`, the reads of the agent's own, the live view (`facts`, `hints`, `addressChanged`, `operation`, `lastResult`) |
 | [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | not started | | |
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | not started | | |
 | [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | not started | | |
@@ -177,6 +177,75 @@ Additions and fixes:
 - Smaller: `SvtWpAgentNextStateService.current` (the document, to read a part); the times of the tool are the token
   `SVT_WP_AGENT_NEXT_TOOL_SETTINGS` (a spec gives shorter ones); `SvtWpAgentNextToolProcess.createClient` is the seam of the
   spec of the schedule (fake timers); the CI job got `timeout-minutes: 30`.
+
+**#430 (N3).** `ExecuteCommand`, the checks, the slot, the agent commands, the reads of the agent's own and the live view
+are as the ticket says. Additions and fixes:
+
+- **The pipeline is `src/modules/commands/pipeline/`**, a folder with its own barrel and module
+  (`SvtWpAgentNextCommandPipelineModule`), not in the barrel of `modules/commands`: the tool module imports that barrel
+  (the list), and the services of the pipeline import the tool, so one barrel would make a cycle of imports (a class
+  `undefined` in the metadata of Nest's injection).
+- **`user` (the owner's answer on #448, 2026-11-30: "make nullable, but when it is not null check that the user
+  exists; the permissions come later").** `operation.userId` and `lastResult.userId` are `number | null` now (the
+  contract and `Shared/svt-ts-types`): `null` for a request without `svt_userId`, which `ExecuteCommand` runs until the
+  permissions of #432. A header that is there must be a user id (401 `The header svt_userId must be a positive
+  integer`) of a user that the DB agent has (401 `Unknown user: <id>`; 503 `The DB agent does not answer: the user <id>
+  cannot be checked`, the texts of the mock). The user is read by `SvtWpAgentNextUsers` (`src/modules/users/`,
+  `GetAllUsers` with the filter `ids`, kept 30 s; a user read before counts as it was while the DB agent does not answer;
+  an unknown user is not kept), a part of A9 that #432 builds on. The ticket said "a key without a check passes". The
+  mock still refuses a request without the header (401, the rule of #432): it is ahead of the agent there, as for roles
+  and sessions.
+- **`hints` and `connection.addressChanged` follow from the document in the state service** (`withDerived` in
+  `svt-wp-agent-next-state.models.ts`), as `unmet` did: not "set by whoever sets `facts`" (#428's note) and not only
+  "with every read from the DB". So the tool process, the reader, the pipeline and the mock leave them right whoever
+  changes `facts`, `connection` or `machine`. `SvtWpAgentNextStateChange` has no `hints` any more; the mock's `update` no
+  longer works them out. `addressChanged` is false without a record.
+- **`unmet` has `idle` while the slot is held** (`SvtWpAgentNextStateService.setSlotHeld`, called by the slot), also
+  during the checks after `idle` (the read of `machineRecord`) and, from #432, while a session or setup message writes;
+  and still while `operation` is set (the mock sets no slot flag).
+- **`machineRecord`**: the read is `SvtWpAgentNextDbReader.readNow()` (also while standby or while a periodic read is
+  pending); its answer changes the state as the periodic read does. Texts the ticket does not give: another status of
+  the DB agent is 503 `The DB agent answered <status>: <message>` (the text of `db.lastError`), data that cannot be read
+  503 `The DB agent sent data that the agent cannot read`.
+- **Before the list is known** every name but the three agent commands gets the 503 (an unknown name cannot be told
+  from a tool command then), except `Shutdown`, which the list always leaves out: 404.
+- **A `requestId` is taken** once the data passed its checks, also when the request is refused later (as the mock);
+  the agent's own UUIDs are not kept. The store is `SvtWpAgentNextSeenRequests` of `modules/kafka` (10 minutes, at most
+  1000).
+- **The parameters of the agent commands** are checked after the requirement checks (the mock's order; the slot is
+  freed on a refusal), with the tool's texts: `Unknown parameter '<name>' for <command>`, `Invalid type for 'force':
+  expected boolean`. `force` takes what the tool takes (a boolean, `true`/`false`, `1`/`0`, `yes`/`no`); `user` and
+  `waferAgentName` are ignored, as the tool ignores them.
+- **`Initialize`** does not set `connection.address`/`port` before it sends (#429's note suggested it): the state says
+  what was sent at the reply (`null` while not connected, as the contract says), and when the tool's `status` event
+  comes first in the same chunk, the reply overwrites `mock:0` in the same turn (one event). `since` is kept when the tool
+  was connected to the same address and port without `force` (the tool's "Already connected"), as the mock. A failed
+  `Initialize` while connected changes nothing (the tool keeps a live connection).
+- **A failed `Initialize` keeps the warning that SENTIO may be left in remote mode** (#429's open point, "#430 decides
+  with the owner"): the owner agreed on #448 (2026-11-30). The warning is still true after a failed `Initialize` (no
+  connection was made, so SENTIO was not given back), the reply of `Initialize` and `lastResult.message` carry the reason,
+  and one rule holds: the warning goes only with a new connection. Without the warning, the message of a failed
+  `Initialize` is `connection.lastError`. The mock does the same now (`svt-wp-agent-next-mock-agent.service.ts`, a case in
+  its actions spec).
+- **`Disconnect`** sets not connected at its reply (`lastError` kept), without waiting for the `status` event.
+- **`RestartTool`**: its 503 text is `The tool did not start again within 30 s: the agent keeps starting it, and its log
+  says why` (the ticket gives none). It sets `lastResult` (success or 503) and no `operation`. Two at once share one
+  restart. A parameter is 400.
+- **Step 2**: when the tool ended while the command waited for a read of the agent's own, the command gets the 503 of
+  `toolRunning` and was never sent.
+- **A read of the agent's own without a reply after 30 s**: when its reply comes, `connection.lastError` gets back the
+  text that the "does not answer" text replaced (only if it is still there). The check of the connection also waits
+  while the tool does not run or another read waits; it is not gated on the instance being active.
+- **Standby**: `Disconnect` goes through `request()` of the tool process, which queues it after the command in flight;
+  it holds no slot and sets no `lastResult`. It also happens at the stop of the agent (the consumer leaves first): the
+  tool then ends after `Disconnect` instead of `Shutdown`, and the machine is given back either way.
+- **Tests that differ from the text**: `_Sim delay` cannot delay `ShowStatus { facts: false }` (it calls `is_alive()`,
+  not a method of the simulator), so the hanging read is the read of the facts after a failed command, with
+  `get_current_index` (the first query of the facts) delayed by 60 s. The flow moves to the die `col 0, row -1`. The fake
+  tool's `describe.json` got `_Wait { ms }` for the Kafka spec's command of 40 s (the counts of the tool's list spec
+  changed with it).
+- `Shared/svt-ts-types`: `userId` of `EpicWpAgentStateOperation` and `EpicWpAgentStateLastResult` is `number | null`;
+  the comments of `requestId` and `EpicWpAgentStateAgent.mock` follow the contract now (the #441 review's note).
 
 ## Notes for later tickets
 
@@ -347,7 +416,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     (`pattern`), as #430 and #441 say. **#435**: the BFF checks the same set (a UUID fits). **#430**: the comment of
     `requestId` in `SvtWpAgentNextKafka` (`Shared/svt-ts-types`) still says only "1 to 64 characters"; align it when the
     types change, with the comment of `EpicWpAgentStateAgent.mock` ("the tool runs on its simulator": it is true for the
-    mock agent too, as the contract says).
+    mock agent too, as the contract says). (Done in #430.)
   - **A lint rule keeps the mock out of the agent**: outside `src/main.mock.ts`, `src/modules/mock/` and the specs,
     `npm run lint` refuses an import whose path has a `mock` folder. #429 works in `src/modules/commands/` next to
     `mock/data/`: its code reads `describe` from the tool, never from the mock's copy (its specs may use the copy).
@@ -413,10 +482,65 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     `Initialize`; the contract says `null` while not connected). The mock writes the message of a failed `Initialize`
     into `lastError`, which replaces the warning about remote mode; by the owner's rule above the warning stays until a
     new connection, so #430 decides with the owner whether a failed `Initialize` keeps it (its reply carries the
-    reason anyway), and changes the mock with it.
+    reason anyway), and changes the mock with it. **Done in #430**: it keeps it, agent and mock (the owner, on #448).
   - **#435**: the last state event of an instance that stops goes out after the stop of its tool (up to about 35 s
     after the stop began). A standby instance of the same name may have taken over and sent its own events by then, so
     for up to one period the BFF can show the old instance's last state.
+
+- **#430: the commands.** Where things are: [messages.md §6](../messages.md#6-executecommand),
+  [architecture.md](../architecture.md#the-run-of-a-command), `src/modules/commands/pipeline/`.
+  - **A check of a later ticket** is `SvtWpAgentNextRequirements.register(key, check)` from the `onModuleInit` of its
+    service (the log of the keys that are not enforced runs at `onApplicationBootstrap`, after it). A check gets
+    `(input, state, found)` and returns `null` or a `SvtWpAgentNextRequestError`; only a check that returns a promise is
+    awaited, so `session` must be synchronous (`user` reads the DB agent, before it). `found.userId` is the sender, or
+    `null` without the header; `found.user` the user as the DB agent has it (`isActive`, `role` for #432's `role`).
+  - **#431**: register `noOldAgent` (409, or 503 while it cannot tell yet). Nothing else of the pipeline changes.
+  - **#432**: `user` of #430 (`checkUser` in `svt-wp-agent-next-requirements.service.ts`) already reads the user through
+    `SvtWpAgentNextUsers` (`src/modules/users/`, kept 30 s); it lets a request without the header pass with `userId: null`
+    (the owner's answer on #448). #432 adds the permissions: `role` (switched off: 403; the level), what a request without
+    the header may do, and `session`; the texts of the mock are the reference. The session messages take the slot with
+    `requirements.check({ type, what: type, command: null, level, context }, [User, Role, Idle])` and free it with
+    `slot.free(checked.slot)` in a `finally`; `unmet` shows `idle` meanwhile. The read during a session is a third kind of
+    `SvtWpAgentNextOwnReads` (its `checkConnection` already skips while `state.session` is not null); `waitFor` and the
+    30 s text then cover it too.
+  - **#433**: register `waferLoaded` and `aligned`; add the orientations in `toolRequestOf` of the pipeline (A13); record
+    the alignment in `run` before `finish` (which takes the `warnings`, and they go to the reply too). The mock refuses an
+    orientation that the caller sends (400 `<param> comes from the machine record: do not send it`); the agent passes it
+    on to the tool until #433 does the same.
+  - **#435 (the BFF), #436, #437 (the page)**: `operation.userId` and `lastResult.userId` can be `null` (a request without
+    `svt_userId`). A header that is there must name a user that the DB agent has (401 `Unknown user: <id>`). The BFF always
+    sends it. A command of minutes holds its reply; `operation` and `lastResult` of the state show it.
+  - **Tests**: `SvtWpAgentNextPipelineHarness` (`src/modules/commands/pipeline/testing/`) is the pipeline in memory with
+    `SvtWpAgentNextFakeToolProcess` (`src/modules/tool/testing/`): `answer` answers a request at once, else
+    `tool.waiting[0].reply(...)`, `progress(...)`, `end()`, `ready()`; `harness.tick()` is a tick of the state timer;
+    `harness.events` the state events. `test-e2e/commands/` runs the real tool (with the broker, as the tool spec); its
+    case of `WPTOOL_TEST_MACHINE=sim-over-tcp` sets the variable in `process.env` before it starts its agent (the tool
+    gets the agent's environment).
+- **#430 review.** No must-fix; the fixes are on the branch of [#448](https://github.com/SVT-WP2/SVTSW/pull/448), with
+  the findings in its "Review" section.
+  - **The machine is given back also after a command that connected only after the instance stopped being active.** An
+    `Initialize` that was still in its checks (the read of the user or of the record) when the instance lost its
+    partition found the tool not connected at `onInactive`, then connected: a standby instance held the machine. Now the
+    pipeline looks again at the end of every command while the instance is not active (`finish`), and sends
+    `Disconnect`, one at a time.
+  - **`RestartTool` starts nothing once the stop of the agent began**: `SvtWpAgentNextToolProcess.stopping` (set by
+    `stop()`, cleared by `start()`). The reply is then `503 The agent stops: the tool is not started again`. Before, a
+    `RestartTool` whose `terminate()` ended during the stop started a new run of the tool that outlived the stop
+    (`start()` also cleared `stopped`). No standby `Disconnect` is sent once the stop began either: the stop of the
+    tool gives the machine back.
+  - **The mock's `Disconnect` keeps `connection.lastError`**, as the agent does: while not connected it cleared the
+    warning about remote mode, which stays until a new connection (the owner's rule).
+  - **A command refused because a read of the agent's own hangs finds the state saying so.** Two timers of 30 s ran
+    from the same moment: the read's own (it writes `The machine does not answer since <time>`) and the command's wait.
+    When the wait came first, the command was refused while `connection.lastError` was still empty (a broker spec of
+    the commands failed so once on Windows). Now the wait writes the text itself when it gives up, once.
+  - **One rule for the form of the header `svt_userId`**: `svtWpAgentNextUserIdOf` of `modules/dispatch`, used by the
+    request log, the check `user` and the mock (there were three copies, two exported with that name).
+  - **A crash of the consumer of requests gives the machine back**: kafkajs starts the consumer again, but meanwhile the
+    instance is `joining`, so it stops being active and sends `Disconnect`; after a broker restart a person connects
+    again. Left as it is; a question for the owner on #448.
+  - The two questions of the pull request were answered by the owner on #448 while the review ran (`90136433`,
+    `9711c8cd`, above); the review checked those two commits too.
 
 ## Facts
 
@@ -461,6 +585,18 @@ What was learned on the machine, or from a library, that the simulator or the pl
 - **The two pipes of a child have no order** (#429 review, CI on Linux): a reply that the fake tool wrote to its output
   after 1 MB of error output reached the agent when 105 of the 4333 lines of the error output had; Node queues the
   writes of a child to a pipe. A spec that needs a log line of the tool before a reply waits for it.
+
+- **The WP tool and its own reads** (#430, read in `WPTool/wptool/` and run on the simulator): `ShowStatus { facts:
+  false }` calls only `is_alive()` of the connection, which `_Sim delay` cannot delay (it is no method of the simulator);
+  a full `ShowStatus` reads the facts, `get_current_index` first. With `get_current_index` delayed by 60 s the read after
+  a failed command hung, a command 2 s later was refused after 30.0 s, and `RestartTool` ended it (Windows,
+  `taskkill`): the new run was ready within about 1 s. `_Sim dropConnection` while idle: the check of the connection
+  found it at the next tick (period 1 s in the specs).
+- **On the simulator** (#430): `InitProbing` of a project that aligns on itself sends 7 `progress` events
+  `{ step, of: 7, what }`; `Initialize` of any address with `--mock` replies `Initialized mock:0` with `data.machine`
+  `mock:0`; after `_Sim dropConnection`, `Initialize` answers `503 The machine at mock:0 is not reachable`. With
+  `WPTOOL_TEST_MACHINE=sim-over-tcp` and a listener of the test on `127.0.0.1`, `Initialize` replies with the address and
+  port that it was sent.
 
 ## Open points
 

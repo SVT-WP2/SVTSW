@@ -297,8 +297,12 @@ describe('SvtWpAgentNextToolProcess', { timeout: 30_000 }, () => {
             const { tool, state } = toolProcess({ FAKE_TOOL_REQUESTS: requests })
             tool.start()
             await running(state)
+            expect(tool.stopping).toBe(false)
 
-            await tool.stop()
+            const stopping = tool.stop()
+            // From the first step on: RestartTool (#430) must not start the tool again.
+            expect(tool.stopping).toBe(true)
+            await stopping
 
             expect(linesOf<{ command: string }>(requests).map(({ command }) => command)).toEqual(['Shutdown'])
             expect(state.current.tool).toMatchObject({ running: false, lastExit: { code: 0, signal: null } })
