@@ -987,6 +987,22 @@ reuse.
   (`wptool.simulator.METHODS` and `LIBRARY_METHODS`), not `is_alive` nor `disconnect`.
 - **#426, the Python client:** `wptool.client.WpToolClient` has no option for `--no-log-file`; its `command` option can
   pass it. Nothing else of the client changed.
+- **#426 review, for the agent: the `status` event is the signal of a lost machine, not the text of the reply.** An
+  early end of the position query (`get_chuck_position`, the first query of the separation check before every move)
+  answers `503 No answer from the machine to the position query: [Errno 110] Connection timed out`, not `The connection
+  to SENTIO was lost: ...`: the SENTIO driver catches every error of that query and gives it as the text `Error:
+  <error>`. The alive check after the request closes the connection all the same, and the `status` event with
+  `proberConnected: false` follows. Whether the driver layer should read that text as an early end is an open question
+  of the review of #440. On Windows the keepalive ends a read with `WSAENETRESET` (an `OSError`, not a `TimeoutError`):
+  an ordinary failure, then the same close by the alive check.
+- **#426 review, tests to reuse:** `FakeSentio.refused` of `tests/test_timeout.py` makes the fake SENTIO refuse a
+  command with an error code (the SENTIO library then raises `ProberException`), so the alive check of the real shared
+  driver (select and a peek) is tested on a live connection there, not only the simulator's flag. The fixture
+  `as_on_linux` of `tests/test_host_support.py` runs the tests of `TCP_USER_TIMEOUT` on every system: a socket that
+  records its options, `sys.platform` of `wptool.driver` and the option's number (18) patched; it also tests a system
+  that refuses the option (one warning, the connection opens with the 900 s limit only).
+- **#426 review, `_Sim dropConnection` with the test seam** says in its reply that `Initialize` still finds the machine
+  until the test closes its listener (with `--mock`: that `Initialize` finds no machine).
 ## Facts
 
 Learned from the SENTIO library, from WPMIT, or from the code, with where it comes from.

@@ -447,10 +447,14 @@ read. A long command is not touched: its request was acknowledged, only its answ
 Windows has no such option in the same form: there the tool sets nothing (one DEBUG line in the log says so), and a
 vanished machine is found by the keepalive of the shared driver while nothing waits, or after the 15 minutes.
 
-**An early end.** When an error of the operating system ends a read before the 15 minutes (the keepalive of the
-socket, or the 30 s above, found SENTIO gone), the request answers `503 The connection to SENTIO was lost: <error>. Run
-Initialize again.` instead of the text of the 15 minutes, and the connection is closed in the same way (`*LOCAL`, the
-close, a `status` event).
+**An early end.** When the operating system ends a read before the 15 minutes with its timeout error (`ETIMEDOUT`: on
+Linux the keepalive of the socket, or the 30 s above, found SENTIO gone), the request answers `503 The connection to
+SENTIO was lost: <error>. Run Initialize again.` instead of the text of the 15 minutes, and the connection is closed in
+the same way (`*LOCAL`, the close, a `status` event). Two cases keep the text of an ordinary failure, and the alive
+check after the request closes the connection all the same, with the same `status` event: the position query
+(`get_chuck_position`, the first query of the separation check before every move), whose error the SENTIO driver
+turns into a text (`503 No answer from the machine to the position query: [Errno 110] Connection timed out`); and on
+Windows the keepalive, which ends a read with another error (Windows documents `WSAENETRESET`).
 
 While the tool waits for an answer of a machine that is still there, `is_alive()` still says the connection is alive
 (the socket is open), and on Windows Ctrl+C and Ctrl+Break do not reach the tool until the wait ends. What a person

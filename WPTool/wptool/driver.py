@@ -28,6 +28,8 @@ only place in the tool that reaches it.
   keepalive of the socket or `TCP_USER_TIMEOUT` gives when the peer is gone) is not "no answer within 900 s": the call
   raises `MachineTimeout` with the text `The connection to SENTIO was lost: <error>. Run Initialize again.` (503), and
   the connection is closed as after a timeout. Python's own socket timeout has no errno: it always comes at the limit.
+  The answer `Error: [Errno 110] ...` of `get_chuck_position()` (the SENTIO driver turns the error into a text) is a
+  `MachineError` as before: the alive check of the engine after the request closes that connection.
 - On Linux the layer also limits how long SENTIO may leave data unacknowledged (`TCP_USER_TIMEOUT`, #426;
   `wptool.connection.UNACKNOWLEDGED_TIMEOUT_S`): after a power cut or a pulled cable the system would repeat a request
   for about 15 minutes, and the keepalive does not run while data waits for an acknowledgement. A long command is not

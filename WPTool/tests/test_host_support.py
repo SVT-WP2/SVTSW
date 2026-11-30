@@ -397,6 +397,20 @@ def test_an_error_of_the_system_before_the_limit_is_a_lost_connection(early, sin
     assert sink.events == [status({"address": "127.0.0.1", "port": listener.port}, False)]
 
 
+def test_an_early_end_of_the_position_query_is_its_own_503_and_the_alive_check_closes(early, sink, listener):
+    """The SENTIO driver turns an error of `get_chuck_position` into the text "Error: <error>" (it catches every error),
+    so the separation check answers with its own 503, not the text of an early end. The alive check after the request
+    finds the socket dead, and the connection is closed with the status event all the same. (Whether the driver layer
+    should read that text as an early end is a question of the review of #426.)"""
+    driver = early.driver
+    driver.ANSWERS = {**EndsEarly.ANSWERS, "get_chuck_position": f"Error: {os_timeout()}", "is_alive": False}
+    reply = execute(early, "_Move", x=15)
+    assert reply.error == {"code": 503, "message": f"No answer from the machine to the position query: {os_timeout()}"}
+    assert driver.calls[-4:] == ["get_chuck_position", "is_alive", "local_mode", "disconnect"]
+    assert not early.connection.is_open
+    assert sink.events == [status({"address": "127.0.0.1", "port": listener.port}, False)]
+
+
 def test_the_same_error_after_the_limit_is_the_timeout(early, monkeypatch):
     early.connection.machine.answer_timeout_s = 0.5
     early.driver.ends = "get_chuck_position"
