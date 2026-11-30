@@ -16,7 +16,8 @@ flowchart LR
     RW["reply writer"]
   end
   DIS["modules/dispatch<br/>dispatcher"]
-  H["modules/handlers<br/>GetState, GetCommands"]
+  H["modules/handlers<br/>GetState, GetCommands,<br/>ExecuteCommand"]
+  CP["modules/commands/pipeline<br/>checks, slot, run,<br/>reads of its own"]
   ST["modules/state<br/>state service + publisher"]
   DB["modules/db<br/>DB client + reader"]
   TO["modules/tool<br/>tool process + client,<br/>command list"]
@@ -35,6 +36,10 @@ flowchart LR
   INS -- "active" --> ST
   DB -- "update(change)" --> ST
   H -- "the list" --> TO
+  H -- "ExecuteCommand" --> CP
+  CP -- "requests" --> TO
+  CP -- "update(change)" --> ST
+  CP -- "machineRecord" --> DB
   TO -- "JSON lines" --> WT
   TO -- "update(change)" --> ST
   ST -- "tick" --> TO
@@ -46,12 +51,12 @@ flowchart LR
 | `config/` | The environment class (`class-validator`) and the typed configuration. A wrong value ends the start. |
 | `modules/kafka/` | `SvtWpAgentNextKafkaTopics` (creates the topics), `SvtWpAgentNextKafkaProducer` (the one producer), `SvtWpAgentNextRequestConsumer` (the consumer of requests, the routing and the checks), the reply writer, `SvtWpAgentNextInstanceService` (active or standby), the partition assigner, the health indicator. |
 | `modules/dispatch/` | `SvtWpAgentNextDispatcher`: finds the handlers by their decorator and turns every outcome into a reply envelope. Free of Kafka. |
-| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
+| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
 | `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/`) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data). |
 | `modules/health/` | `GET /health` with one indicator, `kafka`. |
 | `modules/tool/` | The tool (#429, [below](#the-tool)): `SvtWpAgentNextToolProcess` (starts `wptool serve`, keeps it running, gives it the requests, stops it; the state's `tool` and `connection`), `SvtWpAgentNextToolClient` (one run of the tool and its JSON lines), `runSvtWpAgentNextToolDescribe` and `SvtWpAgentNextToolCommands` (the command list of `GetCommands`), and in `testing/` the path of the fake tool of the specs (`test/fake-tool/fake-tool.mjs`). |
-| `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. |
+| `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own and `ExecuteCommand`. |
 | `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
 | `modules/mock/` | The mock agent (#441, [mock.md](mock.md)): the second entry point's module, its machine, its memory and its handlers. Not part of the agent's bundle. |
 | `app/` | The app module and `SvtWpAgentNextLifecycle`: the start and the stop, in their order. |
@@ -105,8 +110,8 @@ start, a crash, the stop) an instance is **joining**, and acts as standby.
 - A broker restart (tried on the e2e broker with two instances of one name): the active one crashed with
   `restart: true` and served again about 20 s later; the other one stayed standby; at no moment did both serve.
 - When an instance becomes active, the listeners of `onActive` run (today: the first read from the DB, and a state
-  event). When an active instance stops being active, the listeners of `onInactive` run (none yet; #430 lets the tool
-  give the machine back).
+  event). When an active instance stops being active, the listeners of `onInactive` run: the pipeline of the commands
+  sends `Disconnect` when the tool is connected (#430), after the command in flight, so that the machine is given back.
 - A clean stop of the active instance leaves the group at once, and the standby one gets the partition. After a crash
   the broker waits for the session timeout of the consumer, 10 s.
 - After every change of the group the active consumer starts at the end of the topic (the group has no stored
@@ -122,7 +127,11 @@ new consumer with the same group. The events of an old consumer are ignored; the
 
 `SvtWpAgentNextStateService` holds the one state document of the contract (`WpAgentState`), with every key from the
 start. It changes only through `update(change)`: a change gives the keys that change, each with its whole new value;
-`unmet` follows from the rest. `update` compares before and after; a real change tells the publisher, which sends one
+`unmet`, `hints` and `connection.addressChanged` follow from the rest (`withDerived` of the state models; #430), and
+`unmet` has `idle` while the operation slot is held (`setSlotHeld`, which the slot calls). So the tool process, the
+read of the DB, the pipeline and the mock never set them by hand: `hints` are those of the copy of the facts while
+connected (`svtWpAgentNextStateHints` of `modules/commands`), `addressChanged` is true while connected and the record
+of the last read has another address (trimmed) or port. `update` compares before and after; a real change tells the publisher, which sends one
 event for all the changes of one turn of the event loop. A change of `db.checkedAt` alone is no real change.
 
 `SvtWpAgentNextStatePublisher`:
@@ -213,6 +222,57 @@ its own, at most 10 s, at the start, after every later start of the tool, and at
 it has never worked; one run at a time. `buildSvtWpAgentNextCommandList` of `modules/commands` makes the list
 ([messages.md](messages.md#3-getcommands)).
 
+## The run of a command
+
+`ExecuteCommand` (#430) runs in `src/modules/commands/pipeline/` (`SvtWpAgentNextCommandPipelineModule`); what it
+answers, word for word, is in [messages.md](messages.md#6-executecommand). The folder is apart from the pure parts of
+`modules/commands` (the list and its rules), which the tool module and the mock import: its services import the tool,
+the DB and the state, and in the barrel of `modules/commands` they would make a cycle of imports with the tool.
+
+```mermaid
+flowchart LR
+  H["handlers/commands<br/>ExecuteCommand"] --> P["SvtWpAgentNextCommandPipeline"]
+  P -- "1. data, requestId, the list" --> L["SvtWpAgentNextToolCommands"]
+  P -- "2. requires" --> R["SvtWpAgentNextRequirements<br/>(the checks)"]
+  R -- "idle" --> S["SvtWpAgentNextOperationSlot"]
+  R -- "machineRecord" --> DB["SvtWpAgentNextDbReader.readNow"]
+  P -- "3. wait for a read of its own" --> O["SvtWpAgentNextOwnReads"]
+  P -- "4. request, progress" --> T["SvtWpAgentNextToolProcess"]
+  O -- "ShowStatus" --> T
+  P & O & S --> ST["SvtWpAgentNextStateService"]
+```
+
+- **`SvtWpAgentNextOperationSlot`**: the one slot. `take(what)` tests and takes it in one step and returns the holder
+  (`{ what, since }`), or `null` when it is held; `free(holder)` frees it only for that holder. It tells the state
+  (`setSlotHeld`), so that `unmet` has `idle` while it is held, also before `operation` is set. The session and setup
+  messages of #432 and #433 take the same slot (the module exports it).
+- **`SvtWpAgentNextRequirements`**: a registry of checks, one per key of `requires` (`register(key, check)`; a later
+  ticket replaces or adds one). A check is a function of the request (`SvtWpAgentNextCheckInput`), the state of this
+  moment, and what the checks before it found (`SvtWpAgentNextChecked`: the sender's id, the slot, the record); it
+  returns `null` or the refusal (`SvtWpAgentNextRequestError`). `check(input, requires)` runs them in order and awaits
+  only a check that returns a promise, so nothing changes between `session`, `toolRunning` and `idle`. When one fails
+  after `idle`, the slot is freed. A key without a check passes; `onApplicationBootstrap` logs once which keys are not
+  enforced. #430 registers `user` (only the form of the header), `toolRunning`, `idle`, `machineRecord` and `connected`.
+- **`SvtWpAgentNextOwnReads`**: the requests that the agent sends the tool by itself, `ShowStatus` after a failed
+  command and `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open.
+  One at a time; never while the slot is held or the tool does not run. `waitFor()` lets a command wait for one, at most
+  until it is 30 s old; a read without a reply after 30 s puts `The machine does not answer since <time>` into
+  `connection.lastError` until its reply.
+- **`SvtWpAgentNextCommandPipeline`**: `execute(data, context)`: the data, the `requestId` (`SvtWpAgentNextSeenRequests`
+  of `modules/kafka`, the rule of the correlation ids), the entry of the list, the checks, then the run (`operation`,
+  the wait, the request with its `progress`, the facts, `finish`: the slot freed, `operation` null and `lastResult` in
+  one change, the reply, the read after a 409, 500 or 503 of a command with `needsConnection`). `Initialize` takes the
+  record that `machineRecord` read and keeps it only for that request (A3). `RestartTool` is `terminate()` and
+  `start()` of the tool process, without the slot; a command cut by it gets its own text (the pipeline keeps the
+  numbers of the starts of the tool that `RestartTool` ended). It listens to `onInactive` of the instance: a standby
+  instance that is connected sends `Disconnect`.
+- The times (30 s for a read of its own and for the `ready` after `RestartTool`) are the token
+  `SVT_WP_AGENT_NEXT_COMMAND_SETTINGS`; a spec gives shorter ones.
+- **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher and pipeline
+  with `SvtWpAgentNextFakeToolProcess` (`modules/tool/testing`: the members of the tool process that the pipeline uses,
+  requests that a spec answers, `end()`, `ready()`) and the fake client of the DB agent. `test-e2e/commands/` runs the
+  real tool.
+
 ## Start and stop
 
 `SvtWpAgentNextLifecycle` (`src/app/`), called by `main.ts` after `app.init()` (which registers the handlers):
@@ -228,7 +288,8 @@ it has never worked; one run at a time. `buildSvtWpAgentNextCommandList` of `mod
 
 The stop (`enableShutdownHooks`, `beforeApplicationShutdown`), in this order:
 
-1. the consumer of requests, so that no new command arrives (the instance is not active after it);
+1. the consumer of requests, so that no new command arrives (the instance is not active after it: when the tool is
+   connected, the pipeline of the commands sends `Disconnect` then, #430, and the tool ends after it in step 3);
 2. a run of `describe` that is still going ends, and none starts after it;
 3. the tool ([above](#the-tool)): the waiting requests rejected, `Shutdown` or the end of its input, 20 s, the signals;
 4. the reply of the request that was in flight (`SvtWpAgentNextRequestConsumer.settle`, at most 5 s), and one last state

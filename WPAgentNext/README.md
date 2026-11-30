@@ -5,12 +5,14 @@ The new agent of one wafer prober: a NestJS service that runs for one WP machine
 ([the plan](../Documentation/decisions/2026-11-wp-agent-next-poc.md), [start page](docs/poc/README.md),
 [progress](docs/poc/progress.md)).
 
-Today (#429) the agent has its own Kafka layer, answers `GetState` and `GetCommands`, publishes its state document on
-`svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data from the DB agent. It runs
-the WP tool ([`WPTool/`](../WPTool/README.md)) as a child process, `wptool serve`: it keeps it running, shows in its
-state whether it runs and whether it is connected, builds the command list from `wptool describe`, and stops it
-cleanly. It sends no command to the machine yet: the commands come with #430. Its Kafka contract, written whole for
-every message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
+Today (#430) the agent has its own Kafka layer, answers `GetState`, `GetCommands` and `ExecuteCommand`, publishes its
+state document on `svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data from the DB
+agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md)) as a child process, `wptool serve`: it keeps it running,
+builds the command list from `wptool describe`, and stops it cleanly. `ExecuteCommand` runs one command at a time
+through it (the operation slot), with the requirement checks of this ticket; the state is the live view of the
+machine: connected or not, the command in progress, the last result, the machine facts with their read time. Who may
+send a command comes with #432 (until then any user id in `svt_userId`). Its Kafka contract, written whole for every
+message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
 The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated
 machine in memory, for building the BFF and the page without the tool, the DB agent or a prober

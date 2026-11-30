@@ -11,8 +11,8 @@ info:
     document, the command entry, the requirement and hint keys, the nine statuses).
 
     The whole contract is written here from the start, so that the mock agent and the UI can be built against it. The
-    real agent answers `GetState` since #428 and `GetCommands` since #429; each other message says which ticket makes the
-    real agent answer it. Until
+    real agent answers `GetState` since #428, `GetCommands` since #429 and `ExecuteCommand` since #430; each other message
+    says which ticket makes the real agent answer it. Until
     then the real agent answers it `BadRequest`, `Unknown request type: <type>`. Each of those tickets takes its note out,
     and corrects this file where its work shows that it must change.
 
@@ -20,8 +20,8 @@ info:
     The mock agent (#441, `WPAgentNext/docs/mock.md`) answers this whole contract with a simulated machine, and its
     sessions, setup, alignment and users in memory, with the texts of the real agent's tickets. Its state has
     `agent.mock: true`, and its command list has one command more, `_Mock` (group `Testing`), which puts it into the
-    states that a client must show; the real agent does not know it (from #430 on it answers `NotFound`,
-    `Unknown command: _Mock`). A mock and a real agent never serve the same machine name on one broker.
+    states that a client must show; the real agent does not know it (it answers `NotFound`, `Unknown command: _Mock`).
+    A mock and a real agent never serve the same machine name on one broker.
 
     ### Naming
     - A path is `/<topic>/<message type>`. The reply goes to the topic that the request names (`kafka_replyTopic`); a
@@ -79,7 +79,7 @@ info:
     | `kafka_correlationId` | sender | copied into the reply; never used twice |
     | `kafka_replyTopic` | sender | where the reply goes; a request without it is run and gets no reply |
     | `kafka_replyPartition` | sender | the partition of the reply; a NestJS client sends the partition that it reads |
-    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). A message that changes something needs it (from #432) |
+    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). A message that changes something needs it: `ExecuteCommand` from #430 (until #432 only its form is checked), the session and setup messages from #432 |
     | `kafka_nest-is-disposed` | agent, on every reply | one zero byte: a NestJS `ClientKafka` ends its wait after this one reply |
 
     A header value is read as the UTF-8 text of its value. A header that a record has twice, or that has an empty value,
@@ -128,6 +128,23 @@ info:
     A command that only reads (`ShowStatus`, `GetChuckPosition`, `GetChuckXY`) needs a user but no session. Which
     commands need `waferLoaded` and `aligned` is one table in one file of the agent; the run on the machine (#438) may
     change it.
+
+    The texts of the refusals (#430), each with the code of its status:
+    - `user`: 401 `<type> needs a user: send the header svt_userId`; 401 `The header svt_userId must be a positive
+      integer`. Until #432 this is all that the agent checks of `user`; whether the user exists comes with #432.
+    - `toolRunning`: 503 `The tool is not running`, or, after an end of the tool, `The tool is not running (it ended:
+      <exit> at <time>): wait until it runs again` (`<exit>` is `exit code <n>` or `signal <name>`).
+    - `idle`: 409 `<what> is running since <time>: wait for it to end` (`<what>` is the command, or the message type of
+      a session or setup message that holds the slot). The check takes the one operation slot in one step; a check
+      after it that fails frees it again.
+    - `machineRecord`: a read of the DB now, not the copy of the state. 404 `The DB has no WP machine named <name>`;
+      503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another
+      status); 409 `The record of <name> has no address` (a `hostName` that is empty after trimming, or a port that is
+      not 1 to 65535).
+    - `connected`: 503 `Not connected to the machine: run Initialize first`.
+
+    Until their tickets the keys `role`, `session` (#432), `noOldAgent` (#431), `waferLoaded` and `aligned` (#433) have
+    no check in the real agent and pass; the agent says so in its log at its start. The mock agent checks them all.
 
     Hints are never enforced by the agent: `separation` on every command with `movesChuck: true` (the tool refuses
     unless the chuck is in separation), `probingArea` on `MoveChuckContact`. The state lists the hints that its copy of
@@ -247,9 +264,51 @@ paths:
         reply; `result` is the `data` of the tool's reply (with its `facts`), or the agent's own for an agent command.
         `requestId` is the one of the request, or one that the agent made; `warnings` is a list of texts, empty when
         there are none (for example an alignment that could not be recorded in the DB). For `OpenProject` and
-        `InitProbing` the agent adds the orientations of the recorded wafer and probe card. A command can take minutes:
-        a sender waits for its reply, or follows `operation` and `lastResult` of the state.
-        **Not answered by the real agent before #430** (`BadRequest`, `Unknown request type: ExecuteCommand`).
+        `InitProbing` the agent adds the orientations of the recorded wafer and probe card (#433). A command can take
+        minutes: a sender waits for its reply, or follows `operation` and `lastResult` of the state.
+
+
+        Before the checks of `requires` (#430): `command` must be a text that is not empty (`BadRequest`, `command must
+        be the name of a command: a text that is not empty`), `params` an object when given (`params must be an
+        object`), `requestId` 1 to 64 characters of `A-Z a-z 0-9 . _ -` when given (`requestId must be 1 to 64
+        characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)`). A `requestId` that was taken in the last
+        10 minutes is `Conflict`, `The request <id> was taken before` (taken: it passed these checks, also when the
+        request was refused later). A name that is not in the command list is `NotFound`, `Unknown command: <name>`, and
+        never goes to the tool (`Shutdown` is unknown). While the command list of the tool is not known yet, any name but
+        the three agent commands is `Unavailable`, `The command list of the tool is not known yet`. The agent does not
+        check the parameters of a tool command: the tool does, and its `BadRequest` comes back. The agent commands take
+        only their own (`Initialize`: `force`, a boolean): another one is `BadRequest`, `Unknown parameter '<name>' for
+        <command>`, a wrong `force` `Invalid type for 'force': expected boolean`.
+
+
+        The run: `operation` is set when every check has passed (one event). When a read of the agent's own (below) waits
+        for the tool, the command waits for it, at most until that read is 30 s old; then it is `Unavailable`, `The
+        machine does not answer (a read waits since <time>): wait, or send RestartTool`, and was never sent to the tool.
+        A `progress` event of the tool sets `operation.progress`. A `Success` with `data.facts` makes them the copy of
+        the facts (`facts`, `after` the command). Then the slot is free: `operation` null and `lastResult` set, in one
+        event. An `Error` of the tool is the reply with its code and message, and the status of that code (400, 404,
+        409, 500, 503; any other code is `UnexpectedError`). After a 409, 500 or 503 of a command with `needsConnection`,
+        while connected, the agent reads the facts once (`ShowStatus`, `after: ShowStatus`); the reply does not wait for
+        it. The tool ends during the command: `Unavailable`, `The tool ended during <command>: the machine may have
+        carried it out. Read the state (ShowStatus) before you send it again.`; after `RestartTool` the text is `The tool
+        was restarted during <command>: ...` with the same end.
+
+
+        `Initialize` reads the record of the machine now (`machineRecord`) and sends the tool `Initialize` with its
+        `hostName` (trimmed), its `connectionPort` and `force`. After it `connection` says what the agent sent (also on
+        the simulator, whose tool reports `mock:0`), `addressChanged` false. `Disconnect` sends the tool `Disconnect`.
+        `RestartTool` needs neither `toolRunning` nor `idle`, holds no slot and sets no `operation`: it ends the tool
+        process (from the `SIGTERM` of its stop on, without waiting for a command to end), starts it again, and answers
+        after the new `ready` with `{ message: 'The tool was restarted', toolVersion }` and, when the tool was connected,
+        the warning `SENTIO may be left in remote mode: connect again, or give it back on its own screen.`; or
+        `Unavailable`, `The tool did not start again within 30 s: the agent keeps starting it, and its log says why`.
+
+
+        Reads of the agent's own: the read of the facts after a failed command, and the check of the connection
+        (`ShowStatus { facts: false }` at every state period while connected and no session is open; it sends nothing to
+        SENTIO, and a dead connection shows as `connected: false`). They hold no slot, set no `operation`, and none
+        starts while the slot is held. One that has no reply after 30 s sets `connection.lastError`.
+        When an agent stops being the active one while connected, it sends `Disconnect` after the command in flight.
       requestBody:
         content:
           application/json:
@@ -974,7 +1033,10 @@ components:
               nullable: true
             addressChanged:
               type: boolean
-              description: "The record of the machine says another address or port than the connection: connect again to use it."
+              description: >-
+                The record of the machine (as the last read of the DB gave it, every 5 s) says another address (trimmed) or
+                port than the connection: connect again (`Initialize`) to use it. False while not connected or without a
+                record. The agent does nothing else about it (#430).
             lastError:
               type: string
               nullable: true
@@ -983,9 +1045,13 @@ components:
                 process: `The connection to the machine was lost` (the tool found it dead; not after `Disconnect`),
                 `The tool ended while connected (<exit>): SENTIO may be left in remote mode. Connect again, or give it back
                 on its own screen.` (an end that was not a clean exit code 0 while connected), `The tool ended (<exit>)`,
-                and `The tool did not start: <reason>`. `<exit>` is `exit code <n>` or `signal <name>`. The warning that
-                SENTIO may be left in remote mode stays until a new connection: a later end of the tool, or a start that
-                fails, does not replace it (`tool.running`, `tool.lastExit` and `tool.restarts` show those).
+                and `The tool did not start: <reason>`. `<exit>` is `exit code <n>` or `signal <name>`. A failed
+                `Initialize` while not connected writes its message (for example `The machine at <address>:<port> is not
+                reachable`, #430). A read of the agent's own that has no reply after 30 s writes `The machine does not
+                answer since <time>` while connected; when the reply comes, the text it replaced is back (#430). The warning
+                that SENTIO may be left in remote mode stays until a new connection: a later end of the tool, a start that
+                fails, or a failed `Initialize` does not replace it (`tool.running`, `tool.lastExit`, `tool.restarts` and the
+                reply of `Initialize` show those).
         session:
           allOf:
             - $ref: "#/components/schemas/WpAgentStateSession"
@@ -994,7 +1060,10 @@ components:
         operation:
           type: object
           nullable: true
-          description: "The command that runs now, or `null` (from #430)."
+          description: >-
+            The command that runs now, or `null` (from #430): set when every check of the command has passed, `null` when
+            it ended (with `lastResult`, in one event). `RestartTool` and the requests that the agent sends by itself
+            set none.
           required: [requestId, command, userId, startedAt, progress]
           properties:
             requestId:
@@ -1023,7 +1092,10 @@ components:
         lastResult:
           type: object
           nullable: true
-          description: "The result of the last command of this run of the agent, or `null` (from #430)."
+          description: >-
+            The result of the last command of this run of the agent, or `null` (from #430): every command that passed its
+            checks (a refusal of a check before it ran sets none), and `RestartTool`. `message` is the `data.message` of a
+            `Success`, else the text of the reply; `code` the code of `status`.
           required: [requestId, command, userId, status, code, message, warnings, finishedAt]
           properties:
             requestId:
@@ -1060,7 +1132,9 @@ components:
           nullable: true
           description: >-
             The last copy of the machine facts that the tool read, with the time of the read, or `null` when they were never
-            read (from #430). A fact that was not read is `null`, and its reason is in `errors`.
+            read (from #430): the `data.facts` of a `Success` (`after` the command), or of the read of the agent's own
+            after a failed command (`after: ShowStatus`). A reply without facts (`GetChuckPosition`, `GetChuckXY`,
+            `Disconnect`, an `Error`) keeps the copy. A fact that was not read is `null`, and its reason is in `errors`.
           required: [readAt, after, x, y, z, chuckZPositionState, currentWorkingArea, cameraMountPoint, waferMapDiePosition, dieIndex, totalDiesNumber, projectName, errors]
           properties:
             readAt:
@@ -1114,7 +1188,8 @@ components:
           type: array
           description: >-
             The requirements that are not met for anybody now, in this order: `toolRunning` while the tool does not run,
-            `connected` while it is not connected, `idle` while a command runs, `waferLoaded` while the machine record has
+            `connected` while it is not connected, `idle` while the operation slot is held (a command runs or is being
+            checked after `idle`, or a session or setup message writes), `waferLoaded` while the machine record has
             no loaded wafer with a load record (also while the DB was never read), `aligned` while the current load has no
             alignment.
           items:

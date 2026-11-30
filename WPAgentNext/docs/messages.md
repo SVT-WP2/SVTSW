@@ -26,7 +26,8 @@ envelope, the statuses, the headers, the schemas) is the contract,
    `<type> → <status> in <n> ms user=<id, -, or invalid> [<correlation id>]`, never a raw value of the request.
 
 The header `svt_userId` is read (its text, `null` for a header without text, nothing when it is missing) and handed to
-the handler; no message checks it yet (#432).
+the handler. `ExecuteCommand` checks that it is a user id (#430, [below](#6-executecommand)); whether that user exists,
+and its role, come with #432.
 
 ## 2. GetState
 
@@ -79,10 +80,15 @@ What the state holds today:
 | `machine`, `setup`, `alignment`, `session` | from the last read that was answered (below); `session.userName` is `null` until #432 |
 | `oldAgent` | `{ active: false, seenAt: null }` until #431 |
 | `tool` | the tool process (#429): `running` once it sent `ready`, its `version` and `startedAt`, `restarts` (the starts after the first), `lastExit` `{ code, signal, at }` after it ended ([architecture](architecture.md#the-tool)) |
-| `connection` | from the `status` events of the tool (#429): `connected`, `since` when it turned true, `address` and `port` while connected (what the agent asked for, else what the tool reports: `mock:0` on its simulator), `lastError` (below); `addressChanged` false until #430. The agent sends no `Initialize` by itself, so it is not connected until #430 sends one |
-| `operation`, `lastResult`, `facts` | `null` until #430 |
-| `unmet` | `toolRunning` while the tool does not run; `connected` while it is not connected; `waferLoaded` while the record has no wafer with a load record; `aligned` while there is no alignment; never `idle` |
-| `hints` | `[]` |
+| `connection` | from the `status` events of the tool (#429) and from `Initialize` and `Disconnect` (#430, [below](#6-executecommand)): `connected`, `since` when it turned true, `address` and `port` while connected (what the agent sent with `Initialize`; the simulator's tool reports `mock:0`), `addressChanged` (the record of the last read of the DB has another address, trimmed, or port than the connection), `lastError` (below). The agent sends no `Initialize` by itself |
+| `operation` | the command that runs (#430): set when every check passed, with the `progress` events of the tool; `null` when it ended |
+| `lastResult` | the last command of this run that passed its checks, and `RestartTool` (#430) |
+| `facts` | the copy of the machine facts (#430): the `data.facts` of a `Success` (`after` the command), or of the read after a failed command (`after: ShowStatus`); a reply without facts keeps it |
+| `unmet` | `toolRunning` while the tool does not run; `connected` while it is not connected; `idle` while the operation slot is held (#430); `waferLoaded` while the record has no wafer with a load record; `aligned` while there is no alignment |
+| `hints` | while connected and with facts (#430): `separation` when the copy says the chuck is not in separation (in separation: `In Separation`, or `In Default` with `cameraMountPoint` `OffAxisCamera`, the rule of the tool); `probingArea` when `currentWorkingArea` is not `Probing` |
+
+`unmet`, `hints` and `connection.addressChanged` follow from the rest of the document: the state service works them out at
+every change, so every writer leaves them right.
 
 `connection.lastError` is `null` from a new connection on, and else one of these texts:
 
@@ -91,12 +97,15 @@ What the state holds today:
 | a `status` event says not connected, and it did not follow the reply of `Disconnect` | `The connection to the machine was lost` |
 | the tool ended while connected, not by a clean end with exit code 0 (a crash, a kill, a signal) | `The tool ended while connected (<exit>): SENTIO may be left in remote mode. Connect again, or give it back on its own screen.` |
 | the tool ended otherwise (also at the stop of the agent: `exit code 0`) | `The tool ended (<exit>)` |
+| a failed `Initialize` while not connected (#430) | its message, for example `The machine at 192.0.2.10:35555 is not reachable` |
+| a read of the agent's own has no reply after 30 s, while connected (#430) | `The machine does not answer since <time>`; when the reply comes, the text that it replaced is back |
 | the tool did not start (no process, no `ready` within 30 s, an end before it) | `The tool did not start: <reason>`, the reason one of `the program <program> was not found: check SVT_WP_AGENT_NEXT_TOOL_COMMAND` (also `may not be run (no permission)`, `cannot be run (<why>)`), `it sent no ready event within 30 s`, `it ended before it was ready (<exit>): its lines in the log of the agent ([wptool]) say why` |
 
 `<exit>` is `exit code <n>` or `signal <name>`; `Disconnect` keeps the `lastError` that was there. **The warning that
-SENTIO may be left in remote mode stays until a new connection**: a later end of the tool, or a start that fails, does
-not replace it (the owner's answer of 2026-11-30, on #447). Their texts go to the log, and `tool.running`,
-`tool.lastExit` and `tool.restarts` show them. The mock agent does the same.
+SENTIO may be left in remote mode stays until a new connection**: a later end of the tool, a start that fails, or a
+failed `Initialize` (#430) does not replace it (the owner's answer of 2026-11-30, on #447; for `Initialize` the choice of
+#430). Their texts go to the log, and `tool.running`, `tool.lastExit`, `tool.restarts` and the reply of `Initialize`
+show them. The mock agent does the same.
 
 ## 5. The read of the machine's data
 
@@ -114,18 +123,113 @@ waits at most `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`:
 
 `db.checkedAt` is the time of the last attempt. The agent also keeps whether the DB agent ever answered since the start
 (`dbEverRead`): later tickets answer "not read yet" (503) apart from "no record" (404). A changed `hostName` shows in the
-next state, with no restart; the address is kept nowhere else.
+next state, with no restart; the address is kept nowhere else. The check `machineRecord` of `Initialize` (#430) reads
+once more, at that moment, whether the instance is active or not ([below](#6-executecommand)).
 
-## 6. The other messages
+## 6. ExecuteCommand
 
-`ExecuteCommand` (#430), `OpenSession`, `CloseSession`, `TakeOverSession` (#432), `SetLoadedWafer`,
-`SetInstalledProbeCard` (#433): the contract describes them whole; until their ticket the agent answers them
-`BadRequest` `Unknown request type: <type>`. Each ticket adds its section here.
+`{ "type": "ExecuteCommand", "data": { "wpMachineName": "<name>", "command": "<name>", "params": { ... }, "requestId": "<id>" } }`
+with the header `svt_userId` → `ExecuteCommandReply` with `{ requestId, command, result, warnings }`: `result` is the
+`data` of the tool's reply (or the agent's own for `RestartTool`), `warnings` a list of texts, empty when there are
+none. The code is in `src/modules/commands/pipeline/` ([architecture](architecture.md#the-run-of-a-command)).
+
+**Before the checks**, in this order:
+
+| What | Reply |
+|---|---|
+| `command` is not a text that is not empty | 400 `command must be the name of a command: a text that is not empty` |
+| `params` is given and is not an object (`null` counts as none) | 400 `params must be an object` |
+| `requestId` is given and is not 1 to 64 characters of `A-Z a-z 0-9 . _ -` | 400 `requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)` |
+| `requestId` was taken in the last 10 minutes (at most 1000 kept; taken once it passed the rows above, also when the request was refused later) | 409 `The request <id> was taken before` |
+| the name is not in the command list (also `Shutdown`, `_Mock`, a command of the old agent) | 404 `Unknown command: <name>`; never passed to the tool |
+| the command list of the tool is not known yet (`describe` never worked) and the name is not an agent command | 503 `The command list of the tool is not known yet` |
+
+Without `requestId` the agent makes one (a UUID). The agent does not check the parameters of a tool command: the tool
+does, and its 400 comes back. The agent commands take only their own parameters, checked after the requirement checks
+with the tool's texts: `Initialize` takes `force` (a boolean, or `true`/`false`, `1`/`0`, `yes`/`no` as text, as the
+tool takes it; false when absent), `Disconnect` and `RestartTool` none: `400 Unknown parameter '<name>' for <command>`,
+`400 Invalid type for 'force': expected boolean`. `user` and `waferAgentName` are ignored, as the tool ignores them.
+
+**The requirement checks**: the `requires` of the command, in their order; the first that fails is the reply. A check
+that needs no `await` runs at once, so nothing changes between `session`, `toolRunning` and `idle`.
+
+| Key | Fails with |
+|---|---|
+| `user` | 401 `ExecuteCommand needs a user: send the header svt_userId` (no header); 401 `The header svt_userId must be a positive integer` (a header that is no user id, up to 2147483647). Until #432 this is all: whether the user exists comes with #432 |
+| `toolRunning` | 503 `The tool is not running`; after an end of the tool `The tool is not running (it ended: <exit> at <time>): wait until it runs again` |
+| `idle` | 409 `<what> is running since <time>: wait for it to end`. It takes the operation slot in the same step; a check after it that fails frees it |
+| `machineRecord` (`Initialize`) | a read of the DB now (`GetWpMachineOperatingData`), not the copy of the state; its answer changes the state as the periodic read does. 404 `The DB has no WP machine named <name>`; 503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another status); 409 `The record of <name> has no address` (`hostName` empty after trimming, or a port that is not 1 to 65535) |
+| `connected` | 503 `Not connected to the machine: run Initialize first` |
+| `role`, `session`, `noOldAgent`, `waferLoaded`, `aligned` | no check yet: they pass (#431, #432, #433). The agent logs once at its start which keys are not enforced |
+
+**The run** of every command but `RestartTool` (it holds the slot that `idle` took):
+
+1. `operation` is `{ requestId, command, userId, startedAt, progress: null }`: one event.
+2. When a read of the agent's own (below) waits for the tool, the command waits for it, at most until that read is
+   30 s old. Then: 503 `The machine does not answer (a read waits since <time>): wait, or send RestartTool`, and the
+   command was never sent. When the tool ended meanwhile: the 503 of `toolRunning`, never sent either.
+3. The request goes to the tool. A `progress` event `{ step, of, what }` sets `operation.progress` (`what` null when the
+   tool gives none): one event each.
+4. A `Success` with `data.facts`: they become `facts`, with `readAt` now and `after` the command, in the keys of the
+   contract.
+5. The slot is free: `operation` null and `lastResult { requestId, command, userId, status, code, message, warnings,
+   finishedAt }` in one event. `message` is the `data.message` of a `Success`, or the text of the error.
+6. The reply: a `Success` with the tool's `data`; an `Error` of the tool with its code and message and the status of
+   that code (400, 404, 409, 500, 503 pass through; any other code is 500 `UnexpectedError`).
+7. After an `Error` with 409, 500 or 503 of a command with `needsConnection`, while connected: one `ShowStatus` as a
+   read of the agent's own, whose facts become the copy (`after: ShowStatus`); the reply does not wait for it. After a
+   400 or 404 nothing ran: no read.
+
+Nothing is retried. A second command while one runs gets the 409 of `idle`; it is not queued. When the tool ends during
+the command: 503 `The tool ended during <command>: the machine may have carried it out. Read the state (ShowStatus)
+before you send it again.` (the slot is free, and the tool is started again by #429's schedule); when `RestartTool` ended
+it: 503 `The tool was restarted during <command>: ...` with the same end. An error that the agent did not expect is 500
+`Unexpected error while processing ExecuteCommand`, with `lastResult`.
+
+**The agent commands:**
+
+- **`Initialize { force }`** (`requires`: user, role, session, toolRunning, idle, machineRecord, noOldAgent): sends the
+  tool `Initialize { address, port, force }` with the `hostName` (trimmed) and `connectionPort` of the record that
+  `machineRecord` read now. After a `Success`: `connection` is `{ connected: true, address, port }` as sent (also on the
+  simulator, whose tool reports `mock:0`; `data.machine` of the reply is only logged when it differs), `since` now (kept
+  when the tool was connected to the same address and port and `force` is false: nothing changed), `addressChanged`
+  false, `lastError` null; the facts of the reply become the copy. The `status` event of the tool comes after the reply:
+  the state does not wait for it. After an `Error` while not connected: `lastError` is its message, except that a warning
+  that SENTIO may be left in remote mode stays.
+- **`Disconnect`**: sends the tool `Disconnect`. After a `Success`: not connected, `lastError` as it was. No facts.
+- **`RestartTool`** (`requires`: user, role): no slot, no `operation`. It ends the tool from the `SIGTERM` step of #429's
+  stop on (`terminate()`: no wait for a command to end; on Windows `taskkill /T /F`), starts it again at once, and
+  answers after the new `ready`: `{ result: { message: 'The tool was restarted', toolVersion }, warnings }`, `warnings`
+  `SENTIO may be left in remote mode: connect again, or give it back on its own screen.` when the tool was connected.
+  Without `ready` within 30 s: 503 `The tool did not start again within 30 s: the agent keeps starting it, and its log
+  says why`. Both set `lastResult`. A second `RestartTool` meanwhile waits for the same restart.
+
+**Reads of the agent's own** (`SvtWpAgentNextOwnReads`): the requests that the agent sends the tool by itself.
+
+- The read after a failed command (step 7): `ShowStatus`.
+- **The check of the connection**: `ShowStatus { facts: false }` at every tick of the state timer (5 s) while the tool
+  is connected and no session is open (from #432 the read during a session takes over while one is). It sends nothing
+  to SENTIO; the tool closes a dead connection, and its `status` event makes the state say `connected: false` with `The
+  connection to the machine was lost`.
+- They hold no slot and set no `operation`; none starts while the slot is held, while another one waits for its reply,
+  or while the tool does not run.
+- One that has no reply after 30 s: `connection.lastError` is `The machine does not answer since <time>` (one event),
+  and commands get the 503 of step 2. When the reply comes, the text that it replaced is back. `RestartTool` ends it.
+
+**When the instance stops being the active one** (#428: it gets no more requests) while connected, the agent sends the
+tool `Disconnect`, so that the machine is given back. The tool takes one request at a time: it goes after the command
+in flight.
+
+## 7. The other messages
+
+`OpenSession`, `CloseSession`, `TakeOverSession` (#432), `SetLoadedWafer`, `SetInstalledProbeCard` (#433): the
+contract describes them whole; until their ticket the agent answers them `BadRequest` `Unknown request type: <type>`.
+Each ticket adds its section here.
 
 The mock agent (#441, [mock.md](mock.md)) answers all eight already, with the texts of those tickets; it is what the BFF
 and the page are built against until the agent answers them.
 
-## 7. Known limits
+## 8. Known limits
 
 - A request produced while no agent of its machine runs, or in the moment of a restart or of a change of the group
   (a second instance joining or leaving), gets no reply: its sender times out.
