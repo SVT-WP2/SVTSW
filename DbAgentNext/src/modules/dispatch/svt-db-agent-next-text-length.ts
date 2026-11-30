@@ -1,3 +1,4 @@
+import { TransformFnParams } from 'class-transformer'
 import { ValidateBy, ValidationOptions } from 'class-validator'
 
 
@@ -8,6 +9,14 @@ import { ValidateBy, ValidationOptions } from 'class-validator'
  */
 export function textLength(text: string): number {
     return [...text].length
+}
+
+/**
+ * A `@Transform` of a DTO field that trims a string and leaves any other value as it is, for the type check that
+ * follows. The check of the length then counts the trimmed text, and the agent stores it.
+ */
+export function trimmedText({ value }: TransformFnParams): unknown {
+    return typeof value === 'string' ? value.trim() : value
 }
 
 /** The reply text of a length check: `<path> must be <min> to <max> characters long`. */

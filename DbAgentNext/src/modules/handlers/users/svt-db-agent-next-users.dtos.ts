@@ -1,9 +1,9 @@
-import { Transform, TransformFnParams } from 'class-transformer'
+import { Transform } from 'class-transformer'
 import { IsBoolean, IsEnum, IsOptional, IsString, Matches } from 'class-validator'
 import { EpicUserRole } from 'svt-ts-types'
 import { EpicUserCreate, SvtDbAgentKafkaUsers } from 'svt-ts-types/kafka'
 
-import { HasTextLength } from '../../dispatch'
+import { HasTextLength, trimmedText } from '../../dispatch'
 
 
 /** The longest password hash that the column `SvtUser.passwordHash` holds. */
@@ -15,10 +15,6 @@ const LOGIN_PATTERN = /^[a-z0-9._-]+$/
 /** The value the agent compares and stores for a login: trimmed, in lower case. */
 export function normalizeUserLogin(login: string): string {
     return login.trim().toLowerCase()
-}
-
-function trimmed({ value }: TransformFnParams): unknown {
-    return typeof value === 'string' ? value.trim() : value
 }
 
 /**
@@ -33,7 +29,7 @@ export class SvtDbAgentNextUserCreateDto implements EpicUserCreate {
     @Matches(LOGIN_PATTERN)
     login!: string
 
-    @Transform(trimmed)
+    @Transform(trimmedText)
     @IsString()
     @HasTextLength(1, 100)
     name!: string
@@ -51,7 +47,7 @@ export class SvtDbAgentNextUserCreateDto implements EpicUserCreate {
 export class SvtDbAgentNextUserUpdateDto implements SvtDbAgentKafkaUsers.UserUpdate {
 
     @IsOptional()
-    @Transform(trimmed)
+    @Transform(trimmedText)
     @IsString()
     @HasTextLength(1, 100)
     name?: string
