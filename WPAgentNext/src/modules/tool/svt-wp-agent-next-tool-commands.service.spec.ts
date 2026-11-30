@@ -21,7 +21,8 @@ import { svtWpAgentNextFakeToolCommand } from './testing'
 
 /**
  * The command list from the `describe` of the fake tool (`test/fake-tool/describe.json`: a part of the real one, plus
- * `FlyToTheMoon`, which the agent does not know, and the test command `_Echo`), run as a child process as the agent does.
+ * `FlyToTheMoon`, which the agent does not know, and the test commands `_Echo` and `_Wait`), run as a child process as the
+ * agent does.
  */
 const savedEnv = { ...process.env }
 const folders: string[] = []
@@ -128,8 +129,8 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
                 ['Disconnect', 'Initialize', 'RestartTool'],
             )
             expect(names.filter((name) => name === 'Initialize' || name === 'Disconnect')).toHaveLength(2)
-            // 14 in the fixture, without the three, with the three of the agent.
-            expect(list.commands).toHaveLength(14)
+            // 15 in the fixture, without the three, with the three of the agent.
+            expect(list.commands).toHaveLength(15)
         })
 
         it('lists OpenProject and InitProbing without the two orientations', () => {
@@ -155,6 +156,7 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
                 'XY moves: MoveChuckXY',
                 'Other: FlyToTheMoon',
                 'Testing: _Echo',
+                'Testing: _Wait',
             ])
         })
 

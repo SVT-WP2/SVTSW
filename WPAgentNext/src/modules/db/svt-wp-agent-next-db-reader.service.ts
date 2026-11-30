@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
-import { EpicWpMachineOperatingData } from 'svt-ts-types'
+import { EpicWpAgentStateMachine, EpicWpMachineOperatingData } from 'svt-ts-types'
 import { EpicKafkaReplyStatus, SvtDbAgentKafkaWpAgent } from 'svt-ts-types/kafka'
 
 import { SvtWpAgentNextConfig } from '../../config'
@@ -9,6 +9,16 @@ import { SvtWpAgentNextStateChange, SvtWpAgentNextStatePublisher, SvtWpAgentNext
 
 import { SvtWpAgentNextDbClient, SvtWpAgentNextDbReply } from './svt-wp-agent-next-db-client'
 
+
+/**
+ * What one read of the machine's data gave: the record of the machine (`address` is `hostName` as the DB has it,
+ * `port` `connectionPort`), no record (`NotFound`), or a failure: `answered` false when the DB agent gave no reply (the
+ * client is not ready, or the time ran out), true when it answered another status or data that cannot be read.
+ */
+export type SvtWpAgentNextDbRead =
+    | { kind: 'record'; machine: EpicWpAgentStateMachine }
+    | { kind: 'none' }
+    | { kind: 'failed'; reason: string; answered: boolean }
 
 /**
  * The state of a reply of `GetWpMachineOperatingData` (the plan, "The state document"):
@@ -110,32 +120,40 @@ export class SvtWpAgentNextDbReader implements OnModuleInit {
 
     /** One read and its change of the state. */
     async read(): Promise<void> {
+        await this.readNow()
+    }
+
+    /**
+     * One read now, whether the instance is active or not and whether a read is pending (the check `machineRecord` of
+     * `Initialize`, #430, reads the record now, not the copy of the state). Its answer changes the state as every read
+     * does, and is returned: the record, no record, or why the read failed. The caller uses the address of the record
+     * for this one request, and keeps it nowhere (A3).
+     */
+    async readNow(): Promise<SvtWpAgentNextDbRead> {
         const checkedAt = new Date().toISOString()
         let reply: SvtWpAgentNextDbReply
         try {
             reply = await this.db.request(SvtDbAgentKafkaWpAgent.MessageType.GetWpMachineOperatingData, { wpMachineName: this.machineName })
         }
         catch (error) {
-            this.fail(errorText(error), checkedAt)
-            return
+            return this.fail(errorText(error), false, checkedAt)
         }
         const change = stateOfOperatingData(reply, checkedAt)
         if (!change) {
-            this.fail('The DB agent sent data that the agent cannot read', checkedAt)
-            return
+            return this.fail('The DB agent sent data that the agent cannot read', true, checkedAt)
         }
-        if (change.db?.ok) {
-            this.state.markDbRead()
+        if (!change.db?.ok) {
+            return this.fail(change.db?.lastError ?? `The DB agent answered ${String(reply.status)}`, true, checkedAt)
         }
-        else {
-            this.logger.warn(`The read of ${this.machineName} from the DB failed: ${change.db?.lastError ?? ''}`)
-        }
+        this.state.markDbRead()
         this.state.update(change)
+        return change.machine ? { kind: 'record', machine: { ...change.machine } } : { kind: 'none' }
     }
 
-    private fail(reason: string, checkedAt: string): void {
+    private fail(reason: string, answered: boolean, checkedAt: string): SvtWpAgentNextDbRead {
         this.logger.warn(`The read of ${this.machineName} from the DB failed: ${reason}`)
         this.state.update({ db: { ok: false, lastError: reason, checkedAt } })
+        return { kind: 'failed', reason, answered }
     }
 
 }

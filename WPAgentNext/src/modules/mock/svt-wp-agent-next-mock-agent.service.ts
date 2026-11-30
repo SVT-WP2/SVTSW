@@ -23,7 +23,6 @@ import {
     SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP,
     SvtWpAgentNextAgentCommand,
     SvtWpAgentNextCommandList,
-    svtWpAgentNextStateHints,
 } from '../commands'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../dispatch'
 import { SvtWpAgentNextInstanceService } from '../kafka'
@@ -639,8 +638,13 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         if (reply.status === 'Error') {
             this.alignmentAfterFailure(command)
             const change: SvtWpAgentNextStateChange = {}
-            if (command === SvtWpAgentNextAgentCommand.Initialize && !this.current.connection.connected) {
-                change.connection = { ...this.current.connection, lastError: reply.error.message }
+            const connection = this.current.connection
+            if (command === SvtWpAgentNextAgentCommand.Initialize && !connection.connected) {
+                // A warning that SENTIO may be left in remote mode stays until a new connection (#430, the owner's rule).
+                const lastError = connection.lastError !== null && REMOTE_MODE_WARNING.test(connection.lastError)
+                    ? connection.lastError
+                    : reply.error.message
+                change.connection = { ...connection, lastError }
             }
             this.finish(operation, reply.error.code, reply.error.message, [], change)
             if ([409, 500, 503].includes(reply.error.code) && entry.needsConnection && this.current.connection.connected) {
@@ -1047,14 +1051,11 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         }, this.ms(OWN_READ_S))
     }
 
-    /** Every change of the state goes through here: `hints` follow the facts and the connection (#430). */
+    /**
+     * Every change of the state goes through here. `hints` follow the facts and the connection, and
+     * `connection.addressChanged` the record and the connection: the state service derives them (#430).
+     */
     private update(change: SvtWpAgentNextStateChange): void {
-        if ('facts' in change || 'connection' in change) {
-            const current = this.current
-            const facts = 'facts' in change ? change.facts ?? null : current.facts
-            const connection = change.connection ?? current.connection
-            change = { ...change, hints: svtWpAgentNextStateHints(facts, connection.connected) }
-        }
         this.state.update(change)
     }
 

@@ -1,0 +1,218 @@
+import { ConfigService } from '@nestjs/config'
+import { DiscoveryService } from '@nestjs/core'
+import { ProducerRecord } from 'kafkajs'
+import { EpicUserRole, EpicWpAgentState, EpicWpAgentStateConnection, EpicWpAgentStateFacts } from 'svt-ts-types'
+import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
+
+import {
+    buildSvtWpAgentNextCommandList,
+    readSvtWpAgentNextToolDescribe,
+    SvtWpAgentNextCommandList,
+    SvtWpAgentNextToolCommand,
+} from '../..'
+import { SvtWpAgentNextConfig } from '../../../../config'
+import { svtWpAgentNextReplyProblems } from '../../../contract'
+import { SvtWpAgentNextDbReader } from '../../../db'
+import { fakeWpMachine, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../../db/testing'
+import { SvtWpAgentNextDispatcher, SvtWpAgentNextReply } from '../../../dispatch'
+import { SvtWpAgentNextInstanceService, SvtWpAgentNextKafkaProducer } from '../../../kafka'
+import { SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../../../state'
+import { SvtWpAgentNextToolProcess } from '../../../tool'
+import { SvtWpAgentNextFakeToolProcess } from '../../../tool/testing'
+import { SvtWpAgentNextCommandPipeline } from '../svt-wp-agent-next-command-pipeline.service'
+import { SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, SvtWpAgentNextCommandSettings } from '../svt-wp-agent-next-command-settings'
+import { SvtWpAgentNextOperationSlot } from '../svt-wp-agent-next-operation-slot.service'
+import { SvtWpAgentNextOwnReads } from '../svt-wp-agent-next-own-reads.service'
+import { SvtWpAgentNextRequirements } from '../svt-wp-agent-next-requirements.service'
+
+
+/**
+ * The `describe` of the tool that the unit specs of the commands use: the mock's copy of the real one (a spec may read
+ * the mock's data; the agent never does), plus two test commands of the tool.
+ */
+export function svtWpAgentNextPipelineCommandList(describe: unknown): SvtWpAgentNextCommandList {
+    const document = readSvtWpAgentNextToolDescribe(describe)
+    const testCommand = (name: string, needsConnection: boolean): SvtWpAgentNextToolCommand => ({
+        name,
+        summary: `Test: ${name}`,
+        level: EpicUserRole.Developer,
+        changesMachine: false,
+        context: [],
+        params: {},
+        kind: needsConnection ? 'MACHINE' : 'OFFLINE',
+        movesChuck: false,
+        long: false,
+        needsConnection,
+    })
+    document.commands.push(testCommand('_Wait', false), testCommand('_Query', true))
+    return buildSvtWpAgentNextCommandList(document)
+}
+
+/** Facts as the tool gives them in `data.facts`. */
+export function svtWpAgentNextToolFacts(changes: Partial<EpicWpAgentStateFacts> = {}): Record<string, unknown> {
+    return {
+        waferMapDiePosition: { colIndex: 0, rowIndex: 0 },
+        dieIndex: 1,
+        totalDiesNumber: 180,
+        chuckZPositionState: 'In Separation',
+        currentWorkingArea: 'Probing',
+        cameraMountPoint: 'Probing',
+        x: 0,
+        y: 0,
+        z: 9800,
+        projectName: 'ER2_example_NotchW_ArrowW',
+        errors: [],
+        ...changes,
+    }
+}
+
+/**
+ * The pipeline of `ExecuteCommand` in memory, for the unit specs (#430): the real state, slot, checks, reads of the
+ * agent's own, publisher and pipeline, with the fake tool process (`SvtWpAgentNextFakeToolProcess`), the fake client of
+ * the DB agent (the record of `WPSIM` at `192.0.2.10:35555`), and a fake producer that keeps every state event. The
+ * instance is active. Every reply of {@link send} and every event is checked against the contract ({@link problems}).
+ */
+export class SvtWpAgentNextPipelineHarness {
+
+    static readonly MACHINE = 'WPSIM'
+
+    readonly config: SvtWpAgentNextConfig
+    readonly state: SvtWpAgentNextStateService
+    readonly slot: SvtWpAgentNextOperationSlot
+    readonly db = new SvtWpAgentNextFakeDbClient()
+    readonly reader: SvtWpAgentNextDbReader
+    readonly tool = new SvtWpAgentNextFakeToolProcess()
+    readonly requirements: SvtWpAgentNextRequirements
+    readonly ownReads: SvtWpAgentNextOwnReads
+    readonly instance: SvtWpAgentNextInstanceService
+    readonly publisher: SvtWpAgentNextStatePublisher
+    readonly pipeline: SvtWpAgentNextCommandPipeline
+    readonly dispatcher: SvtWpAgentNextDispatcher
+    /** Every state event that the fake producer got. */
+    readonly sent: ProducerRecord[] = []
+    readonly problems: string[] = []
+    /** `describe` of the tool has worked: the list is known. */
+    listKnown = true
+    private readonly tickListeners: (() => void)[] = []
+
+    constructor(list: SvtWpAgentNextCommandList, settings: Partial<SvtWpAgentNextCommandSettings> = {}) {
+        this.config = {
+            machineName: SvtWpAgentNextPipelineHarness.MACHINE,
+            httpPort: 7686,
+            stateIntervalMs: 1000,
+            dbTimeoutMs: 2000,
+            logLevels: [],
+            kafka: { brokers: ['localhost:9185'] },
+            toolMock: true,
+            toolCommand: ['wptool'],
+            toolLogLevel: 'INFO',
+            toolTesting: true,
+            version: '0.1.0',
+        }
+        const configService = new ConfigService(this.config) as ConfigService<SvtWpAgentNextConfig, true>
+        const fullSettings = { ...SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, ...settings }
+        const producer = {
+            send: (record: ProducerRecord) => {
+                this.sent.push(record)
+                return Promise.resolve([])
+            },
+        } as unknown as SvtWpAgentNextKafkaProducer
+        this.state = new SvtWpAgentNextStateService(configService)
+        this.instance = new SvtWpAgentNextInstanceService(configService)
+        this.publisher = new SvtWpAgentNextStatePublisher(configService, this.state, producer, this.instance)
+        this.slot = new SvtWpAgentNextOperationSlot(this.state)
+        this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, fakeWpMachineOperatingData())
+        this.reader = new SvtWpAgentNextDbReader(configService, this.db, this.state, this.publisher, this.instance)
+        const tool = this.tool as unknown as SvtWpAgentNextToolProcess
+        this.requirements = new SvtWpAgentNextRequirements(configService, this.state, this.slot, this.reader, tool)
+        const ticks = { onTick: (listener: () => void) => this.onTick(listener) }
+        this.ownReads = new SvtWpAgentNextOwnReads(this.state, this.slot, tool, ticks, fullSettings)
+        this.ownReads.onModuleInit()
+        // While `describe` has not worked, the list has the agent's commands only (SvtWpAgentNextToolCommands).
+        const commands = {
+            everWorked: false,
+            commands: () => this.listKnown ? structuredClone(list) : buildSvtWpAgentNextCommandList(null),
+        }
+        Object.defineProperty(commands, 'everWorked', { get: () => this.listKnown })
+        this.pipeline = new SvtWpAgentNextCommandPipeline(
+            configService,
+            this.state,
+            this.slot,
+            this.requirements,
+            this.ownReads,
+            this.instance,
+            tool,
+            commands,
+            fullSettings,
+        )
+        this.pipeline.onModuleInit()
+        this.dispatcher = new SvtWpAgentNextDispatcher({} as DiscoveryService)
+        this.dispatcher.register({
+            type: SvtWpAgentNextKafka.MessageType.ExecuteCommand,
+            replyType: SvtWpAgentNextKafka.MessageType.ExecuteCommandReply,
+            handle: (data: Record<string, unknown>, context) => this.pipeline.execute(data, context),
+        })
+        this.instance.assigned([0])
+        this.state.update({ tool: { running: true, version: '9.9.9', startedAt: new Date().toISOString(), restarts: 0, lastExit: null } })
+    }
+
+    /** The state events, as the BFF gets them. */
+    get events(): EpicWpAgentState[] {
+        return this.sent.map((record) => (JSON.parse(String(record.messages[0].value)) as { data: { state: EpicWpAgentState } }).data.state)
+    }
+
+    /** `ExecuteCommand` through the dispatcher, with the header `svt_userId` (12 by default). */
+    async send(data: Record<string, unknown>, userId: string | null | undefined = '12'): Promise<SvtWpAgentNextReply> {
+        const reply = await this.dispatcher.handle({
+            type: SvtWpAgentNextKafka.MessageType.ExecuteCommand,
+            data: { wpMachineName: SvtWpAgentNextPipelineHarness.MACHINE, ...data },
+            userId,
+            correlationId: null,
+            receivedAt: new Date(),
+        })
+        this.problems.push(...svtWpAgentNextReplyProblems(SvtWpAgentNextKafka.MessageType.ExecuteCommand, reply))
+        return reply
+    }
+
+    /** A tick of the state timer, for its listeners (the check of the connection). */
+    tick(): void {
+        for (const listener of [...this.tickListeners]) {
+            listener()
+        }
+    }
+
+    /** The state as after a connection to the record's address (what `Initialize` leaves). */
+    connect(changes: Partial<EpicWpAgentStateConnection> = {}): void {
+        this.state.update({
+            connection: {
+                connected: true,
+                address: '192.0.2.10',
+                port: 35555,
+                since: new Date().toISOString(),
+                addressChanged: false,
+                lastError: null,
+                ...changes,
+            },
+        })
+    }
+
+    /** The record of the machine in the fake DB. */
+    setRecord(hostName: string, connectionPort = 35555): void {
+        this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, fakeWpMachineOperatingData({
+            machine: fakeWpMachine({ hostName, connectionPort }),
+        }))
+    }
+
+    /** Waits until the events of this turn and the next have gone out. */
+    async flush(): Promise<void> {
+        for (let index = 0; index < 3; index += 1) {
+            await new Promise((resolve) => setImmediate(resolve))
+        }
+    }
+
+    private onTick(listener: () => void): () => void {
+        this.tickListeners.push(listener)
+        return () => undefined
+    }
+
+}

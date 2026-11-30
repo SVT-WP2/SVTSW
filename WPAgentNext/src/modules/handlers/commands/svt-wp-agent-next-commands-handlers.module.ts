@@ -1,13 +1,14 @@
 import { Module } from '@nestjs/common'
 
+import { SvtWpAgentNextCommandPipelineModule } from '../../commands/pipeline'
 import { SvtWpAgentNextToolModule } from '../../tool'
 
 import { SvtWpAgentNextCommandsHandlers } from './svt-wp-agent-next-commands.handlers'
 
 
-/** `GetCommands` of the agent (#429). The mock answers it with its own handler. */
+/** `GetCommands` (#429) and `ExecuteCommand` (#430) of the agent. The mock answers them with its own handlers. */
 @Module({
-    imports: [SvtWpAgentNextToolModule],
+    imports: [SvtWpAgentNextToolModule, SvtWpAgentNextCommandPipelineModule],
     providers: [SvtWpAgentNextCommandsHandlers],
 })
 export class SvtWpAgentNextCommandsHandlersModule {
