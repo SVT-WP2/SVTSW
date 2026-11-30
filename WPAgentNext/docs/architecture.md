@@ -173,8 +173,9 @@ the agent sends it no `Initialize` by itself (A15): after every start it is not 
   `lastError` is `The connection to the machine was lost` (the texts: [messages.md](messages.md#4-the-state-event)).
 - **An end that the agent did not ask for** (any exit code, any signal; also a start that failed): the request in
   flight and the waiting ones are rejected, the state says `tool.running: false`, `tool.lastExit`, not connected, and
-  why; then the tool is started again after 1 s, 2 s, 5 s, 10 s, then every 30 s. A run of 60 s starts the schedule
-  again.
+  why (`connection.lastError`; a warning that SENTIO may be left in remote mode stays there until a new connection,
+  through later ends and failed starts); then the tool is started again after 1 s, 2 s, 5 s, 10 s, then every 30 s. A
+  run of 60 s starts the schedule again.
 - `request(command, params, { onProgress })` gives a request to the tool; it rejects with
   `SvtWpAgentNextToolEndedError` while the tool does not run. `onReady` and `onStatus` tell the rest of the agent.
 

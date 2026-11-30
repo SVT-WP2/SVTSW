@@ -147,7 +147,7 @@ bundle (`npm run lint` refuses an import of `modules/mock/` outside the mock). I
 | `action` | Other parameters | Does |
 |---|---|---|
 | `dropConnection` | | The machine is lost: `connection.connected` false with `The connection to the machine was lost`; `Initialize` answers `503 The machine at <address>:<port> is not reachable` until `restore`. |
-| `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone; after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
+| `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone (`lastError`: the warning about remote mode when it was connected, which a later end does not replace until a new connection); after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
 | `failNext` | `code` (400, 404, 409, 500 or 503; 500), `message` | The next tool command (also `Initialize` and `Disconnect`) fails with that code and message, after the checks of the tool. |
 | `hangNext` | `seconds` (0 to 3600; 30) | The next tool command waits that long (not times the speed) before it runs: a command that runs, and the `202` path of the BFF (it waits 20 s). |
 | `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s), and `Initialize` and every command that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |

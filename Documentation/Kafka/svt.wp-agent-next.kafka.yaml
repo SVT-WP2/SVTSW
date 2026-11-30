@@ -983,7 +983,9 @@ components:
                 process: `The connection to the machine was lost` (the tool found it dead; not after `Disconnect`),
                 `The tool ended while connected (<exit>): SENTIO may be left in remote mode. Connect again, or give it back
                 on its own screen.` (an end that was not a clean exit code 0 while connected), `The tool ended (<exit>)`,
-                and `The tool did not start: <reason>`. `<exit>` is `exit code <n>` or `signal <name>`.
+                and `The tool did not start: <reason>`. `<exit>` is `exit code <n>` or `signal <name>`. The warning that
+                SENTIO may be left in remote mode stays until a new connection: a later end of the tool, or a start that
+                fails, does not replace it (`tool.running`, `tool.lastExit` and `tool.restarts` show those).
         session:
           allOf:
             - $ref: "#/components/schemas/WpAgentStateSession"

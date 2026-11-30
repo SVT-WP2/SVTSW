@@ -93,7 +93,10 @@ What the state holds today:
 | the tool ended otherwise (also at the stop of the agent: `exit code 0`) | `The tool ended (<exit>)` |
 | the tool did not start (no process, no `ready` within 30 s, an end before it) | `The tool did not start: <reason>`, the reason one of `the program <program> was not found: check SVT_WP_AGENT_NEXT_TOOL_COMMAND` (also `may not be run (no permission)`, `cannot be run (<why>)`), `it sent no ready event within 30 s`, `it ended before it was ready (<exit>): its lines in the log of the agent ([wptool]) say why` |
 
-`<exit>` is `exit code <n>` or `signal <name>`; `Disconnect` keeps the `lastError` that was there.
+`<exit>` is `exit code <n>` or `signal <name>`; `Disconnect` keeps the `lastError` that was there. **The warning that
+SENTIO may be left in remote mode stays until a new connection**: a later end of the tool, or a start that fails, does
+not replace it (the owner's answer of 2026-11-30, on #447). Their texts go to the log, and `tool.running`,
+`tool.lastExit` and `tool.restarts` show them. The mock agent does the same.
 
 ## 5. The read of the machine's data
 

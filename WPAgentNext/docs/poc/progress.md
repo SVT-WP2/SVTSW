@@ -402,11 +402,18 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - The command list runs no `describe` after its `stop()` (a tick or a restart of the tool could start one during the
     stop of the agent). The line splitter keeps the pieces of a long line and joins them once at its end (it copied the
     whole pending line at each chunk).
-  - Left as they are: the mock's bundle has the code of the tool (not run: the lifecycle's constructor names the
-    classes). A later end of the tool, or a start that fails, replaces the warning that SENTIO may be left in remote
-    mode (the ticket's rule): a question for the owner in #447.
+  - Left as it is: the mock's bundle has the code of the tool (not run: the lifecycle's constructor names the classes).
+  - **The warning about remote mode stays until a new connection** (a rule changed by the owner's answer on #447,
+    2026-11-30; the ticket had a later end replace it). Once `connection.lastError` is `The tool ended while connected
+    (<exit>): SENTIO may be left in remote mode. ...`, a later end of the tool or a start that fails does not replace
+    it; only a new connection clears it. Their texts go to the log; `tool.running`, `tool.lastExit` and `tool.restarts`
+    show them. The agent (`svtWpAgentNextIsRemoteModeWarning`, `SvtWpAgentNextToolProcess.ended`) and the mock
+    (`endTool`) do the same, the contract and `messages.md` say it.
   - **#430**: a failed `Initialize` puts `connection.address` and `port` back to `null` (#430 sets them before it sends
-    `Initialize`; the contract says `null` while not connected).
+    `Initialize`; the contract says `null` while not connected). The mock writes the message of a failed `Initialize`
+    into `lastError`, which replaces the warning about remote mode; by the owner's rule above the warning stays until a
+    new connection, so #430 decides with the owner whether a failed `Initialize` keeps it (its reply carries the
+    reason anyway), and changes the mock with it.
   - **#435**: the last state event of an instance that stops goes out after the stop of its tool (up to about 35 s
     after the stop began). A standby instance of the same name may have taken over and sent its own events by then, so
     for up to one period the BFF can show the old instance's last state.
