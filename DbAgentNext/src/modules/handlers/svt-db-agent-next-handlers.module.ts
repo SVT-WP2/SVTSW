@@ -17,6 +17,7 @@ import { SvtDbAgentNextSvtTestsHandlers } from './svt-tests'
 import { SvtDbAgentNextUsersHandlers } from './users'
 import { SvtDbAgentNextWaferTypesHandlers } from './wafer-types'
 import { SvtDbAgentNextWafersHandlers } from './wafers'
+import { SvtDbAgentNextWpAgentHandlers } from './wp-agent'
 import { SvtDbAgentNextWpMachinesHandlers } from './wp-machines'
 import { SvtDbAgentNextWpProbeCardsHandlers } from './wp-probe-cards'
 import { SvtDbAgentNextWpProjectsHandlers } from './wp-projects'
@@ -47,6 +48,7 @@ import { SvtDbAgentNextWpProjectsHandlers } from './wp-projects'
         SvtDbAgentNextSvtTestTemplatesHandlers,
         SvtDbAgentNextSvtTestsHandlers,
         SvtDbAgentNextUsersHandlers,
+        SvtDbAgentNextWpAgentHandlers,
     ],
 })
 export class SvtDbAgentNextHandlersModule {
