@@ -1,0 +1,205 @@
+# WPAgentNext: the mock agent
+
+A second way to start this app: `npm run start:mock`. It speaks the whole Kafka contract of the agent
+([`svt.wp-agent-next.kafka.yaml`](../../Documentation/Kafka/svt.wp-agent-next.kafka.yaml)) with a **simulated machine
+in memory**, and needs no Python, no tool, no DB agent, no PostgreSQL and no prober. So the BFF and the page of the UI
+([#435](https://github.com/SVT-WP2/SVTSW/issues/435) to [#437](https://github.com/SVT-WP2/SVTSW/issues/437)), and later
+the Supervisor, can be built and tried on a laptop while the real agent is not finished, and without the chain behind
+it. It plays the part that [`UI/apps/epic-db-agent`](../../UI/apps/epic-db-agent) plays for the DB agent. Decision A22 of
+[the plan](../../Documentation/decisions/2026-11-wp-agent-next-poc.md); ticket
+[#441](https://github.com/SVT-WP2/SVTSW/issues/441).
+
+## What it is, and what it is not
+
+**It is** the app of the agent with its Kafka layer, its dispatcher, its state and its publisher, `GetState` and
+`GET /health`, all of [#428](https://github.com/SVT-WP2/SVTSW/issues/428) as they are, and in place of the tool, the DB
+agent and the prober, `src/modules/mock/`:
+
+- It answers all eight messages in the shapes and with the texts of the contract and of the tickets that build them for
+  the real agent ([#429](https://github.com/SVT-WP2/SVTSW/issues/429) to
+  [#433](https://github.com/SVT-WP2/SVTSW/issues/433)): the users and the roles, the session, the tool, the operation
+  slot, the old agent, the connection, the setup and the alignment, in the order of the plan's requirements.
+- It sends a state event after every change and every period, with `agent.mock: true` (the page shows "SIMULATOR").
+- It keeps sessions, the setup (each load with a new load id), the alignment and the users in memory. All is lost at a
+  restart, as the real agent closes its session at a restart.
+- Its machine (`SvtWpAgentNextMockMachine`) imitates the tool with its simulator closely enough to drive the page: moves
+  change the position and the area, long commands take time and report progress, refusals have the tool's texts.
+- `GetCommands` gives the list that the real agent will give, from a copy of `wptool describe`
+  (`src/modules/mock/data/wptool-describe.json`), built by `src/modules/commands/`, which the real agent uses too
+  ([#429](https://github.com/SVT-WP2/SVTSW/issues/429)), plus the mock's test command `_Mock`.
+
+**It is not** the agent. It decides nothing about real machines, and it does not simulate what the plan leaves to the
+machine ([below](#what-it-does-not-simulate)).
+
+## Start it
+
+From `WPAgentNext/`, after `npm ci`, with Kafka on `localhost:9085` (`../Dev/docker-compose.kafka-local.yml`):
+
+| Command | Does |
+|---|---|
+| `npm run start:mock` | watch build and run of `src/main.mock.ts` (`.env.development` for the broker; the machine name of the environment) |
+| `npm run build`, then `npm run start:mock:prod` | the built file `dist/main.mock.js` (every build makes `dist/main.js` and `dist/main.mock.js`) |
+
+The log says at the start, in one line, that this is the mock and not the agent.
+
+**One process is the mock of one machine**, as one agent is. To mock two machines, start it twice, with two names and two
+HTTP ports. The Kafka layer is that of the agent (the same topics, the fixed consumer group per machine name, active and
+standby): **a mock and a real agent must not serve the same machine name on one broker.** With different names they work
+side by side.
+
+### Next to the UI's mock DB agent
+
+The UI's mock DB agent knows the WP machines `CERN WP` (id 1) and `Prague WP` (id 2), and the users 1 `admin`
+(Admin), 2 `developer` (Developer), 3 `expert` (Expert) and 4 `user` (User). A mock of `CERN WP` with those users
+([`docs/mock-users.example.json`](mock-users.example.json)):
+
+```bash
+SVT_WP_AGENT_NEXT_MACHINE_NAME="CERN WP" SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID=1 \
+SVT_WP_AGENT_NEXT_MOCK_USERS=docs/mock-users.example.json npm run start:mock
+```
+
+```powershell
+$env:SVT_WP_AGENT_NEXT_MACHINE_NAME = 'CERN WP'; $env:SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID = '1'; $env:SVT_WP_AGENT_NEXT_MOCK_USERS = 'docs/mock-users.example.json'; npm run start:mock
+```
+
+The machine record of the mock is its own (`192.0.2.10:35555`); the page of the UI shows the record of the mock DB agent
+where it reads the DB, and the mock's in the state of the agent.
+
+### Next to your own database
+
+A mock named after a machine of your local database (the stack of `../Dev`, the DB agent and the BFF running), with the
+id of its record (`<id>`), and every user id an active `Developer` (no users file):
+
+```bash
+SVT_WP_AGENT_NEXT_MACHINE_NAME=WPSIM SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID=<id> npm run start:mock
+```
+
+```powershell
+$env:SVT_WP_AGENT_NEXT_MACHINE_NAME = 'WPSIM'; $env:SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID = '<id>'; npm run start:mock
+```
+
+The mock reads and writes nothing in that database: its sessions, setup and alignment are in its memory. Do not run a
+real agent of the same machine name on the same broker.
+
+## Configuration
+
+The variables of the agent (the [README](../README.md#configuration): `SVT_WP_AGENT_NEXT_MACHINE_NAME`,
+`SVT_WP_AGENT_NEXT_KAFKA_BROKER`, `SVT_WP_AGENT_NEXT_HTTP_PORT`, `SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS`,
+`SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY`; `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS` only gives the text of `dbDown`), and three
+of its own. Their defaults are in the mock's config class (`svt-wp-agent-next-mock-config.ts`); `.env.development`
+stays the real agent's. `SVT_WP_AGENT_NEXT_TOOL_MOCK` is ignored: `agent.mock` is always `true`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID` | `9001` | the id of the machine record that the mock pretends the DB has |
+| `SVT_WP_AGENT_NEXT_MOCK_USERS` | none | the path of a users file (JSON, relative to the working directory). Without it, every user id is an active user named `User <id>` with the role `Developer` |
+| `SVT_WP_AGENT_NEXT_MOCK_SPEED` | `1` | a factor for every simulated duration, 0.01 to 100 (`0.1` makes the mock ten times faster, for tests) |
+
+### The users file
+
+```json
+{
+    "1": { "name": "Mock Admin", "role": "Admin", "isActive": true },
+    "2": { "name": "Mock Developer", "role": "Developer" },
+    "3": { "name": "Mock Expert", "role": "Expert" },
+    "4": { "name": "Mock User", "role": "User" },
+    "5": { "name": "Mock Switched Off", "role": "User", "isActive": false }
+}
+```
+
+The key is the user id (`svt_userId`), the role one of `User`, `Expert`, `Developer`, `Admin`; `isActive` may be left
+out (true). An id that is not in the file is an unknown user (`401 Unknown user: <id>`). A wrong file ends the start
+with a message that names the entry. Use made-up names: the repository is public.
+
+## The simulated machine
+
+`SvtWpAgentNextMockMachine` (`src/modules/mock/`), after the tool's simulator (`WPTool/wptool/simulator.py`):
+
+- **Start:** not connected. After `Initialize`: x, y = 1000, −2000; the area `OffAxisCamera` (`currentWorkingArea`
+  `OffAxis`); the Z hint `In Default`; contact height 10000, separation gap 200, so z = 9800; no project (`""`); the die
+  (0, 0), index 46 of 180; PTPA off. The machine keeps its state while connections come and go (also across a crash of
+  the tool), as a prober does.
+- **Facts:** every command that succeeds returns `facts` with the eleven keys of the state document; `Disconnect`,
+  `GetChuckPosition`, `GetChuckXY` and every error return none, as in the tool.
+- **Moves:** the area after a move (off-axis → `OffAxisCamera`; wide, center, home → `Probing`; a die move starts on the
+  off-axis side), the Z hint (contact, separation, `In Default` after `MoveChuckZ`), a die at home + (col × 3000,
+  row × 2500), PTPA and `FindHome` shifting the position a little, the XY moves and the corners. A tool command that the
+  mock does not know succeeds and changes nothing.
+- **Refusals, with the tool's texts:** not connected (503); the separation check (409); the contact check (409); the
+  orientation check of `OpenProject` and `InitProbing` (400, with the orientations of the setup, which the mock adds
+  as the agent does); a die outside columns −6..3 or rows −4..13 (500); the parameters against the tool's schema (400:
+  unknown, missing, wrong type, not one of the choices, out of the limits).
+- **Durations:** a command takes 0.3 s; one with `long: true` 5 s; `InitProbing` 1 s per step with a `progress` of each
+  (7 steps, 9 when the alignment project is another one); all times `SVT_WP_AGENT_NEXT_MOCK_SPEED`.
+- **Reads:** as the real agent: the facts change with a command, with the read during a session (every period while a
+  session is open, the tool connected and nothing runs), with the read after a command that failed with 409, 500 or
+  503, and with "Read now" (`ShowStatus`).
+
+## The test command `_Mock`
+
+`_Mock` is in the command list of the mock only (group `Testing`, level `User`, `changesMachine: false`). It needs a user
+and nothing else, so it works while a command runs; it sets neither `operation` nor `lastResult`. The real agent answers
+it `404 Unknown command: _Mock`. Its parameter `action`:
+
+| `action` | Other parameters | Does |
+|---|---|---|
+| `dropConnection` | | The machine is lost: `connection.connected` false with `The connection to the machine was lost`; `Initialize` answers `503 The machine at <address>:<port> is not reachable` until `restore`. |
+| `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone; after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
+| `failNext` | `code` (400, 404, 409, 500 or 503; 500), `message` | The next tool command (also `Initialize` and `Disconnect`) fails with that code and message, after the checks of the tool. |
+| `hangNext` | `seconds` (0 to 3600; 30) | The next tool command waits that long (not times the speed) before it runs: a command that runs, and the `202` path of the BFF (it waits 20 s). |
+| `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s), and `Initialize` and every command that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |
+| `dbDown` | `on` (true) | `on`: `db.ok` false; the session and setup messages, `Initialize` and a user that the mock never checked answer `503 The DB agent does not answer: ...`; an alignment is not recorded (a warning); commands inside an open session keep running. `on: false`: back. |
+| `setAddress` | `address`, `port` | Changes the machine record: `connection.addressChanged` turns true while connected; the next `Initialize` uses it. An empty address makes `Initialize` answer `409 The record of <name> has no address`. |
+| `restore` | | Ends `dropConnection`, `oldAgent` and `dbDown`, and clears a pending `failNext` or `hangNext`. |
+
+For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCommand", "data": { "wpMachineName":
+"CERN WP", "command": "_Mock", "params": { "action": "hangNext", "seconds": 25 } } }` with the header `svt_userId`.
+
+## What it does not simulate
+
+- The physics of the prober, the timing of the real machine, the die maps and the die labels (`MoveChuckRowColumn` with
+  a `label` answers `400 The mock agent has no die maps: give col and row instead of the label '<label>'`).
+- A tool process, its `describe` at run time (the list comes from the copy), its restart schedule (a crash is back after
+  3 s), and the 30 s of the start of a tool.
+- A machine that does not answer: no read of the agent's own hangs (`The machine does not answer since <time>`), and the
+  check of the connection without a session is not needed (a lost machine shows at once).
+- The 6 s after a start during which the real agent cannot tell whether an old WPAgent runs (`503`): the mock always can.
+- The DB agent: no `GetWpMachineOperatingData` is sent, the read of every period is the mock's memory, and there is no
+  machine without a record and no wafer without a load record. The guard of the session (#427) holds because the mock
+  checks the session before it writes.
+- A session of the last run: the mock starts with none; nothing is closed with `AgentRestart`.
+- Two instances of one machine name work as the real agent's (active and standby), each with its own memory.
+
+## Keeping it true to the contract
+
+The mock is useful only while it behaves like the contract (A22):
+
+- **A ticket that changes the contract changes the mock in the same pull request** ([#429](https://github.com/SVT-WP2/SVTSW/issues/429)
+  to [#433](https://github.com/SVT-WP2/SVTSW/issues/433), and any later one): the shapes, the texts, the order of the
+  checks.
+- The specs of the mock check every reply and every state event against the types of `Shared/svt-ts-types`, with the
+  shapes of `src/modules/contract/` (the keys and the types of their values). Those shapes are typed with the types they
+  mirror, so a key that is added to or removed from a type fails `npm run typecheck` until the shape follows, and a value
+  that the mock sends in another shape fails a spec.
+- **When the tool changes** (a command, a parameter, a text): make the copy of `describe` again, from `WPTool/` of
+  `405-wp-tool` (Python 3.12 or newer):
+
+  ```bash
+  cd WPTool
+  python -m pip install -r requirements.txt
+  python -m wptool describe > ../WPAgentNext/src/modules/mock/data/wptool-describe.json
+  ```
+
+  (without `WPTOOL_TESTING=1`: the test commands of the tool are not the mock's). Then run `npm test`: the specs of the
+  command list say what changed. A new command of the tool needs nothing more (it succeeds and changes nothing);
+  `SvtWpAgentNextMockMachine` gets its effect when the page needs one.
+
+## Tests
+
+- Unit (`npm test`): the command list (`src/modules/commands/`), the machine, the users and the config, every message
+  with its checks and texts, sessions, setup and alignment, each `_Mock` action and `RestartTool`
+  (`src/modules/mock/*.spec.ts`, with `SvtWpAgentNextMockHarness` of `src/modules/mock/testing/`: the mock in the
+  process with a fake producer), and the shapes (`src/modules/contract/`).
+- With a broker (`SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e`): `test-e2e/mock/mock.e2e-spec.ts` drives the mock with a
+  NestJS `ClientKafka` at `SVT_WP_AGENT_NEXT_MOCK_SPEED=0.05` through the flow of the ticket and the `_Mock` actions,
+  and checks that a state event arrives after each step.

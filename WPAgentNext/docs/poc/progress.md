@@ -10,8 +10,8 @@ Where this page and a ticket differ, this page wins: it is newer.
 |---|---|---|---|
 | [#426](https://github.com/SVT-WP2/SVTSW/issues/426) W1 | done | [#440](https://github.com/SVT-WP2/SVTSW/pull/440), squash-merged into `405-wp-tool` as `6baaffcb` | its notes are in `Documentation/Tools/wp-tool/progress.md` |
 | [#427](https://github.com/SVT-WP2/SVTSW/issues/427) D1 | done | [#442](https://github.com/SVT-WP2/SVTSW/pull/442), squash-merged into `425-wp-agent-next` as `e282f693` | migration 7, the four messages, the guard |
-| [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | in review | [#444](https://github.com/SVT-WP2/SVTSW/pull/444) | the app, the Kafka layer, `GetState`, the state and its events, the read of the DB, the whole contract and its types, CI |
-| [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | not started | | |
+| [#428](https://github.com/SVT-WP2/SVTSW/issues/428) N1 | done | [#444](https://github.com/SVT-WP2/SVTSW/pull/444), squash-merged into `425-wp-agent-next` as `e63acf40` | the app, the Kafka layer, `GetState`, the state and its events, the read of the DB, the whole contract and its types, CI |
+| [#441](https://github.com/SVT-WP2/SVTSW/issues/441) M1 | in review | PR_LINK | the mock agent (`npm run start:mock`), the builder of the command list, `_Mock`, the shapes of the contract for the specs |
 | [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | not started | | |
 | [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | not started | | |
 | [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | not started | | |
@@ -94,6 +94,47 @@ What a ticket did differently from its text, and why. Later tickets build on wha
 - The Kafka spec has three cases more than the ticket: the reply headers and partition, an unknown type, and the
   handover to the standby instance.
 - `UI/tsconfig.base.json` did not change: the new folders are reached through the existing barrels.
+
+**#441 (M1).** The mock agent is as the ticket says. Additions and fixes:
+
+- **The flow of the broker spec has `MoveChuckWide` before `MoveChuckContact`**: a die move ends in the off-axis area
+  (the tool moves there first), and the tool's contact check refuses contact outside the probing area. The spec checks
+  that `409` too. (#430's flow has the same order.)
+- `InitProbing` takes the steps of the tool: 7 of 1 s, and 9 when the alignment project is another one (the ticket: 7).
+- `hangNext`: the next tool command waits `seconds` before it runs, then takes its own time; `seconds` is not times the
+  speed (an explicit wait, for the `202` path of the BFF). `failNext` and `hangNext` apply to the next command that
+  passes the tool's own checks, `Initialize` and `Disconnect` included (the agent sends them to the tool).
+- `_Mock`: `origin: 'agent'`, `requires: ['user', 'role']` (not `toolRunning`, `idle`: it works during a command and while
+  the tool is down); it sets neither `operation` nor `lastResult`. Its parameters: `action`; `on` (true) for `oldAgent`
+  and `dbDown`; `code` (500) and `message` for `failNext`; `seconds` (30, at most 3600) for `hangNext`; `address`,
+  `port` for `setAddress`. `toolCrash` while the tool is down: `409 The tool is not running: it starts again by itself`.
+- The machine keeps its state across a crash of the tool, as a prober does (the tool's simulator would start over).
+- The text of `toolRunning` with a `lastExit` (#430 says only "with `tool.lastExit` when there is one"):
+  `The tool is not running (it ended: signal SIGKILL at <time>): wait until it runs again`. `<exit>` of #429's texts is
+  `signal <name>` or `exit code <n>`.
+- Texts that the tickets do not give, made here: `command must be the name of a command: a text that is not empty`,
+  `params must be an object`, `requestId must be a text of 1 to 64 characters`, `process must be a text of 1 to 50
+  characters`, `waferId must be an integer, or null` (also `probeCardId`), `orientation is required with a wafer:
+  North, East, South or West`, `orientation must be a text (North, East, South or West), or null`, and for a die label
+  `The mock agent has no die maps: give col and row instead of the label '<label>'`.
+- `requestId` is any text of 1 to 64 characters, as the contract says; the ticket of #430 adds the characters
+  `A-Z a-z 0-9 . _ -`. #430 decides, and changes the contract and the mock together.
+- The order of the checks of a message: its data (400) first, then `requires` in their order (as #430 says for
+  `ExecuteCommand`). For `ExecuteCommand`: the data, a `requestId` taken before (409), an unknown command (404), an
+  orientation sent by the caller (400), `requires`, then the parameters of an agent command (the tool checks its own
+  after the agent's checks).
+- The contract file got a section "The mock agent" in its description, and `agent.mock` says that it is true for the
+  mock too. No shape changed. The comment of `EpicWpAgentStateAgent.mock` in `Shared/svt-ts-types` was left as it is (a
+  change there runs the CI of the UI for a comment).
+- **The check of every reply against the shared types** is `src/modules/contract/`: shapes typed with the types they
+  mirror (so a key added to or removed from a type fails `npm run typecheck`, which CI runs; the specs are not
+  type-checked in CI), used by the specs of the mock for every reply and every state event.
+- Build: `webpack.config.js` (the `webpackConfigPath` of `nest-cli.json`) makes `dist/main.js` and `dist/main.mock.js`
+  in one run; `start:mock` is `nest start --watch --entryFile main.mock`. The agent's bundle has nothing of the mock.
+- The mock's app module is in a file of its own (`svt-wp-agent-next-mock-app.module.ts`): `ConfigModule.forRoot` reads
+  and checks the environment as soon as its file is imported, which a unit spec must not do.
+- `docs/mock-users.example.json`: the users of the UI's mock DB agent, for a mock next to it. `.github/workflows` did
+  not change: the job `ci` builds both bundles and runs `test-e2e/mock/` with the Kafka spec.
 
 ## Notes for later tickets
 
@@ -220,6 +261,42 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - `tsc -p tsconfig.spec.json` is not part of CI (as in `DbAgentNext`) and still reports type errors in some specs of
     #428 (`any` of log lines, the `KafkaMessage` of the record helper); the holder assigner spec was fixed.
 
+- **#441: the mock agent.** Where things are: [docs/mock.md](../mock.md), `src/main.mock.ts`, `src/modules/mock/`,
+  `src/modules/commands/`, `src/modules/contract/`.
+  - **#429: the command list is built.** `buildSvtWpAgentNextCommandList(describe, extra?)` of `src/modules/commands/`;
+    feed it `readSvtWpAgentNextToolDescribe(<the parsed output of describe>)` (it names a wrong key), or `null` while
+    `describe` has not worked (the three agent commands, `toolVersion: null`). The rules are tables in
+    `svt-wp-agent-next-command-rules.ts` (`SVT_WP_AGENT_NEXT_COMMAND_GROUPS`, `..._TOOL_COMMANDS_LEFT_OUT`,
+    `..._PARAMS_FROM_SETUP`, `..._NEEDS_WAFER`, `..._NEEDS_ALIGNMENT`, `..._TO_CONTACT`, `svtWpAgentNextRequiresOf`,
+    `svtWpAgentNextHintsOf`); `Other` sorts after `Heights` and before `Testing`. The summaries of the three agent
+    commands are written there. Its spec runs on the mock's copy of `describe`; #429 adds a `describe` that fails.
+  - **#430**: `svtWpAgentNextStateHints(facts, connected)` (same file) gives `hints` of the state by the rule of #430.
+  - **#429 to #433: the mock is the reference of the texts and of the order of the checks.** They are in `TEXT` and
+    `check()` of `svt-wp-agent-next-mock-agent.service.ts`, word for word from the tickets. A ticket that answers a
+    message with another text or in another order changes the mock and its specs in the same pull request (A22); the
+    specs of the mock name each text.
+  - **The shapes of the contract** (`src/modules/contract/`): `svtWpAgentNextReplyProblems(type, reply)`,
+    `shapeOfStateEvent`, `shapeOfState`, `shapeOfCommand`. A ticket that changes a type of `svt-ts-types` changes its
+    shape (`npm run typecheck` fails until then). The real agent's specs can check their replies with them too.
+  - **Tests**: `SvtWpAgentNextMockHarness` (`src/modules/mock/testing/`) is the mock in the process with no broker and a
+    fake producer; every reply and state event is checked against the shapes (`problems`). `SvtWpAgentNextTestMockAgent`
+    (`test-e2e/utils/`) starts the mock app on the e2e broker; `test-e2e/mock/mock.e2e-spec.ts` drives it with a NestJS
+    `ClientKafka`, sending `{ value: JSON.stringify({ type, data }), headers: { svt_userId } }`.
+  - **For the BFF (#435) and the page (#436, #437)**: run the mock next to the UI's mock DB agent with
+    `SVT_WP_AGENT_NEXT_MACHINE_NAME="CERN WP" SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID=1
+    SVT_WP_AGENT_NEXT_MOCK_USERS=docs/mock-users.example.json` (its users and machine id are the mock DB agent's).
+    `_Mock hangNext` with `seconds: 25` tries the `202` path; `dropConnection`, `toolCrash`, `failNext`, `oldAgent`,
+    `dbDown`, `setAddress` give the states of the page; `restore` ends them. Two mocks on one laptop need two HTTP
+    ports (`SVT_WP_AGENT_NEXT_HTTP_PORT`).
+  - **When the tool changes**, make `src/modules/mock/data/wptool-describe.json` again (`python -m wptool describe` in
+    `WPTool/`, without `WPTOOL_TESTING`; docs/mock.md). This copy was made from `405-wp-tool` after #426 (`6baaffcb`),
+    tool 0.1.0, 32 commands, with Python 3.15 in a venv outside the repository (`pip install -r requirements.txt` writes
+    nothing into the checkout).
+  - **What the mock does not simulate** (docs/mock.md): the physics and timing of the prober, die maps and labels, a tool
+    process and its `describe`, a machine that does not answer, the 6 s of the old-agent check after a start, the DB
+    agent (no record missing, no wafer without a load record), a session of the last run.
+  - Windows: a heredoc with quotes inside a Bash tool call failed again ("unexpected EOF"); a script in a file works.
+
 ## Facts
 
 What was learned on the machine, or from a library, that the simulator or the plan had wrong or did not know.
@@ -240,6 +317,13 @@ What was learned on the machine, or from a library, that the simulator or the pl
 - **Measured on the local broker** (#428): a consumer of a new group joins in about 3 s (the broker's
   `group.initial.rebalance.delay.ms`; 0 on the e2e broker); the state events of a local run came every 5.00 s (±10 ms),
   also while the DB agent was stopped.
+- **Nest CLI 11.0.24** (#441, read in `@nestjs/cli`): `nest start --entryFile <name>` runs `dist/<name>.js`;
+  `nest build` takes no entry file. A `webpack.config.js` (default name, or `webpackConfigPath`) that exports a function
+  gets the CLI's options; with `entry` an object and `output.filename: '[name].js'` one build makes several bundles.
+- **`@nestjs/config` 4.0.2** (#441): `ConfigModule.forRoot` is `async`, and reads and validates the environment when the
+  file that calls it is imported (a wrong environment is a rejected promise there).
+- **class-transformer 0.5.1** (#441): `@Type(() => Number)` converts before `@Transform` runs; a transform that must see
+  the raw text (a blank variable) reads `obj[key]`.
 
 ## Open points
 

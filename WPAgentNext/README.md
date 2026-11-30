@@ -10,6 +10,10 @@ Today (#428) the agent has its own Kafka layer, answers `GetState`, publishes it
 not touch the machine yet: the tool `wptool` comes with #429, the commands with #430. Its Kafka contract, written whole
 for every message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
+The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated
+machine in memory, for building the BFF and the page without the tool, the DB agent or a prober
+([below](#the-mock)).
+
 A standalone app, as [`DbAgentNext/`](../DbAgentNext/README.md): its own `package.json`, lockfile, tsconfig and ESLint
 config. The only code it shares is the contract types of [`../Shared/svt-ts-types`](../Shared/svt-ts-types/README.md)
 (aliases `svt-ts-types` and `svt-ts-types/kafka` in `tsconfig.json`). It has no database of its own: what it keeps is
@@ -30,12 +34,14 @@ All from this folder, after `npm ci`.
 | Command | Does |
 |---|---|
 | `npm start` | Nest CLI watch build and run (`.env.development`: machine `WPSIM`, broker `localhost:9085`), <http://localhost:7686/health> |
-| `npm run build` | Production bundle `dist/main.js` (Nest CLI, webpack; `../Shared` bundled, npm packages external) |
+| `npm run build` | Production bundles `dist/main.js` (the agent) and `dist/main.mock.js` (the mock) (Nest CLI, webpack with `webpack.config.js`; `../Shared` bundled, npm packages external) |
 | `npm run start:prod` | `node dist/main.js` |
+| `npm run start:mock` | The mock agent: watch build and run of `src/main.mock.ts` ([docs/mock.md](docs/mock.md)) |
+| `npm run start:mock:prod` | `node dist/main.mock.js` |
 | `npm run lint` | ESLint with `eslint.config.mjs` (the rules of `DbAgentNext`) |
 | `npm run typecheck` | `tsc` on `tsconfig.app.json` (`strict`) |
 | `npm test` | Unit tests (`vitest.config.ts`, `src/**/*.spec.ts`), no broker |
-| `npm run e2e` | The specs that need a broker (`vitest.e2e.config.ts`, `test-e2e/`). The Kafka spec runs only with `SVT_WP_AGENT_NEXT_E2E_KAFKA=1` |
+| `npm run e2e` | The specs that need a broker (`vitest.e2e.config.ts`, `test-e2e/`): the Kafka layer, and the mock driven by a NestJS `ClientKafka`. They run only with `SVT_WP_AGENT_NEXT_E2E_KAFKA=1` |
 | `npm run pre-pull-request` | lint, typecheck, unit tests |
 
 The Kafka spec, against the e2e broker:
@@ -64,12 +70,36 @@ ends the start with a message that names the variable. Later tickets add their v
 | `NODE_ENV` | `development` | which `.env.<NODE_ENV>` file is read |
 | `APP_VERSION` | the version of `package.json` under npm, else `local` | `agent.version` of the state |
 
+The mock agent takes these too, and three of its own (`SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID`, `SVT_WP_AGENT_NEXT_MOCK_USERS`,
+`SVT_WP_AGENT_NEXT_MOCK_SPEED`): [docs/mock.md](docs/mock.md#configuration).
+
+## The mock
+
+`npm run start:mock` starts the **mock agent** of one machine instead of the agent: the same Kafka layer, topics and
+state events, and every message of the contract answered with the texts of the agent's tickets, from a simulated machine
+with its sessions, setup, alignment and users in memory. No Python, no tool, no DB agent, no prober. The BFF and the
+page of the UI (#435 to #437) are built against it; `agent.mock` is `true` in its state, and the log says at the start
+that it is the mock. Its test command `_Mock` puts it into each state that the page must show (a lost machine, a crash
+of the tool, a command that fails or hangs, an old WPAgent, the DB agent away, a changed address).
+
+A mock of the UI's mock DB agent's `CERN WP`, with that agent's users:
+
+```bash
+SVT_WP_AGENT_NEXT_MACHINE_NAME="CERN WP" SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID=1 \
+SVT_WP_AGENT_NEXT_MOCK_USERS=docs/mock-users.example.json npm run start:mock
+```
+
+A mock and a real agent must not serve the same machine name on one broker. How to start it next to your own database,
+the users file, `_Mock`, what it does not simulate, and how to make the copy of `wptool describe` again when the tool
+changes: [docs/mock.md](docs/mock.md). A ticket that changes the contract changes the mock in the same pull request.
+
 ## Layout
 
 ```
 WPAgentNext/
 ├── src/
 │   ├── main.ts                     the start: config, app, lifecycle, listen
+│   ├── main.mock.ts                the start of the mock agent (docs/mock.md)
 │   ├── app/                        the app module and the start and stop in their order (SvtWpAgentNextLifecycle)
 │   ├── config/                     the environment class and the typed config
 │   └── modules/
@@ -78,11 +108,14 @@ WPAgentNext/
 │       ├── handlers/state/         GetState
 │       ├── state/                  the state document and its publisher
 │       ├── db/                     the client of the DB agent (and its fake in testing/), the periodic read
-│       └── health/                 GET /health
+│       ├── health/                 GET /health
+│       ├── commands/               the command list built from wptool describe (the agent's from #429, the mock's)
+│       ├── contract/               the types of the contract checked at run time, for the specs
+│       └── mock/                   the mock agent: its machine, its memory, its handlers, data/wptool-describe.json
 ├── test-e2e/                       the specs that need a broker
-├── docs/                           architecture.md, messages.md, poc/ (the notes of the proof of concept)
+├── docs/                           architecture.md, messages.md, mock.md, poc/ (the notes of the proof of concept)
 ├── tsconfig.json  tsconfig.app.json  tsconfig.spec.json
-└── nest-cli.json  eslint.config.mjs  vitest.config.ts  vitest.e2e.config.ts  vitest.shared.ts
+└── nest-cli.json  webpack.config.js  eslint.config.mjs  vitest.config.ts  vitest.e2e.config.ts  vitest.shared.ts
 ```
 
 How it works inside: [docs/architecture.md](docs/architecture.md). What it does for each message:
@@ -91,6 +124,7 @@ How it works inside: [docs/architecture.md](docs/architecture.md). What it does 
 ## CI
 
 [`.github/workflows/wp-agent-next.yml`](../.github/workflows/wp-agent-next.yml): on pull requests and pushes to
-`master` that touch this folder, `Shared/svt-ts-types` or the workflow: install, lint, typecheck, unit tests, build,
-then the Kafka spec against a broker service (one KRaft node on `localhost:9185`). The image, its publishing and the
+`master` that touch this folder, `Shared/svt-ts-types` or the workflow: install, lint, typecheck, unit tests, build
+(both entry points), then the specs of the Kafka layer and of the mock against a broker service (one KRaft node on
+`localhost:9185`). The image, its publishing and the
 deploy come with #434.
