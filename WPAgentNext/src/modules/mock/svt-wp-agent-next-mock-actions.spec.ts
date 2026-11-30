@@ -173,6 +173,9 @@ describe('the test command _Mock and RestartTool', () => {
         refused(await h.command('Initialize', DEVELOPER), 'Unavailable', 'The machine at 192.0.2.10:35555 is not reachable')
         expect(h.state.connection.lastError).toBe(warning)
         ok(await mock({ action: 'restore' }))
+        // So does Disconnect while not connected (the tool answers `Not connected`): it is no new connection.
+        ok(await h.command('Disconnect', DEVELOPER))
+        expect(h.state.connection.lastError).toBe(warning)
 
         // A new connection clears it; an end after Disconnect says only that the tool ended.
         ok(await h.command('Initialize', DEVELOPER))

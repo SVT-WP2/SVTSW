@@ -171,7 +171,9 @@ For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCom
   machine without a record and no wafer without a load record. The guard of the session (#427) holds because the mock
   checks the session before it writes.
 - A session of the last run: the mock starts with none; nothing is closed with `AgentRestart`.
-- Two instances of one machine name work as the real agent's (active and standby), each with its own memory.
+- Two instances of one machine name work as the real agent's (active and standby), each with its own memory. An instance
+  that stops being active keeps its simulated connection (the real agent sends `Disconnect`, #430): no other instance
+  shares its machine.
 
 ## Keeping it true to the contract
 

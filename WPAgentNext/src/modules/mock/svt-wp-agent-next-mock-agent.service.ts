@@ -673,7 +673,9 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             }
         }
         if (command === SvtWpAgentNextAgentCommand.Disconnect) {
-            change.connection = { ...NOT_CONNECTED }
+            // `lastError` stays (as in the agent): it is `null` from a new connection on, and a warning about remote mode
+            // stays until a new connection.
+            change.connection = { ...NOT_CONNECTED, lastError: this.current.connection.lastError }
         }
         warnings.push(...this.orientationWarnings(command, data))
         warnings.push(...this.recordAlignment(command, data, params, user))
