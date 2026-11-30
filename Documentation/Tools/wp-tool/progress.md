@@ -19,6 +19,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #412 T6 | not started | | needs the ITS3 owners |
 | #413 T7 | in review | [#422](https://github.com/SVT-WP2/SVTSW/pull/422), into `411-wp-tool-client` (then `405-wp-tool`) | `WPTool/`: the 5 settings and heights (`MoveChuckZ`, `MoveChuckSafePosition`, `SetContactHeight`, `SetChuckOvertravel`, `DisableOvertravel`), `wptool/commands/heights.py`; `describe` lists the 32 commands of step 1 |
 | #414 S2 | not planned yet | | only when the WPAgent owners agree |
+| #426 W1 (of #425) | in review | this pull request, into `405-wp-tool` | `WPTool/`: what a host needs: a lost connection is found after a failed request and in `ShowStatus` (closed, `status` event), `TCP_USER_TIMEOUT` of 30 s on Linux, the text of an early end, `ShowStatus { facts: false }`, `--no-log-file`, `needsConnection` in `describe`, the test command `_Sim` |
 
 ## Changes to the tickets
 
@@ -576,6 +577,61 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   set (`_then` returns the value now). PTPA cannot be read: the library has no query for it (`SetPTPA` says so in its
   comment). What goes to SENTIO is pinned over TCP (`test_the_exact_text_that_goes_to_sentio`). The run on WPMIT checks
   the read-backs: `SetChuckOvertravel overtravelGap=<the site's gap>` must answer that gap and `overtravelActive: true`.
+- **#426: the branch is cut from `405-wp-tool`, and its pull request goes into it** (a ticket of the tool for the
+  agent of #425; decision A20 of that plan). After the merge, `425-wp-agent-next` is rebased onto `405-wp-tool`.
+- **#426: `Machine.is_alive()` itself no longer counts as touching the machine**, rather than a second path beside it:
+  the driver's `is_alive()` is still reached only through it (D19), and it sends nothing, so nothing is to be given
+  back after it. `_call` has `touch=False` for it. `Initialize` ("already connected") calls it too; its facts touch the
+  machine anyway. `tests/test_driver_layer.py::test_any_call_marks_the_machine_touched` no longer lists `is_alive`, and
+  `test_the_alive_check_does_not_mark_the_machine_touched` is new.
+- **#426: `Machine.alive_checked`.** True after an `is_alive()` that found the connection alive, until the next call;
+  the engine does not check again what a command checked last. Without it a `ShowStatus` whose facts had errors on a
+  live connection would check three times (before the read, after it, and in the engine). An `is_alive()` that found
+  the connection dead leaves it false, so the engine still closes a connection that `Initialize` found dead.
+- **#426: the early end is an error of the operating system before the limit**: a `TimeoutError` with an errno (the
+  keepalive and `TCP_USER_TIMEOUT` give `ETIMEDOUT`) that came before `ANSWER_TIMEOUT_S`. The ticket says only
+  "measure the time"; Python's own socket timeout (`TimeoutError("timed out")`, no errno) comes only at the limit, but
+  `tests/test_xy_commands.py::test_a_timeout_in_the_middle_of_the_loop_is_503_and_nothing_more_is_sent` fakes it at
+  once, and with the time alone it would read as an early end. The text is in `MachineTimeout(seconds, lost)`
+  (`wptool/driver.py`, `lost_text`), so the separation check keeps it, and later calls of the same request are refused
+  with it (`Machine.lost`). The answer `Error: ...` of the SENTIO driver's `get_chuck_position` (it catches every
+  error) is read as before: an `ETIMEDOUT` there is a failed query (503 of the position query, or an error of the
+  facts), and the alive check after it finds the connection dead.
+- **#426: a dead connection is closed with `Connection.close()`**, as on the timeout path: `*LOCAL` (it waits for no
+  answer; on a dead socket it fails at once, and the driver layer logs it), `disconnect()`, the lock. On the simulator
+  the dropped link refuses `*LOCAL`, so the calls are `is_alive`, `disconnect`.
+- **#426: `ShowStatus` counts a connection where SENTIO did not answer in time (or a read ended early) as dead**: it is
+  closed at once, and the reply is that of a tool that is not connected (`... not connected (the connection to the
+  machine was lost)`, no facts). Before, the reply had the facts with the text of the timeout, `proberConnected: true`,
+  and the connection was closed after the reply. The other commands keep their reply (the rule of the ticket).
+- **#426: `ShowStatus` on a live connection now calls `is_alive` before the facts** (point 3 of the ticket): one entry
+  more at the start of its calls. No existing test pinned the calls of `ShowStatus`.
+- **#426: the test of `TCP_USER_TIMEOUT` uses two connected TCP sockets, not `socket.socketpair()`** (the ticket says
+  "a socket pair"): on Linux `socketpair()` gives Unix sockets, which have no TCP options. `tcp_pair()` of
+  `tests/test_host_support.py`; and on the real socket of the shared driver, through the fake SENTIO of
+  `tests/test_timeout.py` (Linux only).
+- **#426: `UNACKNOWLEDGED_TIMEOUT_S` is in `wptool/connection.py` beside `ANSWER_TIMEOUT_S`, and the connection passes
+  it to `Machine.limit_answer_wait(seconds, unacknowledged_s)`**: the driver layer cannot import the connection (the
+  connection imports it). `Machine.unacknowledged_timeout_s` is 30.0 on Linux and None elsewhere.
+- **#426: `--no-log-file` also sets the level of the root logger to that of the error output**: without a file, no
+  record below it is made.
+- **#426: `_Sim` is kind `OFFLINE`** (no connection, no separation check, no `local_mode()`, no facts;
+  `needsConnection` false), and it is refused with 400 for a parameter that its action needs and lacks, or does not
+  take. It checks its parameters in the command, not in a precheck: `tests/test_precheck.py` pins the list of the
+  commands with a precheck (the commands of step 1). `_Sim delay` sleeps after the call is recorded in `calls`, before
+  a pending `failNext` is raised.
+- **#426: the simulator's new hooks** (`wptool/simulator.py`): `gone` with `go_away()` (sets `gone` and drops every
+  link; a new link while `gone` is dropped from the start), `delays` with `delay(method, seconds)`, `restore()` (clears
+  `gone`, every delay and every pending `fail_next`). `drop_connections()` (a restarted machine, which is still
+  reachable) is unchanged; `_Sim dropConnection` is `go_away()`.
+- **#426: the existing tests that changed** (the rule of the ticket: only where they assert the exact calls after a
+  failed request, the key list of `describe`, or the old behaviour of the alive check): one `is_alive` before the
+  `local_mode` of a failed request in `test_contact.py` (2), `test_die_move.py` (3), `test_finish.py` (3),
+  `test_heights.py` (10 asserts), `test_init_probing.py` (8, through `FAILED_GIVE_BACK`), `test_its3_order.py` (2),
+  `test_precheck.py` (1), `test_production_flows.py` (1, from the log), `test_separation.py` (1),
+  `test_t3_commands.py` (3), `test_xy_commands.py` (4); `test_describe.py` (the key `needsConnection`, and
+  `ShowStatus` has the parameter `facts`), `test_shell.py::test_help_of_a_command` (the help of `ShowStatus` lists
+  `facts`; `Shutdown` is now the example of "parameters: none"), `test_driver_layer.py` (above).
 ## Findings for later tickets
 
 Anything a later ticket needs: a helper that exists, a name that was chosen, a trap in the code, a test fixture to
@@ -901,6 +957,32 @@ reuse.
   "Facts"). WPAgent's driver and the shared driver call `enable_chuck_overtravel`, which sends the overtravel command;
   keep it so, and keep the test that pins the text (`tests/test_heights.py::test_the_exact_text_that_goes_to_sentio`).
   WPAgent itself does not change (D3).
+- **#426, for the agent (#429, #430): find a lost machine with `ShowStatus { "facts": false }`.** It sends nothing to
+  SENTIO (no remote mode, no `*LOCAL`) and its reply never has facts. When it finds the connection dead, the reply says
+  `proberConnected: false` and `... not connected (the connection to the machine was lost)`, and a `status` event
+  follows the reply (as after every change: the event comes after the reply line). The tool does not watch the
+  connection between requests: the host asks.
+- **#426, for the agent: a request that failed may be followed by a `status` event** with `proberConnected: false`
+  (`machine` kept); its reply is not changed. The next machine command is `503 Not connected to a machine: run
+  Initialize first`. Recover with `Initialize`.
+- **#426, the text of an early end:** `503 The connection to SENTIO was lost: <error>. Run Initialize again.` On Linux
+  `<error>` is `[Errno 110] Connection timed out`. The real effect of the 30 s needs a real network: a line of the PoC
+  run (#438): during a read, pull the cable (or switch the machine off); the reply should come within about 30 s, not
+  15 minutes. A long command (`InitProbing`, `RunPTPA`) must still end normally.
+- **#426, Windows:** nothing limits the unacknowledged data there (Python has no `TCP_USER_TIMEOUT` on Windows; the
+  option of Windows, `TCP_MAXRT`, has no name in Python's `socket` either). A vanished machine is found there by the
+  keepalive of the shared driver while nothing waits for an acknowledgement, or after the 15 minutes. The agent runs on
+  Linux.
+- **#426, `describe`:** every command has `needsConnection`; `false` for `ShowStatus`, `Initialize`, `Disconnect`,
+  `Shutdown` (and every offline command), `true` for every other.
+- **#426, testing a host with `_Sim`** (only with `WPTOOL_TESTING=1`; on the simulator, else 400): `dropConnection`,
+  `failNext` (`method`, `message`), `delay` (`method`, `seconds`), `restore`. `restore` does not connect again: the host
+  sends `Initialize`. With `WPTOOL_TEST_MACHINE=sim-over-tcp` the TCP check of `Initialize` is real: `dropConnection`
+  only makes the simulator fail, and `Initialize` connects (its facts fail, and the alive check closes it again) until
+  the test closes its listener. The methods are those of the SENTIO driver that the simulator has
+  (`wptool.simulator.METHODS` and `LIBRARY_METHODS`), not `is_alive` nor `disconnect`.
+- **#426, the Python client:** `wptool.client.WpToolClient` has no option for `--no-log-file`; its `command` option can
+  pass it. Nothing else of the client changed.
 ## Facts
 
 Learned from the SENTIO library, from WPMIT, or from the code, with where it comes from.
@@ -1032,6 +1114,13 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
   `enable_chuck_overtravel True`, `set_chuck_overtravel_gap 20.0`; `set_chuck_overtravel_gap 0`,
   `enable_chuck_overtravel True`. The library's `get_chuck_site_status(site)` reads whether the overtravel of a site is
   active (`get_chuck_site_status <site>`); the tool does not use it.
+- **`TCP_USER_TIMEOUT`** (#426): Python's `socket` has it on Linux only (the value in milliseconds). Python 3.15 on
+  Windows 11 has `TCP_FASTOPEN`, `TCP_KEEPCNT`, `TCP_KEEPIDLE`, `TCP_KEEPINTVL`, `TCP_MAXSEG`, `TCP_NODELAY`,
+  `TCP_QUICKACK`, and no `TCP_USER_TIMEOUT` nor `TCP_MAXRT` (seen on 30 Nov 2026). An `OSError` with `ETIMEDOUT` is a
+  `TimeoutError` in Python, with its errno; Python's own socket timeout is a `TimeoutError("timed out")` without one.
+- **The SENTIO library reads an answer with `socket.makefile().readline()`** (`sentio-prober-control` 24.4.0,
+  `Communication/CommunicatorTcpIp.py`) and raises no `TimeoutError` of its own: its timeouts (`wait_complete`,
+  `wait_all`) are SENTIO's, answered by SENTIO.
 ## The run on WPMIT
 
 The checklist is in the plan ("Done when"). Write here, step by step, what SENTIO reported for the Z hint and the work
