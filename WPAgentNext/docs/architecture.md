@@ -55,6 +55,7 @@ flowchart LR
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
 | `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/`) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data). |
 | `modules/health/` | `GET /health` with one indicator, `kafka`. |
+| `modules/users/` | `SvtWpAgentNextUsers` (#430): one user by its id through the DB agent (`GetAllUsers`, filter `ids`), kept 30 s; while the DB agent does not answer, a user read before counts as it was (A9). The check `user` uses it; #432 adds the role. |
 | `modules/tool/` | The tool (#429, [below](#the-tool)): `SvtWpAgentNextToolProcess` (starts `wptool serve`, keeps it running, gives it the requests, stops it; the state's `tool` and `connection`), `SvtWpAgentNextToolClient` (one run of the tool and its JSON lines), `runSvtWpAgentNextToolDescribe` and `SvtWpAgentNextToolCommands` (the command list of `GetCommands`), and in `testing/` the path of the fake tool of the specs (`test/fake-tool/fake-tool.mjs`). |
 | `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own and `ExecuteCommand`. |
 | `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
@@ -252,7 +253,9 @@ flowchart LR
   returns `null` or the refusal (`SvtWpAgentNextRequestError`). `check(input, requires)` runs them in order and awaits
   only a check that returns a promise, so nothing changes between `session`, `toolRunning` and `idle`. When one fails
   after `idle`, the slot is freed. A key without a check passes; `onApplicationBootstrap` logs once which keys are not
-  enforced. #430 registers `user` (only the form of the header), `toolRunning`, `idle`, `machineRecord` and `connected`.
+  enforced. #430 registers `user` (a header that is there names a user that exists, read by `SvtWpAgentNextUsers`; a
+  request without it passes with no user), `toolRunning`, `idle`, `machineRecord` and `connected`. `found.user` is the
+  user as the DB agent has it, for the role of #432.
 - **`SvtWpAgentNextOwnReads`**: the requests that the agent sends the tool by itself, `ShowStatus` after a failed
   command and `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open.
   One at a time; never while the slot is held or the tool does not run. `waitFor()` lets a command wait for one, at most

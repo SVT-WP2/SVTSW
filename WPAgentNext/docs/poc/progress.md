@@ -185,10 +185,16 @@ are as the ticket says. Additions and fixes:
   (`SvtWpAgentNextCommandPipelineModule`), not in the barrel of `modules/commands`: the tool module imports that barrel
   (the list), and the services of the pipeline import the tool, so one barrel would make a cycle of imports (a class
   `undefined` in the metadata of Nest's injection).
-- **`user` checks the form of the header now** (401 `ExecuteCommand needs a user: send the header svt_userId`, 401 `The
-  header svt_userId must be a positive integer`, the texts of the mock): `operation.userId` and `lastResult.userId` are
-  integers in the contract, so the run needs the sender's id. Whether the user exists, and `role`, `session`, come with
-  #432. The ticket said "a key without a check passes". A question on the pull request.
+- **`user` (the owner's answer on #448, 2026-11-30: "make nullable, but when it is not null check that the user
+  exists; the permissions come later").** `operation.userId` and `lastResult.userId` are `number | null` now (the
+  contract and `Shared/svt-ts-types`): `null` for a request without `svt_userId`, which `ExecuteCommand` runs until the
+  permissions of #432. A header that is there must be a user id (401 `The header svt_userId must be a positive
+  integer`) of a user that the DB agent has (401 `Unknown user: <id>`; 503 `The DB agent does not answer: the user <id>
+  cannot be checked`, the texts of the mock). The user is read by `SvtWpAgentNextUsers` (`src/modules/users/`,
+  `GetAllUsers` with the filter `ids`, kept 30 s; a user read before counts as it was while the DB agent does not answer;
+  an unknown user is not kept), a part of A9 that #432 builds on. The ticket said "a key without a check passes". The
+  mock still refuses a request without the header (401, the rule of #432): it is ahead of the agent there, as for roles
+  and sessions.
 - **`hints` and `connection.addressChanged` follow from the document in the state service** (`withDerived` in
   `svt-wp-agent-next-state.models.ts`), as `unmet` did: not "set by whoever sets `facts`" (#428's note) and not only
   "with every read from the DB". So the tool process, the reader, the pipeline and the mock leave them right whoever
@@ -236,8 +242,8 @@ are as the ticket says. Additions and fixes:
   `get_current_index` (the first query of the facts) delayed by 60 s. The flow moves to the die `col 0, row -1`. The fake
   tool's `describe.json` got `_Wait { ms }` for the Kafka spec's command of 40 s (the counts of the tool's list spec
   changed with it).
-- `Shared/svt-ts-types` did not change: no type had to. The comments of `requestId` and `EpicWpAgentStateAgent.mock`
-  (the #441 review's note) still wait for a ticket that changes the types.
+- `Shared/svt-ts-types`: `userId` of `EpicWpAgentStateOperation` and `EpicWpAgentStateLastResult` is `number | null`;
+  the comments of `requestId` and `EpicWpAgentStateAgent.mock` follow the contract now (the #441 review's note).
 
 ## Notes for later tickets
 
@@ -484,11 +490,13 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - **A check of a later ticket** is `SvtWpAgentNextRequirements.register(key, check)` from the `onModuleInit` of its
     service (the log of the keys that are not enforced runs at `onApplicationBootstrap`, after it). A check gets
     `(input, state, found)` and returns `null` or a `SvtWpAgentNextRequestError`; only a check that returns a promise is
-    awaited, so `session` must be synchronous (#432: the cache of the users can be async in `user`/`role`, before it).
-    `found.userId` is the sender (`checked.userId` in the pipeline: #432's `user` check must set it).
+    awaited, so `session` must be synchronous (`user` reads the DB agent, before it). `found.userId` is the sender, or
+    `null` without the header; `found.user` the user as the DB agent has it (`isActive`, `role` for #432's `role`).
   - **#431**: register `noOldAgent` (409, or 503 while it cannot tell yet). Nothing else of the pipeline changes.
-  - **#432**: replace the `user` check of #430 (`checkUserHeader` in `svt-wp-agent-next-requirements.service.ts`: only the
-    form of the header) with the whole one, and register `role` and `session`. The session messages take the slot with
+  - **#432**: `user` of #430 (`checkUser` in `svt-wp-agent-next-requirements.service.ts`) already reads the user through
+    `SvtWpAgentNextUsers` (`src/modules/users/`, kept 30 s); it lets a request without the header pass with `userId: null`
+    (the owner's answer on #448). #432 adds the permissions: `role` (switched off: 403; the level), what a request without
+    the header may do, and `session`; the texts of the mock are the reference. The session messages take the slot with
     `requirements.check({ type, what: type, command: null, level, context }, [User, Role, Idle])` and free it with
     `slot.free(checked.slot)` in a `finally`; `unmet` shows `idle` meanwhile. The read during a session is a third kind of
     `SvtWpAgentNextOwnReads` (its `checkConnection` already skips while `state.session` is not null); `waitFor` and the
@@ -497,8 +505,9 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     the alignment in `run` before `finish` (which takes the `warnings`, and they go to the reply too). The mock refuses an
     orientation that the caller sends (400 `<param> comes from the machine record: do not send it`); the agent passes it
     on to the tool until #433 does the same.
-  - **#435 (the BFF)**: `ExecuteCommand` needs `svt_userId` from #430 on (401 without it, or with one that is no user id).
-    A command of minutes holds its reply; `operation` and `lastResult` of the state show it.
+  - **#435 (the BFF), #436, #437 (the page)**: `operation.userId` and `lastResult.userId` can be `null` (a request without
+    `svt_userId`). A header that is there must name a user that the DB agent has (401 `Unknown user: <id>`). The BFF always
+    sends it. A command of minutes holds its reply; `operation` and `lastResult` of the state show it.
   - **Tests**: `SvtWpAgentNextPipelineHarness` (`src/modules/commands/pipeline/testing/`) is the pipeline in memory with
     `SvtWpAgentNextFakeToolProcess` (`src/modules/tool/testing/`): `answer` answers a request at once, else
     `tool.waiting[0].reply(...)`, `progress(...)`, `end()`, `ready()`; `harness.tick()` is a tick of the state timer;

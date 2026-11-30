@@ -215,7 +215,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             this.slot.free(holder)
             throw error
         }
-        const operation: Operation = { requestId, command: entry.name, userId: checked.userId ?? 0 }
+        const operation: Operation = { requestId, command: entry.name, userId: checked.userId }
         this.state.update({ operation: { ...operation, startedAt: new Date().toISOString(), progress: null } })
 
         const waited = await this.ownReads.waitFor()
@@ -409,7 +409,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             })
         }
         const ready = await this.restarting
-        const operation: Operation = { requestId, command, userId: checked.userId ?? 0 }
+        const operation: Operation = { requestId, command, userId: checked.userId }
         if (!ready) {
             const message = TEXT.notReadyAfterRestart(this.settings.restartReadyMs / 1000)
             this.setLastResult(operation, EpicWpAgentReplyStatus.Unavailable, message, [])

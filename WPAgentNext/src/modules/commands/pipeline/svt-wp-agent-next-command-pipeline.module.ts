@@ -4,6 +4,7 @@ import { SvtWpAgentNextDbModule } from '../../db'
 import { SvtWpAgentNextKafkaModule } from '../../kafka'
 import { SvtWpAgentNextStateModule } from '../../state'
 import { SvtWpAgentNextToolModule } from '../../tool'
+import { SvtWpAgentNextUsersModule } from '../../users'
 
 import { SvtWpAgentNextCommandPipeline } from './svt-wp-agent-next-command-pipeline.service'
 import { SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, SVT_WP_AGENT_NEXT_COMMAND_SETTINGS } from './svt-wp-agent-next-command-settings'
@@ -18,7 +19,13 @@ import { SvtWpAgentNextRequirements } from './svt-wp-agent-next-requirements.ser
  * The mock agent does not use it: it answers `ExecuteCommand` itself.
  */
 @Module({
-    imports: [SvtWpAgentNextKafkaModule, SvtWpAgentNextStateModule, SvtWpAgentNextDbModule, SvtWpAgentNextToolModule],
+    imports: [
+        SvtWpAgentNextKafkaModule,
+        SvtWpAgentNextStateModule,
+        SvtWpAgentNextDbModule,
+        SvtWpAgentNextToolModule,
+        SvtWpAgentNextUsersModule,
+    ],
     providers: [
         { provide: SVT_WP_AGENT_NEXT_COMMAND_SETTINGS, useValue: SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS },
         SvtWpAgentNextOperationSlot,

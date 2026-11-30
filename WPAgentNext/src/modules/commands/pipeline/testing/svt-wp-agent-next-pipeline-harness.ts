@@ -13,12 +13,13 @@ import {
 import { SvtWpAgentNextConfig } from '../../../../config'
 import { svtWpAgentNextReplyProblems } from '../../../contract'
 import { SvtWpAgentNextDbReader } from '../../../db'
-import { fakeWpMachine, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../../db/testing'
+import { fakeUser, fakeWpMachine, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../../db/testing'
 import { SvtWpAgentNextDispatcher, SvtWpAgentNextReply } from '../../../dispatch'
 import { SvtWpAgentNextInstanceService, SvtWpAgentNextKafkaProducer } from '../../../kafka'
 import { SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../../../state'
 import { SvtWpAgentNextToolProcess } from '../../../tool'
 import { SvtWpAgentNextFakeToolProcess } from '../../../tool/testing'
+import { SvtWpAgentNextUsers } from '../../../users'
 import { SvtWpAgentNextCommandPipeline } from '../svt-wp-agent-next-command-pipeline.service'
 import { SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, SvtWpAgentNextCommandSettings } from '../svt-wp-agent-next-command-settings'
 import { SvtWpAgentNextOperationSlot } from '../svt-wp-agent-next-operation-slot.service'
@@ -69,7 +70,7 @@ export function svtWpAgentNextToolFacts(changes: Partial<EpicWpAgentStateFacts> 
 /**
  * The pipeline of `ExecuteCommand` in memory, for the unit specs (#430): the real state, slot, checks, reads of the
  * agent's own, publisher and pipeline, with the fake tool process (`SvtWpAgentNextFakeToolProcess`), the fake client of
- * the DB agent (the record of `WPSIM` at `192.0.2.10:35555`), and a fake producer that keeps every state event. The
+ * the DB agent (the record of `WPSIM` at `192.0.2.10:35555`, the user 12), and a fake producer that keeps every state event. The
  * instance is active. Every reply of {@link send} and every event is checked against the contract ({@link problems}).
  */
 export class SvtWpAgentNextPipelineHarness {
@@ -81,6 +82,7 @@ export class SvtWpAgentNextPipelineHarness {
     readonly slot: SvtWpAgentNextOperationSlot
     readonly db = new SvtWpAgentNextFakeDbClient()
     readonly reader: SvtWpAgentNextDbReader
+    readonly users: SvtWpAgentNextUsers
     readonly tool = new SvtWpAgentNextFakeToolProcess()
     readonly requirements: SvtWpAgentNextRequirements
     readonly ownReads: SvtWpAgentNextOwnReads
@@ -122,9 +124,11 @@ export class SvtWpAgentNextPipelineHarness {
         this.publisher = new SvtWpAgentNextStatePublisher(configService, this.state, producer, this.instance)
         this.slot = new SvtWpAgentNextOperationSlot(this.state)
         this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, fakeWpMachineOperatingData())
+        this.db.setUser(fakeUser())
+        this.users = new SvtWpAgentNextUsers(this.db)
         this.reader = new SvtWpAgentNextDbReader(configService, this.db, this.state, this.publisher, this.instance)
         const tool = this.tool as unknown as SvtWpAgentNextToolProcess
-        this.requirements = new SvtWpAgentNextRequirements(configService, this.state, this.slot, this.reader, tool)
+        this.requirements = new SvtWpAgentNextRequirements(configService, this.state, this.slot, this.reader, tool, this.users)
         const ticks = { onTick: (listener: () => void) => this.onTick(listener) }
         this.ownReads = new SvtWpAgentNextOwnReads(this.state, this.slot, tool, ticks, fullSettings)
         this.ownReads.onModuleInit()
@@ -161,8 +165,9 @@ export class SvtWpAgentNextPipelineHarness {
         return this.sent.map((record) => (JSON.parse(String(record.messages[0].value)) as { data: { state: EpicWpAgentState } }).data.state)
     }
 
-    /** `ExecuteCommand` through the dispatcher, with the header `svt_userId` (12 by default). */
-    async send(data: Record<string, unknown>, userId: string | null | undefined = '12'): Promise<SvtWpAgentNextReply> {
+    /** `ExecuteCommand` through the dispatcher, with the header `svt_userId` (12 by default; `userId: undefined`: none). */
+    async send(data: Record<string, unknown>, header: { userId?: string | null } = {}): Promise<SvtWpAgentNextReply> {
+        const userId = 'userId' in header ? header.userId : '12'
         const reply = await this.dispatcher.handle({
             type: SvtWpAgentNextKafka.MessageType.ExecuteCommand,
             data: { wpMachineName: SvtWpAgentNextPipelineHarness.MACHINE, ...data },

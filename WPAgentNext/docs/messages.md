@@ -26,8 +26,8 @@ envelope, the statuses, the headers, the schemas) is the contract,
    `<type> → <status> in <n> ms user=<id, -, or invalid> [<correlation id>]`, never a raw value of the request.
 
 The header `svt_userId` is read (its text, `null` for a header without text, nothing when it is missing) and handed to
-the handler. `ExecuteCommand` checks that it is a user id (#430, [below](#6-executecommand)); whether that user exists,
-and its role, come with #432.
+the handler. For `ExecuteCommand` a header that is there must name a user that exists; a request without it runs with
+no user (#430, [below](#6-executecommand)). The role comes with #432.
 
 ## 2. GetState
 
@@ -129,7 +129,7 @@ once more, at that moment, whether the instance is active or not ([below](#6-exe
 ## 6. ExecuteCommand
 
 `{ "type": "ExecuteCommand", "data": { "wpMachineName": "<name>", "command": "<name>", "params": { ... }, "requestId": "<id>" } }`
-with the header `svt_userId` → `ExecuteCommandReply` with `{ requestId, command, result, warnings }`: `result` is the
+with the header `svt_userId` (until #432 a request without it runs with no user: `userId: null`) → `ExecuteCommandReply` with `{ requestId, command, result, warnings }`: `result` is the
 `data` of the tool's reply (or the agent's own for `RestartTool`), `warnings` a list of texts, empty when there are
 none. The code is in `src/modules/commands/pipeline/` ([architecture](architecture.md#the-run-of-a-command)).
 
@@ -155,7 +155,7 @@ that needs no `await` runs at once, so nothing changes between `session`, `toolR
 
 | Key | Fails with |
 |---|---|
-| `user` | 401 `ExecuteCommand needs a user: send the header svt_userId` (no header); 401 `The header svt_userId must be a positive integer` (a header that is no user id, up to 2147483647). Until #432 this is all: whether the user exists comes with #432 |
+| `user` | No header: passes with no user (`userId: null` in `operation` and `lastResult`; the owner's answer on #448, until the permissions of #432). A header that is there: 401 `The header svt_userId must be a positive integer` (no user id, up to 2147483647); 401 `Unknown user: <id>` (the DB agent has no such user: `GetAllUsers` with the filter `ids`, by `SvtWpAgentNextUsers`, which keeps a user 30 s); 503 `The DB agent does not answer: the user <id> cannot be checked` (no reply, for a user that was never read; one read before counts as it was) |
 | `toolRunning` | 503 `The tool is not running`; after an end of the tool `The tool is not running (it ended: <exit> at <time>): wait until it runs again` |
 | `idle` | 409 `<what> is running since <time>: wait for it to end`. It takes the operation slot in the same step; a check after it that fails frees it |
 | `machineRecord` (`Initialize`) | a read of the DB now (`GetWpMachineOperatingData`), not the copy of the state; its answer changes the state as the periodic read does. 404 `The DB has no WP machine named <name>`; 503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another status); 409 `The record of <name> has no address` (`hostName` empty after trimming, or a port that is not 1 to 65535) |
@@ -164,7 +164,8 @@ that needs no `await` runs at once, so nothing changes between `session`, `toolR
 
 **The run** of every command but `RestartTool` (it holds the slot that `idle` took):
 
-1. `operation` is `{ requestId, command, userId, startedAt, progress: null }`: one event.
+1. `operation` is `{ requestId, command, userId, startedAt, progress: null }` (`userId` null without the header): one
+   event.
 2. When a read of the agent's own (below) waits for the tool, the command waits for it, at most until that read is
    30 s old. Then: 503 `The machine does not answer (a read waits since <time>): wait, or send RestartTool`, and the
    command was never sent. When the tool ended meanwhile: the 503 of `toolRunning`, never sent either.

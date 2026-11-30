@@ -17,8 +17,9 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     unknownCommand: (name: string) => `Unknown command: ${name}`,
     listNotKnown: 'The command list of the tool is not known yet',
     // The checks (`requires`)
-    needsUser: (type: string) => `${type} needs a user: send the header svt_userId`,
     badHeader: 'The header svt_userId must be a positive integer',
+    unknownUser: (id: number) => `Unknown user: ${id}`,
+    userNotChecked: (id: number) => `The DB agent does not answer: the user ${id} cannot be checked`,
     toolNotRunning: 'The tool is not running',
     toolNotRunningSince: (exit: string, at: string) => `The tool is not running (it ended: ${exit} at ${at}): wait until it runs again`,
     running: (what: string, since: string) => `${what} is running since ${since}: wait for it to end`,

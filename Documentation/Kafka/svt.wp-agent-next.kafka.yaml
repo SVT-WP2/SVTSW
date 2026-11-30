@@ -79,7 +79,7 @@ info:
     | `kafka_correlationId` | sender | copied into the reply; never used twice |
     | `kafka_replyTopic` | sender | where the reply goes; a request without it is run and gets no reply |
     | `kafka_replyPartition` | sender | the partition of the reply; a NestJS client sends the partition that it reads |
-    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). A message that changes something needs it: `ExecuteCommand` from #430 (until #432 only its form is checked), the session and setup messages from #432 |
+    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). A header that is there must name a user that exists (`ExecuteCommand` from #430). A message that changes something needs it: the session and setup messages from #432; `ExecuteCommand` without it runs with no user (`userId: null`) until the permissions of #432 |
     | `kafka_nest-is-disposed` | agent, on every reply | one zero byte: a NestJS `ClientKafka` ends its wait after this one reply |
 
     A header value is read as the UTF-8 text of its value. A header that a record has twice, or that has an empty value,
@@ -130,8 +130,11 @@ info:
     change it.
 
     The texts of the refusals (#430), each with the code of its status:
-    - `user`: 401 `<type> needs a user: send the header svt_userId`; 401 `The header svt_userId must be a positive
-      integer`. Until #432 this is all that the agent checks of `user`; whether the user exists comes with #432.
+    - `user`: a header that is there must name a user that exists: 401 `The header svt_userId must be a positive
+      integer`; 401 `Unknown user: <id>` (the DB agent has no such user; the agent reads it with `GetAllUsers` by id and
+      keeps it 30 s); 503 `The DB agent does not answer: the user <id> cannot be checked` (no reply, for a user that was
+      never read; one that was read before keeps counting). A request without the header passes with no user
+      (`userId: null` in `operation` and `lastResult`) until #432 adds the permissions.
     - `toolRunning`: 503 `The tool is not running`, or, after an end of the tool, `The tool is not running (it ended:
       <exit> at <time>): wait until it runs again` (`<exit>` is `exit code <n>` or `signal <name>`).
     - `idle`: 409 `<what> is running since <time>: wait for it to end` (`<what>` is the command, or the message type of
@@ -256,7 +259,8 @@ paths:
         - Commands
       summary: Run one command of the machine or of the agent
       description: >-
-        Runs one command of `GetCommands`. Needs `svt_userId`; the role must be at least the `level` of the command. The
+        Runs one command of `GetCommands`. Needs `svt_userId`; the role must be at least the `level` of the command (#432;
+        until then a request without the header runs with no user, and one with it must name a user that exists). The
         agent checks the `requires` of the command in their order (see "Requirements"); the first one that is not met is
         the reply. An unknown command is `NotFound`. The check `idle` takes the one operation slot: a second command while
         one runs is `Conflict`, not queued. The command is never retried. `operation` of the state shows it while it runs
@@ -1072,7 +1076,8 @@ components:
               type: string
             userId:
               type: integer
-              description: The sender.
+              nullable: true
+              description: The sender (`svt_userId`), or `null` for a request without the header (#430).
             startedAt:
               type: string
               format: date-time
@@ -1104,6 +1109,8 @@ components:
               type: string
             userId:
               type: integer
+              nullable: true
+              description: The sender (`svt_userId`), or `null` for a request without the header (#430).
             status:
               $ref: "#/components/schemas/ReplyStatus"
             code:

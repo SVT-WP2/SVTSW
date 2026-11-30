@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import {
+    EpicUser,
     EpicUserRole,
     EpicWpAgentCommand,
     EpicWpAgentReplyStatus,
@@ -13,6 +14,7 @@ import { SvtWpAgentNextDbReader } from '../../db'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../../dispatch'
 import { SvtWpAgentNextStateBody, SvtWpAgentNextStateService } from '../../state'
 import { svtWpAgentNextExitText, SvtWpAgentNextToolProcess } from '../../tool'
+import { SvtWpAgentNextUsers } from '../../users'
 
 import { SVT_WP_AGENT_NEXT_COMMAND_TEXT as TEXT } from './svt-wp-agent-next-command-texts'
 import { SvtWpAgentNextOperationSlot, SvtWpAgentNextSlotHolder } from './svt-wp-agent-next-operation-slot.service'
@@ -33,8 +35,10 @@ export type SvtWpAgentNextCheckInput = {
 
 /** What the checks found, for the run after them. */
 export type SvtWpAgentNextChecked = {
-    /** The sender, from `user`; `null` when no check of `user` ran. */
+    /** The sender, from `user`: `null` for a request without `svt_userId` (until #432), or when no check of `user` ran. */
     userId: number | null
+    /** The sender as the DB agent has it, from `user` (#432 checks its role), or `null`. */
+    user: EpicUser | null
     /** The slot that `idle` took: the run frees it. */
     slot: SvtWpAgentNextSlotHolder | null
     /** The record that `machineRecord` read now: for this one request, kept nowhere else (A3). */
@@ -71,10 +75,10 @@ function failure(status: EpicWpAgentReplyStatus, message: string): SvtWpAgentNex
  * a request's `requires` in their order and refuses with the first one that fails. A key without a check passes; the
  * agent says once at its start which keys are not enforced yet.
  *
- * This ticket (#430) registers `toolRunning`, `idle` (it takes the operation slot), `machineRecord` (a read of the DB
- * now) and `connected`, and of `user` only the form of the header (the sender's id is needed for `operation` and
- * `lastResult`). #432 registers `user` whole, `role` and `session`; #431 `noOldAgent`; #433 `waferLoaded` and
- * `aligned` ({@link register}).
+ * This ticket (#430) registers `user` (a header that is there names a user that exists; a request without it passes
+ * with no user, the owner's answer on #448), `toolRunning`, `idle` (it takes the operation slot), `machineRecord` (a read
+ * of the DB now) and `connected`. #432 adds the permissions (`role`, and `user` for a request without the header) and
+ * `session`; #431 `noOldAgent`; #433 `waferLoaded` and `aligned` ({@link register}).
  */
 @Injectable()
 export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
@@ -89,9 +93,10 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         private readonly slot: SvtWpAgentNextOperationSlot,
         @Inject(SvtWpAgentNextDbReader) private readonly reader: Pick<SvtWpAgentNextDbReader, 'readNow'>,
         @Inject(SvtWpAgentNextToolProcess) private readonly tool: Pick<SvtWpAgentNextToolProcess, 'running'>,
+        @Inject(SvtWpAgentNextUsers) private readonly users: Pick<SvtWpAgentNextUsers, 'find'>,
     ) {
         this.machineName = configService.get('machineName', { infer: true })
-        this.register(EpicWpAgentRequirement.User, (input, _state, found) => this.checkUserHeader(input, found))
+        this.register(EpicWpAgentRequirement.User, (input, _state, found) => this.checkUser(input, found))
         this.register(EpicWpAgentRequirement.ToolRunning, (_input, state) => this.checkToolRunning(state))
         this.register(EpicWpAgentRequirement.Idle, (input, _state, found) => this.takeSlot(input, found))
         this.register(EpicWpAgentRequirement.MachineRecord, (_input, _state, found) => this.readRecord(found))
@@ -114,7 +119,7 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
     onApplicationBootstrap(): void {
         const open = Object.values(EpicWpAgentRequirement).filter((key) => !this.checks.has(key))
         if (open.length) {
-            this.logger.warn(`Not enforced yet (they pass): ${open.join(', ')}; of user only the form of the header svt_userId`)
+            this.logger.warn(`Not enforced yet (they pass): ${open.join(', ')}; a request without svt_userId runs with no user`)
         }
     }
 
@@ -123,7 +128,7 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
      * slot was taken by `idle`, it is freed first. Only a check that returns a promise is waited for.
      */
     async check(input: SvtWpAgentNextCheckInput, requires: readonly EpicWpAgentRequirement[]): Promise<SvtWpAgentNextChecked> {
-        const found: SvtWpAgentNextChecked = { userId: null, slot: null, record: null }
+        const found: SvtWpAgentNextChecked = { userId: null, user: null, slot: null, record: null }
         try {
             for (const key of requires) {
                 const check = this.checks.get(key)
@@ -146,18 +151,35 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
 
     // THE CHECKS OF #430
 
-    /** `user`, until #432: the header is there and is a user id. Whether that user exists is #432's. */
-    private checkUserHeader(input: SvtWpAgentNextCheckInput, found: SvtWpAgentNextChecked): SvtWpAgentNextRequestError | null {
+    /**
+     * `user`, until #432: a request without the header passes with no user; a header that is there must be a user id of a
+     * user that the DB agent has (401), or one that was read before while the DB agent does not answer (else 503). Only
+     * the read of the user returns a promise.
+     */
+    private checkUser(
+        input: SvtWpAgentNextCheckInput,
+        found: SvtWpAgentNextChecked,
+    ): SvtWpAgentNextRequestError | null | Promise<SvtWpAgentNextRequestError | null> {
         const header = input.context.userId
         if (header === undefined) {
-            return failure(EpicWpAgentReplyStatus.Unauthorized, TEXT.needsUser(input.type))
+            return null
         }
         const id = header === null ? null : svtWpAgentNextUserIdOf(header)
         if (id === null) {
             return failure(EpicWpAgentReplyStatus.Unauthorized, TEXT.badHeader)
         }
-        found.userId = id
-        return null
+        return this.users.find(id).then((read) => {
+            switch (read.kind) {
+                case 'unknown':
+                    return failure(EpicWpAgentReplyStatus.Unauthorized, TEXT.unknownUser(id))
+                case 'failed':
+                    return failure(EpicWpAgentReplyStatus.Unavailable, TEXT.userNotChecked(id))
+                case 'user':
+                    found.userId = id
+                    found.user = read.user
+                    return null
+            }
+        })
     }
 
     private checkToolRunning(state: Readonly<SvtWpAgentNextStateBody>): SvtWpAgentNextRequestError | null {

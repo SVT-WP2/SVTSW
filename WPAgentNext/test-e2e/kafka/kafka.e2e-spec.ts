@@ -7,7 +7,7 @@ import { EpicWpAgentState } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtKafkaHeader, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { svtWpAgentNextReplyProblems } from '../../src/modules/contract'
-import { fakeWpMachineOperatingData } from '../../src/modules/db/testing'
+import { fakeUser, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../src/modules/db/testing'
 import { SvtWpAgentNextReply } from '../../src/modules/dispatch'
 import { SvtWpAgentNextTestAgent } from '../utils'
 
@@ -345,7 +345,9 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
     })
 
     it('answers ExecuteCommand of 40 s (longer than a consumer session) exactly once, and GetState at once meanwhile', async () => {
-        const agent = await startAgent(MACHINE_E, undefined, { SVT_WP_AGENT_NEXT_TOOL_TESTING: 'true' })
+        const db = new SvtWpAgentNextFakeDbClient()
+        db.setUser(fakeUser())
+        const agent = await startAgent(MACHINE_E, db, { SVT_WP_AGENT_NEXT_TOOL_TESTING: 'true' })
         await waitUntilAnswered(MACHINE_E)
         await vi.waitFor(() => expect(agent.commands.everWorked).toBe(true), { timeout: 15_000 })
         const requestId = `wait-${RUN}`

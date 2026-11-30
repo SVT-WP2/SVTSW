@@ -91,6 +91,27 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             expect(data(await harness.send({ command: 'ShowStatus', params: null })).command).toBe('ShowStatus')
         })
 
+        it('runs a command without svt_userId with no user (userId null in operation and lastResult)', async () => {
+            const replying = harness.send({ command: 'ShowStatus', requestId: 'r-anonymous' }, { userId: undefined })
+            await harness.flush()
+            expect(harness.state.current.operation).toMatchObject({ requestId: 'r-anonymous', userId: null })
+
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool' }))
+
+            expect(data(await replying).command).toBe('ShowStatus')
+            expect(harness.state.current.lastResult).toMatchObject({ requestId: 'r-anonymous', userId: null, status: 'Success' })
+        })
+
+        it('refuses a user that the DB agent does not have (401) before anything goes to the tool', async () => {
+            expect(failure(await harness.send({ command: 'ShowStatus' }, { userId: '99' }))).toEqual({
+                status: 'Unauthorized',
+                code: 401,
+                message: 'Unknown user: 99',
+            })
+            expect(harness.tool.requests).toEqual([])
+            expect(harness.state.current.lastResult).toBeNull()
+        })
+
         it('refuses a requestId that was taken before (409), also when its first request was refused', async () => {
             harness.tool.answer = () => toolSuccess({ message: 'ok' })
 

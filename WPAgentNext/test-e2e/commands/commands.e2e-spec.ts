@@ -10,7 +10,7 @@ import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { svtWpAgentNextToolCommandWords } from '../../src/config'
 import { svtWpAgentNextReplyProblems } from '../../src/modules/contract'
-import { fakeWpMachine, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../src/modules/db/testing'
+import { fakeUser, fakeWpMachine, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../src/modules/db/testing'
 import { SvtWpAgentNextReply } from '../../src/modules/dispatch'
 import { SvtWpAgentNextTestAgent } from '../utils'
 
@@ -121,6 +121,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
 
     beforeAll(async () => {
         db.setMachine(machineName, fakeWpMachineOperatingData())
+        db.setUser(fakeUser())
         agent = await SvtWpAgentNextTestAgent.start(machineName, db, TOOL_ENV)
         agent.state.onChange(() => changes.push(agent.state.snapshot()))
         await ready()
@@ -361,6 +362,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
             process.env['WPTOOL_TEST_MACHINE'] = 'sim-over-tcp'
             process.env['WPTOOL_TEST_LOCK_DIR'] = lockDir
             record(first.port)
+            tcpDb.setUser(fakeUser())
             tcp = await SvtWpAgentNextTestAgent.start(tcpName, tcpDb, { ...TOOL_ENV, SVT_WP_AGENT_NEXT_TOOL_MOCK: 'false' })
             await ready(tcp)
             await vi.waitFor(() => expect(tcp?.role).toBe('active'), { timeout: 30_000, interval: 100 })

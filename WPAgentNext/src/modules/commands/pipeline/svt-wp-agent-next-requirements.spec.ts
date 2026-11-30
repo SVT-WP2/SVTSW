@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common'
 import { EpicUserRole, EpicWpAgentReplyStatus, EpicWpAgentRequirement } from 'svt-ts-types'
 import { EpicKafkaReplyStatus } from 'svt-ts-types/kafka'
 
-import { dbReply } from '../../db/testing'
+import { dbReply, fakeUser } from '../../db/testing'
 import { SvtWpAgentNextRequestError } from '../../dispatch'
 import describe_ from '../../mock/data/wptool-describe.json'
 
@@ -51,7 +51,7 @@ describe('SvtWpAgentNextRequirements', () => {
         harness = new SvtWpAgentNextPipelineHarness(svtWpAgentNextPipelineCommandList(describe_))
     })
 
-    it('enforces toolRunning, idle, machineRecord, connected and user (the form of the header); the others pass', async () => {
+    it('enforces user, toolRunning, idle, machineRecord and connected; the others pass', async () => {
         expect(harness.requirements.enforced).toEqual([R.User, R.ToolRunning, R.Idle, R.MachineRecord, R.Connected])
 
         await expect(outcome(harness.requirements.check(input(), [R.Role, R.Session, R.NoOldAgent, R.WaferLoaded, R.Aligned])))
@@ -63,8 +63,8 @@ describe('SvtWpAgentNextRequirements', () => {
         try {
             harness.requirements.onApplicationBootstrap()
             expect(warn).toHaveBeenCalledWith(
-                'Not enforced yet (they pass): role, session, noOldAgent, waferLoaded, aligned; of user only the form of the header '
-                + 'svt_userId',
+                'Not enforced yet (they pass): role, session, noOldAgent, waferLoaded, aligned; a request without svt_userId runs with '
+                + 'no user',
             )
         }
         finally {
@@ -72,23 +72,81 @@ describe('SvtWpAgentNextRequirements', () => {
         }
     })
 
-    it('user: 401 without the header, and for a header that is no user id; else the id is the sender', async () => {
+    describe('user', () => {
+
         const check = (userId: string | null | undefined) => harness.requirements.check(
             input({ context: { userId, correlationId: null, receivedAt: new Date() } }),
             [R.User],
         )
 
-        await expect(outcome(check(undefined))).resolves.toEqual({
-            status: EpicWpAgentReplyStatus.Unauthorized,
-            message: 'ExecuteCommand needs a user: send the header svt_userId',
+        /** The reads of users that the fake DB agent got. */
+        const userReads = () => harness.db.requests.filter(({ type }) => type === 'GetAllUsers')
+
+        afterEach(() => vi.restoreAllMocks())
+
+        it('lets a request without the header pass with no user, and reads nothing', async () => {
+            await expect(check(undefined)).resolves.toMatchObject({ userId: null, user: null })
+            expect(harness.db.requests).toEqual([])
         })
-        for (const header of [null, '', '0', '-3', '12.5', '012', 'ada', '2147483648']) {
-            await expect(outcome(check(header))).resolves.toEqual({
+
+        it('refuses a header that is no user id (401), and reads nothing', async () => {
+            for (const header of [null, '', '0', '-3', '12.5', '012', 'ada', '2147483648']) {
+                await expect(outcome(check(header))).resolves.toEqual({
+                    status: EpicWpAgentReplyStatus.Unauthorized,
+                    message: 'The header svt_userId must be a positive integer',
+                })
+            }
+            expect(harness.db.requests).toEqual([])
+        })
+
+        it('reads the user of the header from the DB agent (GetAllUsers by id, no header), and it is the sender', async () => {
+            await expect(check('12')).resolves.toMatchObject({ userId: 12, user: fakeUser() })
+
+            expect(userReads()).toEqual([{ type: 'GetAllUsers', data: { filter: { ids: [12] } }, options: {} }])
+        })
+
+        it('refuses a user that the DB agent does not have (401), and takes a new user at once', async () => {
+            await expect(outcome(check('13'))).resolves.toEqual({
                 status: EpicWpAgentReplyStatus.Unauthorized,
-                message: 'The header svt_userId must be a positive integer',
+                message: 'Unknown user: 13',
             })
-        }
-        await expect(check('2147483647')).resolves.toMatchObject({ userId: 2147483647 })
+
+            harness.db.setUser(fakeUser({ id: 13, login: 'max.example', name: 'Max Example' }))
+            await expect(check('13')).resolves.toMatchObject({ userId: 13 })
+        })
+
+        it('keeps a user for 30 s, then reads it again', async () => {
+            const now = Date.now()
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+            await check('12')
+            clock.mockReturnValue(now + 29_000)
+            await check('12')
+            expect(userReads()).toHaveLength(1)
+
+            clock.mockReturnValue(now + 30_000)
+            await check('12')
+            expect(userReads()).toHaveLength(2)
+        })
+
+        it('while the DB agent does not answer: a user read before counts as it was; one never read is 503', async () => {
+            const now = Date.now()
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+            await check('12')
+            clock.mockReturnValue(now + 60_000)
+            harness.db.ready = false
+
+            await expect(check('12')).resolves.toMatchObject({ userId: 12 })
+            await expect(outcome(check('14'))).resolves.toEqual({
+                status: EpicWpAgentReplyStatus.Unavailable,
+                message: 'The DB agent does not answer: the user 14 cannot be checked',
+            })
+
+            harness.db.ready = true
+            harness.db.answer('GetAllUsers', () => dbReply('GetAllUsersReply', EpicKafkaReplyStatus.BadRequest, null, 'No'))
+            await expect(outcome(check('14'))).resolves.toMatchObject({ status: EpicWpAgentReplyStatus.Unavailable })
+            await expect(check('12')).resolves.toMatchObject({ userId: 12 })
+        })
+
     })
 
     it('toolRunning: 503 while the tool does not run, with its last exit when there is one', async () => {
@@ -204,7 +262,7 @@ describe('SvtWpAgentNextRequirements', () => {
         // user comes first of all.
         harness.tool.running = false
         await expect(outcome(harness.requirements.check(
-            input({ context: { userId: undefined, correlationId: null, receivedAt: new Date() } }),
+            input({ context: { userId: 'ada', correlationId: null, receivedAt: new Date() } }),
             [R.User, R.ToolRunning],
         ))).resolves.toMatchObject({ status: EpicWpAgentReplyStatus.Unauthorized })
     })
@@ -222,11 +280,24 @@ describe('SvtWpAgentNextRequirements', () => {
     it('waits for nothing between the checks that need no await: none of them gives a promise', () => {
         harness.connect()
 
-        const running = harness.requirements.check(input(), [R.User, R.Session, R.ToolRunning, R.Idle, R.Connected])
+        const running = harness.requirements.check(
+            input({ context: { userId: undefined, correlationId: null, receivedAt: new Date() } }),
+            [R.User, R.Session, R.ToolRunning, R.Idle, R.Connected],
+        )
 
         // The slot is taken before the caller gets back control: nothing could come in between.
         expect(harness.slot.held).toBe(true)
-        return expect(running).resolves.toMatchObject({ userId: 12 })
+        return expect(running).resolves.toMatchObject({ userId: null })
+    })
+
+    it('waits for the read of the user, which comes before session, toolRunning and idle', async () => {
+        harness.connect()
+
+        const running = harness.requirements.check(input(), [R.User, R.Session, R.ToolRunning, R.Idle, R.Connected])
+
+        expect(harness.slot.held).toBe(false)
+        await expect(running).resolves.toMatchObject({ userId: 12 })
+        expect(harness.slot.held).toBe(true)
     })
 
     it('lets a later ticket replace a check', async () => {
