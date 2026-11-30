@@ -19,7 +19,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #412 T6 | not started | | needs the ITS3 owners |
 | #413 T7 | in review | [#422](https://github.com/SVT-WP2/SVTSW/pull/422), into `411-wp-tool-client` (then `405-wp-tool`) | `WPTool/`: the 5 settings and heights (`MoveChuckZ`, `MoveChuckSafePosition`, `SetContactHeight`, `SetChuckOvertravel`, `DisableOvertravel`), `wptool/commands/heights.py`; `describe` lists the 32 commands of step 1 |
 | #414 S2 | not planned yet | | only when the WPAgent owners agree |
-| #426 W1 (of #425) | in review | this pull request, into `405-wp-tool` | `WPTool/`: what a host needs: a lost connection is found after a failed request and in `ShowStatus` (closed, `status` event), `TCP_USER_TIMEOUT` of 30 s on Linux, the text of an early end, `ShowStatus { facts: false }`, `--no-log-file`, `needsConnection` in `describe`, the test command `_Sim` |
+| #426 W1 (of #425) | in review | [#440](https://github.com/SVT-WP2/SVTSW/pull/440), into `405-wp-tool` | `WPTool/`: what a host needs: a lost connection is found after a failed request and in `ShowStatus` (closed, `status` event), `TCP_USER_TIMEOUT` of 30 s on Linux, the text of an early end, `ShowStatus { facts: false }`, `--no-log-file`, `needsConnection` in `describe`, the test command `_Sim` |
 
 ## Changes to the tickets
 
