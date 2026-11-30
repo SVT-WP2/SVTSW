@@ -1,4 +1,8 @@
 // @vitest-environment node
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { EpicWpAgentCommand } from 'svt-ts-types'
@@ -20,6 +24,18 @@ import { svtWpAgentNextFakeToolCommand } from './testing'
  * `FlyToTheMoon`, which the agent does not know, and the test command `_Echo`), run as a child process as the agent does.
  */
 const savedEnv = { ...process.env }
+const folders: string[] = []
+
+/** The fake tool notes each of its starts (`FAKE_TOOL_START`): how many runs of `describe` there were. */
+function countDescribeRuns(): () => number {
+    const folder = mkdtempSync(join(tmpdir(), 'svt-wp-agent-next-429-'))
+    folders.push(folder)
+    const file = join(folder, 'starts.jsonl')
+    process.env['FAKE_TOOL_START'] = file
+    const runs = () => readFileSync(file, 'utf8').trim().split('\n')
+        .filter((line) => (JSON.parse(line) as { args: string[] }).args[0] === 'describe').length
+    return () => existsSync(file) ? runs() : 0
+}
 
 type Harness = {
     commands: SvtWpAgentNextToolCommands
@@ -69,6 +85,9 @@ afterEach(() => {
         if (!(key in savedEnv)) {
             delete process.env[key]
         }
+    }
+    for (const folder of folders.splice(0)) {
+        rmSync(folder, { recursive: true, force: true })
     }
 })
 
@@ -237,11 +256,34 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
     })
 
     it('runs one describe at a time', async () => {
+        const runs = countDescribeRuns()
         const { commands } = harness()
 
         await Promise.all([commands.refresh(), commands.refresh()])
 
         expect(commands.everWorked).toBe(true)
+        expect(runs()).toBe(1)
+    })
+
+    it('ends the run of describe that goes on at its stop, and runs none after it', async () => {
+        process.env['FAKE_TOOL_DESCRIBE'] = 'slow'
+        const runs = countDescribeRuns()
+        const { commands, tick, toolStarted } = harness()
+        const before = Date.now()
+        const going = commands.refresh()
+        await vi.waitFor(() => expect(runs()).toBe(1))
+
+        commands.stop()
+        await going
+        delete process.env['FAKE_TOOL_DESCRIBE']
+        await commands.refresh()
+        tick()
+        toolStarted(2)
+        await new Promise((resolve) => setTimeout(resolve, 300))
+
+        expect(Date.now() - before).toBeLessThan(5000)
+        expect(runs()).toBe(1)
+        expect(commands.everWorked).toBe(false)
     })
 
 })

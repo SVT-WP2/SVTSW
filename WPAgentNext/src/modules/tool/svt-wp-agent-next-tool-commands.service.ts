@@ -35,6 +35,7 @@ export class SvtWpAgentNextToolCommands implements OnApplicationShutdown {
     private worked = false
     private run: SvtWpAgentNextDescribeRun | null = null
     private failing = false
+    private stopped = false
 
     constructor(
         configService: ConfigService<SvtWpAgentNextConfig, true>,
@@ -68,8 +69,14 @@ export class SvtWpAgentNextToolCommands implements OnApplicationShutdown {
         return structuredClone(this.list)
     }
 
-    /** Runs `describe` and builds the list from it. One run at a time: a call while one runs waits for that one. */
+    /**
+     * Runs `describe` and builds the list from it. One run at a time: a call while one runs waits for that one. After
+     * {@link stop} it runs nothing (a tick or a start of the tool can still come during the stop of the agent).
+     */
     async refresh(): Promise<void> {
+        if (this.stopped) {
+            return
+        }
         if (this.run) {
             await this.run.result
             return
@@ -100,8 +107,9 @@ export class SvtWpAgentNextToolCommands implements OnApplicationShutdown {
         }
     }
 
-    /** Ends a run of `describe` that is still going (the stop of the agent). */
+    /** The stop of the agent: a run of `describe` that is still going ends, and no other one starts. */
     stop(): void {
+        this.stopped = true
         this.run?.cancel()
     }
 
