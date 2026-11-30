@@ -73,7 +73,10 @@ barrel. The whole app is `strict`.
   and run `npm install`; never delete the lockfile.
 - **A NestJS `ClientKafka` whose `connect()` failed keeps the failed promise** and answers every later `connect()` with
   it: the client of the DB agent builds a new `ClientKafka` for each attempt. It can send only once its consumer holds
-  its partition of the reply topic (`getConsumerAssignments()`).
+  its partition of the reply topic (`SvtWpAgentNextDbClient.isReady`).
+- **The DB client is often not ready when the instance becomes active** (both consumers join at the start at the same
+  time). A step that needs the DB on activation checks `isReady` and otherwise waits for `onReady`, as the read of the
+  machine's data does.
 - **NestJS's serializer sends a class instance as `[object Object]`** (it JSON-encodes plain objects and arrays only):
   send `{ type, data }` objects, or `JSON.stringify` a message class first.
 - **kafkajs starts again at the end of the topic after every rebalance** (the group has no stored offset): a request

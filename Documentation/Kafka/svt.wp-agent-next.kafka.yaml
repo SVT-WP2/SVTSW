@@ -57,7 +57,8 @@ info:
     - **A sender never uses a correlation id twice** (nor a `requestId`). The producer of a sender sends a record again
       when the answer of the broker was lost, so one request can be in the topic twice: the agent keeps the correlation
       ids of the requests that it took for its machine for 10 minutes (at most 1000), and drops a record with a known id
-      without a run and without a reply.
+      without a run and without a reply. The ids live in the memory of one run of one agent: a second copy that reaches
+      the topic only after a restart of the agent, or after the partition went to another instance, is not known there.
     - A request older than 30 s by the broker's time stamp is answered `Unavailable` (503), `The request is too old
       (<n> s): send it again`, and not run. One more than 30 s in the future is answered `Unavailable`, `The clocks of
       the broker and the agent differ by <n> s`.
@@ -86,7 +87,7 @@ info:
     | Status | `error.code` | When |
     |---|---|---|
     | `Success` | 0 | |
-    | `BadRequest` | 400 | the request, a parameter or an orientation is wrong (also from the tool); an unknown `type` (`Unknown request type: <type>`); `data` that is not an object |
+    | `BadRequest` | 400 | the request, a parameter or an orientation is wrong (also from the tool); an unknown `type` (`Unknown request type: <type>`). A record whose `data` is not an object names no machine: it gets no reply (see "Routing") |
     | `Unauthorized` | 401 | no `svt_userId`, a header that is not a user id, an unknown user |
     | `Forbidden` | 403 | the user is switched off, or the role is below the level of the command |
     | `NotFound` | 404 | an unknown command (also the tool's "not in the WP tool yet"), or the machine has no record in the DB |

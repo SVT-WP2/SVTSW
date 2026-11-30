@@ -191,6 +191,34 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     group (a second instance joining or leaving, a restart). The spec of a sender must wait until the agent answers.
   - **Windows**: `kill` of a Git Bash background job does not end its `node.exe`; end a local agent with
     `Stop-Process` (PowerShell). The pre-commit hook of a worktree lints nothing (#427): run `npm run lint` here by hand.
+- **#428 review.** No must-fix; the fixes are on the branch of [#444](https://github.com/SVT-WP2/SVTSW/pull/444), with
+  the findings in its "Review" section.
+  - **The DB client is often not ready when the instance becomes active.** At the start the consumer of requests and
+    the `ClientKafka` of the DB client join their groups at the same time; a local run showed the read of the
+    activation failing with `The DB client is not ready`, and the next read came 5 s later. Now
+    `SvtWpAgentNextDbClient` has `isReady` and `onReady(listener)`, and the reader reads again as soon as the client is
+    ready. **#432's close of the session of the last run on the first activation must do the same**: check `isReady`,
+    else wait for `onReady` (and still while active).
+  - **The DB client recovers from a dead consumer**: a crash makes it not ready until its consumer joins again; when
+    kafkajs does not start the consumer again (`restart: false`), the client is closed and a new one connects after 5 s.
+    `SvtWpAgentNextKafkaDbClient` builds its `ClientKafka` in `createClient` (a test gives a fake there); the client is a
+    subclass that hears the join (`setConsumerAssignments`) and the crash (`registerConsumerEventListeners`).
+  - The fake DB client: `ready` is a setter now; setting it back to `true` calls the listeners of `onReady`, as the real
+    client does.
+  - The broker harness: `SvtWpAgentNextTestAgent.start(name, null, env)` starts an agent with the **real** client of the
+    DB agent (and variables of `.env.test` overridden); `agent.state` is its state service. The Kafka spec plays the DB
+    agent for one machine (`answerAsDbAgent`): a later spec of the DB path can copy it. It also checks the settings of
+    the three topics.
+  - **A request whose copy comes late can run twice across a restart.** The correlation ids live in the memory of a
+    run: a second copy of a request (a sender's producer that sent again) that reaches the topic only after a restart of
+    the agent, or after a handover to another instance, is run there. Inherent to ids in memory; written into the
+    contract ("At most once") and `messages.md` ("Known limits").
+  - **The holder assigner**: a member that the broker dropped for silence and that rejoins still claims the partition;
+    with the new holder also claiming it, the first in sorted order gets it, so it can move back. Never to two members in
+    one generation. Two instances of one name across a broker restart on the e2e broker: the active one crashed with
+    `restart: true`, served again about 20 s later, the other one stayed standby.
+  - `tsc -p tsconfig.spec.json` is not part of CI (as in `DbAgentNext`) and still reports type errors in some specs of
+    #428 (`any` of log lines, the `KafkaMessage` of the record helper); the holder assigner spec was fixed.
 
 ## Facts
 

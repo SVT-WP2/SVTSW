@@ -62,7 +62,8 @@ What the state holds today:
 
 ## 4. The read of the machine's data
 
-At every tick of the state timer when no read is pending, and once when the instance becomes active, the agent sends
+At every tick of the state timer when no read is pending, once when the instance becomes active, and once when the
+client of the DB agent becomes able to send (while the instance is active), the agent sends
 `GetWpMachineOperatingData { wpMachineName }` to the DB agent ([its messages](../../DbAgentNext/docs/messages.md)) and
 waits at most `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`:
 
@@ -88,3 +89,10 @@ answers them `BadRequest` `Unknown request type: <type>`. Each ticket adds its s
 - A request produced while no agent of its machine runs, or in the moment of a restart or of a change of the group
   (a second instance joining or leaving), gets no reply: its sender times out.
 - Two instances with one machine name are a mistake of configuration: one serves, the other waits and says so.
+- The correlation ids that the agent took live in the memory of its run: a second copy of a request (a sender's
+  producer that sent again) that reaches the topic only after a restart of the agent, or after the partition went to
+  another instance, is run there. The producer of a sender sends again within seconds, so this needs a restart in
+  exactly that moment.
+- The first read of the DB at the start: the consumer of requests and the client of the DB agent join their groups at
+  the same time. When the instance becomes active before the client can send, that read fails with
+  `The DB client is not ready` (one state event says so), and the agent reads again as soon as the client can send.
