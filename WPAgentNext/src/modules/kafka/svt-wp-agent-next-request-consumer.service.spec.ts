@@ -25,10 +25,15 @@ const EVENTS = { GROUP_JOIN: 'consumer.group_join', CRASH: 'consumer.crash', STO
 /** A kafkajs consumer without a broker: it keeps the `eachMessage` of `run` and plays the events. */
 class FakeConsumer extends EventEmitter {
 
+    /** When set, `run` of the next consumers resolves only with it: the join takes that long. */
+    static joining?: Promise<void>
+
     readonly events = EVENTS
     readonly connect = vi.fn(() => Promise.resolve())
     readonly subscribe = vi.fn(() => Promise.resolve())
     readonly disconnect = vi.fn(() => Promise.resolve())
+    /** The agent never commits an offset: every test checks that this was never called. */
+    readonly commitOffsets = vi.fn(() => Promise.resolve())
     runConfig?: ConsumerRunConfig
 
     constructor(readonly config: Record<string, unknown>) {
@@ -37,7 +42,7 @@ class FakeConsumer extends EventEmitter {
 
     run(config: ConsumerRunConfig): Promise<void> {
         this.runConfig = config
-        return Promise.resolve()
+        return FakeConsumer.joining ?? Promise.resolve()
     }
 
     fire(event: string, payload: unknown): void {
@@ -121,6 +126,10 @@ describe('SvtWpAgentNextRequestConsumer', () => {
 
     afterEach(async () => {
         await service.stop()
+        FakeConsumer.joining = undefined
+        for (const consumer of consumers) {
+            expect(consumer.commitOffsets).not.toHaveBeenCalled()
+        }
         instance.onApplicationShutdown()
         vi.restoreAllMocks()
         vi.useRealTimers()
@@ -148,6 +157,24 @@ describe('SvtWpAgentNextRequestConsumer', () => {
             expect(consumer.config).toMatchObject({ groupId: 'svt-wp-agent-next.wpsim', sessionTimeout: 10_000 })
             expect(consumer.subscribe).toHaveBeenCalledWith({ topic: REQUEST_TOPIC, fromBeginning: false })
             expect(consumer.runConfig?.autoCommit).toBe(false)
+        })
+
+        it('disconnects a consumer that ends its join after the agent stopped', async () => {
+            await service.stop()
+            let join!: () => void
+            FakeConsumer.joining = new Promise<void>((resolve) => {
+                join = resolve
+            })
+            const starting = service.start()
+            await flush()
+            const late = consumers[consumers.length - 1]
+
+            await service.stop()
+            join()
+            await starting
+
+            // Once by the stop, once more when its join ended.
+            expect(late.disconnect).toHaveBeenCalledTimes(2)
         })
 
     })
@@ -336,6 +363,18 @@ describe('SvtWpAgentNextRequestConsumer', () => {
 
             expect(lines(warn)).toContainEqual('The reply to GetState could not be sent (broker away) [c-lost]')
             expect(handle).toHaveBeenCalledTimes(2)
+        })
+
+        it('logs a reply that JSON cannot write as one that cannot be sent, and keeps serving', async () => {
+            const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+            handle.mockResolvedValueOnce({ big: 10n })
+
+            await deliver(request('GetState', undefined, { kafka_correlationId: 'c-big' }))
+            await deliver(request('GetState'))
+
+            expect(lines(warn)).toContainEqual(expect.stringMatching(/^The reply to GetState could not be sent \(.*BigInt.*\) \[c-big]$/))
+            expect(error).not.toHaveBeenCalled()
+            expect(sent).toHaveLength(1)
         })
 
     })

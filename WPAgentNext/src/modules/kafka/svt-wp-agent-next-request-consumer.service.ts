@@ -142,6 +142,11 @@ export class SvtWpAgentNextRequestConsumer {
                 await consumer.disconnect().catch(() => undefined)
                 throw error
             }
+            if (this.consumer !== consumer) {
+                // The agent stopped (or a crash replaced this consumer) while it joined: it must not run on.
+                await consumer.disconnect().catch(() => undefined)
+                return
+            }
             this.logger.log(`Consuming ${SvtWpAgentNextKafka.TopicName.Request} for ${this.machineName} as group ${this.groupId}`)
         }, { logger: this.logger, everyMs: SVT_WP_AGENT_NEXT_RETRY_MS, isStopped: () => this.stopped, pause: this.pause })
     }
@@ -261,11 +266,12 @@ export class SvtWpAgentNextRequestConsumer {
             `${typeForLog(record.type)} → ${reply.status} in ${Date.now() - receivedAt.getTime()} ms user=${userForLog(record.userId)}`
             + correlationForLog(record.correlationId),
         )
-        const out = buildReplyRecord(record, reply)
-        if (!out) {
-            return
-        }
         try {
+            // Built inside the try: a value that JSON cannot write (a handler's mistake) is a reply that cannot be sent.
+            const out = buildReplyRecord(record, reply)
+            if (!out) {
+                return
+            }
             await this.producer.send(out)
         }
         catch (error) {

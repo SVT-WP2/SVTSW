@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { AssignerProtocol, Cluster, GroupMemberAssignment } from 'kafkajs'
 
-import { assignPartitions, svtWpAgentNextHolderAssigner } from './svt-wp-agent-next-holder-assigner'
+import { assignPartitions, SvtWpAgentNextGroupMemberClaim, svtWpAgentNextHolderAssigner } from './svt-wp-agent-next-holder-assigner'
 
 
 const TOPIC = 'svt.wp-agent-next.request'
@@ -18,19 +18,19 @@ describe('the holder assigner', () => {
     const partitions = [{ topic: TOPIC, partition: 0 }]
 
     it('leaves the partition with the member that holds it, whatever the order of the ids', () => {
-        const members = [{ memberId: 'a-new', holds: {} }, { memberId: 'z-old', holds: { [TOPIC]: [0] } }]
+        const members: SvtWpAgentNextGroupMemberClaim[] = [{ memberId: 'a-new', holds: {} }, { memberId: 'z-old', holds: { [TOPIC]: [0] } }]
 
         expect(decoded(assignPartitions(members, partitions))).toEqual({ 'a-new': {}, 'z-old': { [TOPIC]: [0] } })
     })
 
     it('gives a partition that nobody holds to the first member in sorted order', () => {
-        const members = [{ memberId: 'b', holds: {} }, { memberId: 'a', holds: {} }]
+        const members: SvtWpAgentNextGroupMemberClaim[] = [{ memberId: 'b', holds: {} }, { memberId: 'a', holds: {} }]
 
         expect(decoded(assignPartitions(members, partitions))).toEqual({ a: { [TOPIC]: [0] }, b: {} })
     })
 
     it('gives a partition that two claim (after a split of the network) to the first of them in sorted order', () => {
-        const members = [
+        const members: SvtWpAgentNextGroupMemberClaim[] = [
             { memberId: 'c', holds: { [TOPIC]: [0] } },
             { memberId: 'b', holds: { [TOPIC]: [0] } },
             { memberId: 'a', holds: {} },
@@ -41,7 +41,7 @@ describe('the holder assigner', () => {
 
     it('spreads more partitions round robin', () => {
         const more = [0, 1, 2].map((partition) => ({ topic: TOPIC, partition }))
-        const members = [{ memberId: 'a', holds: {} }, { memberId: 'b', holds: { [TOPIC]: [2] } }]
+        const members: SvtWpAgentNextGroupMemberClaim[] = [{ memberId: 'a', holds: {} }, { memberId: 'b', holds: { [TOPIC]: [2] } }]
 
         expect(decoded(assignPartitions(members, more))).toEqual({ a: { [TOPIC]: [0] }, b: { [TOPIC]: [1, 2] } })
     })
