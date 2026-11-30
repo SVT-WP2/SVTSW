@@ -138,6 +138,33 @@ describe('SvtWpAgentNextDbReader', () => {
         expect(events().at(-1)).toMatchObject({ db: { ok: true }, machine: { address: '192.0.2.10' } })
     })
 
+    it('reads as soon as the DB client gets ready when the read of the activation found it not ready', async () => {
+        db.setMachine('WPSIM', fakeWpMachineOperatingData())
+        db.ready = false
+        instance.assigned([0])
+        await flush()
+        expect(state.snapshot().db).toMatchObject({ ok: false, lastError: 'The DB client is not ready' })
+
+        db.ready = true
+        await flush()
+        // The change of the read makes its event in the next turn.
+        await flush()
+
+        expect(db.requests).toHaveLength(2)
+        expect(state.snapshot()).toMatchObject({ db: { ok: true, lastError: null }, machine: { address: '192.0.2.10' } })
+        expect(events().at(-1)).toMatchObject({ db: { ok: true }, machine: { address: '192.0.2.10' } })
+    })
+
+    it('reads nothing when the DB client gets ready while the instance is standby', async () => {
+        db.ready = false
+        instance.assigned([])
+
+        db.ready = true
+        await flush()
+
+        expect(db.requests).toEqual([])
+    })
+
     it('shows a changed address in the next state, with no restart', async () => {
         db.setMachine('WPSIM', fakeWpMachineOperatingData())
         instance.assigned([0])

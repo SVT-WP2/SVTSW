@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ClientKafka, KafkaOptions } from '@nestjs/microservices'
-import { logLevel, Partitioners } from 'kafkajs'
+import { ConsumerCrashEvent, ConsumerGroupJoinEvent, logLevel, Partitioners } from 'kafkajs'
 import { firstValueFrom, throwError, timeout } from 'rxjs'
 import { SvtDbAgentKafka, SvtKafkaHeader } from 'svt-ts-types/kafka'
 
@@ -17,6 +17,8 @@ import {
     SvtWpAgentNextDbRequestOptions,
 } from './svt-wp-agent-next-db-client'
 
+
+export type SvtWpAgentNextDbClientOptions = NonNullable<KafkaOptions['options']>
 
 /**
  * The options of the `ClientKafka` of the DB agent. The size limits are those of the BFF's clients of the DB agent
@@ -34,7 +36,7 @@ export function buildSvtWpAgentNextDbClientOptions(
     machineName: string,
     instanceId: string,
     brokers: string[],
-): NonNullable<KafkaOptions['options']> {
+): SvtWpAgentNextDbClientOptions {
     return {
         client: {
             clientId: svtWpAgentNextClientId(machineName),
@@ -55,13 +57,49 @@ export function buildSvtWpAgentNextDbClientOptions(
     }
 }
 
+/** What the DB client hears from the consumer of its `ClientKafka`. */
+export type SvtWpAgentNextDbClientConsumerEvents = {
+    /** The consumer joined its group; its assignments are set. */
+    joined: () => void
+    /** The consumer crashed: kafkajs starts it again when `restart` is true. */
+    crashed: (event: ConsumerCrashEvent) => void
+}
+
+/**
+ * A `ClientKafka` that tells its owner when its consumer joins its group (after NestJS has noted the partitions it holds)
+ * and when it crashes. NestJS listens to `GROUP_JOIN` with `setConsumerAssignments`, and adds its consumer listeners in
+ * `registerConsumerEventListeners`, before the consumer connects.
+ */
+class SvtWpAgentNextObservedClientKafka extends ClientKafka {
+
+    constructor(options: SvtWpAgentNextDbClientOptions, private readonly events: SvtWpAgentNextDbClientConsumerEvents) {
+        super(options)
+    }
+
+    protected override setConsumerAssignments(data: ConsumerGroupJoinEvent): void {
+        super.setConsumerAssignments(data)
+        this.events.joined()
+    }
+
+    protected override registerConsumerEventListeners(): void {
+        super.registerConsumerEventListeners()
+        const consumer = this._consumer
+        consumer?.on(consumer.events.CRASH, (event) => this.events.crashed(event))
+    }
+
+}
+
 /**
  * The client of the DB agent over Kafka: a NestJS `ClientKafka` on `svt.db-agent.request`. A `ClientKafka` cannot send
  * until its consumer holds a partition of its reply topic, so the client connects in the background, tries again every
- * 5 s, and never delays the start of the agent. A request before it is ready rejects with `The DB client is not ready`.
+ * 5 s, and never delays the start of the agent. A request before it is ready rejects with `The DB client is not ready`;
+ * once its consumer holds the partition it tells the listeners of `onReady`.
  *
- * A `ClientKafka` whose `connect()` failed keeps the failed promise (it answers every later `connect()` with it), so each
- * attempt builds a new client.
+ * - A `ClientKafka` whose `connect()` failed keeps the failed promise (it answers every later `connect()` with it), so
+ *   each attempt builds a new client.
+ * - A crash of its consumer makes it not ready until the consumer joins again. kafkajs starts a consumer again by itself
+ *   when the error can be retried; when it does not (`restart: false`), the client is closed and a new one connects
+ *   after 5 s, as the consumer of requests does.
  */
 @Injectable()
 export class SvtWpAgentNextKafkaDbClient extends SvtWpAgentNextDbClient {
@@ -74,7 +112,12 @@ export class SvtWpAgentNextKafkaDbClient extends SvtWpAgentNextDbClient {
     /** Names the consumer group of this run of the agent. */
     private readonly instanceId = randomUUID().slice(0, 8)
     private client?: ClientKafka
+    /** The consumer of the current client holds its partition of the reply topic, and has not crashed since. */
+    private ready = false
+    /** The consumer of the current client crashed and kafkajs does not start it again: the client must be replaced. */
+    private dead = false
     private stopped = true
+    private connecting = false
 
     constructor(configService: ConfigService<SvtWpAgentNextConfig, true>) {
         super()
@@ -84,8 +127,8 @@ export class SvtWpAgentNextKafkaDbClient extends SvtWpAgentNextDbClient {
     }
 
     /** The client is connected and its consumer holds its partition of the reply topic. */
-    get isReady(): boolean {
-        return this.client?.getConsumerAssignments()[SvtDbAgentKafka.TopicName.RequestReply] !== undefined
+    override get isReady(): boolean {
+        return this.client !== undefined && this.ready
     }
 
     override start(): void {
@@ -123,32 +166,98 @@ export class SvtWpAgentNextKafkaDbClient extends SvtWpAgentNextDbClient {
         ))
     }
 
+    /** Builds one `ClientKafka`; a test gives a fake. */
+    protected createClient(options: SvtWpAgentNextDbClientOptions, events: SvtWpAgentNextDbClientConsumerEvents): ClientKafka {
+        return new SvtWpAgentNextObservedClientKafka(options, events)
+    }
+
+    /**
+     * Connects a new client, every 5 s until it works or the agent stops; a client whose consumer is dead is closed
+     * first, 5 s before the next one. One loop at a time: a crash while it runs is seen by the loop.
+     */
     private async connect(): Promise<void> {
-        for (;;) {
-            if (this.stopped) {
-                return
-            }
-            const client = new ClientKafka(buildSvtWpAgentNextDbClientOptions(this.machineName, this.instanceId, this.brokers))
-            client.subscribeToResponseOf(SvtDbAgentKafka.TopicName.Request)
-            this.client = client
-            try {
-                await client.connect()
-                this.logger.log(
-                    `The client of the DB agent is connected; it can send once it holds ${SvtDbAgentKafka.TopicName.RequestReply}`,
-                )
-                return
-            }
-            catch (error) {
-                this.logger.warn(`The client of the DB agent could not connect (${errorText(error)}): trying again in 5 s`)
-                await this.drop()
-            }
-            await this.pause.wait(SVT_WP_AGENT_NEXT_RETRY_MS)
+        if (this.connecting) {
+            return
         }
+        this.connecting = true
+        try {
+            for (;;) {
+                if (this.dead) {
+                    await this.drop()
+                    await this.pause.wait(SVT_WP_AGENT_NEXT_RETRY_MS)
+                }
+                if (this.stopped) {
+                    return
+                }
+                const connected = await this.connectOnce()
+                if (connected && !this.dead) {
+                    return
+                }
+                if (!connected) {
+                    await this.pause.wait(SVT_WP_AGENT_NEXT_RETRY_MS)
+                }
+            }
+        }
+        finally {
+            this.connecting = false
+        }
+    }
+
+    private async connectOnce(): Promise<boolean> {
+        const options = buildSvtWpAgentNextDbClientOptions(this.machineName, this.instanceId, this.brokers)
+        const client: ClientKafka = this.createClient(options, {
+            joined: () => this.joined(client),
+            crashed: (event) => this.crashed(client, event),
+        })
+        client.subscribeToResponseOf(SvtDbAgentKafka.TopicName.Request)
+        this.client = client
+        this.ready = false
+        try {
+            await client.connect()
+            const later = this.ready ? '' : `; it can send once it holds ${SvtDbAgentKafka.TopicName.RequestReply}`
+            this.logger.log(`The client of the DB agent is connected${later}`)
+            return true
+        }
+        catch (error) {
+            this.logger.warn(`The client of the DB agent could not connect (${errorText(error)}): trying again in 5 s`)
+            await this.drop()
+            return false
+        }
+    }
+
+    /** Its consumer joined its group: ready when it holds the reply partition. */
+    private joined(client: ClientKafka): void {
+        if (client !== this.client) {
+            return
+        }
+        const wasReady = this.ready
+        this.ready = client.getConsumerAssignments()[SvtDbAgentKafka.TopicName.RequestReply] !== undefined
+        if (this.ready && !wasReady) {
+            this.logger.log(`The client of the DB agent can send: it holds ${SvtDbAgentKafka.TopicName.RequestReply}`)
+            this.notifyReady()
+        }
+    }
+
+    private crashed(client: ClientKafka, event: ConsumerCrashEvent): void {
+        if (client !== this.client) {
+            return
+        }
+        this.ready = false
+        const reason = errorText(event.payload.error)
+        if (event.payload.restart) {
+            this.logger.warn(`The consumer of the DB client crashed (${reason}): kafkajs starts it again`)
+            return
+        }
+        this.logger.error(`The consumer of the DB client crashed and kafkajs does not start it again (${reason}): a new client in 5 s`)
+        this.dead = true
+        void this.connect()
     }
 
     private async drop(): Promise<void> {
         const client = this.client
         this.client = undefined
+        this.ready = false
+        this.dead = false
         await client?.close()
             .catch((error: unknown) => this.logger.debug(`The client of the DB agent did not close cleanly: ${errorText(error)}`))
     }

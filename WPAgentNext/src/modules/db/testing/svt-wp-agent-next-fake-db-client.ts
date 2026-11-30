@@ -21,16 +21,34 @@ export type SvtWpAgentNextFakeDbAnswer = (request: SvtWpAgentNextFakeDbRequest) 
 
 /**
  * A client of the DB agent in memory, for tests and for the specs that need a broker but no DB agent. It records every
- * request. `ready` false makes it reject as the real client does before it can send. The machines that
+ * request. `ready` false makes it reject as the real client does before it can send; setting it back to true tells the
+ * listeners of `onReady`, as the real client does when its consumer gets its partition. The machines that
  * `GetWpMachineOperatingData` knows are set with {@link setMachine}; any other type is answered by {@link answer}, else
  * `BadRequest Unknown request type`.
  */
 export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
 
-    ready = true
     readonly requests: SvtWpAgentNextFakeDbRequest[] = []
+    private readyNow = true
     private readonly machines = new Map<string, EpicWpMachineOperatingData>()
     private readonly answers = new Map<string, SvtWpAgentNextFakeDbAnswer>()
+
+    /** False: every request rejects with `The DB client is not ready`. */
+    get ready(): boolean {
+        return this.readyNow
+    }
+
+    set ready(ready: boolean) {
+        const became = ready && !this.readyNow
+        this.readyNow = ready
+        if (became) {
+            this.notifyReady()
+        }
+    }
+
+    override get isReady(): boolean {
+        return this.readyNow
+    }
 
     /** The operating data of a machine by its name (compared without case); `null` removes it. */
     setMachine(name: string, data: EpicWpMachineOperatingData | null): void {

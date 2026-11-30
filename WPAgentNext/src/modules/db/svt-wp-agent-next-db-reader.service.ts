@@ -63,9 +63,10 @@ export function stateOfOperatingData(reply: SvtWpAgentNextDbReply, checkedAt: st
 
 /**
  * Reads the machine's data from the DB agent (`GetWpMachineOperatingData { wpMachineName }`) at every tick of the state
- * timer when no read is pending, and once when the instance becomes active. A standby instance reads nothing. The answer
- * is a normal change of the state. The address of the machine goes into the state document only: the agent keeps it
- * nowhere else (A3).
+ * timer when no read is pending, once when the instance becomes active, and once when the client of the DB agent becomes
+ * ready (at the start the consumer of requests and the client join their groups at the same time, so the read of the
+ * activation often finds the client not ready yet). A standby instance reads nothing. The answer is a normal change of
+ * the state. The address of the machine goes into the state document only: the agent keeps it nowhere else (A3).
  */
 @Injectable()
 export class SvtWpAgentNextDbReader implements OnModuleInit {
@@ -92,6 +93,7 @@ export class SvtWpAgentNextDbReader implements OnModuleInit {
     onModuleInit(): void {
         this.publisher.onTick(() => this.readIfActive())
         this.instance.onActive(() => this.readIfActive())
+        this.db.onReady(() => this.readIfActive())
     }
 
     /** Starts a read when the instance is active and none is pending; never waits for it. */

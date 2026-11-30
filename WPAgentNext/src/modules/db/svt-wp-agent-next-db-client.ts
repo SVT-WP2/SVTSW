@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import { EpicKafkaReplyMessage } from 'svt-ts-types/kafka'
 
 
@@ -17,10 +18,20 @@ export const SVT_WP_AGENT_NEXT_DB_NOT_READY = 'The DB client is not ready'
  * status, and rejects when there is no reply: the client is not ready (`The DB client is not ready`), or the DB agent did
  * not answer within `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`.
  *
+ * The client gets ready some time after the start, and can stop being ready (a crash of its consumer). A step that needs
+ * the DB as soon as it can (the first read of an active agent; #432's close of the session of the last run) waits for
+ * {@link onReady} when {@link isReady} is false.
+ *
  * `start` and `stop` belong to the start and the stop of the agent; a client that needs no connection keeps the empty
  * ones. The real client is `SvtWpAgentNextKafkaDbClient`; a fake for tests is in `testing/`.
  */
 export abstract class SvtWpAgentNextDbClient {
+
+    private readonly readyLogger = new Logger(SvtWpAgentNextDbClient.name)
+    private readonly readyListeners = new Set<() => void>()
+
+    /** The client can send a request now. */
+    abstract get isReady(): boolean
 
     /** Starts to connect in the background; it never delays the start of the agent. */
     start(): void {
@@ -28,6 +39,24 @@ export abstract class SvtWpAgentNextDbClient {
 
     stop(): Promise<void> {
         return Promise.resolve()
+    }
+
+    /** Called each time the client becomes ready to send. Returns the function that removes the listener. */
+    onReady(listener: () => void): () => void {
+        this.readyListeners.add(listener)
+        return () => this.readyListeners.delete(listener)
+    }
+
+    /** Tells the listeners of {@link onReady}; one that throws is logged and does not stop the others. */
+    protected notifyReady(): void {
+        for (const listener of [...this.readyListeners]) {
+            try {
+                listener()
+            }
+            catch (error) {
+                this.readyLogger.error('A listener of the DB client failed', error instanceof Error ? error.stack : String(error))
+            }
+        }
     }
 
     abstract request(type: string, data: Record<string, unknown>, options?: SvtWpAgentNextDbRequestOptions): Promise<SvtWpAgentNextDbReply>

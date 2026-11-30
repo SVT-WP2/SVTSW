@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 
 import { ClientKafka } from '@nestjs/microservices'
-import { Consumer, EachMessagePayload, IHeaders, Kafka, logLevel, Partitioners, Producer } from 'kafkajs'
+import { ConfigResourceTypes, Consumer, EachMessagePayload, IHeaders, Kafka, logLevel, Partitioners, Producer } from 'kafkajs'
 import { firstValueFrom, timeout, toArray } from 'rxjs'
 import { EpicWpAgentState } from 'svt-ts-types'
-import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
+import { SvtDbAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
+import { fakeWpMachineOperatingData } from '../../src/modules/db/testing'
 import { SvtWpAgentNextReply } from '../../src/modules/dispatch'
 import { SvtWpAgentNextTestAgent } from '../utils'
 
@@ -25,6 +26,8 @@ const RUN = randomUUID().slice(0, 6).toUpperCase()
 const MACHINE_A = `WPE2E-A-${RUN}`
 const MACHINE_B = `WPE2E-B-${RUN}`
 const MACHINE_C = `WPE2E-C-${RUN}`
+/** The machine of the agent with the real client of the DB agent; the spec answers its reads as the DB agent does. */
+const MACHINE_D = `WPE2E-D-${RUN}`
 const NO_AGENT = `WPE2E-NONE-${RUN}`
 
 /** How long a case waits for more replies, or for one that must not come. */
@@ -54,6 +57,9 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
     let producer: Producer
     let replyConsumer: Consumer
     let stateConsumer: Consumer
+    let dbAgentConsumer: Consumer
+    /** The reads of the machine's data that the spec answered as the DB agent, by machine name. */
+    const dbReads: string[] = []
     let agentA: SvtWpAgentNextTestAgent
 
     beforeAll(async () => {
@@ -61,6 +67,7 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
         agentA = await startAgent(MACHINE_A)
         producer = kafka.producer({ createPartitioner: Partitioners.DefaultPartitioner })
         await producer.connect()
+        dbAgentConsumer = await answerAsDbAgent()
         replyConsumer = await consume(SvtWpAgentNextKafka.TopicName.RequestReply, ({ message, partition }) => {
             const correlationId = message.headers?.[SvtWpAgentNextKafka.Header.CorrelationId]?.toString()
             if (correlationId && message.value) {
@@ -80,12 +87,50 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
         await producer?.disconnect()
         await replyConsumer?.disconnect()
         await stateConsumer?.disconnect()
+        await dbAgentConsumer?.disconnect()
     })
 
-    async function startAgent(machineName: string): Promise<SvtWpAgentNextTestAgent> {
-        const agent = await SvtWpAgentNextTestAgent.start(machineName)
+    async function startAgent(...args: Parameters<typeof SvtWpAgentNextTestAgent.start>): Promise<SvtWpAgentNextTestAgent> {
+        const agent = await SvtWpAgentNextTestAgent.start(...args)
         agents.push(agent)
         return agent
+    }
+
+    /**
+     * Plays the DB agent for `MACHINE_D` only: answers its `GetWpMachineOperatingData` as `svt-db-agent-next` does
+     * (to `kafka_replyTopic` and `kafka_replyPartition`, with the correlation id and `kafka_nest-is-disposed`). Another
+     * DB agent on the same broker (a local run of the DB agent's e2e) would answer `NotFound` for it as well.
+     */
+    async function answerAsDbAgent(): Promise<Consumer> {
+        const admin = kafka.admin()
+        await admin.connect()
+        await admin.createTopics({ topics: [{ topic: SvtDbAgentKafka.TopicName.Request, numPartitions: 1 }] })
+        await admin.disconnect()
+        return consume(SvtDbAgentKafka.TopicName.Request, ({ message }) => {
+            const request = JSON.parse(message.value?.toString() ?? '{}') as { type?: string; data?: { wpMachineName?: string } }
+            const headers = message.headers ?? {}
+            const replyTopic = headers[SvtWpAgentNextKafka.Header.ReplyTopic]?.toString()
+            if (request.type !== 'GetWpMachineOperatingData' || request.data?.wpMachineName !== MACHINE_D || !replyTopic) {
+                return
+            }
+            dbReads.push(request.data.wpMachineName)
+            void producer.send({
+                topic: replyTopic,
+                messages: [{
+                    partition: Number(headers[SvtWpAgentNextKafka.Header.ReplyPartition]?.toString() ?? 0),
+                    headers: {
+                        [SvtWpAgentNextKafka.Header.CorrelationId]: headers[SvtWpAgentNextKafka.Header.CorrelationId]?.toString() ?? '',
+                        [SvtWpAgentNextKafka.Header.NestIsDisposed]: Buffer.alloc(1),
+                    },
+                    value: JSON.stringify({
+                        type: 'GetWpMachineOperatingDataReply',
+                        status: 'Success',
+                        data: { entity: fakeWpMachineOperatingData() },
+                        error: { code: 0, message: '' },
+                    }),
+                }],
+            })
+        })
     }
 
     async function stopAgent(agent: SvtWpAgentNextTestAgent): Promise<void> {
@@ -239,6 +284,46 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
         expect(event.value.data.state).toMatchObject({ wpMachineName: MACHINE_A, db: { ok: true }, machine: null })
         const seqs = events.map((record) => record.value.data.state.seq)
         expect(seqs).toEqual([...seqs].sort((a, b) => a - b))
+    })
+
+    it('has created its topics with one partition, the broker\'s time stamps on requests and the retention of states', async () => {
+        const admin = kafka.admin()
+        await admin.connect()
+        try {
+            const topics = Object.values(SvtWpAgentNextKafka.TopicName)
+            const metadata = await admin.fetchTopicMetadata({ topics })
+            expect(metadata.topics.map(({ name, partitions }) => [name, partitions.length]).sort())
+                .toEqual(topics.map((topic) => [topic, 1]).sort())
+            const configs = await admin.describeConfigs({
+                includeSynonyms: false,
+                resources: topics.map((name) => ({ type: ConfigResourceTypes.TOPIC, name })),
+            })
+            const setting = (topic: string, name: string) => configs.resources.find((resource) => resource.resourceName === topic)
+                ?.configEntries.find((entry) => entry.configName === name)?.configValue
+            expect(setting(SvtWpAgentNextKafka.TopicName.Request, 'message.timestamp.type')).toBe('LogAppendTime')
+            expect(setting(SvtWpAgentNextKafka.TopicName.State, 'retention.ms')).toBe('3600000')
+            expect(setting(SvtWpAgentNextKafka.TopicName.State, 'segment.ms')).toBe('600000')
+        }
+        finally {
+            await admin.disconnect()
+        }
+    })
+
+    it('reads the machine with the real client of the DB agent as soon as that client can send, also right after the start', async () => {
+        // A period of 10 s: a first read that found the client not ready would wait that long for the next one.
+        const agent = await startAgent(MACHINE_D, null, { SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS: '10000' })
+        const deadline = Date.now() + 8000
+        while (!agent.state.snapshot().db.ok && Date.now() < deadline) {
+            await sleep(100)
+        }
+
+        expect(agent.role).toBe('active')
+        expect(agent.state.snapshot()).toMatchObject({
+            db: { ok: true, lastError: null },
+            machine: { id: 1, address: '192.0.2.10', port: 35555 },
+        })
+        expect(dbReads.length).toBeGreaterThan(0)
+        await stopAgent(agent)
     })
 
     it('runs the same record produced twice once, with one reply', async () => {

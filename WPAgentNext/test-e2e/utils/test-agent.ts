@@ -8,18 +8,20 @@ import { SvtWpAgentNextDbClient } from '../../src/modules/db'
 import { SvtWpAgentNextFakeDbClient } from '../../src/modules/db/testing'
 import { SvtWpAgentNextDispatcher } from '../../src/modules/dispatch'
 import { SvtWpAgentNextInstanceRole, SvtWpAgentNextInstanceService } from '../../src/modules/kafka'
+import { SvtWpAgentNextStateService } from '../../src/modules/state'
 
 
 /**
- * One agent in this process, as `main.ts` starts it, for one machine name, with the fake client of the DB agent and the
- * broker of `.env.test`. Several of them can run side by side: each has its own configuration.
+ * One agent in this process, as `main.ts` starts it, for one machine name, with the fake client of the DB agent (or the
+ * real one) and the broker of `.env.test`. Several of them can run side by side: each has its own configuration.
  */
 export class SvtWpAgentNextTestAgent {
 
     private constructor(
         readonly machineName: string,
         readonly app: INestApplication,
-        readonly db: SvtWpAgentNextFakeDbClient,
+        /** The fake client of the DB agent, or `null` when the agent uses the real one. */
+        readonly db: SvtWpAgentNextFakeDbClient | null,
     ) {
     }
 
@@ -31,15 +33,32 @@ export class SvtWpAgentNextTestAgent {
         return this.app.get(SvtWpAgentNextDispatcher)
     }
 
-    /** Starts an agent; resolves once its consumer of requests has joined its group. */
-    static async start(machineName: string, db = new SvtWpAgentNextFakeDbClient()): Promise<SvtWpAgentNextTestAgent> {
-        const config: SvtWpAgentNextConfig = createSvtWpAgentNextConfig({ ...process.env, SVT_WP_AGENT_NEXT_MACHINE_NAME: machineName })
-        const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    get state(): SvtWpAgentNextStateService {
+        return this.app.get(SvtWpAgentNextStateService)
+    }
+
+    /**
+     * Starts an agent; resolves once its consumer of requests has joined its group. `db`: the fake client of the DB
+     * agent, or `null` for the real client (`SvtWpAgentNextKafkaDbClient`, on the same broker). `env` overrides variables
+     * of `.env.test`.
+     */
+    static async start(
+        machineName: string,
+        db: SvtWpAgentNextFakeDbClient | null = new SvtWpAgentNextFakeDbClient(),
+        env: Record<string, string> = {},
+    ): Promise<SvtWpAgentNextTestAgent> {
+        const config: SvtWpAgentNextConfig = createSvtWpAgentNextConfig({
+            ...process.env,
+            ...env,
+            SVT_WP_AGENT_NEXT_MACHINE_NAME: machineName,
+        })
+        let builder = Test.createTestingModule({ imports: [AppModule] })
             .overrideProvider(ConfigService)
             .useValue(new ConfigService(config))
-            .overrideProvider(SvtWpAgentNextDbClient)
-            .useValue(db)
-            .compile()
+        if (db) {
+            builder = builder.overrideProvider(SvtWpAgentNextDbClient).useValue(db)
+        }
+        const moduleRef = await builder.compile()
         const app = moduleRef.createNestApplication({ logger: config.logLevels })
         await app.init()
         await app.get(SvtWpAgentNextLifecycle).start()
