@@ -33,6 +33,8 @@ ANSWERS = {
     "get_project Name": "ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW",
 }
 NO_ANSWER = ("*RCS 1", "*LOCAL")
+# The error code of an answer that refuses a command (any code but 0 is an error for the SENTIO library).
+REFUSED_CODE = 2
 
 
 def answer(line: str) -> str:
@@ -50,6 +52,8 @@ class FakeSentio:
         self.sock.listen(8)
         self.port = self.sock.getsockname()[1]
         self.silent = False
+        # The first word of a command -> the message of an error answer that SENTIO gives it (#426).
+        self.refused: dict[str, str] = {}
         self.lines: list[str] = []
         self._conns = []
         threading.Thread(target=self._accept, daemon=True).start()
@@ -88,6 +92,11 @@ class FakeSentio:
                     give_up.daemon = True
                     give_up.start()
                 if self.silent or line in NO_ANSWER:
+                    continue
+                refused = self.refused.get(line.split(" ", 1)[0])
+                if refused is not None:
+                    # An error code in the first field: the SENTIO library raises ProberException.
+                    conn.sendall(f"{REFUSED_CODE},0,{refused}\n".encode("ascii"))
                     continue
                 conn.sendall(f"0,0,{answer(line)}\n".encode("ascii"))
 
@@ -227,6 +236,46 @@ def test_a_sentio_that_hung_up_is_found_after_the_failed_request(engine, sentio,
     assert sink.events == [{"event": "status", "data": {"machine": {"address": "127.0.0.1", "port": sentio.port}, "proberConnected": False}}]
     assert engine.execute(Request(command="LocalMode")).error["code"] == 503
     assert engine.execute(Request(command="Initialize")).ok
+
+
+@pytest.mark.parametrize(
+    "command, refused, error",
+    [
+        # An Error reply.
+        ("_Move", "move_chuck_xy", True),
+        # A Success whose facts have an error (a failed read never fails the command).
+        ("LocalMode", "get_chuck_z", False),
+    ],
+)
+def test_a_request_that_sentio_refused_on_a_live_connection_keeps_it(engine, sentio, sink, command, refused, error):
+    """#426: after a request that went wrong on a live connection, the alive check of the real shared driver (select
+    and a peek) finds it alive: it stays open, the alive check sends nothing (only *LOCAL follows the refused command),
+    and no status event comes. The simulator's `is_alive` is a flag; this is the real one."""
+    assert engine.execute(Request(command="Initialize")).ok
+    sentio.wait_for("*LOCAL")
+    sink.events.clear()
+    count = len(sentio.lines)
+    sentio.refused[refused] = "SENTIO refused it"
+    reply = engine.execute(Request(command=command, params={"x": 15} if command == "_Move" else {}))
+    if error:
+        assert reply.error["code"] == 500 and "SENTIO refused it" in reply.error["message"], reply.error
+    else:
+        assert reply.ok, reply
+        assert [text.split(":")[0] for text in reply.data["facts"]["errors"]] == ["get_chuck_z"]
+    assert engine.connection.is_open
+    assert engine.state.proberConnected is True
+    assert sink.events == []
+    sentio.wait_for("*LOCAL", after=count)
+    time.sleep(0.2)
+    sent = sentio.lines[count:]
+    refused_at = next(i for i, line in enumerate(sent) if line.startswith(refused))
+    # Nothing between the refused command and *LOCAL but the queries of the facts that a Success reads after it.
+    assert sent[-1] == "*LOCAL" and sent.count("*LOCAL") == 1
+    if error:
+        assert sent[refused_at + 1:] == ["*LOCAL"]
+    # The connection works: the next request runs on it.
+    sentio.refused.clear()
+    assert engine.execute(Request(command="_Move", params={"x": 15})).ok
 
 
 def test_show_status_without_facts_sends_nothing_to_sentio(engine, sentio, sink):

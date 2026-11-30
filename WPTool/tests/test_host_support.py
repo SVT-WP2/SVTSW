@@ -16,12 +16,14 @@ import os
 import socket
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
 from conftest import SEAM, Listener, run_tool, write_config
 
 from wptool import connection as connection_module
+from wptool import driver as driver_module
 from wptool.config import Config
 from wptool.connection import UNACKNOWLEDGED_TIMEOUT_S, Connection
 from wptool.driver import Machine, MachineTimeout, lost_text, timeout_text
@@ -490,6 +492,85 @@ def test_the_connection_asks_for_the_limit(early):
     assert machine.answer_timeout_s == 900.0
     expected = UNACKNOWLEDGED_TIMEOUT_S if sys.platform.startswith("linux") else None
     assert machine.unacknowledged_timeout_s == expected
+
+
+class OptionsSocket:
+    """A socket that records its options; with `refuse`, setsockopt fails as on a system that lacks the option."""
+
+    def __init__(self, refuse: bool = False):
+        self.timeout: float | None = None
+        self.options: list[tuple[int, int, int]] = []
+        self.refuse = refuse
+
+    def settimeout(self, seconds):
+        self.timeout = seconds
+
+    def setsockopt(self, level, option, value):
+        if self.refuse:
+            raise OSError(errno.ENOPROTOOPT, os.strerror(errno.ENOPROTOOPT))
+        self.options.append((level, option, value))
+
+
+class OptionsDriver(SocketOnly):
+    """A driver with only a socket, and the two calls that the close of a connection makes."""
+
+    def local_mode(self):
+        pass
+
+    def disconnect(self):
+        pass
+
+
+# The number of TCP_USER_TIMEOUT on Linux.
+LINUX_TCP_USER_TIMEOUT = 18
+
+
+@pytest.fixture
+def as_on_linux(monkeypatch):
+    """The driver layer runs as on Linux, with the option of Linux: the tests of the option run on every system."""
+    monkeypatch.setattr(driver_module, "sys", types.SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(socket, "TCP_USER_TIMEOUT", LINUX_TCP_USER_TIMEOUT, raising=False)
+
+
+def test_on_linux_the_option_is_set_in_milliseconds_on_the_tcp_level(as_on_linux):
+    sock = OptionsSocket()
+    machine = Machine(OptionsDriver(sock), "192.0.2.10:35555")
+    assert machine.limit_answer_wait(900.0, UNACKNOWLEDGED_TIMEOUT_S) is True
+    assert sock.options == [(socket.IPPROTO_TCP, LINUX_TCP_USER_TIMEOUT, 30000)]
+    assert machine.unacknowledged_timeout_s == 30.0
+    # The read timeout is still the long one.
+    assert sock.timeout == 900.0 and machine.answer_timeout_s == 900.0
+
+
+def test_a_system_that_refuses_the_option_still_connects(as_on_linux, listener, log_file, caplog):
+    """An old kernel (or a sandbox) without TCP_USER_TIMEOUT: one warning, the 900 s limit, and the connection opens."""
+    caplog.set_level(logging.WARNING, logger="wptool.machine")
+    sock = OptionsSocket(refuse=True)
+    config = Config(log=str(log_file), machine=listener.machine)
+    connection = Connection(config, ToolState(), driver_factory=lambda where: OptionsDriver(sock))
+    try:
+        machine = connection.open(listener.machine)
+        assert connection.is_open and connection.state.proberConnected
+        assert sock.timeout == 900.0 and machine.answer_timeout_s == 900.0
+        assert machine.unacknowledged_timeout_s is None
+        lines = [r.getMessage() for r in caplog.records if r.name == "wptool.machine"]
+        assert len(lines) == 1 and lines[0].startswith("machine: TCP_USER_TIMEOUT could not be set on the socket: ")
+    finally:
+        connection.close()
+
+
+def test_the_connection_asks_for_the_30_s_on_every_system(as_on_linux, listener, log_file):
+    """`Connection.open` passes `UNACKNOWLEDGED_TIMEOUT_S` to the driver layer (on Windows the real option is not set,
+    so only this test sees it there)."""
+    sock = OptionsSocket()
+    config = Config(log=str(log_file), machine=listener.machine)
+    connection = Connection(config, ToolState(), driver_factory=lambda where: OptionsDriver(sock))
+    try:
+        machine = connection.open(listener.machine)
+        assert sock.options == [(socket.IPPROTO_TCP, LINUX_TCP_USER_TIMEOUT, 30000)]
+        assert machine.unacknowledged_timeout_s == UNACKNOWLEDGED_TIMEOUT_S
+    finally:
+        connection.close()
 
 
 # 4. The log file can be switched off
