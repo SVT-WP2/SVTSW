@@ -524,6 +524,25 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             expect(harness.state.current.lastResult).toMatchObject({ command: 'RestartTool', code: 503 })
         })
 
+        it('RestartTool does not start the tool again once the stop of the agent began during it (503)', async () => {
+            const terminate = harness.tool.terminate.bind(harness.tool)
+            const start = vi.spyOn(harness.tool, 'start')
+            harness.tool.terminate = async () => {
+                // The agent's stop begins while the tool ends.
+                harness.tool.stopping = true
+                await terminate()
+            }
+
+            expect(failure(await harness.send({ command: 'RestartTool' }))).toEqual({
+                status: 'Unavailable',
+                code: 503,
+                message: 'The agent stops: the tool is not started again',
+            })
+            expect(start).not.toHaveBeenCalled()
+            expect(harness.tool.running).toBe(false)
+            expect(harness.state.current.lastResult).toMatchObject({ command: 'RestartTool', code: 503 })
+        })
+
         it('refuses a parameter of RestartTool (400)', async () => {
             expect(failure(await harness.send({ command: 'RestartTool', params: { now: true } }))).toEqual({
                 status: 'BadRequest',
@@ -675,14 +694,46 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
 
             harness.instance.left()
 
+            // The tool process queues it behind the command in flight (one request at a time).
             expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
-            harness.tool.requests.forEach((request) => request.reply(toolSuccess({ message: 'done' })))
+            harness.tool.requests[0].reply(toolSuccess({ message: 'Moved' }))
             await running
+            // The end of the command while not active gives the machine back too: not twice.
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
+            harness.tool.requests[1].reply(toolSuccess({ message: 'Disconnected from mock:0' }))
         })
 
-        it('sends nothing when it was not connected', () => {
-            harness.instance.left()
+        it('gives the machine back after an Initialize that was in its checks when the instance stopped being active', async () => {
+            let answer!: () => void
+            const gate = new Promise<void>((resolve) => {
+                answer = resolve
+            })
+            harness.db.answer('GetWpMachineOperatingData', async () => {
+                await gate
+                return dbReply('GetWpMachineOperatingDataReply', EpicKafkaReplyStatus.Success, { entity: fakeWpMachineOperatingData() })
+            })
+            harness.tool.answer = (command) => command === 'Initialize'
+                ? toolSuccess({ message: 'Initialized mock:0', machine: { address: 'mock', port: 0 } })
+                : undefined
+            const initializing = harness.send({ command: 'Initialize' })
+            await harness.flush()
 
+            harness.instance.left()
+            expect(harness.tool.requests).toEqual([])
+
+            answer()
+            expect(data(await initializing).command).toBe('Initialize')
+            expect(harness.tool.commands).toEqual(['Initialize', 'Disconnect'])
+        })
+
+        it('sends nothing when it was not connected, nor once the stop of the tool began (its stop gives the machine back)', () => {
+            harness.instance.left()
+            expect(harness.tool.requests).toEqual([])
+
+            harness.instance.assigned([0])
+            harness.connect()
+            harness.tool.stopping = true
+            harness.instance.left()
             expect(harness.tool.requests).toEqual([])
         })
 

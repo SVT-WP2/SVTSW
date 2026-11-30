@@ -33,14 +33,16 @@ export function toolError(code: number, message: string): SvtWpAgentNextToolRepl
 
 /**
  * A stand-in of `SvtWpAgentNextToolProcess` in memory, for the unit specs of the commands (#430): the members that the
- * pipeline uses (`running`, `startCount`, `request`, `terminate`, `start`, `onReady`). It records every request; one is
- * answered at once by {@link answer}, else it waits until the spec answers it. {@link end} is the end of the tool: the
- * requests that wait are rejected as the real client rejects them.
+ * pipeline uses (`running`, `startCount`, `stopping`, `request`, `terminate`, `start`, `onReady`). It records every
+ * request; one is answered at once by {@link answer}, else it waits until the spec answers it. {@link end} is the end of
+ * the tool: the requests that wait are rejected as the real client rejects them.
  */
 export class SvtWpAgentNextFakeToolProcess {
 
     running = true
     startCount = 1
+    /** The stop of the agent has begun (`SvtWpAgentNextToolProcess.stopping`). */
+    stopping = false
     /** How often `terminate` was called. */
     terminated = 0
     /** `start` sends `ready` at once (in the next turn); false: the spec calls {@link ready}. */

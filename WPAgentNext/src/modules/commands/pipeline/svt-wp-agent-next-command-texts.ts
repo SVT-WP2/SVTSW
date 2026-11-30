@@ -39,6 +39,7 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     restarted: 'The tool was restarted',
     notReadyAfterRestart: (seconds: number) =>
         `The tool did not start again within ${seconds} s: the agent keeps starting it, and its log says why`,
+    agentStops: 'The agent stops: the tool is not started again',
     remoteMode: 'SENTIO may be left in remote mode: connect again, or give it back on its own screen.',
     // The state
     noAnswerSince: (since: string) => `The machine does not answer since ${since}`,

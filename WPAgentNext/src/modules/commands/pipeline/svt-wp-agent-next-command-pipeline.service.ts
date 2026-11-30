@@ -43,7 +43,7 @@ import Kafka = SvtWpAgentNextKafka
 
 /** What the pipeline uses of the tool process (a spec gives a fake with the same members). */
 export type SvtWpAgentNextToolPort =
-    Pick<SvtWpAgentNextToolProcess, 'running' | 'startCount' | 'request' | 'terminate' | 'start' | 'onReady'>
+    Pick<SvtWpAgentNextToolProcess, 'running' | 'startCount' | 'stopping' | 'request' | 'terminate' | 'start' | 'onReady'>
 
 /** What the pipeline uses of the command list of the tool. */
 export type SvtWpAgentNextCommandSource = Pick<SvtWpAgentNextToolCommands, 'everWorked' | 'commands'>
@@ -108,6 +108,8 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
     private restarting: Promise<SvtWpAgentNextToolReady | null> | null = null
     /** The starts of the tool whose run `RestartTool` ended: a command in flight there was cut by the restart. */
     private readonly restartedStarts = new Set<number>()
+    /** The `Disconnect` of an instance that is not active any more is on its way. */
+    private givingBack = false
 
     constructor(
         configService: ConfigService<SvtWpAgentNextConfig, true>,
@@ -384,6 +386,11 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
                 finishedAt: new Date().toISOString(),
             },
         })
+        if (!this.instance.isActive) {
+            // The instance stopped being active while this command held the slot: it may have connected (an
+            // Initialize that was still in its checks), so the machine is given back now.
+            this.giveBack()
+        }
     }
 
     /** {@link finish} with a refusal or a failure of the agent, thrown as the reply. */
@@ -411,7 +418,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         const ready = await this.restarting
         const operation: Operation = { requestId, command, userId: checked.userId }
         if (!ready) {
-            const message = TEXT.notReadyAfterRestart(this.settings.restartReadyMs / 1000)
+            const message = this.tool.stopping ? TEXT.agentStops : TEXT.notReadyAfterRestart(this.settings.restartReadyMs / 1000)
             this.setLastResult(operation, EpicWpAgentReplyStatus.Unavailable, message, [])
             throw SvtWpAgentNextRequestError.unavailable(message)
         }
@@ -424,6 +431,11 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         this.restartedStarts.add(this.tool.startCount)
         this.logger.warn('RestartTool: the tool is ended and started again')
         await this.tool.terminate()
+        if (this.tool.stopping) {
+            // The stop of the agent began meanwhile: a new run of the tool would outlive it.
+            this.logger.warn('RestartTool: the agent stops, so the tool is not started again')
+            return null
+        }
         let off: () => void = () => undefined
         let timer: NodeJS.Timeout | undefined
         const ready = new Promise<SvtWpAgentNextToolReady | null>((resolve) => {
@@ -453,13 +465,17 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
     // STANDBY
 
     /**
-     * The instance stopped being active (#428: it gets no more requests): when the tool is connected, `Disconnect`, so
-     * that the machine is given back. The tool takes one request at a time, so it goes after the command in flight.
+     * The instance is not the active one (#428: it gets no more requests): when the tool is connected, `Disconnect`, so
+     * that the machine is given back. Called when the instance stops being active, and at the end of every command while
+     * it is not: a command that held the slot at that moment (an `Initialize` still in its checks) may connect after it.
+     * The tool takes one request at a time, so a `Disconnect` goes after the command in flight. Nothing is sent while one
+     * is on its way, nor once the stop of the tool began (its `Shutdown`, or the end of its input, gives the machine back).
      */
     private giveBack(): void {
-        if (!this.state.current.connection.connected || !this.tool.running) {
+        if (this.givingBack || this.tool.stopping || !this.state.current.connection.connected || !this.tool.running) {
             return
         }
+        this.givingBack = true
         this.logger.warn(`This instance does not serve ${this.machineName} any more: Disconnect, so that the machine is given back`)
         this.tool.request(SvtWpAgentNextAgentCommand.Disconnect)
             .then((reply) => {
@@ -468,6 +484,9 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
                 }
             })
             .catch((error: unknown) => this.logger.warn(`Disconnect: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(() => {
+                this.givingBack = false
+            })
     }
 
 }
