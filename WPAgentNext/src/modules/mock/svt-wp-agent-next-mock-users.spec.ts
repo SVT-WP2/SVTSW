@@ -3,8 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { svtWpAgentNextUserIdOf } from '../dispatch'
+
 import { createSvtWpAgentNextMockConfig } from './svt-wp-agent-next-mock-config'
-import { SvtWpAgentNextMockUsers, svtWpAgentNextUserIdOf } from './svt-wp-agent-next-mock-users'
+import { SvtWpAgentNextMockUsers } from './svt-wp-agent-next-mock-users'
 
 
 describe('SvtWpAgentNextMockUsers', () => {

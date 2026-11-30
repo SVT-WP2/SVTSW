@@ -24,7 +24,7 @@ import {
     SvtWpAgentNextAgentCommand,
     SvtWpAgentNextCommandList,
 } from '../commands'
-import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../dispatch'
+import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError, svtWpAgentNextUserIdOf } from '../dispatch'
 import { SvtWpAgentNextInstanceService } from '../kafka'
 import { SvtWpAgentNextStateChange, SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../state'
 
@@ -38,7 +38,7 @@ import { SvtWpAgentNextMockConfig } from './svt-wp-agent-next-mock-config'
 import { SvtWpAgentNextMockDb, SvtWpAgentNextMockDbError, SvtWpAgentNextMockSession } from './svt-wp-agent-next-mock-db'
 import { SvtWpAgentNextMockMachine, SvtWpAgentNextMockToolEnded } from './svt-wp-agent-next-mock-machine'
 import { checkSvtWpAgentNextMockParams, SvtWpAgentNextMockToolCode, SvtWpAgentNextMockToolError } from './svt-wp-agent-next-mock-params'
-import { SvtWpAgentNextMockUser, SvtWpAgentNextMockUsers, svtWpAgentNextUserIdOf } from './svt-wp-agent-next-mock-users'
+import { SvtWpAgentNextMockUser, SvtWpAgentNextMockUsers } from './svt-wp-agent-next-mock-users'
 
 
 import Kafka = SvtWpAgentNextKafka

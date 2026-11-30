@@ -11,7 +11,7 @@ import {
 
 import { SvtWpAgentNextConfig } from '../../../config'
 import { SvtWpAgentNextDbReader } from '../../db'
-import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../../dispatch'
+import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError, svtWpAgentNextUserIdOf } from '../../dispatch'
 import { SvtWpAgentNextStateBody, SvtWpAgentNextStateService } from '../../state'
 import { svtWpAgentNextExitText, SvtWpAgentNextToolProcess } from '../../tool'
 import { SvtWpAgentNextUsers } from '../../users'
@@ -56,15 +56,6 @@ export type SvtWpAgentNextCheck = (
     state: Readonly<SvtWpAgentNextStateBody>,
     found: SvtWpAgentNextChecked,
 ) => SvtWpAgentNextRequestError | null | Promise<SvtWpAgentNextRequestError | null>
-
-/** The header `svt_userId`: a positive integer up to 2147483647 in plain decimal form (the rule of the request log). */
-const USER_ID = /^[1-9][0-9]{0,9}$/
-const MAX_USER_ID = 2147483647
-
-/** A user id of the header `svt_userId`, or `null` when the text is not one. */
-export function svtWpAgentNextUserIdOf(header: string): number | null {
-    return USER_ID.test(header) && Number(header) <= MAX_USER_ID ? Number(header) : null
-}
 
 function failure(status: EpicWpAgentReplyStatus, message: string): SvtWpAgentNextRequestError {
     return new SvtWpAgentNextRequestError(status, message)
