@@ -844,7 +844,8 @@ matches: no write resets it. An unload leaves no current load, so no alignment.
 - `CloseWpAgentSession`: `closedByUserId` is the user of the request, or `NULL` for a request without the header (the
   WP agent's own close after a restart). `TakenOver` is not a reason that it takes. A closed session stays closed; the
   machine can be opened again.
-- The database stamps `openedAt`, `closedAt` and `alignedAt` (`CURRENT_TIMESTAMP`).
+- The database stamps `openedAt`, `closedAt` and `alignedAt` in UTC (`now() AT TIME ZONE 'utc'`), whatever the
+  `TimeZone` of the database ([database-schema.md §1](database-schema.md#1-conventions)).
 - The database keeps one open session per machine (the unique index `WpAgentSession_machineId_open_idx`), and
   `closedAt` and `closeReason` together (the check `WpAgentSession_closed_check`;
   [database-schema.md §4.7](database-schema.md#47-wpagentsession)).

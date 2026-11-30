@@ -52,6 +52,9 @@ What a ticket did differently from its text, and why. Later tickets build on wha
 - `npm run db:schema:update:dump` compares an index by its name only (MikroORM 7.2.8): a changed column or `WHERE`
   of `WpAgentSession_machineId_open_idx` would not show. The e2e spec tests both rules of `WpAgentSession` on the
   database (`database-schema.md` §9 says so).
+- The review (#443), on the owner's answer: `openedAt`, `closedAt` and `alignedAt` are stamped with
+  `now() AT TIME ZONE 'utc'`, not `CURRENT_TIMESTAMP` as the ticket said ("as `SvtUser.createdAt`"), so that they are
+  UTC whatever the `TimeZone` of the database. The columns stay `timestamp without time zone`.
 
 ## Notes for later tickets
 
@@ -82,8 +85,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     wafer probe machine <id>` (a wrong, closed or unknown session, or any `sessionId` while none is open). After a
     take-over by another user, the old owner's writes get the third text.
   - The five writes of a machine run one at a time (`pg_advisory_xact_lock(427, machineId)`). The times are stamped by
-    the database (`CURRENT_TIMESTAMP` into `timestamp`), so they are UTC only while the database's `TimeZone` is UTC,
-    as for `SvtUser.createdAt`.
+    the database in UTC (`now() AT TIME ZONE 'utc'`), whatever its `TimeZone` (#427 review, below).
   - `GetAllEnums` returns the new type `wpAgentSessionCloseReason`. A new enum type must also be added to the list of
     `UI/apps/epic-measure-api/test-e2e/enums/enums.e2e-spec.ts`, else the BFF e2e fails. `EpicEnumName` of the UI does
     not list it.
@@ -103,12 +105,18 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - The session and alignment replies give the user ids only (`userId`, `closedByUserId`, `alignedByUserId`), not the
     names that history rows and tests give. The WP agent reads a name with the users messages when it shows one
     (#432).
-  - **Open: the time zone of the time stamps.** `openedAt`, `closedAt` and `alignedAt` are `CURRENT_TIMESTAMP` written
-    into `timestamp without time zone`: PostgreSQL stores the wall time of the session's `TimeZone`, and the DB agent
-    sends every such value as UTC (`…Z`). On a database whose `TimeZone` is not UTC they are off by its offset (under
-    `Europe/Zurich`, `current_timestamp::timestamp` gives 13:51 when UTC is 12:51). The local Docker database is
-    `Etc/UTC`; prod uses a PostgreSQL on its host, whose zone the review could not see. `SvtUser.createdAt` and
-    `SvtTestList.createdAt` have the same dependence. A question to the owner in #442.
+  - **The time zone of the time stamps (answered by the owner: "Yes, UTC now").** `CURRENT_TIMESTAMP` written into
+    `timestamp without time zone` stores the wall time of the session's `TimeZone`, and the DB agent sends every such
+    value as UTC (`…Z`): under `Europe/Zurich`, `current_timestamp::timestamp` gives 13:51 when UTC is 12:51. So
+    `openedAt`, `closedAt` and `alignedAt` now take `now() AT TIME ZONE 'utc'` (`SVT_DB_UTC_NOW_SQL`: the defaults of
+    migration 7 and the close), and `test-e2e/wp-agent/wp-agent-time-zone.e2e-spec.ts` checks them with the agent's
+    connections in `Europe/Zurich` (`PGOPTIONS='-c TimeZone=Europe/Zurich'`, which `pg` reads for every new
+    connection). A new time stamp that the database sets uses `SVT_DB_UTC_NOW_SQL` too.
+  - **Still open, for a ticket of its own:** the older stamps `SvtUser.createdAt` and `SvtTestList.createdAt` still
+    take `CURRENT_TIMESTAMP`, so they hold UTC only while the database's `TimeZone` is UTC. Prod uses a PostgreSQL on
+    its host, whose zone the review could not see. They were not changed here.
+  - A database that ran migration 7 before this change (the private e2e databases of the #427 worktrees) keeps the old
+    defaults, and `npm run db:schema:update:dump` then shows them: recreate such a database.
 
 ## Facts
 

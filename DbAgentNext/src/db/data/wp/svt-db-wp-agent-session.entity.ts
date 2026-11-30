@@ -13,11 +13,20 @@ export const SVT_DB_WP_AGENT_SESSION_TAKEN_OVER = 'TakenOver'
 export const SVT_DB_WP_AGENT_SESSION_AGENT_RESTART = 'AgentRestart'
 
 /**
+ * The SQL of the time now in UTC, for the time stamps of the WP agent (`openedAt`, `closedAt`, `alignedAt`): the
+ * default of two columns and the value of a close. It is UTC whatever the `TimeZone` of the server or of the
+ * connection: `CURRENT_TIMESTAMP` into a `timestamp` column would store the wall time of that zone, and the agent
+ * reads every `timestamp` as UTC. The text is the form in which PostgreSQL 17 keeps the default of migration 7
+ * (`now() AT TIME ZONE 'utc'`), so that the schema diff finds no change.
+ */
+export const SVT_DB_UTC_NOW_SQL = '(now() AT TIME ZONE \'utc\'::text)'
+
+/**
  * `main."WpAgentSession"`: one session of the WP agent that holds a wafer probe machine (ticket #427, decision A10
  * of #425). A session is open while `closedAt` is `NULL`; the unique index `WpAgentSession_machineId_open_idx` keeps
  * at most one open session per machine, and the check `WpAgentSession_closed_check` keeps `closedAt` and
  * `closeReason` both `NULL` or both set. Rows are never deleted. `openedAt` and `closedAt` are
- * `timestamp without time zone`, UTC, stamped by the database.
+ * `timestamp without time zone`, stamped by the database in UTC (`SVT_DB_UTC_NOW_SQL`).
  */
 @Entity({ tableName: 'WpAgentSession' })
 @Check({ name: 'WpAgentSession_closed_check', expression: '("closedAt" IS NULL) = ("closeReason" IS NULL)' })
@@ -52,7 +61,7 @@ export class SvtDbWpAgentSessionEntity {
     @Property({ type: 'string', length: 50 })
     process!: string
 
-    @Property({ type: 'datetime', columnType: 'timestamp', defaultRaw: 'CURRENT_TIMESTAMP' })
+    @Property({ type: 'datetime', columnType: 'timestamp', defaultRaw: SVT_DB_UTC_NOW_SQL })
     openedAt!: Date
 
     @Property({ type: 'datetime', columnType: 'timestamp', nullable: true })

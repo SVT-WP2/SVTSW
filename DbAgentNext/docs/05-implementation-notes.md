@@ -237,8 +237,10 @@ Implementation details behind the decisions of [01 §6](01-behaviour-decisions.m
   - What a write decides on is read after the lock with `refresh: true`. The request's identity map can hold an
     entity read before the lock (the handler's own check of the machine), and `transactional` forks it with its
     identity map; a `findOne` by id answers from the map without a query.
-  - The database stamps `openedAt`, `closedAt` and `alignedAt`: an insert takes the default, and a close is
-    `em.nativeUpdate(…, { closedAt: raw('CURRENT_TIMESTAMP'), … })`, before the insert of a take-over (the unique
+  - The database stamps `openedAt`, `closedAt` and `alignedAt` in UTC (`SVT_DB_UTC_NOW_SQL`, `now() AT TIME ZONE
+    'utc'`, whatever the `TimeZone` of the server or of the connection; `test-e2e/wp-agent/wp-agent-time-zone`
+    checks it in `Europe/Zurich`): an insert takes the default, and a close is
+    `em.nativeUpdate(…, { closedAt: raw(SVT_DB_UTC_NOW_SQL), … })`, before the insert of a take-over (the unique
     index on the open rows checks each statement). A `Date` of Node is not written.
   - `findOperatingData` reads in `em.transactional(…, { isolationLevel: IsolationLevel.REPEATABLE_READ, readOnly: true })`.
   - The e2e spec puts two requests in a known order behind a table lock (`lock table … in share mode` in a test

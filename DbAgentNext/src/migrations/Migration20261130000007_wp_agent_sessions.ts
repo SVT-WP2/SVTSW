@@ -12,6 +12,11 @@ import { Migration } from '@mikro-orm/migrations'
  * - `WpAgentWaferAlignment`: one row per successful alignment, pointing to the load row (`WaferLoadedInMachine.id`)
  *   it was made for. The index `WpAgentWaferAlignment_waferLoadId_id_idx` serves "the newest alignment of a load".
  *
+ * The time stamps `openedAt` and `alignedAt` default to `now() AT TIME ZONE 'utc'`, the time in UTC whatever the
+ * `TimeZone` of the server or of the connection: `CURRENT_TIMESTAMP` into a `timestamp` column would store the wall
+ * time of that zone, and the agent reads every `timestamp` as UTC. PostgreSQL 17 keeps the default as
+ * `(now() AT TIME ZONE 'utc'::text)`, the text of `SVT_DB_UTC_NOW_SQL` of the entities.
+ *
  * Every foreign key is `DEFERRABLE` and has no action, as every foreign key of the schema. The migration only adds:
  * no row of another table is read or changed, and the previous release, which never names the new type and tables,
  * keeps working. Every step is guarded, so it is a no-op where its change is already there. Schema:
@@ -32,7 +37,7 @@ export class Migration20261130000007_wp_agent_sessions extends Migration {
                 "machineId" integer NOT NULL,
                 "userId" integer NOT NULL,
                 process varchar(50) NOT NULL,
-                "openedAt" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                "openedAt" timestamp NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
                 "closedAt" timestamp NULL,
                 "closeReason" main."wpAgentSessionCloseReason" NULL,
                 "closedByUserId" integer NULL,
@@ -58,7 +63,7 @@ export class Migration20261130000007_wp_agent_sessions extends Migration {
                 "alignmentProject" varchar(255) NOT NULL,
                 "alignDieCol" integer NOT NULL,
                 "alignDieRow" integer NOT NULL,
-                "alignedAt" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                "alignedAt" timestamp NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
                 "alignedByUserId" integer NULL,
                 CONSTRAINT "WpAgentWaferAlignment_pkey" PRIMARY KEY (id),
                 CONSTRAINT "WpAgentWaferAlignment_waferLoadId_fkey" FOREIGN KEY ("waferLoadId")

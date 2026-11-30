@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common'
 
 import { escapeLike } from '../common'
 
-import { SVT_DB_WP_AGENT_SESSION_TAKEN_OVER, SvtDbWpAgentSessionEntity } from './svt-db-wp-agent-session.entity'
+import { SVT_DB_UTC_NOW_SQL, SVT_DB_WP_AGENT_SESSION_TAKEN_OVER, SvtDbWpAgentSessionEntity } from './svt-db-wp-agent-session.entity'
 import { SvtDbWpAgentWaferAlignmentEntity } from './svt-db-wp-agent-wafer-alignment.entity'
 import { SvtDbWpMachineEntity } from './svt-db-wp-machine.entity'
 import { SVT_DB_WP_WAFER_LOADED, SvtDbWpWaferLoadedInMachineEntity } from './svt-db-wp-wafer-loaded-in-machine.entity'
@@ -161,7 +161,7 @@ function findAlignment(em: EntityManager, waferLoadId: number): Promise<SvtDbWpA
  * The sessions of the WP agent that hold a wafer probe machine, and the alignments of a loaded wafer (ticket #427). The
  * agent checks no role and decides nothing about who may hold a machine: it keeps the rows and the rules that keep
  * them consistent. Every write takes the lock of the machine first (`lockWpMachine`) and reads what it decides on
- * inside its transaction, after the lock. Times (`openedAt`, `closedAt`, `alignedAt`) are stamped by the database.
+ * inside its transaction, after the lock. Times (`openedAt`, `closedAt`, `alignedAt`) are stamped by the database, in UTC.
  */
 @Injectable()
 export class SvtDbWpAgentRepository {
@@ -268,10 +268,10 @@ export class SvtDbWpAgentRepository {
 
 }
 
-/** Closes a session row now (`CURRENT_TIMESTAMP` of the database), with its reason and the user who closed it. */
+/** Closes a session row now (the database's time in UTC, `SVT_DB_UTC_NOW_SQL`), with its reason and who closed it. */
 async function closeSessionRow(em: EntityManager, id: number, reason: string, closedByUserId: number | null): Promise<void> {
     await em.nativeUpdate(SvtDbWpAgentSessionEntity, { id }, {
-        closedAt: raw<Date>('CURRENT_TIMESTAMP'),
+        closedAt: raw<Date>(SVT_DB_UTC_NOW_SQL),
         closeReason: reason,
         closedByUser: closedByUserId,
     })

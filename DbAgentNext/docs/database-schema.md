@@ -40,7 +40,10 @@ database (PostgreSQL 17.7): 36 tables of the domain, 23 enum types and 46 foreig
   In the tables below, the type is written `enum <name>`.
 - **Dates and times.** A `date` column has day resolution. The seven `timestamp` columns (three of `SvtTestList`,
   `createdAt` of `SvtUser`, `openedAt` and `closedAt` of `WpAgentSession`, `alignedAt` of `WpAgentWaferAlignment`)
-  are `timestamp without time zone` and hold UTC.
+  are `timestamp without time zone` and hold UTC. The database stamps four of them. The three of the WP agent take
+  `now() AT TIME ZONE 'utc'`, the time in UTC whatever the `TimeZone` of the server or of the connection.
+  `SvtTestList.createdAt` and `SvtUser.createdAt` take `CURRENT_TIMESTAMP`, which a `timestamp` column stores as the
+  wall time of the session's `TimeZone`: they hold UTC only while that zone is UTC.
 - **JSON documents.** `WaferTypeMap.waferMap`, `Equipment.specification` and `WaferProbeProject.local2GlobalMap`
   are `json` (not `jsonb`). The two `configBody` columns are `text`, so they can hold JSON5 too. In all five, the agent stores the text that
   the client sent and returns the same text.
@@ -471,8 +474,8 @@ take over a session is the WP agent's decision.
 | `machineId` | `integer` | no |  | FK → `WaferProbeMachine.id` | The machine. |
 | `userId` | `integer` | no |  | FK → `SvtUser.id` | The owner: the user of the request that opened the session. |
 | `process` | `varchar(50)` | no |  |  | What the owner runs, for example `Manual`. Stored trimmed. |
-| `openedAt` | `timestamp` | no | `CURRENT_TIMESTAMP` |  | When the session was opened, UTC. The database sets it. |
-| `closedAt` | `timestamp` | yes |  |  | When the session was closed, UTC, set by the database. `NULL` while the session is open. |
+| `openedAt` | `timestamp` | no | `(now() AT TIME ZONE 'utc'::text)` |  | When the session was opened, UTC whatever the `TimeZone` of the database (§1). The database sets it. |
+| `closedAt` | `timestamp` | yes |  |  | When the session was closed, UTC, set by the database with the expression of `openedAt`. `NULL` while the session is open. |
 | `closeReason` | enum `wpAgentSessionCloseReason` | yes |  |  | Why it was closed: `Closed`, `TakenOver` or `AgentRestart`. `NULL` while open. |
 | `closedByUserId` | `integer` | yes |  | FK → `SvtUser.id` | The user of the request that closed the session or took it over. `NULL` while open, and when that request had no user (the agent's own close after a restart). |
 
@@ -501,7 +504,7 @@ writes a new load row, so the alignment of the load before no longer matches: no
 | `alignmentProject` | `varchar(255)` | no |  |  | The project that the wafer was aligned with. |
 | `alignDieCol` | `integer` | no |  |  | The column of the die of the alignment. |
 | `alignDieRow` | `integer` | no |  |  | The row of the die of the alignment. |
-| `alignedAt` | `timestamp` | no | `CURRENT_TIMESTAMP` |  | When the alignment was recorded, UTC. The database sets it. |
+| `alignedAt` | `timestamp` | no | `(now() AT TIME ZONE 'utc'::text)` |  | When the alignment was recorded, UTC whatever the `TimeZone` of the database (§1). The database sets it. |
 | `alignedByUserId` | `integer` | yes |  | FK → `SvtUser.id` | The user of the request (the header `svt_userId`). `NULL` for a request without the header. |
 
 Index: `WpAgentWaferAlignment_waferLoadId_id_idx` on (`waferLoadId`, `id`), for "the newest alignment of a load".

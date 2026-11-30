@@ -181,11 +181,11 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
         return row
     }
 
-    /** A time stamp of a table as the reply text (`2026-11-30T10:15:30.123Z`), and whether the database stamped it now. */
+    /** A time stamp of a table as the reply text (`2026-11-30T10:15:30.123Z`), and whether the database stamped it now, in UTC. */
     async function stamp(table: string, column: string, id: number): Promise<{ text: string; recent: boolean }> {
         const [row] = await setup.query<{ text: string; recent: boolean }>(
             `select to_char("${column}", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as text,
-                    "${column}" between localtimestamp - interval '1 minute' and localtimestamp as recent
+                    "${column}" between (now() at time zone 'utc') - interval '1 minute' and (now() at time zone 'utc') as recent
              from main."${table}" where id = ?`,
             [id],
         )
@@ -439,7 +439,7 @@ describe('WP agent sessions and wafer alignments (e2e)', () => {
             ])
             const [closed] = await setup.query<{ ordered: boolean; recent: boolean }>(
                 `select "closedAt" >= "openedAt" as ordered,
-                        "closedAt" between localtimestamp - interval '1 minute' and localtimestamp as recent
+                        "closedAt" between (now() at time zone 'utc') - interval '1 minute' and (now() at time zone 'utc') as recent
                  from main."WpAgentSession" where id = 1`,
             )
             expect(closed).toEqual({ ordered: true, recent: true })

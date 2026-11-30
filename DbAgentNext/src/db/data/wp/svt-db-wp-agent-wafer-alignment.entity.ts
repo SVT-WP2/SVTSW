@@ -3,6 +3,7 @@ import { Entity, Index, ManyToOne, PrimaryKey, Property } from '@mikro-orm/decor
 
 import { SvtDbUserEntity } from '../users'
 
+import { SVT_DB_UTC_NOW_SQL } from './svt-db-wp-agent-session.entity'
 import { SvtDbWpMachineEntity } from './svt-db-wp-machine.entity'
 import { SvtDbWpWaferLoadedInMachineEntity } from './svt-db-wp-wafer-loaded-in-machine.entity'
 
@@ -11,7 +12,8 @@ import { SvtDbWpWaferLoadedInMachineEntity } from './svt-db-wp-wafer-loaded-in-m
  * `main."WpAgentWaferAlignment"`: one successful alignment of the wafer of one load (ticket #427, decision A12 of
  * #425). `waferLoadId` is the row of `WaferLoadedInMachine` that the alignment was made for, so a new load leaves the
  * alignment behind with no write. Rows are only added. The index `WpAgentWaferAlignment_waferLoadId_id_idx` serves
- * "the newest alignment of a load". `alignedAt` is `timestamp without time zone`, UTC, stamped by the database.
+ * "the newest alignment of a load". `alignedAt` is `timestamp without time zone`, stamped by the database in UTC
+ * (`SVT_DB_UTC_NOW_SQL`).
  */
 @Entity({ tableName: 'WpAgentWaferAlignment' })
 @Index({ name: 'WpAgentWaferAlignment_waferLoadId_id_idx', properties: ['waferLoad', 'id'] })
@@ -54,7 +56,7 @@ export class SvtDbWpAgentWaferAlignmentEntity {
     @Property({ type: 'integer' })
     alignDieRow!: number
 
-    @Property({ type: 'datetime', columnType: 'timestamp', defaultRaw: 'CURRENT_TIMESTAMP' })
+    @Property({ type: 'datetime', columnType: 'timestamp', defaultRaw: SVT_DB_UTC_NOW_SQL })
     alignedAt!: Date
 
     /** The user of the request that recorded the alignment; `NULL` for a request without one. */
