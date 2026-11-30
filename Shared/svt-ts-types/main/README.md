@@ -37,6 +37,13 @@ src/
 File naming follows the workspace rule `epic-<domain>-<thing>.models.ts`; every folder has an `index.ts`
 barrel.
 
+`wp-agent/` is not an HTTP domain of the BFF yet: it holds the shapes of the WP agent (WPAgentNext) that the UI shows
+and that Angular code may import (it may not import `svt-ts-types/kafka`): the state document (`EpicWpAgentState` and
+its parts, named `EpicWpAgentState<Part>` so that they are not mixed up with the DB rows `EpicWpAgentSession` and
+`EpicWpAgentWaferAlignment` of `wp/`), the command entry (`EpicWpAgentCommand`), the requirement and hint keys, and the
+nine reply statuses with their codes (`EpicWpAgentReplyStatus`, `EPIC_WP_AGENT_REPLY_CODE`). The authority is
+`Documentation/Kafka/svt.wp-agent-next.kafka.yaml`; the BFF routes of #435 add their request and response types here.
+
 ## Adding a domain
 
 1. Create `src/<domain>/{requests,responses}` with the types + barrels and export the domain from `src/index.ts`.

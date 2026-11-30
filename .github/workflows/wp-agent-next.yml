@@ -1,0 +1,87 @@
+name: WPAgent Next
+
+# CI for svt-wp-agent-next, the NestJS agent of one wafer probe machine
+# (WPAgentNext/, a standalone app with its own package.json and lockfile),
+# modelled on db-agent-next.yml. Only the job `ci` for now: the image, its
+# publishing and the deploy come with #434.
+#
+# The app also compiles the contract types of Shared/svt-ts-types (path
+# aliases of WPAgentNext/tsconfig.json), so the path filter covers both
+# folders.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'WPAgentNext/**'
+      - 'Shared/svt-ts-types/**'
+      - '.github/workflows/wp-agent-next.yml'
+  pull_request:
+    paths:
+      - 'WPAgentNext/**'
+      - 'Shared/svt-ts-types/**'
+      - '.github/workflows/wp-agent-next.yml'
+
+concurrency:
+  group: wp-agent-next-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # package.json `engines`: ^22.17.0 || >=24; '22' resolves to the latest 22.x.
+  NODE_VERSION: '22'
+
+defaults:
+  run:
+    working-directory: WPAgentNext
+
+jobs:
+  # Lint, type-check, unit-test and build the app natively (fast, npm-cached),
+  # then run the Kafka spec against a real broker: WPAgentNext/.env.test points
+  # at localhost:9185, which the service below provides (the broker of
+  # Dev/docker-compose.e2e.yml and of ui-e2e.yml).
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      kafka:
+        image: confluentinc/cp-kafka:7.4.0
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9183
+          KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9185,CONTROLLER://0.0.0.0:9183
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9185
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_MESSAGE_MAX_BYTES: 52428800
+          KAFKA_REPLICA_FETCH_MAX_BYTES: 52428800
+          KAFKA_HEAP_OPTS: '-Xmx512m -Xms256m'
+          CLUSTER_ID: RTJFRTJFRTJFRTJFRTJFRQ
+        ports:
+          - 9185:9185
+        options: >-
+          --health-cmd "kafka-topics --bootstrap-server localhost:9185 --list"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: WPAgentNext/package-lock.json
+      - run: npm ci --prefer-offline
+      # The agent's own config; Shared/ is linted by ui.yml (npm run lint:shared).
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      # The spec of the Kafka layer against the broker of the service above.
+      - run: npm run e2e
+        env:
+          SVT_WP_AGENT_NEXT_E2E_KAFKA: '1'

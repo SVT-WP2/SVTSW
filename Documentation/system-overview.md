@@ -30,6 +30,9 @@ flowchart LR
 
     TOOLS["TestAgent tools"] -->|"svt.test-agent.request"| K3(["Kafka<br/>svt.test-agent.*"])
     K3 <--> TA
+
+    WPN["WPAgentNext<br/>(NestJS, one per machine;<br/>proof of concept)"] -->|"svt.db-agent.request"| K1
+    K4(["Kafka<br/>svt.wp-agent-next.*"]) <--> WPN
 ```
 
 Three facts decide most questions:
@@ -51,6 +54,7 @@ Three facts decide most questions:
 | `svt-db-agent` | The C++ DB agent. Frozen, without support ([decision](decisions/2026-11-db-agent-next-only.md)). Not a part of the system under development | C++ | `DbAgent/` | ycorrales | [`svt.db-agent.kafka.yaml`](Kafka/svt.db-agent.kafka.yaml) | none for this system: the folder describes its own frozen state |
 | `epic-db-agent` | The mock DB agent: the same messages, data in memory. For UI work without a database; not deployed | NestJS | `UI/apps/epic-db-agent` | ok-cern | the DB agent contract | [UI/docs](../UI/docs/ARCHITECTURE.md) |
 | WPAgent | Controls a wafer prober (SENTIO) on commands from Kafka; reads and records the state of the prober through the DB agent | Python, confluent-kafka | `WPAgent/` | leyreflores, angie-kistina | [`svt.wp-agent.kafka.yaml`](Kafka/svt.wp-agent.kafka.yaml) | [WPAgent/README.md](../WPAgent/README.md) |
+| `svt-wp-agent-next` | The new agent of one wafer prober, side by side with WPAgent: a proof of concept ([#425](https://github.com/SVT-WP2/SVTSW/issues/425), [plan](decisions/2026-11-wp-agent-next-poc.md)). One instance per machine, named by `WaferProbeMachine.name`; it reads the machine's data through the DB agent and publishes its state. Not deployed yet | NestJS, kafkajs | `WPAgentNext/` | ok-cern | [`svt.wp-agent-next.kafka.yaml`](Kafka/svt.wp-agent-next.kafka.yaml) | [WPAgentNext/README.md](../WPAgentNext/README.md), [docs](../WPAgentNext/docs/architecture.md) |
 | TestAgent | Runs tests on a test setup on commands from Kafka | Python, confluent-kafka | `TestAgent/` | not in the root README | [`TestAgent/docs/svt.test-agent.kafka`](../TestAgent/docs/svt.test-agent.kafka) | [TestAgent/README.md](../TestAgent/README.md) |
 | ITS3TestAgent | A command-line runner: test sequences on the chips of a CSV file. It drives WPAgent over Kafka | Python script | `ITS3TestAgent/` | not in the root README | client of the WPAgent contract | [ITS3TestAgent/README.md](../ITS3TestAgent/README.md) |
 | SVTSupervisor | Planned. The folder is empty | | `SVTSupervisor/` | icali | none | none |
@@ -69,14 +73,17 @@ request with a reply.
 
 | Topic | Produced by | Consumed by | Purpose |
 |---|---|---|---|
-| `svt.db-agent.request` | BFF, WPAgent, TestAgent | the DB agent (consumer group `svt.db-agent.request`) | requests to the database |
-| `svt.db-agent.request.reply` | the DB agent | BFF, WPAgent, TestAgent | replies |
+| `svt.db-agent.request` | BFF, WPAgent, WPAgentNext, TestAgent | the DB agent (consumer group `svt.db-agent.request`) | requests to the database |
+| `svt.db-agent.request.reply` | the DB agent | BFF, WPAgent, WPAgentNext, TestAgent | replies |
 | `svt.db-agent.heartbeat` | the DB agent, every 2 s | the health check of the C++ image | liveness |
 | `svt.wp-agent.request` | ITS3TestAgent, the WPAgent command-line sender | WPAgent | commands for the prober (open a project, move the chuck, load a wafer, …) |
 | `svt.wp-agent.request.reply` | WPAgent | ITS3TestAgent, the sender | replies |
 | `svt.wp-agent.heartbeat` | WPAgent, every 2 s | ITS3TestAgent, WPAgent's own health check | liveness, and the status of the machine (`proberConnected`, `proberInitialized`) |
 | `svt.wp-agent.connection-status` | WPAgent | none yet | an event on every change of the status of the machine (on or off, initialized) |
 | `svt.wp-agent.cache` | WPAgent, with each heartbeat | none | a snapshot of the state of the agent. Not in a contract |
+| `svt.wp-agent-next.request` | the clients of WPAgentNext (the BFF from #435) | WPAgentNext (consumer group `svt-wp-agent-next.<machine>`, never commits); only the agent of the named machine answers | requests to the agent of one machine: state, commands, session, setup |
+| `svt.wp-agent-next.request.reply` | WPAgentNext | its clients | replies |
+| `svt.wp-agent-next.state` | WPAgentNext, after every change and every 5 s (key: the machine name) | the BFF (from #435) | the state document of a machine and of its agent |
 | `svt.test-agent.request` | the TestAgent tools | TestAgent | commands to run tests |
 | `svt.test-agent.request.reply` | TestAgent | none outside TestAgent | replies and progress |
 
@@ -89,6 +96,7 @@ Which DB agent messages each client sends:
 |---|---|
 | BFF | The messages behind the pages of the UI: wafer types, wafers, ASICs, chips, chip blocks, equipment, wafer probing, test setups, test types, templates, tests, enums |
 | WPAgent | `GetAllWaferProbeProjects`, `GetAllWaferProbeMachines`, `GetAllAsics`, `UpdateWpMachineLoadedWafer`, `UpdateWpMachineInstalledProbeCard` |
+| WPAgentNext | `GetWpMachineOperatingData` (every 5 s while active); later tickets of [#425](https://github.com/SVT-WP2/SVTSW/issues/425) add the session, setup and alignment messages |
 | TestAgent | `GetAllAsics`, and three names that the contract does not have: `GetAllChip` (the contract has `GetAllChips`), `ResolveChipName`, `Create<chip name>Test` (the contract has `CreateSvtTest`). It also sends other header names, so the DB agent sends it no reply (§6) |
 
 ## 4. Who owns which data
