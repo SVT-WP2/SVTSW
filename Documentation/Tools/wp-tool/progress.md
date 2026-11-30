@@ -969,6 +969,10 @@ reuse.
   `<error>` is `[Errno 110] Connection timed out`. The real effect of the 30 s needs a real network: a line of the PoC
   run (#438): during a read, pull the cable (or switch the machine off); the reply should come within about 30 s, not
   15 minutes. A long command (`InitProbing`, `RunPTPA`) must still end normally.
+- **#426, the keepalive and `TCP_USER_TIMEOUT` on Linux:** with `SO_KEEPALIVE` on (the shared driver sets idle 10 s,
+  3 probes 5 s apart), `TCP_USER_TIMEOUT` also decides when the keepalive gives up (tcp(7)): on an idle connection
+  a vanished machine is dropped by the system after about 30 s instead of 25 s. That happens between requests, while
+  nothing is read; the next request or `ShowStatus { "facts": false }` then finds the connection dead.
 - **#426, Windows:** nothing limits the unacknowledged data there (Python has no `TCP_USER_TIMEOUT` on Windows; the
   option of Windows, `TCP_MAXRT`, has no name in Python's `socket` either). A vanished machine is found there by the
   keepalive of the shared driver while nothing waits for an acknowledgement, or after the 15 minutes. The agent runs on
