@@ -32,6 +32,9 @@ from wptool.state import ToolState
 MOCK = {"address": "mock", "port": 0}
 LOST_MESSAGE = "Tool: wp-tool 0.1.0 | Machine: mock:0, not connected (the connection to the machine was lost)"
 CLOSED = "The connection to the simulator is closed"
+# A wait of n s may measure a little less than n s with time.monotonic() on Windows, whose clock ticks coarsely (seen in
+# CI: 0.99999 s for a sleep of 1 s).
+CLOCK_SLACK_S = 0.05
 
 
 def execute(engine, command, **params):
@@ -375,7 +378,7 @@ def test_an_error_of_the_system_before_the_limit_is_a_lost_connection(early, sin
     early.driver.ends = "get_chuck_position"
     started = time.monotonic()
     reply = execute(early, "_Move", x=15)
-    assert time.monotonic() - started >= 1.0
+    assert time.monotonic() - started >= 1.0 - CLOCK_SLACK_S
     # Not "SENTIO did not answer within 900 s": only 1 s has passed.
     assert reply.error == {"code": 503, "message": f"The connection to SENTIO was lost: {os_timeout()}. Run Initialize again."}
     assert reply.error["message"] == lost_text(str(os_timeout()))
@@ -642,7 +645,7 @@ def test_sim_delay_through_serve(serve_tool):
         started = time.monotonic()
         assert process.request({"id": request_id, "command": "LocalMode"})["status"] == "Success"
         # Every call, until restore.
-        assert time.monotonic() - started >= 0.5
+        assert time.monotonic() - started >= 0.5 - CLOCK_SLACK_S
     assert sim(process, "4", action="restore")["status"] == "Success"
     started = time.monotonic()
     assert process.request({"id": "5", "command": "LocalMode"})["status"] == "Success"
@@ -751,7 +754,7 @@ def test_a_delay_is_for_every_call_of_the_method():
     for _ in range(2):
         started = time.monotonic()
         link.get_chuck_z()
-        assert time.monotonic() - started >= 0.2
+        assert time.monotonic() - started >= 0.2 - CLOCK_SLACK_S
     started = time.monotonic()
     link.get_chuck_xy()
     assert time.monotonic() - started < 0.2
