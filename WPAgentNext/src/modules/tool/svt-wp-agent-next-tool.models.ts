@@ -101,6 +101,16 @@ export const SVT_WP_AGENT_NEXT_TOOL_TEXT = {
     connectionLost: 'The connection to the machine was lost',
 } as const
 
+const REMOTE_MODE_WARNING = /^The tool ended while connected \(.*\): SENTIO may be left in remote mode\./
+
+/**
+ * The text is the warning of `endedWhileConnected`. It stays in `connection.lastError` until a new connection clears
+ * it: a later end of the tool, or a start that fails, does not replace it (the owner's answer of 2026-11-30, #447).
+ */
+export function svtWpAgentNextIsRemoteModeWarning(text: string | null): boolean {
+    return text !== null && REMOTE_MODE_WARNING.test(text)
+}
+
 /**
  * A request that the tool did not answer: the tool is not running, it ended before the reply, or the agent stops and
  * the request was not sent. It names the command, and the exit of the tool when the tool ended.

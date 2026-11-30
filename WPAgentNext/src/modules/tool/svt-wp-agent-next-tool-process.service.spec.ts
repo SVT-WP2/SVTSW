@@ -257,6 +257,37 @@ describe('SvtWpAgentNextToolProcess', { timeout: 30_000 }, () => {
             expect(state.current.tool.restarts).toBeGreaterThanOrEqual(1)
         })
 
+        it('keeps the warning about remote mode through a failed restart and a second end, until a new connection', async () => {
+            const { tool, state } = toolProcess()
+            tool.start()
+            await running(state)
+            await tool.request('Initialize', { address: '192.0.2.10', port: 35555 })
+            await endedError(tool.request('_Crash', { code: 3 }))
+            const warning = state.current.connection.lastError
+            expect(warning).toMatch(/^The tool ended while connected \(exit code 3\): SENTIO may be left in remote mode\./)
+
+            // The restart (after 300 ms) fails.
+            process.env['FAKE_TOOL_EXIT_AT_START'] = '7'
+            await vi.waitFor(() => expect(state.current.tool.lastExit).toMatchObject({ code: 7 }), { timeout: 8000 })
+            expect(state.current.connection.lastError).toBe(warning)
+            delete process.env['FAKE_TOOL_EXIT_AT_START']
+            await running(state, 2)
+
+            // A second end, while not connected.
+            await endedError(tool.request('_Crash', { code: 4 }))
+            expect(state.current.tool.lastExit).toMatchObject({ code: 4 })
+            expect(state.current.connection.lastError).toBe(warning)
+            await running(state, 3)
+
+            // A new connection clears it; an end after Disconnect says only that the tool ended.
+            await tool.request('Initialize', { address: '192.0.2.10', port: 35555 })
+            await vi.waitFor(() => expect(state.current.connection).toMatchObject({ connected: true, lastError: null }))
+            await tool.request('Disconnect')
+            await vi.waitFor(() => expect(state.current.connection.connected).toBe(false))
+            await endedError(tool.request('_Crash', { code: 5 }))
+            expect(state.current.connection.lastError).toBe('The tool ended (exit code 5)')
+        })
+
     })
 
     describe('the stop', () => {

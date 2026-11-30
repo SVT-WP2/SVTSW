@@ -12,6 +12,7 @@ import {
     SVT_WP_AGENT_NEXT_TOOL_SETTINGS,
     SVT_WP_AGENT_NEXT_TOOL_TEXT,
     svtWpAgentNextExitText,
+    svtWpAgentNextIsRemoteModeWarning,
     SvtWpAgentNextToolCommandName,
     SvtWpAgentNextToolEndedError,
     SvtWpAgentNextToolExit,
@@ -327,7 +328,8 @@ export class SvtWpAgentNextToolProcess implements OnApplicationShutdown {
 
     /**
      * The tool has ended, or did not start: the state says so, and when the agent did not ask for it, the tool is started
-     * again by the schedule.
+     * again by the schedule. `connection.lastError` says why, except that a warning that SENTIO may be left in remote mode
+     * stays there until a new connection.
      */
     private ended(client: SvtWpAgentNextToolClient | null, exit: SvtWpAgentNextToolExit, startReason: string): void {
         if (client !== this.client) {
@@ -341,11 +343,15 @@ export class SvtWpAgentNextToolProcess implements OnApplicationShutdown {
         const exitText = svtWpAgentNextExitText(exit)
         const wasConnected = this.state.current.connection.connected
         const clean = exit.code === 0 && exit.signal === null
-        const lastError = !started
+        const previous = this.state.current.connection.lastError
+        const fresh = !started
             ? SVT_WP_AGENT_NEXT_TOOL_TEXT.notStarted(startReason)
             : wasConnected && !clean
                 ? SVT_WP_AGENT_NEXT_TOOL_TEXT.endedWhileConnected(exitText)
                 : SVT_WP_AGENT_NEXT_TOOL_TEXT.ended(exitText)
+        // The warning that SENTIO may be left in remote mode stays until a new connection (the owner, 2026-11-30): a
+        // later end, or a start that fails, is told by the log and by `tool`.
+        const lastError = !wasConnected && svtWpAgentNextIsRemoteModeWarning(previous) ? previous : fresh
         this.state.update({
             tool: { ...this.state.current.tool, running: false, lastExit: exit },
             connection: { ...NOT_CONNECTED, lastError },
