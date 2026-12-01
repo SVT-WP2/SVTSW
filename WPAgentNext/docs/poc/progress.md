@@ -1121,6 +1121,14 @@ What was learned on the machine, or from a library, that the simulator or the pl
   orientation mismatch: Project '<name>' requires wafer in East orientation, but wafer is loaded in West orientation.
   Please reload wafer with correct orientation.` before any machine call (its precheck), so the agent reads nothing after
   it. Its `data` has `projectName`, `alignmentProject` and `alignDie { col, row }` (the defaults -1 and 1).
+- **With the real DB agent** (#433, a laptop: DbAgentNext of the branch on the e2e broker, a private copy of the example
+  dump `Dev/db-example/backup-prod-2026-11-22.dump` with migration 7, a made-up user and machine record; the agent with
+  the tool on its simulator, through Kafka): the path of a wafer of the ticket gave one `Loaded` row of
+  `WaferLoadedInMachine` per `SetLoadedWafer` (the user of the header in `userId`), one `WpAgentWaferAlignment` row per
+  successful `InitProbing` with the load of that moment, the die -1/1 and `alignedByUserId`; an `UpdateWpMachineLoadedWafer`
+  without `sessionId` while the session was open got `BadRequest`, `Wafer probe machine <id> is held by session <n>: the
+  change must carry its sessionId`; after a stop and a start the setup and the alignment came back from the DB, and the
+  session was closed `AgentRestart`. The steps took 12 s in all.
 
 ## Open points
 
