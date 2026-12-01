@@ -39,7 +39,9 @@ type SessionRef = Pick<EpicWpAgentSession, 'id' | 'wpMachineId'>
  * the machine before.
  *
  * - `done`: nothing to close (any more);
- * - `check`: the instance became active: the first read that the DB agent answers says whether such a session is open;
+ * - `check`: the instance became active (the first time, or again after it gave the machine up): the first read that the
+ *   DB agent answers says whether such a session is open. Until then the state shows no session (what it had is from
+ *   before), and the three session messages answer 503 as before the first read;
  * - `closing`: one is open: the agent closes it (`AgentRestart`), again with every read until it worked. The state shows
  *   no session meanwhile, and the three session messages answer 503.
  */
@@ -123,6 +125,11 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
         this.instance.onActive(({ first }) => {
             if (first || this.released) {
                 this.lastRun = { kind: 'check' }
+                // What the state has of the session is from before the instance gave the machine up: another instance may
+                // have closed it, or opened its own, since. Nothing is decided on it until a read is answered.
+                if (this.state.current.session !== null) {
+                    this.state.update({ session: null })
+                }
             }
             this.released = false
         })
@@ -311,7 +318,7 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
         if (name === null) {
             this.askName(session.userId)
         }
-        return svtWpAgentNextStateSessionOf(session, name) as EpicWpAgentStateSession
+        return svtWpAgentNextStateSessionOf(session, name)
     }
 
     /** Reads a user whose name the state has not got; the name goes into the state when the session is still theirs. */
@@ -393,15 +400,15 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
 
     /**
      * The 503s of the session messages, after `user` and `role`: the session of the last run is being closed; the machine
-     * was never read from the DB, or the DB agent does not answer (the state's session may be old: nothing is decided on
-     * it).
+     * was never read from the DB, no read was answered since the instance became active again after it gave the machine
+     * up (`check`), or the DB agent does not answer (the state's session may be old: nothing is decided on it).
      */
     private refuseWhileDbUnknown(): void {
         if (this.lastRun.kind === 'closing') {
             throw SvtWpAgentNextRequestError.unavailable(TEXT.closingLastRun)
         }
         const state = this.state.current
-        if (this.state.dbEverRead && state.db.ok) {
+        if (this.lastRun.kind === 'done' && this.state.dbEverRead && state.db.ok) {
             return
         }
         const failure = this.reader.lastFailure

@@ -4,8 +4,9 @@ import { EpicWpAgentStateSession } from 'svt-ts-types'
 import { EpicKafkaReplyStatus, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { svtWpAgentNextPipelineCommandList, svtWpAgentNextToolFacts } from '../commands/pipeline/testing'
-import { dbReply, fakeUser, fakeWpAgentSession, fakeWpMachine, fakeWpMachineOperatingData } from '../db/testing'
+import { dbReply, fakeUser, fakeWpAgentSession, fakeWpAgentWaferAlignment, fakeWpMachine, fakeWpMachineOperatingData } from '../db/testing'
 import { SvtWpAgentNextReply } from '../dispatch'
+import { SvtWpAgentNextCommandsHandlers } from '../handlers/commands'
 import { SvtWpAgentNextStateHandlers } from '../handlers/state'
 import describe_ from '../mock/data/wptool-describe.json'
 import { toolError, toolSuccess } from '../tool/testing'
@@ -91,12 +92,21 @@ describe('SvtWpAgentNextSessions', () => {
         })
 
         it('lets GetState and GetCommands ignore the header, also a wrong one', async () => {
-            const handlers = new SvtWpAgentNextStateHandlers(harness.state)
-            harness.dispatcher.register(handlers.getHandlerDefinitions()[0])
-            for (const header of [undefined, 'abc', '0', '99']) {
-                const reply = await harness.request('GetState', {}, header)
-                expect(reply.status, String(header)).toBe('Success')
+            harness.dispatcher.register(new SvtWpAgentNextStateHandlers(harness.state).getHandlerDefinitions()[0])
+            type ToolCommands = ConstructorParameters<typeof SvtWpAgentNextCommandsHandlers>[0]
+            const tool = { commands: () => structuredClone(LIST) } as unknown as ToolCommands
+            const getCommands = new SvtWpAgentNextCommandsHandlers(tool, harness.pipeline).getHandlerDefinitions()
+                .find(({ type }) => type === 'GetCommands')!
+            harness.dispatcher.register(getCommands)
+            const reads = harness.db.requests.length
+            for (const type of ['GetState', 'GetCommands']) {
+                for (const header of [undefined, '', 'abc', '0', '99']) {
+                    const reply = await harness.request(type, {}, header)
+                    expect(reply.status, `${type} ${String(header)}`).toBe('Success')
+                }
             }
+            // Nobody was looked up: not even the user 99, whom the DB agent does not have.
+            expect(harness.db.requests).toHaveLength(reads)
         })
 
     })
@@ -202,16 +212,20 @@ describe('SvtWpAgentNextSessions', () => {
         it('puts the session, the setup and the alignment of a read made after the open into the state, before the reply', async () => {
             await make()
             expect(harness.state.current.setup?.wafer).toBeNull()
-            // Somebody records a wafer before the session (today's page): the copy of the state is one period old.
+            expect(harness.state.current.alignment).toBeNull()
+            // Somebody records a wafer and its alignment before the session (today's page, the old WPAgent): the copy of
+            // the state is one period old.
             harness.db.setMachine(MACHINE, fakeWpMachineOperatingData({
                 machine: fakeWpMachine({ loadedWaferId: 24, loadedWaferOrientation: 'West' }),
                 loadedWaferLoadId: 612,
+                alignment: fakeWpAgentWaferAlignment({ waferLoadId: 612, alignDieCol: 3, alignDieRow: -2 }),
             }))
 
             await open(DEV)
 
             expect(harness.dbRequests(OPEN, READ).map(({ type }) => type)).toEqual([READ, OPEN, READ])
             expect(harness.state.current.setup?.wafer).toEqual({ id: 24, orientation: 'West', loadId: 612 })
+            expect(harness.state.current.alignment).toMatchObject({ loadId: 612, die: { col: 3, row: -2 } })
             expect(harness.state.current.session).toMatchObject({ id: 100, userId: DEV })
         })
 
@@ -361,6 +375,23 @@ describe('SvtWpAgentNextSessions', () => {
             for (const userId of [EXPERT, DEV, ADMIN]) {
                 expect(sessionOf(await takeOver(userId)).userId).toBe(userId)
             }
+        })
+
+        it('answers 503 while the machine was not read from the DB yet, and 404 without a record; the slot is free after', async () => {
+            harness = new SvtWpAgentNextSessionsHarness(LIST)
+            expect(failure(await takeOver(EXPERT))).toEqual({
+                status: 'Unavailable',
+                code: 503,
+                message: 'The DB agent does not answer: the machine was not read from the DB yet',
+            })
+            await harness.readDb()
+            harness.db.setMachine(MACHINE, null)
+            await harness.readDb()
+
+            expect(failure(await takeOver(EXPERT)))
+                .toEqual({ status: 'NotFound', code: 404, message: 'The DB has no WP machine named WPSIM' })
+            expect(harness.dbRequests(OPEN)).toEqual([])
+            expect(harness.slot.held).toBe(false)
         })
 
         it('opens a session when none is open, as OpenSession (no take-over)', async () => {
@@ -663,6 +694,48 @@ describe('SvtWpAgentNextSessions', () => {
             harness.instance.assigned([0])
             await harness.readDb()
             await vi.waitFor(() => expect(harness.dbRequests(CLOSE)).toHaveLength(1))
+        })
+
+        it('shows no session when active again after a standby, and answers 503 and 423 until a read was answered', async () => {
+            await make()
+            sessionOf(await open(DEV))
+            harness.connect()
+            // Standby: another instance served the machine meanwhile, closed DEV's session as its last run, and opened one
+            // for user 16. Then that instance ended, and this one is active again; its read of the activation is slow.
+            harness.instance.assigned([])
+            harness.db.setMachine(MACHINE, fakeWpMachineOperatingData({ session: fakeWpAgentSession({ id: 7, userId: OTHER }) }))
+            harness.db.holdBack(READ)
+            harness.instance.assigned([0])
+            const reading = harness.readDb()
+
+            // What the state had is from before: DEV's session counts no more.
+            expect(harness.state.current.session).toBeNull()
+            expect(failure(await command('MoveChuckWide', DEV))).toEqual({
+                status: 'Locked',
+                code: 423,
+                message: 'MoveChuckWide needs a session: take control first (OpenSession)',
+            })
+            for (const [type, userId] of [['OpenSession', DEV], ['CloseSession', DEV], ['TakeOverSession', EXPERT]] as const) {
+                expect(failure(await harness.request(type, {}, userId)), type).toEqual({
+                    status: 'Unavailable',
+                    code: 503,
+                    message: 'The DB agent does not answer: the machine was not read from the DB yet',
+                })
+            }
+            expect(harness.dbRequests(OPEN, CLOSE)).toEqual([{ type: OPEN, userId: DEV }])
+            expect(harness.slot.held).toBe(false)
+
+            // The read is answered: the other instance's session is a session of the last run, closed with AgentRestart.
+            harness.db.release(READ)
+            await reading
+            await vi.waitFor(() => expect(harness.db.openSession(MACHINE)).toBeNull())
+            expect(harness.db.requests.filter(({ type }) => type === CLOSE)).toEqual([{
+                type: CLOSE,
+                data: { wpMachineId: 1, sessionId: 7, reason: 'AgentRestart' },
+                options: {},
+            }])
+            await harness.flush()
+            expect(sessionOf(await open(DEV)).userId).toBe(DEV)
         })
 
         it('never closes this way a session that this run opened, also when the instance is active again after a while', async () => {
