@@ -16,9 +16,10 @@ flowchart LR
     RW["reply writer"]
   end
   DIS["modules/dispatch<br/>dispatcher"]
-  H["modules/handlers<br/>GetState, GetCommands,<br/>ExecuteCommand, sessions"]
-  CP["modules/commands/pipeline<br/>checks, slot, run,<br/>reads of its own"]
+  H["modules/handlers<br/>GetState, GetCommands,<br/>ExecuteCommand, sessions, setup"]
+  CP["modules/commands/pipeline<br/>checks, slot, run,<br/>reads of its own, alignments"]
   SE["modules/sessions<br/>OpenSession, CloseSession,<br/>TakeOverSession"]
+  SU["modules/setup<br/>SetLoadedWafer,<br/>SetInstalledProbeCard"]
   US["modules/users<br/>users, kept 30 s"]
   ST["modules/state<br/>state service + publisher"]
   DB["modules/db<br/>DB client + reader"]
@@ -43,6 +44,11 @@ flowchart LR
   H -- "sessions" --> SE
   SE -- "checks, slot, read at the start" --> CP
   SE -- "writes, view of the session" --> DB
+  H -- "setup" --> SU
+  SU -- "checks, slot, forget AlignWafer" --> CP
+  SU -- "the 503s of the DB" --> SE
+  SU -- "writes, read after" --> DB
+  CP -- "AddWpAgentWaferAlignment" --> DB
   CP -- "user, role" --> US
   US -- "GetAllUsers" --> DB
   CP -- "requests" --> TO
@@ -62,14 +68,15 @@ flowchart LR
 | `config/` | The environment class (`class-validator`) and the typed configuration. A wrong value ends the start. |
 | `modules/kafka/` | `SvtWpAgentNextKafkaTopics` (creates the topics), `SvtWpAgentNextKafkaProducer` (the one producer), `SvtWpAgentNextRequestConsumer` (the consumer of requests, the routing and the checks), the reply writer, `SvtWpAgentNextInstanceService` (active or standby, and whether it keeps the machine), the partition assigner, the health indicator. |
 | `modules/dispatch/` | `SvtWpAgentNextDispatcher`: finds the handlers by their decorator and turns every outcome into a reply envelope. Free of Kafka. |
-| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`), `sessions/` (`OpenSession`, `CloseSession`, `TakeOverSession`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
+| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`), `sessions/` (`OpenSession`, `CloseSession`, `TakeOverSession`), `setup/` (`SetLoadedWafer`, `SetInstalledProbeCard`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
-| `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/` whose sessions follow the rules of #427) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data; the session of a read goes into the state as the sessions service shows it, and a read that crossed a write of a session is left out). |
+| `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/` whose sessions, setup, loads, alignments and guard follow the rules of #427) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data; the session of a read goes into the state as the sessions service shows it, and a read that crossed a write of a session is left out). |
 | `modules/health/` | `GET /health` with one indicator, `kafka`. |
 | `modules/users/` | `SvtWpAgentNextUsers` (#430, #432): one user by its id through the DB agent (`GetAllUsers`, filter `ids`, no header), kept 30 s; while the DB agent does not answer, a user read before counts as it was, however old (A9). The checks `user` and `role` use it, and the session in the state the name of the owner (`nameOf`). It never logs a name or a login. |
 | `modules/sessions/` | `SvtWpAgentNextSessions` (#432, [below](#the-sessions)): `OpenSession`, `CloseSession`, `TakeOverSession`, the session in the state, its close at the stop and after a crash. `testing/` has `SvtWpAgentNextSessionsHarness`. |
+| `modules/setup/` | `SvtWpAgentNextSetup` (#433, [below](#the-setup-and-the-alignment)): `SetLoadedWafer` and `SetInstalledProbeCard`, which write the machine record through the DB agent inside the session. `testing/` has `SvtWpAgentNextSetupHarness`. |
 | `modules/tool/` | The tool (#429, [below](#the-tool)): `SvtWpAgentNextToolProcess` (starts `wptool serve`, keeps it running, gives it the requests, stops it; the state's `tool` and `connection`), `SvtWpAgentNextToolClient` (one run of the tool and its JSON lines), `runSvtWpAgentNextToolDescribe` and `SvtWpAgentNextToolCommands` (the command list of `GetCommands`), and in `testing/` the path of the fake tool of the specs (`test/fake-tool/fake-tool.mjs`). |
-| `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own and `ExecuteCommand`. |
+| `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own, the record of the alignments (#433) and `ExecuteCommand`. |
 | `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
 | `modules/old-agent/` | The guard against the old WPAgent (#431, [below](#the-old-wpagent)): `SvtWpAgentNextHeartbeatConsumer` (the second consumer: the heartbeats on `svt.wp-agent.heartbeat`) and `SvtWpAgentNextOldAgentGuard` (`oldAgent` of the state and the check `noOldAgent`). The mock does not use it. |
 | `modules/mock/` | The mock agent (#441, [mock.md](mock.md)): the second entry point's module, its machine, its memory and its handlers. Not part of the agent's bundle. |
@@ -312,25 +319,28 @@ flowchart LR
   R -- "idle" --> S["SvtWpAgentNextOperationSlot"]
   R -- "machineRecord" --> DB["SvtWpAgentNextDbReader.readNow"]
   P -- "3. wait for a read of its own" --> O["SvtWpAgentNextOwnReads"]
-  P -- "4. request, progress" --> T["SvtWpAgentNextToolProcess"]
+  P -- "4. request (with the orientations), progress" --> T["SvtWpAgentNextToolProcess"]
   O -- "ShowStatus" --> T
+  P -- "5. after an alignment" --> A["SvtWpAgentNextAlignments"]
+  A -- "AddWpAgentWaferAlignment" --> DBC["SvtWpAgentNextDbClient"]
   P & O & S --> ST["SvtWpAgentNextStateService"]
 ```
 
 - **`SvtWpAgentNextOperationSlot`**: the one slot. `take(what)` tests and takes it in one step and returns the holder
   (`{ what, since }`), or `null` when it is held; `free(holder)` frees it only for that holder. It tells the state
-  (`setSlotHeld`), so that `unmet` has `idle` while it is held, also before `operation` is set. The session and setup
-  messages (#432) and the setup messages of #433 take the same slot (the module exports it).
+  (`setSlotHeld`), so that `unmet` has `idle` while it is held, also before `operation` is set. The session messages
+  (#432) and the setup messages (#433) take the same slot (the module exports it).
 - **`SvtWpAgentNextRequirements`**: a registry of checks, one per key of `requires` (`register(key, check)`; a later
   ticket replaces or adds one). A check is a function of the request (`SvtWpAgentNextCheckInput`), the state of this
   moment, and what the checks before it found (`SvtWpAgentNextChecked`: the sender's id, the slot, the record); it
   returns `null` or the refusal (`SvtWpAgentNextRequestError`). `check(input, requires)` runs them in order and awaits
   only a check that returns a promise, so nothing changes between `session`, `toolRunning` and `idle`. When one fails
-  after `idle`, the slot is freed. A key without a check passes; `onApplicationBootstrap` logs once which keys are not
-  enforced. It registers `user` (the header names a user that exists, read by `SvtWpAgentNextUsers`), `role` (switched
-  on, and the level by `isEpicUserRoleAtLeast`), `session` (the sender owns the session of the state; no read),
-  `toolRunning`, `idle`, `machineRecord` and `connected`; #431 adds `noOldAgent`. `found.user` is the user as the DB
-  agent has it.
+  after `idle`, the slot is freed. Every key of the contract has a check (#433): a key without one never passes (`check`
+  throws an `Error`, so the request is 500), and `onApplicationBootstrap` logs an error that names it (`missing`). It
+  registers `user` (the header names a user that exists, read by `SvtWpAgentNextUsers`), `role` (switched on, and the
+  level by `isEpicUserRoleAtLeast`), `session` (the sender owns the session of the state; no read), `toolRunning`,
+  `idle`, `machineRecord`, `connected`, `waferLoaded` and `aligned` (the `setup` and the `alignment` of the state; no
+  read; #433); #431 adds `noOldAgent`. `found.user` is the user as the DB agent has it.
 - **`SvtWpAgentNextOwnReads`**: the requests that the agent sends the tool by itself, `ShowStatus` after a failed
   command, `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open, and
   the read during a session (#432, [above](#the-sessions)).
@@ -340,7 +350,11 @@ flowchart LR
 - **`SvtWpAgentNextCommandPipeline`**: `execute(data, context)`: the data, the `requestId` (`SvtWpAgentNextSeenRequests`
   of `modules/kafka`, the rule of the correlation ids), the entry of the list, the checks, then the run (`operation`,
   the wait, the request with its `progress`, the facts, `finish`: the slot freed, `operation` null and `lastResult` in
-  one change, the reply, the read after a 409, 500 or 503 of a command with `needsConnection`). `Initialize` takes the
+  one change, the reply, the read after a 409, 500 or 503 of a command with `needsConnection`). Before the checks it
+  refuses an orientation that the caller sends; `OpenProject` and `InitProbing` go to the tool with the orientations of
+  the `setup` of the state, and their warning follows `orientationChecked` of the result (#433). Before `finish` it awaits
+  `SvtWpAgentNextAlignments.afterSuccess` (the record of an alignment), whose warnings go into the reply and
+  `lastResult` and whose alignment into the change of `finish`. `Initialize` takes the
   record that `machineRecord` read and keeps it only for that request (A3). `RestartTool` is `terminate()` and
   `start()` of the tool process, without the slot; a command cut by it gets its own text (the pipeline keeps the
   numbers of the starts of the tool that `RestartTool` ended). Once the stop of the agent began (`stopping` of the tool
@@ -351,10 +365,49 @@ flowchart LR
 - The times (30 s for a read of its own and for the `ready` after `RestartTool`; the period of the read during a
   session, from `SVT_WP_AGENT_NEXT_MACHINE_READ_MS`, the check of it once a second, the 5 s of the read at a session's
   start) are the token `SVT_WP_AGENT_NEXT_COMMAND_SETTINGS`; a spec gives shorter ones.
-- **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher and pipeline
-  with `SvtWpAgentNextFakeToolProcess` (`modules/tool/testing`: the members of the tool process that the pipeline uses,
-  requests that a spec answers, `end()`, `ready()`) and the fake client of the DB agent. `test-e2e/commands/` runs the
-  real tool.
+- **`SvtWpAgentNextAlignments`** (#433, [below](#the-setup-and-the-alignment)): the record of the alignments and the
+  `AlignWafer` that a `FindHome` completes.
+- **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher, alignments
+  and pipeline with `SvtWpAgentNextFakeToolProcess` (`modules/tool/testing`: the members of the tool process that the
+  pipeline uses, requests that a spec answers, `end()`, `ready()`) and the fake client of the DB agent; the wafer 24
+  (load 612) and the probe card 3 are recorded, both `West`, and aligned (`recordSetup`), and `noOldAgent` passes (the
+  guard of #431 is not built there). `test-e2e/commands/` runs the real tool.
+
+## The setup and the alignment
+
+What is on the machine and whether the wafer is aligned (A11 to A13, #433); what each message answers is in
+[messages.md](messages.md#8-the-setup-and-the-alignment).
+
+- **`SvtWpAgentNextSetup`** (`src/modules/setup/`, its handlers `handlers/setup/`): `SetLoadedWafer` and
+  `SetInstalledProbeCard`. The data, then the requirement checks `user`, `role`, `session`, `idle` (the level of
+  `SVT_WP_AGENT_NEXT_MESSAGE_LEVELS`), then the 503s and the 404 of the DB of the sessions
+  (`SvtWpAgentNextSessions.refuseWhileDbUnknown`, `refuseWithoutRecord`: one rule for both), then the write
+  (`UpdateWpMachineLoadedWafer` or `UpdateWpMachineInstalledProbeCard` of the DB agent, with the user's header and the
+  id of the session of the state), then `SvtWpAgentNextDbReader.readNow()`. Around the write it calls
+  `invalidateReadsInFlight()`, as the sessions do, so that a periodic read that crossed it never brings the old setup
+  back. The slot is held until the read is answered. When the read fails, the setup of the write's reply goes into the
+  state (a wafer without its load id), and the next periodic read completes it.
+- **The checks `waferLoaded` and `aligned`** are checks of `SvtWpAgentNextRequirements` on the state (no read): a wafer
+  with a load record (`setup.wafer.loadId`), an alignment (`alignment`). The commands that need them are one table of
+  `svt-wp-agent-next-command-rules.ts`. `unmet` follows the same rules (`unmetOf` of the state models).
+- **The orientations** (A13): the pipeline adds `waferOrientation` and `probeCardOrientation` of the `setup` of the
+  state to `OpenProject` and `InitProbing` (`SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP`, the table that also takes them out of
+  the command list), and refuses them from a caller. The state is right because during a session only the agent writes
+  the setup (the guard of #427), it reads the DB when a session opens, and its own writes update the state at once.
+- **`SvtWpAgentNextAlignments`** (`commands/pipeline/`): after a successful `InitProbing` (from its reply), and after a
+  successful `FindHome` that follows a successful `AlignWafer` of the same load (the remembered `AlignWafer`: its load,
+  its die, `facts.projectName`; in memory only), `AddWpAgentWaferAlignment` with the user's header and the id of the
+  session, again with `invalidateReadsInFlight()` around it. It never throws: a write that fails is a warning, and the
+  alignment of the state stays. It forgets the `AlignWafer` on `forget()` (the setup calls it after a `SetLoadedWafer`)
+  and when an `AlignWafer` fails; a `FindHome` of another load id records nothing. The pipeline awaits it before
+  `finish`, so the write is part of the operation: the slot stays held, and no setup write comes between an alignment
+  and its record.
+- **"Aligned"** is what the DB recorded for the load (state decision 9): the agent never asks SENTIO.
+- **Tests**: `SvtWpAgentNextSetupHarness` (`modules/setup/testing`) is the sessions harness with the setup service on
+  the same dispatcher. The fake DB client follows the rules of #427 for the setup and the alignments (a new load id for
+  every load, `loads`, `alignments`, the guard of the open session, `missingWafers`, `missingProbeCards`), and
+  `answerByRules(type)` takes back an answer that a spec set. `test-e2e/setup/` runs the whole path of a wafer with the
+  real tool through Kafka.
 
 ## The old WPAgent
 
