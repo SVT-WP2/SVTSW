@@ -5,14 +5,16 @@ The new agent of one wafer prober: a NestJS service that runs for one WP machine
 ([the plan](../Documentation/decisions/2026-11-wp-agent-next-poc.md), [start page](docs/poc/README.md),
 [progress](docs/poc/progress.md)).
 
-Today (#431) the agent has its own Kafka layer, answers `GetState`, `GetCommands` and `ExecuteCommand`, publishes its
+Today (#432) the agent has its own Kafka layer, answers `GetState`, `GetCommands`, `ExecuteCommand`, `OpenSession`,
+`CloseSession` and `TakeOverSession`, publishes its
 state document on `svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data from the DB
 agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md)) as a child process, `wptool serve`: it keeps it running,
 builds the command list from `wptool describe`, and stops it cleanly. `ExecuteCommand` runs one command at a time
 through it (the operation slot), with the requirement checks of this ticket; the state is the live view of the
-machine: connected or not, the command in progress, the last result, the machine facts with their read time. Who may
-send a command comes with #432 (until then a request without `svt_userId` runs with no user, and one with it must name
-a user that exists). It refuses `Initialize` and every command that changes the machine while a listener of the old
+machine: connected or not, the command in progress, the last result, the machine facts with their read time. Every
+request but `GetState` and `GetCommands` needs the header `svt_userId` of a user of the DB agent whose role is high
+enough, and a command that changes the machine needs that user's open session (#432): the session lives in the DB, a
+stop or a restart of the agent closes it, and while one is open the agent reads the machine by itself. It refuses `Initialize` and every command that changes the machine while a listener of the old
 WPAgent for the same machine sends heartbeats on the same broker (#431). Its Kafka contract, written whole for every
 message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
@@ -78,6 +80,7 @@ ends the start with a message that names the variable. Later tickets add their v
 | `SVT_WP_AGENT_NEXT_HTTP_PORT` | `7686` | the port of `GET /health` |
 | `SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS` | `5000` | the period of the state event and of the read from the DB, 1000 to 10000 (the BFF counts an agent as offline after 15 s without a state) |
 | `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS` | `5000` | how long the agent waits for a reply of the DB agent, 100 to 60000 |
+| `SVT_WP_AGENT_NEXT_MACHINE_READ_MS` | `5000` | the read during a session (#432): while a session is open, the tool is connected and no command runs, the agent reads the machine (`ShowStatus`) when its copy of the facts is older than this; 1000 to 600000. Apart from the period of the state event: the run on the machine (#438) decides its value |
 | `SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY` | `STANDARD` | `PRODUCTION`, `STANDARD`, `VERBOSE` or `DEBUG`, as `SVT_DB_AGENT_LOGGER_TERM_VERBOSITY` |
 | `SVT_WP_AGENT_NEXT_TOOL_MOCK` | `false` | `true` (or `1`): the tool runs on its simulator (`serve --mock`), and `agent.mock` of the state is true |
 | `SVT_WP_AGENT_NEXT_TOOL_COMMAND` | `python3 -m wptool` | the program of the tool and its first words; `serve` or `describe` and the options follow. A value that starts with `[` is a JSON list of words (a path with a space, as on Windows, needs it); else it is split at spaces |

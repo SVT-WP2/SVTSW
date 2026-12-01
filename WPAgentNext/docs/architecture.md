@@ -16,8 +16,10 @@ flowchart LR
     RW["reply writer"]
   end
   DIS["modules/dispatch<br/>dispatcher"]
-  H["modules/handlers<br/>GetState, GetCommands,<br/>ExecuteCommand"]
+  H["modules/handlers<br/>GetState, GetCommands,<br/>ExecuteCommand, sessions"]
   CP["modules/commands/pipeline<br/>checks, slot, run,<br/>reads of its own"]
+  SE["modules/sessions<br/>OpenSession, CloseSession,<br/>TakeOverSession"]
+  US["modules/users<br/>users, kept 30 s"]
   ST["modules/state<br/>state service + publisher"]
   DB["modules/db<br/>DB client + reader"]
   TO["modules/tool<br/>tool process + client,<br/>command list"]
@@ -38,6 +40,11 @@ flowchart LR
   DB -- "update(change)" --> ST
   H -- "the list" --> TO
   H -- "ExecuteCommand" --> CP
+  H -- "sessions" --> SE
+  SE -- "checks, slot, read at the start" --> CP
+  SE -- "writes, view of the session" --> DB
+  CP -- "user, role" --> US
+  US -- "GetAllUsers" --> DB
   CP -- "requests" --> TO
   CP -- "update(change)" --> ST
   CP -- "machineRecord" --> DB
@@ -47,7 +54,7 @@ flowchart LR
   INS -- "active, release" --> OA
   OA -- "update(change)" --> ST
   OA -- "register noOldAgent" --> CP
-  LC --> TOP & PRO & CON & ST & DB & TO & OA
+  LC --> TOP & PRO & CON & ST & DB & TO & OA & SE
 ```
 
 | Module | What it holds |
@@ -55,11 +62,12 @@ flowchart LR
 | `config/` | The environment class (`class-validator`) and the typed configuration. A wrong value ends the start. |
 | `modules/kafka/` | `SvtWpAgentNextKafkaTopics` (creates the topics), `SvtWpAgentNextKafkaProducer` (the one producer), `SvtWpAgentNextRequestConsumer` (the consumer of requests, the routing and the checks), the reply writer, `SvtWpAgentNextInstanceService` (active or standby, and whether it keeps the machine), the partition assigner, the health indicator. |
 | `modules/dispatch/` | `SvtWpAgentNextDispatcher`: finds the handlers by their decorator and turns every outcome into a reply envelope. Free of Kafka. |
-| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
+| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`), `sessions/` (`OpenSession`, `CloseSession`, `TakeOverSession`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
-| `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/`) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data). |
+| `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/` whose sessions follow the rules of #427) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data; the session of a read goes into the state as the sessions service shows it, and a read that crossed a write of a session is left out). |
 | `modules/health/` | `GET /health` with one indicator, `kafka`. |
-| `modules/users/` | `SvtWpAgentNextUsers` (#430): one user by its id through the DB agent (`GetAllUsers`, filter `ids`), kept 30 s; while the DB agent does not answer, a user read before counts as it was (A9). The check `user` uses it; #432 adds the role. |
+| `modules/users/` | `SvtWpAgentNextUsers` (#430, #432): one user by its id through the DB agent (`GetAllUsers`, filter `ids`, no header), kept 30 s; while the DB agent does not answer, a user read before counts as it was, however old (A9). The checks `user` and `role` use it, and the session in the state the name of the owner (`nameOf`). It never logs a name or a login. |
+| `modules/sessions/` | `SvtWpAgentNextSessions` (#432, [below](#the-sessions)): `OpenSession`, `CloseSession`, `TakeOverSession`, the session in the state, its close at the stop and after a crash. `testing/` has `SvtWpAgentNextSessionsHarness`. |
 | `modules/tool/` | The tool (#429, [below](#the-tool)): `SvtWpAgentNextToolProcess` (starts `wptool serve`, keeps it running, gives it the requests, stops it; the state's `tool` and `connection`), `SvtWpAgentNextToolClient` (one run of the tool and its JSON lines), `runSvtWpAgentNextToolDescribe` and `SvtWpAgentNextToolCommands` (the command list of `GetCommands`), and in `testing/` the path of the fake tool of the specs (`test/fake-tool/fake-tool.mjs`). |
 | `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own and `ExecuteCommand`. |
 | `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
@@ -185,6 +193,49 @@ not start the consumer again (`restart: false`), the client is closed and a new 
 `ClientKafka` is a small subclass that reports the join and the crash of its consumer: `setConsumerAssignments` and
 `registerConsumerEventListeners`.)
 
+## The sessions
+
+A session holds the machine (A10, #432): one open session per machine, a row of `WpAgentSession` in the DB, written
+through the DB agent (`OpenWpAgentSession`, `CloseWpAgentSession` of #427). `SvtWpAgentNextSessions`
+(`src/modules/sessions/`) is the one place that writes them; what each message answers is in
+[messages.md](messages.md#7-the-sessions).
+
+- **The session in the state is what the DB says**: the last read, or the agent's own last write. The reader asks the
+  sessions service how to show the session of each read (`viewSessionsWith`): with the `name` of the owner from
+  `SvtWpAgentNextUsers.nameOf` (a user that was never read is read in the background, and the name comes with a later
+  change), or not at all while the session of the last run is being closed. Around each write the service calls
+  `SvtWpAgentNextDbReader.invalidateReadsInFlight()`, when it sends and when the answer comes: a read that was on its
+  way then (sent before, answered after) puts only `db` and `machine` into the state, so that it never brings back a
+  session that the write ended, or hides one that it opened. A write changes the state at once (one event).
+- **The checks**: the messages use the requirement checks of the commands (`user`, `role`, and for `TakeOverSession`
+  `idle`) with the levels of `SVT_WP_AGENT_NEXT_MESSAGE_LEVELS` (`modules/commands`, one table for the agent and the
+  mock). `CloseSession` checks the session first and then takes the slot (`SvtWpAgentNextRequirements.takeIdle`) with
+  no `await` in between. `CloseSession` and `TakeOverSession` hold the slot until the DB agent has answered (and, for a
+  new session, the read of the DB after it); they set no `operation`.
+- **A new session** (`OpenSession`, or `TakeOverSession`): after the DB agent opened it, the state has it at once; then
+  one `GetWpMachineOperatingData` (`readNow`) puts the session, the setup and the alignment of its first moment into
+  the state; then, with the slot free, `SvtWpAgentNextOwnReads.readAtSessionStart()` reads the machine when the tool is
+  connected, at most 5 s; then the reply. A refusal of the DB agent (a session opened in the same moment) makes the
+  service read the DB once more and answer by its table again.
+- **The read during a session** is a third kind of read of the agent's own (`SvtWpAgentNextOwnReads`, kind `session`):
+  a timer looks once a second (`readDuringSession`), and reads (`ShowStatus`) when a session is open, the tool is
+  connected, no command runs, and the copy of the facts, and the last read that was sent, are older than
+  `SVT_WP_AGENT_NEXT_MACHINE_READ_MS`. The check of the connection skips while a session is open. Like every read of
+  the agent's own it holds no slot, a command waits behind it, and one that hangs shows in the state after 30 s.
+- **The session of the last run**: when the instance becomes active (`onActive` with `first`, or after it gave the
+  machine up), the first read that is answered says whether a session is open that this run did not open. If so, the
+  service closes it (`CloseWpAgentSession { reason: 'AgentRestart' }`, no header), again with every read until it
+  worked; meanwhile the state shows no session and the three messages answer 503. A return within 30 s (the consumer of
+  requests restarted, #431) checks nothing: the session is this run's own. A standby instance reads nothing and closes
+  nothing.
+- **The stop**: `closeAtStop(keptMachine)`, called by the lifecycle (below): when the instance kept the machine, the
+  session messages that write end first, then the open session (or the one of the last run) is closed with
+  `AgentRestart` and no header; at most 3 s in all, and a failure is logged.
+- **Tests**: `SvtWpAgentNextSessionsHarness` (`modules/sessions/testing`) is the pipeline harness with no session and
+  the sessions service on the same dispatcher, and five users. The fake DB client follows the rules of #427 for the
+  sessions, and `holdBack(type)`/`release(type)` keep its answers back to test the races. `test-e2e/sessions/` runs the
+  real tool through Kafka.
+
 ## The tool
 
 The agent starts the WP tool as a child process (A4) and is its only caller. The tool connects to nothing by itself, and
@@ -267,18 +318,20 @@ flowchart LR
 - **`SvtWpAgentNextOperationSlot`**: the one slot. `take(what)` tests and takes it in one step and returns the holder
   (`{ what, since }`), or `null` when it is held; `free(holder)` frees it only for that holder. It tells the state
   (`setSlotHeld`), so that `unmet` has `idle` while it is held, also before `operation` is set. The session and setup
-  messages of #432 and #433 take the same slot (the module exports it).
+  messages (#432) and the setup messages of #433 take the same slot (the module exports it).
 - **`SvtWpAgentNextRequirements`**: a registry of checks, one per key of `requires` (`register(key, check)`; a later
   ticket replaces or adds one). A check is a function of the request (`SvtWpAgentNextCheckInput`), the state of this
   moment, and what the checks before it found (`SvtWpAgentNextChecked`: the sender's id, the slot, the record); it
   returns `null` or the refusal (`SvtWpAgentNextRequestError`). `check(input, requires)` runs them in order and awaits
   only a check that returns a promise, so nothing changes between `session`, `toolRunning` and `idle`. When one fails
   after `idle`, the slot is freed. A key without a check passes; `onApplicationBootstrap` logs once which keys are not
-  enforced. #430 registers `user` (a header that is there names a user that exists, read by `SvtWpAgentNextUsers`; a
-  request without it passes with no user), `toolRunning`, `idle`, `machineRecord` and `connected`. `found.user` is the
-  user as the DB agent has it, for the role of #432.
+  enforced. It registers `user` (the header names a user that exists, read by `SvtWpAgentNextUsers`), `role` (switched
+  on, and the level by `isEpicUserRoleAtLeast`), `session` (the sender owns the session of the state; no read),
+  `toolRunning`, `idle`, `machineRecord` and `connected`; #431 adds `noOldAgent`. `found.user` is the user as the DB
+  agent has it.
 - **`SvtWpAgentNextOwnReads`**: the requests that the agent sends the tool by itself, `ShowStatus` after a failed
-  command and `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open.
+  command, `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open, and
+  the read during a session (#432, [above](#the-sessions)).
   One at a time; never while the slot is held, the tool does not run, or the instance is not active. `waitFor()` lets
   a command wait for one, at most until it is 30 s old; a read without a reply after 30 s puts `The machine does not
   answer since <time>` into `connection.lastError` until its reply.
@@ -293,8 +346,9 @@ flowchart LR
   checks end then, or that waited for a read of its own, is refused (503) and never sent. It listens to `onRelease` of
   the instance, and looks again at the end of every command once the instance gave the machine up: one that is
   connected sends `Disconnect`, one at a time, and none once the stop of the tool began.
-- The times (30 s for a read of its own and for the `ready` after `RestartTool`) are the token
-  `SVT_WP_AGENT_NEXT_COMMAND_SETTINGS`; a spec gives shorter ones.
+- The times (30 s for a read of its own and for the `ready` after `RestartTool`; the period of the read during a
+  session, from `SVT_WP_AGENT_NEXT_MACHINE_READ_MS`, the check of it once a second, the 5 s of the read at a session's
+  start) are the token `SVT_WP_AGENT_NEXT_COMMAND_SETTINGS`; a spec gives shorter ones.
 - **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher and pipeline
   with `SvtWpAgentNextFakeToolProcess` (`modules/tool/testing`: the members of the tool process that the pipeline uses,
   requests that a spec answers, `end()`, `ready()`) and the fake client of the DB agent. `test-e2e/commands/` runs the
@@ -342,14 +396,16 @@ proberInitialized, appVersion }` on `svt.wp-agent.heartbeat` every 2 s (`WPAgent
 The stop (`enableShutdownHooks`, `beforeApplicationShutdown`), in this order:
 
 1. the consumer of requests, so that no new command arrives (the instance gives the machine up at once: when the tool
-   is connected, the pipeline of the commands sends `Disconnect` then, #430, and the tool ends after it in step 3);
+   is connected, the pipeline of the commands sends `Disconnect` then, #430, and the tool ends after it in step 4);
    then the consumer of heartbeats of #431 leaves its group;
-2. a run of `describe` that is still going ends, and none starts after it;
-3. the tool ([above](#the-tool)): the waiting requests rejected, `Shutdown` or the end of its input, 20 s, the signals;
-4. the reply of the request that was in flight (`SvtWpAgentNextRequestConsumer.settle`, at most 5 s), and one last state
+2. the open session is closed (`AgentRestart`, no header, at most 3 s; #432), when the instance kept the machine as the
+   stop began: whoever held the machine takes control again after the restart;
+3. a run of `describe` that is still going ends, and none starts after it;
+4. the tool ([above](#the-tool)): the waiting requests rejected, `Shutdown` or the end of its input, 20 s, the signals;
+5. the reply of the request that was in flight (`SvtWpAgentNextRequestConsumer.settle`, at most 5 s), and one last state
    event when the instance was active as the stop began (`SvtWpAgentNextStatePublisher.last`, which also ends the
    timer);
-5. the client of the DB agent, the producer.
+6. the client of the DB agent, the producer.
 
-The mock (#441) uses the same lifecycle with no tool module: step 6 of the start and steps 2 and 3 of the stop are
-skipped. `main.ts` also logs an unhandled rejection instead of letting it end the process.
+The mock (#441) uses the same lifecycle with no tool module and no sessions module: step 6 of the start and steps 2, 3
+and 4 of the stop are skipped. `main.ts` also logs an unhandled rejection instead of letting it end the process.
