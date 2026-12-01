@@ -1,0 +1,270 @@
+import { EpicWpAgentEvents } from 'epic-ui/api'
+import {
+    EpicAuthUser,
+    EpicUserRole,
+    EpicWpAgentCommand,
+    EpicWpAgentMachineState,
+    EpicWpAgentReplyStatus,
+    EpicWpAgentRequirement,
+    EpicWpAgentState,
+    EpicWpAgentStateLastResult,
+    EpicWpAgentStateSession,
+    isEpicUserRoleAtLeast,
+} from 'svt-ts-types'
+
+
+/**
+ * The rules of the page of one WP machine (`/wp-machines/details/:wpMachineId`) that do not need Angular: why a command
+ * cannot run, what a new state says about the session and about a command that answered `202`. The facade
+ * (`EpicWpMachineAgentFacade`) and the components use them; no such rule lives only in a template.
+ */
+export namespace EpicWpMachineAgent {
+
+    export type StreamStatus = EpicWpAgentEvents.StreamStatus
+
+    /** While the stream is down, the page asks for the state this often (A18). */
+    export const POLL_INTERVAL_MS = 2000
+
+    /** The process of a session that the page opens. */
+    export const SESSION_PROCESS = 'Manual'
+
+    /** The answer of a call of the facade: never thrown; a failure has the text to show (the BFF's, or the page's). */
+    export type CallResult<TValue> =
+        | { ok: true; value: TValue }
+        | { ok: false; message: string }
+
+    /**
+     * Where a command of this visit is: `running` until its answer; `pending` after a `202` (it may still run);
+     * `done` with its result; `failed` with the error; `unknown` when a later state has neither its `operation` nor its
+     * `lastResult`.
+     */
+    export type ActivityOutcome = 'running' | 'pending' | 'done' | 'failed' | 'unknown'
+
+    /** One command of this visit (`activity` of the facade); #437 lists them, this ticket shows the last one. */
+    export type Activity = {
+        requestId: string
+        command: string
+        /** When the page sent it (ISO). */
+        startedAt: string
+        outcome: ActivityOutcome
+        /** The status of the agent's answer: `Success` for a `200`, the one of `lastResult` after a `202`; else `null`. */
+        status: EpicWpAgentReplyStatus | null
+        /** The text of the result (of `lastResult`), of the error, or of "result not known"; `null` while there is none. */
+        message: string | null
+        warnings: string[]
+        /** The `result` of a `200`; `null` otherwise. */
+        result: Record<string, unknown> | null
+        /** When the outcome was known (ISO); `null` while `running` or `pending`. */
+        finishedAt: string | null
+    }
+
+    export const TEXT = {
+        offline: 'The agent is not running',
+        needsRole: (level: string) => `Needs the role ${level}`,
+        heldBy: (name: string) => `Held by ${name}`,
+        oldAgent: 'An old WPAgent runs for this machine',
+        toolNotRunning: 'The tool is not running',
+        running: (command: string) => `${command} is running`,
+        aCommandRuns: 'A command is running',
+        notConnected: 'Not connected: press Connect',
+        noWafer: 'No wafer is recorded as loaded',
+        notAligned: 'The wafer is not aligned: run InitProbing',
+        resultNotKnown: 'Result not known: check the state',
+        tookOver: (name: string) => `${name} took over the machine`,
+        agentRestarted: 'The agent restarted: your session ended',
+        commandsUnknown: 'The command list of the agent could not be read: the page tries again with the next state',
+        commandsLoading: 'The command list of the agent is being read',
+        noSuchCommand: (name: string) => `The agent has no command ${name}`,
+        noMachine: 'The machine is not loaded',
+        pageLeft: 'The page was left before the answer',
+        takeOverNeedsRole: `Needs the role ${EpicUserRole.Expert}`,
+    } as const
+
+    /** The name of the owner of a session: its `userName`, or `user <id>` while the agent has not read the name. */
+    export function holderName(session: Pick<EpicWpAgentStateSession, 'userId' | 'userName'>): string {
+        return session.userName?.trim() || `user ${session.userId}`
+    }
+
+    /** The open session belongs to `me`. */
+    export function isMySession(session: EpicWpAgentStateSession | null, me: EpicAuthUser | null): boolean {
+        return !!session && !!me && session.userId === me.id
+    }
+
+    /** The role of `me` takes over a session of somebody else (`Expert` or higher, as the agent checks). */
+    export function canTakeOver(me: EpicAuthUser | null): boolean {
+        return !!me && isEpicUserRoleAtLeast(me.role, EpicUserRole.Expert)
+    }
+
+    /** A command or a session message holds the operation slot of the agent. */
+    export function isBusy(state: EpicWpAgentState | null): boolean {
+        return !!state && (!!state.operation || state.unmet.includes(EpicWpAgentRequirement.Idle))
+    }
+
+    /** The text of a running command: `<command> is running`, or "A command is running" while a session message holds the slot. */
+    export function runningText(state: EpicWpAgentState): string {
+        return state.operation ? TEXT.running(state.operation.command) : TEXT.aCommandRuns
+    }
+
+    /**
+     * Why a command of the list cannot run now, or `null`: the first reason that applies, in the order of the agent's
+     * checks, so that the page and the agent agree. No open session is not a reason (the page takes control with the
+     * first command); `Initialize` is not blocked for `machineRecord` (the agent answers); a key of `requires` that the
+     * page does not know is ignored (the agent still checks it).
+     */
+    export function whyCommandCannotRun(
+        command: Pick<EpicWpAgentCommand, 'level' | 'requires'>,
+        agent: EpicWpAgentMachineState | null,
+        me: EpicAuthUser | null,
+    ): string | null {
+        const state = agent?.state ?? null
+        if (!agent?.online || !state) {
+            return TEXT.offline
+        }
+        if (!me || !isEpicUserRoleAtLeast(me.role, command.level)) {
+            return TEXT.needsRole(command.level)
+        }
+        const requires = (key: EpicWpAgentRequirement) => command.requires.includes(key)
+        const unmet = (key: EpicWpAgentRequirement) => requires(key) && (state.unmet as EpicWpAgentRequirement[]).includes(key)
+        if (requires(EpicWpAgentRequirement.Session) && state.session && state.session.userId !== me.id) {
+            return TEXT.heldBy(holderName(state.session))
+        }
+        if (requires(EpicWpAgentRequirement.NoOldAgent) && state.oldAgent.active) {
+            return TEXT.oldAgent
+        }
+        if (unmet(EpicWpAgentRequirement.ToolRunning)) {
+            return TEXT.toolNotRunning
+        }
+        if (unmet(EpicWpAgentRequirement.Idle)) {
+            return runningText(state)
+        }
+        if (unmet(EpicWpAgentRequirement.Connected)) {
+            return TEXT.notConnected
+        }
+        if (unmet(EpicWpAgentRequirement.WaferLoaded)) {
+            return TEXT.noWafer
+        }
+        if (unmet(EpicWpAgentRequirement.Aligned)) {
+            return TEXT.notAligned
+        }
+        return null
+    }
+
+    /**
+     * Why a command of the list, found by its name, cannot run: as `whyCommandCannotRun`, and a text of its own while the
+     * list is not known or does not have the command.
+     */
+    export function whyNamedCommandCannotRun(
+        name: string,
+        commands: EpicWpAgentCommand[] | null,
+        agent: EpicWpAgentMachineState | null,
+        me: EpicAuthUser | null,
+        commandsLoading = false,
+    ): string | null {
+        const offline = !agent?.online || !agent.state
+        if (offline) {
+            return TEXT.offline
+        }
+        if (!commands) {
+            return commandsLoading ? TEXT.commandsLoading : TEXT.commandsUnknown
+        }
+        const command = commands.find((item) => item.name === name)
+        return command ? whyCommandCannotRun(command, agent, me) : TEXT.noSuchCommand(name)
+    }
+
+    /**
+     * `next` is an older document of the same run of the agent than `current` (a lower `seq`, or the same `seq` sent
+     * earlier): an answer of `GET state` that a state of the stream overtook. The page keeps `current` then, as the BFF
+     * does, so that it never goes back.
+     */
+    export function isOlderState(next: EpicWpAgentState, current: EpicWpAgentState): boolean {
+        if (next.agent.startedAt !== current.agent.startedAt) {
+            return false
+        }
+        if (next.seq !== current.seq) {
+            return next.seq < current.seq
+        }
+        return Date.parse(next.sentAt) < Date.parse(current.sentAt)
+    }
+
+    /** `next` is another state document than `previous`: another run, another `seq` or another `sentAt`. */
+    export function isNewDocument(previous: EpicWpAgentState | null, next: EpicWpAgentState): boolean {
+        if (!previous) {
+            return true
+        }
+        return previous.agent.startedAt !== next.agent.startedAt
+            || previous.seq !== next.seq
+            || previous.sentAt !== next.sentAt
+    }
+
+    /** The tool was started again: its `version` or its `startedAt` changed (the command list is read again). */
+    export function isToolChanged(previous: EpicWpAgentState | null, next: EpicWpAgentState): boolean {
+        return !!previous && (previous.tool.version !== next.tool.version || previous.tool.startedAt !== next.tool.startedAt)
+    }
+
+    /**
+     * What two states one after the other say about the session of `meId`, said once by the page: another user took the
+     * machine over (a new session of another user), or the agent restarted (no session, and `agent.startedAt`
+     * changed). `null` in every other case, also when I released the machine myself.
+     */
+    export function sessionNoticeOf(previous: EpicWpAgentState | null, next: EpicWpAgentState, meId: number | null): string | null {
+        const mine = previous?.session
+        if (!previous || !mine || meId === null || mine.userId !== meId) {
+            return null
+        }
+        if (next.session && next.session.id !== mine.id && next.session.userId !== meId) {
+            return TEXT.tookOver(holderName(next.session))
+        }
+        if (!next.session && next.agent.startedAt !== previous.agent.startedAt) {
+            return TEXT.agentRestarted
+        }
+        return null
+    }
+
+    /**
+     * What a state says about a command that answered `202`: `done` with its `lastResult`; `pending` while it is the
+     * `operation`; `unknown` when neither has its `requestId` (the request may have been lost, or another command ended
+     * while the stream was down). No retry.
+     */
+    export function pendingOutcomeOf(
+        requestId: string,
+        state: EpicWpAgentState | null,
+    ): { outcome: 'done'; lastResult: EpicWpAgentStateLastResult } | { outcome: 'pending' } | { outcome: 'unknown' } {
+        if (state?.lastResult?.requestId === requestId) {
+            return { outcome: 'done', lastResult: state.lastResult }
+        }
+        if (state?.operation?.requestId === requestId) {
+            return { outcome: 'pending' }
+        }
+        return { outcome: 'unknown' }
+    }
+
+    /** The entry of a command when its `lastResult` arrived: its status, text, warnings and time. */
+    export function withLastResult(activity: Activity, lastResult: EpicWpAgentStateLastResult): Activity {
+        return {
+            ...activity,
+            outcome: lastResult.status === EpicWpAgentReplyStatus.Success ? 'done' : 'failed',
+            status: lastResult.status,
+            message: lastResult.message || null,
+            warnings: lastResult.warnings,
+            finishedAt: lastResult.finishedAt,
+        }
+    }
+
+    /**
+     * A `requestId` for `POST commands`: a UUID. `crypto.randomUUID` exists only in a secure context (HTTPS or
+     * `localhost`); a page served over plain HTTP from a host name gets one made from `crypto.getRandomValues`.
+     */
+    export function newRequestId(): string {
+        const webCrypto = globalThis.crypto
+        if (typeof webCrypto?.randomUUID === 'function') {
+            return webCrypto.randomUUID()
+        }
+        const bytes = new Uint8Array(16)
+        webCrypto.getRandomValues(bytes)
+        bytes[6] = (bytes[6] & 0x0f) | 0x40
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+    }
+
+}
