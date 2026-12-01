@@ -1,0 +1,61 @@
+# The settings of the end-to-end tests of the WP tool: WPTool/docs/e2e-tests.md.
+#
+# Copy this file to config-e2e-WPMIT.yaml in this folder (git ignores every config-*.yaml of WPTool/), set mock: false
+# in the copy, and look at every value below. Through the SSH tunnel the machine below is right as it is; elsewhere put
+# the real address in the copy. The repository is public: never commit a real address.
+#
+#   cd WPTool
+#   python -m pytest e2e --e2e-config e2e/config-e2e-WPMIT.yaml -s -v -rs
+#
+# This file as it is: a rehearsal on the simulator, with no machine. On the simulator every part runs, also the
+# opt-in parts that are off below:
+#
+#   python -m pytest e2e --e2e-config e2e/config-e2e.example.yaml -v -rs
+
+# true: the simulator (wptool --mock), no machine. false: the machine below.
+mock: true
+
+# Where SENTIO listens. Not used with mock: true. The default, localhost:35555, is SENTIO's port brought to this
+# computer by the SSH tunnel of docs/e2e-tests.md ("Through an SSH tunnel"). On a computer next to the prober, put its
+# real address in your copy only.
+machine:
+  address: localhost
+  port: 35555
+
+# What is mounted on the prober NOW (North, East, South or West). Look at the machine before the run: the tests send
+# these with OpenProject and InitProbing, and the orientation check compares them with the project name.
+mounted:
+  wafer: West
+  probeCard: West
+
+# The project of the run, the project to align with, the die (a label of the die map of the project's wafer type) and
+# the die to align on: the values of the checklist of the run on WPMIT (progress.md).
+project: ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW
+alignmentProject: ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW
+die: BAM05
+alignDie:
+  col: -1
+  row: 1
+# A project that is NOT the open one: only its name is sent, in a die move that the project check must refuse (409).
+otherProject: ER2_MOSAIX_Vertical_V0_NotchW_ArrowW
+
+# ---- The opt-in parts: on the machine each runs only when you switch it on here. ----
+
+# true: the probes touch the wafer (test_05_contact.py), and the flow files below may run.
+contact: false
+
+# Production flow files of examples/flows/ (the name without .yaml), run with `wptool run`; they need contact: true.
+# Each makes contact on two dies: only on a wafer where that is allowed. On the simulator, an empty list runs these two:
+#   - ER2-BAM-PTPA-TopRight
+#   - ITS3-order-WPMIT
+flows: []
+
+# true: MoveChuckSafePosition is sent. Not on the machine before the decision on the guard of the Z moves is written in
+# progress.md ("Findings for later tickets").
+safePosition: false
+
+# DisableOvertravel and SetChuckOvertravel: the overtravel gap of the WAFER site in µm, as SENTIO's screen shows it
+# before the run; the test sets the gap back to it at its end. null: the two commands are not sent. They act on EVERY
+# chuck site: write each site down first, and restore the others on SENTIO's screen. They need a person at the machine
+# (pytest -s): the test asks before and after.
+overtravelGap: null

@@ -683,7 +683,7 @@ def test_after_move_chuck_z_in_the_probing_area_the_next_move_is_refused(engine)
 def test_after_the_safe_position_and_a_z_move_off_axis_the_check_lets_the_next_move_run(engine):
     """The simulator's guess: after a Z move in the off-axis area SENTIO reports `In Default` there, the pair that the
     separation check allows (D11), whatever the height. The run on WPMIT records what SENTIO really reports; a flow sends
-    MoveChuckSeparation after a Z move (the README)."""
+    MoveChuckSeparation after a Z move (docs/commands.md, "Settings and heights")."""
     sim = connected(engine)
     safe = execute(engine, "MoveChuckSafePosition")
     assert (safe.data["facts"]["chuckZPositionState"], safe.data["facts"]["cameraMountPoint"]) == ("In Default", "OffAxisCamera")

@@ -1148,6 +1148,9 @@ The checklist is in the plan ("Done when"). Write here, step by step, what SENTI
 area, and what was corrected in the simulator and in the separation check because of it.
 
 - (not run yet)
+- The end-to-end tests ([e2e-tests.md](../../../WPTool/docs/e2e-tests.md), `WPTool/e2e/`) run the two checklists below step by step, with
+  their "only if" rules, and write every value to write down into a record (`record.md`, the address replaced). Their
+  test cases name the step of the checklist that each one covers.
 - Values to check there (#408): the tables of `wptool/simulator.py` (work area and Z hint after each move), `ALLOWED`
   of `wptool/checks/separation.py`, the text `index,col,row` of `map:die:get_current_index`, and
   `ANSWER_TIMEOUT_S = 900` of `wptool/connection.py` against the longest command of a real flow (note how long
