@@ -1114,6 +1114,26 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     and the dialog services are fakes. Angular CDK 21 opens the panel of a `mat-select` as a
     native popover next to the select, not in `.cdk-overlay-container` (which exists only while a dialog is open): a
     script that picks an option looks for `.mat-mdc-select-panel mat-option`.
+  - **#438 (the run)**: the wafer dialog lists every wafer of the DB in its select (the pattern of the wafer-test form):
+    the UI's mock DB agent has 10 000 and the select still opened in under a second; the text filter finds one by
+    serial number. "Record as unloaded" needs a recorded wafer (the DB agent refuses to unload nothing).
+
+- **#437 review.** No must-fix; the fixes are on the branch of [#455](https://github.com/SVT-WP2/SVTSW/pull/455), with
+  the findings in its "Review" section.
+  - **The page's own wiring had no test**: a page that sent a `Developer` move or `RestartTool` without asking, or that
+    recorded the probe card as a wafer, passed every spec. `epic-wp-machine-details-page.component.spec.ts` now checks
+    what asks first, Cancel, the parameters after **Run**, and what the setup dialog gets.
+  - Nits: **Record as unloaded** / **Record as removed** are disabled while nothing is recorded (the DB agent answers an
+    unload with no wafer with `No wafer is loaded in wafer probe machine <id>`); the UI's mock twin refuses a wrong
+    parameter at once, also of a long command (it ran its steps of progress first), and refuses a setup body without the
+    key `orientation` as the agent does since #433; "What asks first" names `LocalMode`.
+  - **The keep-alive with data** (the owner's decision of 2026-12-01, above under "Changes to the tickets") was added
+    by the review, in a commit of its own.
+  - The deviations of the implementer were judged right: one setup dialog with a `kind`, the forms made at run time,
+    **Run** opening the form of a command with parameters, no entry for the `lastResult` of the first state, an
+    "unknown" `202` entry that takes a later `lastResult`, the setup disabled while `setup` is `null` and its errors in
+    the dialog only, the general warning of an unknown hint key, a required boolean with the default `true` checked, the
+    confirm dialog of its own, the mock twin's `_Wait`, `Echo` and checks.
 
 ## Facts
 
