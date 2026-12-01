@@ -18,9 +18,9 @@ import { SvtWpAgentNextTestAgent } from '../utils'
 /**
  * The commands of the agent with the real tool (#430): `python -m wptool serve --mock` with the test commands, in an
  * agent on the broker of `.env.test` (`SVT_WP_AGENT_NEXT_E2E_KAFKA=1`), its dispatcher called directly, the fake client
- * of the DB agent. The rules of the tool spec of #429: it needs Python 3.12 with the tool (`cd WPTool && python -m pip
- * install -r requirements.txt`), `SVT_WP_AGENT_NEXT_E2E_TOOL_COMMAND` names another program; without the tool it is
- * skipped with a message, and in CI (`CI` set) it fails instead.
+ * of the DB agent; the user 12 holds a session (#432). The rules of the tool spec of #429: it needs Python 3.12 with the
+ * tool (`cd WPTool && python -m pip install -r requirements.txt`), `SVT_WP_AGENT_NEXT_E2E_TOOL_COMMAND` names another
+ * program; without the tool it is skipped with a message, and in CI (`CI` set) it fails instead.
  */
 const TOOL_COMMAND = process.env['SVT_WP_AGENT_NEXT_E2E_TOOL_COMMAND'] ?? '["python", "-m", "wptool"]'
 const WORDS = svtWpAgentNextToolCommandWords(TOOL_COMMAND)
@@ -125,6 +125,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         agent = await SvtWpAgentNextTestAgent.start(machineName, db, TOOL_ENV)
         agent.state.onChange(() => changes.push(agent.state.snapshot()))
         await ready()
+        await agent.openSession()
     }, 120_000)
 
     afterAll(async () => {
@@ -273,10 +274,13 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
     it('finds a lost machine by the check of the connection (no session), and connects again after _Sim restore', async () => {
         await connected(true)
         expect(result(await command('_Sim', { action: 'dropConnection' }))).toHaveProperty('message')
+        // The check of the connection runs while no session is open (#432: during a session, the read of the machine).
+        expect((await agent.session('CloseSession')).status).toBe('Success')
 
         // The check of the connection goes every period of the state (1 s here): within two periods.
         await connected(false, agent, 2500)
         expect(agent.state.current.connection.lastError).toBe('The connection to the machine was lost')
+        await agent.openSession()
 
         expect(failure(await command('Initialize'))).toEqual({
             status: 'Unavailable',
@@ -318,25 +322,29 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         expect(agent.state.current.connection).toMatchObject({ connected: true, lastError: null })
     })
 
-    it('answers Initialize 404 without a record of the machine, and 503 when the DB client fails', async () => {
-        db.setMachine(machineName, null)
+    it('answers Initialize 503 when the DB client fails, and 404 without a record of the machine', async () => {
         try {
-            expect(failure(await command('Initialize'))).toEqual({
-                status: 'NotFound',
-                code: 404,
-                message: `The DB has no WP machine named ${machineName}`,
-            })
             db.ready = false
             expect(failure(await command('Initialize'))).toEqual({
                 status: 'Unavailable',
                 code: 503,
                 message: 'The DB agent does not answer: The DB client is not ready',
             })
+            db.ready = true
+            db.setMachine(machineName, null)
+            expect(failure(await command('Initialize'))).toEqual({
+                status: 'NotFound',
+                code: 404,
+                message: `The DB has no WP machine named ${machineName}`,
+            })
+            // Without a record there is no session either (#432).
+            expect(agent.state.current.session).toBeNull()
         }
         finally {
             db.ready = true
             db.setMachine(machineName, fakeWpMachineOperatingData())
         }
+        await agent.openSession()
     })
 
     describe('the address of the record (WPTOOL_TEST_MACHINE=sim-over-tcp)', () => {
@@ -351,7 +359,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
 
         function record(port: number): void {
             const machine = fakeWpMachine({ hostName: '127.0.0.1', connectionPort: port })
-            tcpDb.setMachine(tcpName, fakeWpMachineOperatingData({ machine }))
+            tcpDb.setMachine(tcpName, fakeWpMachineOperatingData({ machine, session: tcpDb.openSession(tcpName) }))
         }
 
         beforeAll(async () => {
@@ -366,6 +374,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
             tcp = await SvtWpAgentNextTestAgent.start(tcpName, tcpDb, { ...TOOL_ENV, SVT_WP_AGENT_NEXT_TOOL_MOCK: 'false' })
             await ready(tcp)
             await vi.waitFor(() => expect(tcp?.role).toBe('active'), { timeout: 30_000, interval: 100 })
+            await tcp.openSession()
         }, 120_000)
 
         afterAll(async () => {

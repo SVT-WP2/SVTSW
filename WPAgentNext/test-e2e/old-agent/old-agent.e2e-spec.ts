@@ -62,7 +62,7 @@ describeWithBroker('the guard against the old WPAgent (e2e, a real broker)', { t
         await vi.waitFor(async () => expect(await topicExists()).toBe(false), { timeout: 30_000, interval: 250 })
     }
 
-    /** An agent with the fake DB client (the record of the machine and the user 12), its tool ready, active. */
+    /** An agent with the fake DB client (the record of the machine and the user 12), its tool ready, active, a session of 12. */
     async function startAgent(machineName: string): Promise<SvtWpAgentNextTestAgent> {
         const db = new SvtWpAgentNextFakeDbClient()
         db.setMachine(machineName, fakeWpMachineOperatingData())
@@ -74,6 +74,7 @@ describeWithBroker('the guard against the old WPAgent (e2e, a real broker)', { t
             expect(agent.state.current.tool.running).toBe(true)
             expect(agent.commands.everWorked).toBe(true)
         }, { timeout: 30_000, interval: 100 })
+        await agent.openSession()
         return agent
     }
 

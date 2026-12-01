@@ -21,7 +21,10 @@ export type SvtWpAgentNextUserRead =
  * was never read cannot be checked. A user that the DB agent does not have is not kept, so that a new user counts at
  * once.
  *
- * #430 uses it to check that the sender of `ExecuteCommand` exists; #432 adds the role (`isActive`, `role` of the user).
+ * The request goes without the header `svt_userId`: the DB agent refuses a request whose header names a user that it
+ * does not have, and the agent wants the answer "no such user". The checks `user` and `role` use it (#430, #432:
+ * `isActive` and `role` of the user), and the sessions the name of the owner ({@link nameOf}). It never logs a name or a
+ * login: the id is enough.
  */
 @Injectable()
 export class SvtWpAgentNextUsers {
@@ -59,6 +62,14 @@ export class SvtWpAgentNextUsers {
         }
         this.known.set(id, { user, readAt: Date.now() })
         return { kind: 'user', user }
+    }
+
+    /**
+     * The name of a user that was read before, however long ago (the session in the state shows it, #432); `null` for a
+     * user that was never read, or that the DB agent did not have at the last read.
+     */
+    nameOf(id: number): string | null {
+        return this.known.get(id)?.user.name ?? null
     }
 
     /** The read failed: a user that was read before keeps counting as it was. */

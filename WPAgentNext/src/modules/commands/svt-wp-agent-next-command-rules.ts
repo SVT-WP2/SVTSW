@@ -1,4 +1,5 @@
-import { EpicWpAgentHint, EpicWpAgentRequirement, EpicWpAgentStateFacts } from 'svt-ts-types'
+import { EpicUserRole, EpicWpAgentHint, EpicWpAgentRequirement, EpicWpAgentStateFacts } from 'svt-ts-types'
+import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 
 /**
@@ -12,6 +13,18 @@ export enum SvtWpAgentNextAgentCommand {
     Disconnect = 'Disconnect',
     RestartTool = 'RestartTool',
 }
+
+/**
+ * The levels of the messages that are not commands (the plan's message table; A9): the lowest role that may send them.
+ * The level of a command is its `level` in the command list. The agent (#432, #433) and the mock use this one table.
+ */
+export const SVT_WP_AGENT_NEXT_MESSAGE_LEVELS = {
+    [SvtWpAgentNextKafka.MessageType.OpenSession]: EpicUserRole.User,
+    [SvtWpAgentNextKafka.MessageType.CloseSession]: EpicUserRole.User,
+    [SvtWpAgentNextKafka.MessageType.TakeOverSession]: EpicUserRole.Expert,
+    [SvtWpAgentNextKafka.MessageType.SetLoadedWafer]: EpicUserRole.User,
+    [SvtWpAgentNextKafka.MessageType.SetInstalledProbeCard]: EpicUserRole.Expert,
+} as const satisfies Readonly<Record<string, EpicUserRole>>
 
 /** The commands of `describe` that the list leaves out: the agent owns the life of the tool and replaces the other two. */
 export const SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT: readonly string[] = ['Shutdown', 'Initialize', 'Disconnect']

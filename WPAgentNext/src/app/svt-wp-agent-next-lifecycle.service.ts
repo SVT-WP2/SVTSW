@@ -10,6 +10,7 @@ import {
     SvtWpAgentNextRequestConsumer,
 } from '../modules/kafka'
 import { SvtWpAgentNextHeartbeatConsumer } from '../modules/old-agent'
+import { SvtWpAgentNextSessions } from '../modules/sessions'
 import { SvtWpAgentNextStatePublisher } from '../modules/state'
 import { SvtWpAgentNextToolCommands, SvtWpAgentNextToolProcess } from '../modules/tool'
 
@@ -28,12 +29,13 @@ const REPLIES_WAIT_MS = 5000
  *
  * Stop (`enableShutdownHooks`): the consumer of requests (no new command arrives; the instance gives its machine up at
  * once: `Disconnect` while connected, after the command in flight), the consumer of the old WPAgent's heartbeats (#431),
- * the tool (the requests that wait are rejected; `Shutdown`, or the end of its input while a request runs; then the
- * signals), the reply of the request that was in flight and one last state event, then the timer, the client of the DB
- * agent, the producer. The consumer of heartbeats is started by the guard when the instance becomes active.
+ * the open session (#432: `AgentRestart`, at most 3 s; only when the instance kept the machine), the tool (the
+ * requests that wait are rejected; `Shutdown`, or the end of its input while a request runs; then the signals), the
+ * reply of the request that was in flight and one last state event, then the timer, the client of the DB agent, the
+ * producer. The consumer of heartbeats is started by the guard when the instance becomes active.
  *
- * The mock (#441) uses this class too, with no tool module: it has neither `SvtWpAgentNextToolProcess` nor
- * `SvtWpAgentNextToolCommands`, and the steps of the tool are skipped.
+ * The mock (#441) uses this class too, with no tool module and no sessions module: it has neither
+ * `SvtWpAgentNextToolProcess`, `SvtWpAgentNextToolCommands` nor `SvtWpAgentNextSessions`, and their steps are skipped.
  */
 @Injectable()
 export class SvtWpAgentNextLifecycle implements BeforeApplicationShutdown {
@@ -52,6 +54,7 @@ export class SvtWpAgentNextLifecycle implements BeforeApplicationShutdown {
         @Optional() private readonly tool?: SvtWpAgentNextToolProcess,
         @Optional() private readonly commands?: SvtWpAgentNextToolCommands,
         @Optional() private readonly heartbeats?: SvtWpAgentNextHeartbeatConsumer,
+        @Optional() private readonly sessions?: SvtWpAgentNextSessions,
     ) {
     }
 
@@ -87,10 +90,13 @@ export class SvtWpAgentNextLifecycle implements BeforeApplicationShutdown {
         this.stopping = true
         // The consumer leaves its group first: the instance is not active after it, but its last state event still goes.
         const wasActive = this.instance.isActive
+        const keptMachine = this.instance.keepsMachine
         this.topics.stop()
         // The instance gives its machine up here: Disconnect while connected, and the end of the consumer of heartbeats.
         await this.consumer.stop()
         await this.heartbeats?.stop()
+        // Whoever held the machine takes control again after the restart (A10): the agent no longer knows what ran.
+        await this.sessions?.closeAtStop(keptMachine)
         this.commands?.stop()
         await this.tool?.stop()
         await this.consumer.settle(REPLIES_WAIT_MS)

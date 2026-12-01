@@ -227,6 +227,23 @@ describe('SvtWpAgentNextMockAgent', () => {
             ok(await h.send('TakeOverSession', {}, EXPERT))
         })
 
+        it('answers the session messages 503 while the DB agent does not answer, before their table; the commands go on', async () => {
+            await connected(DEVELOPER)
+            // The Expert was read once: while the DB agent does not answer, it counts as it was.
+            refused(await h.send('OpenSession', {}, EXPERT), 'Locked', /^The machine is held by Developer Example/)
+            ok(await h.command('_Mock', DEVELOPER, { action: 'dbDown' }))
+            const text = 'The DB agent does not answer: The DB agent did not answer within 5000 ms'
+
+            refused(await h.send('OpenSession', {}, EXPERT), 'Unavailable', text)
+            refused(await h.send('OpenSession', {}, DEVELOPER), 'Unavailable', text)
+            refused(await h.send('TakeOverSession', {}, EXPERT), 'Unavailable', text)
+            refused(await h.send('CloseSession', {}, EXPERT), 'Unavailable', text)
+            refused(await h.send('CloseSession', {}, DEVELOPER), 'Unavailable', text)
+            ok(await h.command('MoveChuckWide', DEVELOPER))
+            ok(await h.command('_Mock', DEVELOPER, { action: 'restore' }))
+            ok(await h.send('CloseSession', {}, DEVELOPER))
+        })
+
         it('reads the machine when a session opens while connected', async () => {
             await connected(DEVELOPER)
             ok(await h.send('CloseSession', {}, DEVELOPER))

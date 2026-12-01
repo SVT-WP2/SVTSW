@@ -6,6 +6,7 @@ import { validateSync, ValidationError } from 'class-validator'
 import {
     SVT_WP_AGENT_NEXT_DEFAULT_DB_TIMEOUT_MS,
     SVT_WP_AGENT_NEXT_DEFAULT_HTTP_PORT,
+    SVT_WP_AGENT_NEXT_DEFAULT_MACHINE_READ_MS,
     SVT_WP_AGENT_NEXT_DEFAULT_STATE_INTERVAL_MS,
     SVT_WP_AGENT_NEXT_DEFAULT_TOOL_LOG_LEVEL,
     SvtWpAgentNextConfig,
@@ -60,6 +61,7 @@ export function createSvtWpAgentNextConfig(source: Record<string, unknown>): Svt
         httpPort: env.SVT_WP_AGENT_NEXT_HTTP_PORT ?? SVT_WP_AGENT_NEXT_DEFAULT_HTTP_PORT,
         stateIntervalMs: env.SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS ?? SVT_WP_AGENT_NEXT_DEFAULT_STATE_INTERVAL_MS,
         dbTimeoutMs: env.SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS ?? SVT_WP_AGENT_NEXT_DEFAULT_DB_TIMEOUT_MS,
+        machineReadMs: env.SVT_WP_AGENT_NEXT_MACHINE_READ_MS ?? SVT_WP_AGENT_NEXT_DEFAULT_MACHINE_READ_MS,
         logLevels: getSvtWpAgentNextLogLevels(env.SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY),
         kafka: {
             brokers: [env.SVT_WP_AGENT_NEXT_KAFKA_BROKER],

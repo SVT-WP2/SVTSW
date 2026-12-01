@@ -13,7 +13,13 @@ import {
 import { SvtWpAgentNextConfig } from '../../../../config'
 import { svtWpAgentNextReplyProblems } from '../../../contract'
 import { SvtWpAgentNextDbReader } from '../../../db'
-import { fakeUser, fakeWpMachine, fakeWpMachineOperatingData, SvtWpAgentNextFakeDbClient } from '../../../db/testing'
+import {
+    fakeUser,
+    fakeWpAgentSession,
+    fakeWpMachine,
+    fakeWpMachineOperatingData,
+    SvtWpAgentNextFakeDbClient,
+} from '../../../db/testing'
 import { SvtWpAgentNextDispatcher, SvtWpAgentNextReply } from '../../../dispatch'
 import { SvtWpAgentNextInstanceService, SvtWpAgentNextKafkaProducer } from '../../../kafka'
 import { SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../../../state'
@@ -67,17 +73,28 @@ export function svtWpAgentNextToolFacts(changes: Partial<EpicWpAgentStateFacts> 
     }
 }
 
+/** What a harness starts with (`SvtWpAgentNextPipelineHarness`). */
+export type SvtWpAgentNextPipelineHarnessOptions = {
+    /** The user 12 holds the session 88 of the machine, in the fake DB and in the state (default `true`). */
+    session?: boolean
+    /** The instance is active (default `true`); else the spec makes it so (`instance.assigned([0])`). */
+    active?: boolean
+}
+
 /**
  * The pipeline of `ExecuteCommand` in memory, for the unit specs (#430): the real state, slot, checks, reads of the
  * agent's own, publisher and pipeline, with the fake tool process (`SvtWpAgentNextFakeToolProcess`), the fake client of
- * the DB agent (the record of `WPSIM` at `192.0.2.10:35555`, the user 12), and a fake producer that keeps every state event. The
- * instance is active. Every reply of {@link send} and every event is checked against the contract ({@link problems}).
+ * the DB agent (the record of `WPSIM` at `192.0.2.10:35555`, the user 12, a `Developer`), and a fake producer that keeps
+ * every state event. The instance is active, and the user 12 holds the session 88 (#432: the commands that change the
+ * machine need it), in the DB and in the state; {@link endSession} ends it. Every reply of {@link send} and every event is
+ * checked against the contract ({@link problems}). The read during a session runs when the spec calls {@link second}.
  */
 export class SvtWpAgentNextPipelineHarness {
 
     static readonly MACHINE = 'WPSIM'
 
     readonly config: SvtWpAgentNextConfig
+    readonly configService: ConfigService<SvtWpAgentNextConfig, true>
     readonly state: SvtWpAgentNextStateService
     readonly slot: SvtWpAgentNextOperationSlot
     readonly db = new SvtWpAgentNextFakeDbClient()
@@ -97,12 +114,17 @@ export class SvtWpAgentNextPipelineHarness {
     listKnown = true
     private readonly tickListeners: (() => void)[] = []
 
-    constructor(list: SvtWpAgentNextCommandList, settings: Partial<SvtWpAgentNextCommandSettings> = {}) {
+    constructor(
+        list: SvtWpAgentNextCommandList,
+        settings: Partial<SvtWpAgentNextCommandSettings> = {},
+        options: SvtWpAgentNextPipelineHarnessOptions = {},
+    ) {
         this.config = {
             machineName: SvtWpAgentNextPipelineHarness.MACHINE,
             httpPort: 7686,
             stateIntervalMs: 1000,
             dbTimeoutMs: 2000,
+            machineReadMs: 5000,
             logLevels: [],
             kafka: { brokers: ['localhost:9185'] },
             toolMock: true,
@@ -112,7 +134,9 @@ export class SvtWpAgentNextPipelineHarness {
             version: '0.1.0',
         }
         const configService = new ConfigService(this.config) as ConfigService<SvtWpAgentNextConfig, true>
-        const fullSettings = { ...SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, ...settings }
+        this.configService = configService
+        // The timer of the read during a session does not run by itself here: a spec calls `second()`.
+        const fullSettings = { ...SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, sessionReadCheckMs: 3_600_000, ...settings }
         const producer = {
             send: (record: ProducerRecord) => {
                 this.sent.push(record)
@@ -156,8 +180,13 @@ export class SvtWpAgentNextPipelineHarness {
             replyType: SvtWpAgentNextKafka.MessageType.ExecuteCommandReply,
             handle: (data: Record<string, unknown>, context) => this.pipeline.execute(data, context),
         })
-        this.instance.assigned([0])
+        if (options.active ?? true) {
+            this.instance.assigned([0])
+        }
         this.state.update({ tool: { running: true, version: '9.9.9', startedAt: new Date().toISOString(), restarts: 0, lastExit: null } })
+        if (options.session ?? true) {
+            this.holdSession()
+        }
     }
 
     /** The state events, as the BFF gets them. */
@@ -186,6 +215,30 @@ export class SvtWpAgentNextPipelineHarness {
         }
     }
 
+    /** A second of the timer of the read during a session (#432). Returns whether a read was sent. */
+    second(): boolean {
+        return this.ownReads.readDuringSession()
+    }
+
+    /** The user holds an open session of the machine (88 by default), in the fake DB and in the state. */
+    holdSession(userId = 12, id = 88): void {
+        const session = fakeWpAgentSession({ id, userId })
+        const data = this.db.machine(SvtWpAgentNextPipelineHarness.MACHINE) ?? fakeWpMachineOperatingData()
+        this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, { ...data, session })
+        this.state.update({
+            session: { id, userId, userName: null, process: session.process, openedAt: session.openedAt },
+        })
+    }
+
+    /** No session is open, in the fake DB and in the state. */
+    endSession(): void {
+        const data = this.db.machine(SvtWpAgentNextPipelineHarness.MACHINE)
+        if (data) {
+            this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, { ...data, session: null })
+        }
+        this.state.update({ session: null })
+    }
+
     /** The state as after a connection to the record's address (what `Initialize` leaves). */
     connect(changes: Partial<EpicWpAgentStateConnection> = {}): void {
         this.state.update({
@@ -201,10 +254,11 @@ export class SvtWpAgentNextPipelineHarness {
         })
     }
 
-    /** The record of the machine in the fake DB. */
+    /** The record of the machine in the fake DB (the session stays). */
     setRecord(hostName: string, connectionPort = 35555): void {
         this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, fakeWpMachineOperatingData({
             machine: fakeWpMachine({ hostName, connectionPort }),
+            session: this.db.openSession(SvtWpAgentNextPipelineHarness.MACHINE),
         }))
     }
 

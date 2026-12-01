@@ -80,6 +80,18 @@ export class SvtWpAgentNextEnvVars {
     @Max(60000)
     SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS?: number
 
+    /**
+     * The read during a session (#432, A14): while a session is open, the tool is connected and no command runs, the
+     * agent reads the machine (`ShowStatus`) when its copy of the facts is older than this: 1000 to 600000 ms. Apart from
+     * the period of the state event: the run on the machine (#438) decides its value.
+     */
+    @IsOptional()
+    @Type(() => Number)
+    @IsInt()
+    @Min(1000)
+    @Max(600000)
+    SVT_WP_AGENT_NEXT_MACHINE_READ_MS?: number
+
     @IsOptional()
     @IsEnum(SvtWpAgentNextLoggerVerbosity)
     SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY?: SvtWpAgentNextLoggerVerbosity
