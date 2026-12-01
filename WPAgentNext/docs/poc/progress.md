@@ -20,7 +20,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | in review | [#453](https://github.com/SVT-WP2/SVTSW/pull/453) | the page `/wp-machines/details/:wpMachineId`: the clients of the routes and of the stream (with the watch of silence), their mock twins, the page-scoped facade, the header, the session panel, the state panel, the take-over dialog, the Details link of the card |
-| [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | in review | (the pull request of `437-ui-wp-agent-next-page-commands`) | the commands panel built from the command list (groups, reasons, hints, marks, the form of each command), the confirm dialog, the activity panel, the setup dialog (wafer, probe card), `recordSetup`, the mock twin's commands and rules |
+| [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | in review | [#455](https://github.com/SVT-WP2/SVTSW/pull/455) | the commands panel built from the command list (groups, reasons, hints, marks, the form of each command), the confirm dialog, the activity panel, the setup dialog (wafer, probe card), `recordSetup`, the mock twin's commands and rules |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
 ## Changes to the tickets
