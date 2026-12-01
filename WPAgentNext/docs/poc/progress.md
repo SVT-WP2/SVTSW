@@ -20,7 +20,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | in review | [#453](https://github.com/SVT-WP2/SVTSW/pull/453) | the page `/wp-machines/details/:wpMachineId`: the clients of the routes and of the stream (with the watch of silence), their mock twins, the page-scoped facade, the header, the session panel, the state panel, the take-over dialog, the Details link of the card |
-| [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | not started | | |
+| [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | in review | [#455](https://github.com/SVT-WP2/SVTSW/pull/455) | the commands panel built from the command list (groups, reasons, hints, marks, the form of each command), the confirm dialog, the activity panel, the setup dialog (wafer, probe card), `recordSetup`, the mock twin's commands and rules |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
 ## Changes to the tickets
@@ -395,7 +395,8 @@ and the state panel are as the ticket says. Additions and fixes:
   never noticed, and the stream did not come back when the BFF did (a "Done when" of the ticket). The keep-alive of the
   BFF has no data, so the browser does not dispatch it and the page cannot tell a dead stream from a quiet one: while
   the agent is offline, the page opens the stream again every 30 s (one request; its first event is the state now).
-  The ticket's client had only the 5 s after the browser gave up. A question on the pull request.
+  The ticket's client had only the 5 s after the browser gave up. A question on the pull request. (Changed in #437:
+  the ping has data now, and counts as a sign of life.)
 - **The facade drops a state older than the one it shows** (same `agent.startedAt`, lower `seq`, or the same `seq`
   sent earlier), as the BFF does: a `GET state` that a state of the stream overtook. The ticket did not say.
 - **The polling starts 2 s after the stream was opened and is not open yet**, as well as after a break: the facade
@@ -488,6 +489,46 @@ Additions and fixes:
   before the restart: after step 8 the new load has no alignment that could come back.
 - **Not changed**: `Shared/svt-ts-types` (the types of the two messages, their replies, the warnings and the keys were
   right), `DbAgentNext/`, `WPTool/`, `WPAgent/`, `UI/`.
+
+**#437 (U3).** The commands panel, the activity panel, the setup dialogs and the mock twin are as the ticket says.
+Additions and fixes:
+
+- **One setup dialog for both** (`EpicWpMachineSetupDialogComponent` with `kind: 'wafer' | 'probeCard'`, opened by
+  `EpicWpMachineSetupDialogService`), not two: the two differ only in their list, their texts and whether the orientation
+  is required. It sends through a callback of its data (`record`, the facade's `recordSetup(kind, { id, orientation })`),
+  so that a dialog opened by a root service needs no page-scoped facade; `disabledReason` is a signal of the page.
+- **The forms are not `BaseFormWithFactoryComponent`s** (Recipe 5): the form of a command is made at run time from its
+  `params` by pure functions (`EpicWpMachineCommandForm`), and the panel keeps one form group per command (made again
+  when its `params` change) so the values stay while the page is open. The setup dialog has two `FormControl`s.
+- **Run** of a command with parameters opens its form ("Run …"); the form has **Run <command>** and **Close**. A command
+  without parameters is sent at once (`ShowStatus` has one, `facts`, so it opens a form; **Read now** sends it bare).
+- **The activity**: an entry has `userId`, `sentHere` and `code` now (the HTTP status of a refusal, mapped back to the
+  agent's status by `EpicWpMachineAgent.statusOfCode`). The `lastResult` of the first state of the visit is not added
+  (it ended before the page was opened; the state panel shows it). **A `202` entry that ended as "result not known"
+  takes its `lastResult` when it comes later** (the "Left" of the #436 review). The header's "Your last command" is the
+  last entry of this page (`lastActivity` skips the others).
+- **The setup is disabled also while `setup` is `null`** ("The setup is not known: the agent has not read the DB yet"),
+  after the reasons of the ticket, in the agent's order (`user`, `role`, `session`, `idle`, then the DB): the agent
+  answers that case with its 503. A failed setup call is shown in the dialog only, not as a toast too.
+- **A hint key that the page does not know** gets a general warning ("The machine may refuse the command (<key>)").
+  A **required boolean** whose default is `true` starts checked (the only field that is filled in: a checkbox has no
+  empty state). An optional select has a "default" entry; the probe card's orientation has "none".
+- **The confirm dialog** is a component of its own (`EpicWpMachineCommandConfirmDialogComponent`), as the take-over
+  dialog: the shared one renders its message as HTML.
+- **The mock twin** (`EpicWpAgentMock.getCommands()`, 15 commands): `_Wait` answers `202` after 2 s, not 20 s (it is a
+  demo); `Echo` (group `Other`) has an `object` parameter and one of the type `array`, which no command of the tool has
+  today, so that the page's JSON fields can be tried. It now checks the parameters with the tool's texts, the contact
+  check of `MoveChuckContact`, `waferLoaded`, `aligned` and the orientation of a wafer, and works out `hints` by the
+  agent's rule (`In Default` at the off-axis camera counts as separation; `probingArea` outside `Probing`).
+  `RestartTool` holds no slot, as in the agent.
+- **Found by hand**: the activity panel is sticky beside the long commands panel (the list of the tool has 31 commands),
+  and the **Change** buttons sit at the right end of the setup rows, so that the values stay in the column of the facts.
+- **The keep-alive of the stream has data** (the owner's decision of 2026-12-01, question 1 of #453, added by the
+  review of #455): the BFF's `ping` every 15 s is `event: ping` with `data: {"at":"<ISO time>"}`
+  (`EpicWpAgentEventsPing` in `Shared/svt-ts-types`), which a browser dispatches. `EpicWpAgentEventsClient` listens to
+  it and counts it as a sign of life for its 30 s rule, and gives the page nothing for it: a stream that is only quiet
+  while the agent is offline stays open, and only a dead one is opened again. The mock twin needs nothing (it never
+  goes quiet).
 
 ## Notes for later tickets
 
@@ -842,7 +883,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - **#436: the stream** is `new EventSource('/api/wp-agent/machines/<name>/events')` (same origin: the cookie goes with
     it). A state is the `onmessage` event (no type), its data the JSON of `EpicWpAgentMachineState`
     (`{ online, receivedAt, state }`, `state` may be `null`). The `ping` events have no data, so an `EventSource`
-    dispatches nothing for them. The first event is the state that the BFF has now; `online: false` comes once after
+    dispatches nothing for them (until #437: since then a `ping` has its time as data, and the page listens to it). The first event is the state that the BFF has now; `online: false` comes once after
     15 s without a state. An answer that is not a stream (a `401` without a session, the `502` of nginx while the BFF is
     down) ends the `EventSource` (`readyState` `CLOSED`, the browser does not try again): then ask `GET .../state`
     every 2 s (A18), and open the stream again later. After a dropped connection the `EventSource` connects again by
@@ -997,10 +1038,11 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     after 2 s, the calls that never reject, the end of a `202` with a newer document only, `getRandomValues`, Connect
     and Reconnect/Disconnect by the connection, the mock's `Prague WP` held by another user, the dialog of its own.
   - Left: a `202` entry that ended as "result not known" does not take a `lastResult` with its `requestId` that comes
-    later (the ticket: it ends; the state panel shows the last result anyway).
+    later (the ticket: it ends; the state panel shows the last result anyway). (Done in #437.)
   - Open for the owner (question 1 of #453): a keep-alive of the BFF with data, which the browser would dispatch, so
     that the page reopens only a dead stream. Until then the page opens the stream again every 30 s while the agent is
-    offline (one request; the BFF writes the state now as its first event).
+    offline (one request; the BFF writes the state now as its first event). (Decided by the owner on 2026-12-01: yes,
+    done in #437.)
 
 - **#433: the setup and the alignment.** Where things are: [messages.md §8](../messages.md#8-the-setup-and-the-alignment),
   [architecture.md](../architecture.md#the-setup-and-the-alignment), `src/modules/setup/`, `src/modules/handlers/setup/`,
@@ -1045,6 +1087,53 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     row (the ticket's list; the owner may want the `AlignWafer` forgotten after a `FindHome` that recorded it);
     2. a key without a check: the agent starts and refuses with 500 (A15; the spec fails first); 3. the code follows
     the contract (above): the schema and `Shared/` were right.
+
+- **#437: the commands, the activity and the setup.** Where things are: [UI/docs/ARCHITECTURE.md §11 "The page of a
+  machine"](../../../UI/docs/ARCHITECTURE.md#the-page-of-a-machine); in `UI/libs/epic-ui/shared/wp/main/src/`: the
+  rules `models/epic-wp-machine-commands.models.ts`, `models/forms/epic-wp-machine-command-form.models.ts`,
+  `models/epic-wp-machine-activity-view.models.ts`, `EpicWpMachineAgent.whySetupCannotRun`; the components
+  `wp-machine-agent-commands`, `wp-machine-agent-command-form`, `wp-machine-agent-activity`; the dialogs
+  `wp-machine-setup`, `wp-machine-command-confirm` and their services; `recordSetup` and `sending` of the facade.
+  - **The page knows no single command**: the panel shows what `GetCommands` lists and decides from `requires`, `hints`,
+    `level`, the state and the role. A new command of the tool, a new group or a new parameter needs no change of the
+    UI; a new type of parameter gets a text field of JSON. A new requirement key is ignored by the page (the agent still
+    checks it): add it to `whyCommandCannotRun` in the agent's order.
+  - **What asks first** (`EpicWpMachineCommands.needsConfirmation`): `movesChuck` or `changesMachine` at the level
+    `Developer`, and `RestartTool`. In the list of the tool today that is `AlignWafer`, `FindHome`, `MoveChuckXY`,
+    `MoveChuckXYPrecise`, `MoveChuckZ`, the other `Developer` moves, and `LocalMode` (it changes the machine). The
+    `Developer` commands that only read (`GetChuckPosition`, `GetChuckXY`) run at once.
+  - **#438 (the run)**: the page's form sends what a person types, with the types of the schema; whether a value makes
+    sense is the tool's check (for example `MoveChuckRowColumn` with `col` and no `row`: `400 col and row come together:
+    give both, or a label`). The texts come from the tool and the agent as they are.
+  - **The mock twin is a demo**: `../WPAgentNext/docs/mock.md` stays the reference. Its `_Wait` and `Echo` exist only
+    in the UI's mock.
+  - **Tests**: the rules have their own specs; the components and the dialogs are rendered with `TestBed`
+    (`epic-wp-machine-agent-commands.components.spec.ts`, `dialogs/epic-wp-machine-setup-dialogs.spec.ts`; a dialog with
+    `epic-mat-dialog-header` needs `provideTranslateService()`). The page's own wiring (what asks first, what the setup
+    dialog gets) has `epic-wp-machine-details-page.component.spec.ts` (the review): the template is left out, the facade
+    and the dialog services are fakes. Angular CDK 21 opens the panel of a `mat-select` as a
+    native popover next to the select, not in `.cdk-overlay-container` (which exists only while a dialog is open): a
+    script that picks an option looks for `.mat-mdc-select-panel mat-option`.
+  - **#438 (the run)**: the wafer dialog lists every wafer of the DB in its select (the pattern of the wafer-test form):
+    the UI's mock DB agent has 10 000 and the select still opened in under a second; the text filter finds one by
+    serial number. "Record as unloaded" needs a recorded wafer (the DB agent refuses to unload nothing).
+
+- **#437 review.** No must-fix; the fixes are on the branch of [#455](https://github.com/SVT-WP2/SVTSW/pull/455), with
+  the findings in its "Review" section.
+  - **The page's own wiring had no test**: a page that sent a `Developer` move or `RestartTool` without asking, or that
+    recorded the probe card as a wafer, passed every spec. `epic-wp-machine-details-page.component.spec.ts` now checks
+    what asks first, Cancel, the parameters after **Run**, and what the setup dialog gets.
+  - Nits: **Record as unloaded** / **Record as removed** are disabled while nothing is recorded (the DB agent answers an
+    unload with no wafer with `No wafer is loaded in wafer probe machine <id>`); the UI's mock twin refuses a wrong
+    parameter at once, also of a long command (it ran its steps of progress first), and refuses a setup body without the
+    key `orientation` as the agent does since #433; "What asks first" names `LocalMode`.
+  - **The keep-alive with data** (the owner's decision of 2026-12-01, above under "Changes to the tickets") was added
+    by the review, in a commit of its own.
+  - The deviations of the implementer were judged right: one setup dialog with a `kind`, the forms made at run time,
+    **Run** opening the form of a command with parameters, no entry for the `lastResult` of the first state, an
+    "unknown" `202` entry that takes a later `lastResult`, the setup disabled while `setup` is `null` and its errors in
+    the dialog only, the general warning of an unknown hint key, a required boolean with the default `true` checked, the
+    confirm dialog of its own, the mock twin's `_Wait`, `Echo` and checks.
 
 ## Facts
 

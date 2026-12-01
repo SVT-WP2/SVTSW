@@ -155,9 +155,12 @@ describe('the components of the page of a WP machine', () => {
             const activity: EpicWpMachineAgent.Activity = {
                 requestId: 'r1',
                 command: 'Initialize',
+                userId: 4,
+                sentHere: true,
                 startedAt: T0,
                 outcome: 'done',
                 status: EpicWpAgentReplyStatus.Success,
+                code: null,
                 message: 'Initialized 192.0.2.10:35555',
                 warnings: ['SENTIO may be left in remote mode'],
                 result: {},

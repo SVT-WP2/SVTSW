@@ -296,9 +296,12 @@ describe('EpicWpMachineAgentView.activityOf', () => {
     const base: EpicWpMachineAgent.Activity = {
         requestId: 'r1',
         command: 'RunPTPA',
+        userId: 4,
+        sentHere: true,
         startedAt: T0,
         outcome: 'running',
         status: null,
+        code: null,
         message: null,
         warnings: [],
         result: null,

@@ -44,7 +44,27 @@
                                                  [wafer]="facade.wafer()"
                                                  [probeCard]="facade.probeCard()"
                                                  [readNowDisabledReason]="readNowDisabledReason()"
-                                                 (readNow)="onReadNow()"/>
+                                                 [waferChangeDisabledReason]="waferChangeDisabledReason()"
+                                                 [probeCardChangeDisabledReason]="probeCardChangeDisabledReason()"
+                                                 (readNow)="onReadNow()"
+                                                 (changeWafer)="onChangeSetup('wafer')"
+                                                 (changeProbeCard)="onChangeSetup('probeCard')"/>
+                </div>
+                <div class="col-12 col-xl-7">
+                    <epic-wp-machine-agent-commands class="h-100"
+                                                    [commands]="facade.commands()?.commands ?? null"
+                                                    [commandsLoading]="facade.commandsLoading()"
+                                                    [commandsError]="facade.commandsError()"
+                                                    [agent]="facade.agent()"
+                                                    [me]="facade.me()"
+                                                    [sending]="facade.sending()"
+                                                    (run)="onRun($event)"/>
+                </div>
+                <div class="col-12 col-xl-5">
+                    <epic-wp-machine-agent-activity class="epic-wp-machine-agent__sticky"
+                                                    [activity]="facade.activity()"
+                                                    [state]="facade.state()"
+                                                    [me]="facade.me()"/>
                 </div>
             </div>
         </div>

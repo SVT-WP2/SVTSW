@@ -543,10 +543,11 @@ agent's `error.message` as its message (`epicWpAgentReplyError`; `processKafkaRe
 - **Then every state** of the machine, as `{ online: true, receivedAt, state }`.
 - **When 15 s pass with none** after an online one: one `{ online: false, receivedAt, state }` with the last state.
   The next state makes it online again.
-- **Every 15 s a keep-alive**: an event of the type `ping` with no data (`EPIC_WP_AGENT_EVENTS_PING` of
-  `svt-ts-types`), so that a proxy does not end a quiet stream. NestJS can write only event fields, not a comment
-  line. A browser's `EventSource` dispatches no event without data, so a listener of `ping` hears nothing: only the
-  bytes keep the connection.
+- **Every 15 s a keep-alive**: an event of the type `ping` whose data is its time, `{"at":"<ISO time>"}`
+  (`EPIC_WP_AGENT_EVENTS_PING` and `EpicWpAgentEventsPing` of `svt-ts-types`), so that a proxy does not end a quiet
+  stream (NestJS can write only event fields, not a comment line). It has data so that a browser dispatches it (an
+  `EventSource` drops an event without data): the page counts it as a sign of life, and tells a quiet stream (the agent
+  offline) from a dead one (the owner's decision of 2026-12-01, in #437; until then the ping had no data).
 - A state is an event **without a type**, so the `onmessage` of an `EventSource` gets it; its data is the JSON of an
   `EpicWpAgentMachineState`. NestJS gives every event an `id` (1, 2, … per stream); the BFF ignores `Last-Event-ID`:
   after a reconnect the first event is again the state now.
@@ -559,6 +560,7 @@ data: {"online":true,"receivedAt":"2026-12-02T14:02:31.130Z","state":{"wpMachine
 
 event: ping
 id: 2
+data: {"at":"2026-12-02T14:02:45.000Z"}
 
 ```
 
@@ -586,17 +588,19 @@ would be a change of the guard, a ticket of its own.
 
 ### The page of a machine
 
-`/wp-machines/details/:wpMachineId` (ticket [#436](https://github.com/SVT-WP2/SVTSW/issues/436); #437 adds the
-commands and the setup), reached by the arrow "Details" of the card of a machine on `/wp-machines/list`, behind the
-same guard as the list. It shows the live state of the machine as its agent sees it, and its session.
+`/wp-machines/details/:wpMachineId` (tickets [#436](https://github.com/SVT-WP2/SVTSW/issues/436) and
+[#437](https://github.com/SVT-WP2/SVTSW/issues/437)), reached by the arrow "Details" of the card of a machine on
+`/wp-machines/list`, behind the same guard as the list. It shows the live state of the machine as its agent sees it,
+its session, every command of the agent with its form, the activity of this visit, and it records the loaded wafer and
+the installed probe card.
 
 | Piece | Where | What |
 |---|---|---|
-| Page | `apps/epic-measure-ui/src/modules/wp-machines/pages/wp-machine-details/` | thin: provides the facade, reads `:wpMachineId`, wires the components, asks before a take-over |
-| Facade | `EpicWpMachineAgentFacade`, `epic-ui/shared/wp` (`services/`) | Pattern D of [§6](#state-management): the record, the state, the stream, the command list, the session calls, `execute`, the commands of this visit (`activity`) |
-| Rules | `EpicWpMachineAgent`, `EpicWpMachineAgentView` (`models/`) | pure functions: why a command cannot run, the notice of a lost session, the end of a `202`, every text and button of the components |
-| Components | `epic-wp-machine-agent-header`, `-session`, `-state` (`components/`) | standalone, inputs and outputs only; they do not inject the facade |
-| Dialog | `EpicWpMachineTakeOverDialogService` | asks before a take-over, naming the user who holds the machine (as text) |
+| Page | `apps/epic-measure-ui/src/modules/wp-machines/pages/wp-machine-details/` | thin: provides the facade, reads `:wpMachineId`, wires the components, asks before a take-over and before the commands that need it, opens the setup dialog |
+| Facade | `EpicWpMachineAgentFacade`, `epic-ui/shared/wp` (`services/`) | Pattern D of [§6](#state-management): the record, the state, the stream, the command list, the session calls, `execute`, `recordSetup`, the commands of this visit (`activity`) |
+| Rules | `EpicWpMachineAgent`, `EpicWpMachineAgentView`, `EpicWpMachineCommands`, `EpicWpMachineCommandForm`, `EpicWpMachineActivityView`, `EpicWpMachineSetupDialog` (`models/`) | pure functions: why a command or a setup change cannot run, the hints, the confirmation, the form of a command and its parameters, the activity, the notice of a lost session, the end of a `202`, every text and button of the components |
+| Components | `epic-wp-machine-agent-header`, `-session`, `-state`, `-commands`, `-command-form`, `-activity` (`components/`) | standalone, inputs and outputs only; they do not inject the facade |
+| Dialogs | `EpicWpMachineTakeOverDialogService`, `EpicWpMachineCommandConfirmDialogService`, `EpicWpMachineSetupDialogService` | ask before a take-over (naming the user who holds the machine) and before a command that needs it (naming the command), all as text; record the loaded wafer or the installed probe card |
 | Clients | `EpicWpAgentApiClient` (one method per route), `EpicWpAgentEventsClient` (the stream), `epic-ui/api` (`wp-agent/`) | the machine name URL-encoded |
 | Mock twins | `EpicWpAgentApiClientMock`, `EpicWpAgentEventsClientMock`, `EpicWpAgentMockAgents`, `epic-ui/api/__mock__` | a small agent in memory for "Use Mock Data" |
 
@@ -607,9 +611,9 @@ and every value is given inside it: the app is zone-based, and a value outside t
 After a short break the browser connects again by itself; when it gives up (its state is closed: a `401`, the `502`
 of a proxy while the BFF is down), the client opens a new `EventSource` after 5 s. **A stream that gives no event for
 30 s counts as dead** (`down`) and is opened again at once: the dev server of `npm run start::ui` keeps the browser's
-request open after the BFF behind it ended, and then no error ever comes. The keep-alive of the BFF has no data, which
-the browser does not dispatch, so while the agent is offline the stream is opened again every 30 s (its first event is
-the state now). Unsubscribing closes it.
+request open after the BFF behind it ended, and then no error ever comes. The keep-alive of the BFF (`ping`, every
+15 s) counts as an event: the client listens to it and gives the page nothing for it, so a stream that is only quiet
+while the agent is offline stays open, and only a dead one is opened again. Unsubscribing closes it.
 
 **The data of the page.**
 
@@ -635,7 +639,7 @@ the state now). Unsubscribing closes it.
 - **Take control** (`POST session`, process `Manual`), **Release** (`DELETE session`), **Take over** (`POST session`
   with `takeOver: true`, for `Expert` and higher, after the dialog). The new state comes with the stream; the facade
   does not guess it.
-- **`execute(command, params)`** (Connect, Reconnect, Disconnect and Read now here; the commands panel of #437):
+- **`execute(command, params)`** (Connect, Reconnect, Disconnect, Read now and the commands panel):
   when the command needs a session (`session` in its `requires`) and nobody holds the machine, it takes control
   first; when another user holds it, it stops with "Held by <name>" and never takes over by itself. Then
   `POST commands` with a new `requestId` (`crypto.randomUUID`, or one made from `crypto.getRandomValues` where
@@ -647,17 +651,62 @@ the state now). Unsubscribing closes it.
   agent's checks ("Requirements" of the contract): the agent offline, the role below the level, held by another user
   (`session`), then `toolRunning` and `idle` of `unmet`, an old WPAgent (`noOldAgent`), then `connected`,
   `waferLoaded`, `aligned` of `unmet`. No open session is not a reason; `machineRecord` and a key the page does not
-  know are left to the agent. A disabled button has the reason as its tooltip.
-- A failed call is returned to the caller with the text of the BFF (`toEpicApiErrorMessage`), and shown as a toast.
+  know are left to the agent. A disabled button has the reason as its tooltip; a command of the panel shows it as
+  text next to it too.
+- A failed call is returned to the caller with the text of the BFF (`toEpicApiErrorMessage`), and shown as a toast
+  (the setup calls: in their dialog).
 - When my session ends without me, the page says so once, comparing the sessions of two states one after the other:
   "<name> took over the machine", or "The agent restarted: your session ended" (no session, and `agent.startedAt`
   changed).
 
+**The commands panel (#437) is built from the command list.** The page knows no single command: it shows what
+`GetCommands` lists, in its groups and its order, and decides from `requires`, `hints`, `level`, the state and the
+user's role; a new command of the tool appears with no change of the UI. Each row: the name, the summary, the marks
+(the level, "moves the chuck", "takes long"), why it cannot run (as text), the warnings of its hints, and **Run**. The
+rules are in `models/`:
+
+- **Hints** (`EpicWpMachineCommands.hintWarningsOf`) never disable: a key that is in `hints` of the command and in
+  `hints` of the state is a warning next to **Run** (`separation`, `probingArea`, and a general text for a key the page
+  does not know).
+- **The form** (`EpicWpMachineCommandForm`): one field per parameter of `params`, in the order given, labelled with the
+  name as the tool has it, `description` and the default ("default: 3") under it, never filled in. `string` with
+  `choices` a select (an optional one has "default"), `string` a text field, `number` and `integer` a number field
+  with `minimum` and `maximum` (`integer` whole numbers only), a required `boolean` a checkbox (always sent), an
+  optional one "default", "yes", "no", `object` a text area that must hold a JSON object, and a type the page does not
+  know a text field of JSON. An optional field left empty is not sent (the tool uses its default); the values go with
+  the types of the schema. The form groups are kept by the panel while the page is open, so a command can be sent
+  again with the same values.
+- **Confirmation** (`EpicWpMachineCommands.needsConfirmation`): a command with `movesChuck` or `changesMachine` at the
+  level `Developer`, and `RestartTool`, get a dialog that names the command; every other command runs at once.
+- **While its request is on its way** the row is busy (`facade.sending()`).
+
+**The activity panel** (`EpicWpMachineActivityView`): the command that runs now comes from `operation` of the state
+(so also one of another user or another browser), with who sent it, since when and its progress. Below, the commands of
+this visit, the newest first (`facade.activity()`, in memory, at most 100): those of this page, and the `lastResult` of
+a command that this page did not send, marked with its user id (added once, when a later state brings it; the one in
+the first state of the visit is left to the state panel). Each with its time, status, code and message; opened, the
+warnings and the whole result as JSON. A `202` entry that ended as "result not known" still takes its `lastResult` when
+it comes later. The header's "Your last command" is the last entry of this page.
+
+**The setup** (`recordSetup(kind, { id, orientation })`, `PUT .../loaded-wafer` and `PUT .../installed-probe-card`):
+**Change** of the wafer and of the probe card in the state panel opens `EpicWpMachineSetupDialogComponent` through its
+dialog service: a select of the wafers by serial number with a text filter (`GET /api/wafers`) or of the probe cards
+(`GET /api/wp-probe-cards`), the orientation (`waferMapOrientation`, required with a wafer, optional for a probe card),
+**Record**, and **Record as unloaded** / **Record as removed**. It records only: the agent sends nothing to the
+machine. Like a command it takes control first; it is disabled with the reason (`EpicWpMachineAgent.whySetupCannotRun`)
+while another user holds the machine, a command runs, the setup is not known, or (the probe card) for a role below
+`Expert`. An error of the agent is shown in the dialog, which stays open. After a success the new setup comes with
+the stream, the dialog closes, and the facade dispatches `EpicWpMachinesActions.fetchAllRequestAction({ force: true })`
+so that the list page does not show the old wafer.
+
 **Mock mode.** The mock twins share one small agent per machine name: `CERN WP` starts free and not connected,
 `Prague WP` starts held by "Mock Operator" (a user of no mock log-in), connected, with a wafer and an alignment. Its
-commands: `Initialize`, `Disconnect`, `ShowStatus`, `MoveChuckSeparation`, `MoveChuckWide` and `RunPTPA` (five
-seconds, with a progress); an event every 5 s. It checks the role, the session, a running command and the connection
-with the texts of the agent's mock (`../WPAgentNext/docs/mock.md` is the reference, not this demo).
+commands (`EpicWpAgentMock.getCommands()`): one of each group and of each type of parameter, `InitProbing` (records an
+alignment for the loaded wafer), `MoveChuckRowColumn` (needs it; a new wafer resets it), `RunPTPA` and `InitProbing`
+(five seconds, with a progress), `_Wait` (answers `202` after 2 s and ends later), `Echo` (an `object` parameter and
+one of a type that the page does not know), `RestartTool`; an event every 5 s. It checks the role, the session, a
+running command, the connection, `waferLoaded` and `aligned` with the texts of the agent's mock, and the parameters
+and the contact check with the tool's texts (`../WPAgentNext/docs/mock.md` is the reference, not this demo).
 
 ### Tests
 
@@ -666,5 +715,6 @@ and `svt_userId`, each status, the waits, the `202`, "online", the state service
 `apps/epic-measure-api/test-e2e/wp-agent` plays a WP agent on the e2e broker (its README says what is not covered).
 
 The page has Vitest specs only: the facade with fake clients and fake timers, the events client with a fake
-`EventSource`, the pure rules and texts, the components in each state, and the mock twins. A whole state document for
+`EventSource`, the pure rules and texts (the hints, the form of each type of parameter, the activity, the setup), the
+components in each state, the dialogs, and the mock twins. A whole state document for
 a spec is `EpicWpAgentMock.newState(change)` of `epic-ui/api/__mock__`.

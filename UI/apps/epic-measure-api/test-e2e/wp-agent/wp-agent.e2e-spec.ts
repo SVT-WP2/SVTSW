@@ -474,7 +474,10 @@ describe('WP agent (e2e)', () => {
             stream.close()
 
             expect(events.filter((event) => event.event === 'ping').length).toBeGreaterThanOrEqual(1)
-            expect(events.find((event) => event.event === 'ping')).toEqual({ event: 'ping', data: undefined })
+            // The ping has data (its time), so that a browser dispatches it to a listener of `ping`.
+            const ping = events.find((event) => event.event === 'ping')
+            expect(ping).toEqual({ event: 'ping', data: expect.any(String) })
+            expect(JSON.parse(ping.data)).toEqual({ at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) })
             expect(JSON.parse(events.at(-1).data)).toEqual({ online: false, receivedAt: expect.any(String), state: sent })
             await waitFor(() => !streamsOpen(), 5_000, 'the end of the subscription')
         })

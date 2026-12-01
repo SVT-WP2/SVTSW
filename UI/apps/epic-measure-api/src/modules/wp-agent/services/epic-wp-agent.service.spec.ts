@@ -447,15 +447,15 @@ describe('EpicWpAgentService', () => {
             expect(datas().map((data) => data.online)).toEqual([false, true, true, true, true, true, true])
         })
 
-        it('sends a ping with no data every 15 s', () => {
+        it('sends a ping with its time every 15 s: data, so that the browser dispatches it', () => {
             open()
 
             vi.advanceTimersByTime(45_000)
 
             expect(events.filter((event) => event.type === 'ping')).toEqual([
-                { type: 'ping', data: '' },
-                { type: 'ping', data: '' },
-                { type: 'ping', data: '' },
+                { type: 'ping', data: { at: '2026-12-02T14:00:15.000Z' } },
+                { type: 'ping', data: { at: '2026-12-02T14:00:30.000Z' } },
+                { type: 'ping', data: { at: '2026-12-02T14:00:45.000Z' } },
             ])
         })
 

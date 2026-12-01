@@ -1,5 +1,6 @@
 import { EpicWpAgentEvents } from 'epic-ui/api'
 import {
+    EPIC_WP_AGENT_REPLY_CODE,
     EpicAuthUser,
     EpicUserRole,
     EpicWpAgentCommand,
@@ -33,6 +34,18 @@ export namespace EpicWpMachineAgent {
         | { ok: true; value: TValue }
         | { ok: false; message: string }
 
+    /** The activity list of the page keeps at most this many entries, the newest (in memory only). */
+    export const ACTIVITY_LIMIT = 100
+
+    /** The lowest role for each setup message (the agent checks it: `SetLoadedWafer` `User`, `SetInstalledProbeCard` `Expert`). */
+    export const SETUP_LEVELS = {
+        wafer: EpicUserRole.User,
+        probeCard: EpicUserRole.Expert,
+    } as const
+
+    /** What a setup dialog records: the loaded wafer or the installed probe card. */
+    export type SetupKind = keyof typeof SETUP_LEVELS
+
     /**
      * Where a command of this visit is: `running` until its answer; `pending` after a `202` (it may still run);
      * `done` with its result; `failed` with the error; `unknown` when a later state has neither its `operation` nor its
@@ -40,15 +53,24 @@ export namespace EpicWpMachineAgent {
      */
     export type ActivityOutcome = 'running' | 'pending' | 'done' | 'failed' | 'unknown'
 
-    /** One command of this visit (`activity` of the facade); #437 lists them, this ticket shows the last one. */
+    /**
+     * One command of this visit (`activity` of the facade): a command that this page sent, or the `lastResult` of a
+     * command that another user or another browser sent (`sentHere: false`).
+     */
     export type Activity = {
         requestId: string
         command: string
-        /** When the page sent it (ISO). */
+        /** The sender: my user for a command of this page; `userId` of the `lastResult` of another one. */
+        userId: number | null
+        /** This page sent it. */
+        sentHere: boolean
+        /** When the page sent it, or when the other one ended (ISO). */
         startedAt: string
         outcome: ActivityOutcome
         /** The status of the agent's answer: `Success` for a `200`, the one of `lastResult` after a `202`; else `null`. */
         status: EpicWpAgentReplyStatus | null
+        /** The code of the agent's answer (`0` for `Success`, the HTTP status of a refusal), or `null` while not known. */
+        code: number | null
         /** The text of the result (of `lastResult`), of the error, or of "result not known"; `null` while there is none. */
         message: string | null
         warnings: string[]
@@ -78,6 +100,7 @@ export namespace EpicWpMachineAgent {
         noMachine: 'The machine is not loaded',
         pageLeft: 'The page was left before the answer',
         takeOverNeedsRole: `Needs the role ${EpicUserRole.Expert}`,
+        setupNotKnown: 'The setup is not known: the agent has not read the DB yet',
     } as const
 
     /** The name of the owner of a session: its `userName`, or `user <id>` while the agent has not read the name. */
@@ -173,6 +196,61 @@ export namespace EpicWpMachineAgent {
     }
 
     /**
+     * Why a setup message (`SetLoadedWafer`, `SetInstalledProbeCard`) cannot be sent now, or `null`: in the order of the
+     * agent's checks (`user`, `role`, `session`, `idle`, then the DB). No open session is not a reason (the page takes
+     * control first, as for a command).
+     */
+    export function whySetupCannotRun(kind: SetupKind, agent: EpicWpAgentMachineState | null, me: EpicAuthUser | null): string | null {
+        const state = agent?.state ?? null
+        if (!agent?.online || !state) {
+            return TEXT.offline
+        }
+        const level = SETUP_LEVELS[kind]
+        if (!me || !isEpicUserRoleAtLeast(me.role, level)) {
+            return TEXT.needsRole(level)
+        }
+        if (state.session && state.session.userId !== me.id) {
+            return TEXT.heldBy(holderName(state.session))
+        }
+        if (isBusy(state)) {
+            return runningText(state)
+        }
+        if (!state.setup) {
+            return TEXT.setupNotKnown
+        }
+        return null
+    }
+
+    /** The status of the agent for an HTTP status of the BFF (`409` → `Conflict`), or `null` for one that the agent never gives. */
+    export function statusOfCode(code: number): EpicWpAgentReplyStatus | null {
+        const found = (Object.entries(EPIC_WP_AGENT_REPLY_CODE) as [EpicWpAgentReplyStatus, number][]).find(([, value]) => value === code)
+        return found && found[0] !== EpicWpAgentReplyStatus.Success ? found[0] : null
+    }
+
+    /** The entry of a command that another user or another browser sent, from its `lastResult`. */
+    export function activityOfLastResult(lastResult: EpicWpAgentStateLastResult): Activity {
+        return withLastResult({
+            requestId: lastResult.requestId,
+            command: lastResult.command,
+            userId: lastResult.userId,
+            sentHere: false,
+            startedAt: lastResult.finishedAt,
+            outcome: 'done',
+            status: null,
+            code: null,
+            message: null,
+            warnings: [],
+            result: null,
+            finishedAt: null,
+        }, lastResult)
+    }
+
+    /** The list with `entry` added at its end, keeping the newest {@link ACTIVITY_LIMIT} entries. */
+    export function withActivity(list: Activity[], entry: Activity): Activity[] {
+        return [...list, entry].slice(-ACTIVITY_LIMIT)
+    }
+
+    /**
      * `next` is an older document of the same run of the agent than `current` (a lower `seq`, or the same `seq` sent
      * earlier): an answer of `GET state` that a state of the stream overtook. The page keeps `current` then, as the BFF
      * does, so that it never goes back.
@@ -245,6 +323,7 @@ export namespace EpicWpMachineAgent {
             ...activity,
             outcome: lastResult.status === EpicWpAgentReplyStatus.Success ? 'done' : 'failed',
             status: lastResult.status,
+            code: lastResult.code,
             message: lastResult.message || null,
             warnings: lastResult.warnings,
             finishedAt: lastResult.finishedAt,

@@ -5,6 +5,7 @@ import { concat, defer, filter, firstValueFrom, interval, map, merge, Observable
 import {
     EPIC_WP_AGENT_EVENTS_PING,
     EpicWpAgentCommandList,
+    EpicWpAgentEventsPing,
     EpicWpAgentExecuteCommandRequest,
     EpicWpAgentExecuteCommandResponse,
     EpicWpAgentMachineState,
@@ -156,7 +157,8 @@ export class EpicWpAgentService {
      * - then every state of the machine that the BFF keeps, as `{ online: true, receivedAt, state }`;
      * - when `onlineMs` pass with none after an online one, one `{ online: false, receivedAt, state }` with the last
      *   state;
-     * - every `pingMs` an event of the type `ping` with no data (a keep-alive for the proxies).
+     * - every `pingMs` an event of the type `ping` with its time (`{ at }`): a keep-alive for the proxies, and, as it has
+     *   data, an event that the browser dispatches, so that the page knows a quiet stream from a dead one.
      *
      * A state is an event without a type (the `onmessage` of an `EventSource`); its data is the JSON of an
      * `EpicWpAgentMachineState`. The Observable never errors (NestJS would write an event `error` and end the response),
@@ -179,7 +181,12 @@ export class EpicWpAgentService {
                 }),
                 map((current): MessageEvent => ({ data: current })),
             )
-            const pings = interval(this.settings.pingMs).pipe(map((): MessageEvent => ({ type: EPIC_WP_AGENT_EVENTS_PING, data: '' })))
+            const pings = interval(this.settings.pingMs).pipe(
+                map((): MessageEvent => ({
+                    type: EPIC_WP_AGENT_EVENTS_PING,
+                    data: { at: new Date().toISOString() } satisfies EpicWpAgentEventsPing,
+                })),
+            )
             return merge(states, pings)
         }).pipe(
             takeUntil(this.states.stopped$),
