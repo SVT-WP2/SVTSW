@@ -530,7 +530,7 @@
   },
 
   "NeedleOffsetMeasure": {
-    "description": "Needle offset on the test die of a project (map test_die: BAMTest / SEGTest on ER2B): open project, find home, PTPA, save ptpa_ref (with the nominal overdrive), contact, LEC image, needle-mark analysis and chuck offset pad_target. Run once per chip project; the test die's pads must be untouched.",
+    "description": "Needle offset on the test die of a project (map test_die: BAM00 / S3G0 on ER2B): open project, find home, PTPA, save ptpa_ref (with the nominal overdrive), contact, LEC image, needle-mark analysis and chuck offset pad_target. Run once per chip project; the test die's pads must be untouched.",
     "category": "Contacting",
     "data": {
       "project":  {"required": true,  "type": "string", "description": "Chip project, e.g. ER2B_Pad_MOSAIX_Vertical_V0_NotchW_ArrowW"},

@@ -264,7 +264,7 @@ def compute_wafer_topography_corrections(wafer="", wafer_type=None, max_abs_um=4
     """
     Topography corrections of every die of the wafer map (configs/WPMapConversion_<type>.json,
     both chip projects), each against the test die of its own project (map "test_die":
-    BAMTest for babyMOSAIX dies, SEGTest for MOSAIX dies on ER2B). Moves nothing.
+    BAM00 for babyMOSAIX dies, S3G0 for MOSAIX dies on ER2B). Moves nothing.
 
     Dies with a "via_die" in the map are not measured: they get the correction of their
     via die ("copied_from"). The wafer passes only if EVERY die of the map has a valid correction; then each die's

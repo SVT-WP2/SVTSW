@@ -79,10 +79,10 @@ def test_die_list_per_project(setup):
     assert {"label": "BAMTest", "col": -4, "row": 1} in r["steps"]
     g.projectName = MOSAIX
     labels = [s["label"] for s in ta.get_die_list(**U)["steps"]]
-    assert labels and all(lab[:3] in ("S3G", "S6G") or lab == "SEGTest" for lab in labels)
-    assert [d["label"] for d in ta.get_die_list(test_dies_only=True, **U)["steps"]] == ["SEGTest"]
+    assert labels and all(lab[:3] in ("S3G", "S6G") for lab in labels)
+    assert [d["label"] for d in ta.get_die_list(test_dies_only=True, **U)["steps"]] == ["S3G0"]
     g.projectName = BABY
-    assert ta.get_die_list(test_dies_only=True, **U)["steps"] == [{"label": "BAMTest", "col": -4, "row": 1}]
+    assert ta.get_die_list(test_dies_only=True, **U)["steps"] == [{"label": "BAM00", "col": -1, "row": 0}]
     g.projectName = MOSAIX
     g.projectName = ""
     assert ta.get_die_list(**U)["error"]["code"] == 400
@@ -154,9 +154,9 @@ def test_measure_selected_positions(setup):
 # --- ComputeTopographyCorrection -------------------------------------------------
 
 def _two_dies(mp, ref_height, die_height):
-    mp.die_height[(-4, 1)] = ref_height              # BAMTest
+    mp.die_height[(-1, 0)] = ref_height              # BAM00, the test die
     mp.die_height[(-2, 1)] = die_height              # BAM03
-    assert _measure("BAMTest")["status"] == "Success"
+    assert _measure("BAM00")["status"] == "Success"
     assert _measure("BAM03")["status"] == "Success"
 
 
@@ -172,7 +172,7 @@ def test_correction_sign_and_storage(setup):
     data = json.load(open(path))
     c = data["topography_correction"]
     assert c["dz_um"] == pytest.approx(8.5) and c["od_correction_um"] == pytest.approx(-8.5)
-    assert c["reference"] == "BAMTest" and data["other"] == {"keep": 1}
+    assert c["reference"] == "BAM00" and data["other"] == {"keep": 1}
 
 
 @pytest.mark.parametrize("dz", [40.5, -41.0])
@@ -191,9 +191,9 @@ def test_correction_compares_the_same_positions(setup):
     """Reference on all 9 positions, die on 3: only those 3 positions are compared."""
     g, mp = setup
     mp.tilt = 0.001                                  # same shape along the column on every die
-    mp.die_height[(-4, 1)] = 15300.0
+    mp.die_height[(-1, 0)] = 15300.0
     mp.die_height[(-2, 1)] = 15303.0
-    assert _measure("BAMTest")["status"] == "Success"
+    assert _measure("BAM00")["status"] == "Success"
     assert _measure("BAM03", positions=[0, 1, 2])["status"] == "Success"
     r = ta.compute_topography_correction(die="BAM03", wafer=WAFER, **U)
     assert r["status"] == "Success", r["error"]["message"]
@@ -202,10 +202,10 @@ def test_correction_compares_the_same_positions(setup):
     assert c["dz_um"] == pytest.approx(3.0, abs=0.01) and c["sd_diff_um"] == pytest.approx(0.0, abs=0.01)
     # a plain difference of means would mix the tilt in
     assert abs(topo.die_measurement(WAFER, "BAM03")["mean_focus_um"]
-               - topo.die_measurement(WAFER, "BAMTest")["mean_focus_um"] - 3.0) > 0.1
+               - topo.die_measurement(WAFER, "BAM00")["mean_focus_um"] - 3.0) > 0.1
     # no positions in common
     assert _measure("BAM03", positions=[1, 2])["status"] == "Success"
-    assert _measure("BAMTest", positions=[5, 6])["status"] == "Success"
+    assert _measure("BAM00", positions=[5, 6])["status"] == "Success"
     r = ta.compute_topography_correction(die="BAM03", wafer=WAFER, **U)
     assert r["error"]["code"] == 400 and "share 0" in r["error"]["message"]
 

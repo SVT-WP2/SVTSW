@@ -1,7 +1,7 @@
 # NeedleOffsetMeasure.yaml
 #
-# Needle offset on the TEST DIE of a project (map "test_die": BAMTest for the ER2B
-# babyMOSAIX project, SEGTest for the ER2B MOSAIX project): measure where the needles
+# Needle offset on the TEST DIE of a project (map "test_die": BAM00 for the ER2B
+# babyMOSAIX project, S3G0 for the ER2B MOSAIX project): measure where the needles
 # land and compute the chuck offset to the wanted spot on the pads. Any wafer type /
 # project: run it once per chip project. Starts from Aligned.
 #

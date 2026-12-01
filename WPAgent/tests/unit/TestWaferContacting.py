@@ -81,10 +81,9 @@ def _correction(label):
 # --- map ---------------------------------------------------------------------------
 
 def test_test_dies_from_the_map():
-    assert project_test_die(BABY) == "BAMTest" and project_test_die(MOSAIX) == "SEGTest"
-    assert map_test_die("ER2B", "MOSAIX") == "SEGTest"
-    seg = next(d for d in ER2B if d["label"] == "SEGTest")
-    assert (seg["column_local"], seg["row_local"]) == (-2, 0)
+    assert project_test_die(BABY) == "BAM00" and project_test_die(MOSAIX) == "S3G0"
+    assert map_test_die("ER2B", "MOSAIX") == "S3G0"
+    assert not any(d["label"] == "SEGTest" for d in ER2B)
     with pytest.raises(ValueError, match="test_die"):
         project_test_die("ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW")
 
@@ -93,18 +92,18 @@ def test_test_dies_from_the_map():
 
 def test_wafer_corrections_each_against_its_test_die(setup):
     g, mp = setup
-    _set_height(mp, "BAMTest", 8550.0)
+    _set_height(mp, "BAM00", 8550.0)
     _set_height(mp, "BAM03", 8547.5)               # 2.5 um lower -> 2.5 um more overdrive
-    _set_height(mp, "SEGTest", 8552.0)
-    _set_height(mp, "S3G0", 8558.0)                # 6 um higher than SEGTest -> 6 um less
+    _set_height(mp, "S3G0", 8552.0)
+    _set_height(mp, "S6G0", 8558.0)                # 6 um higher than S3G0 -> 6 um less
     _measure_wafer(g)
     r = ta.compute_wafer_topography_corrections(wafer=WAFER, **U)
     assert r["status"] == "Success", r["error"]["message"]
     assert _correction("BAM03")["od_correction_um"] == pytest.approx(2.5)
-    assert _correction("BAM03")["reference"] == "BAMTest"
-    assert _correction("S3G0")["od_correction_um"] == pytest.approx(-6.0)
-    assert _correction("S3G0")["reference"] == "SEGTest"
-    assert _correction("BAMTest")["dz_um"] == 0 and _correction("SEGTest")["dz_um"] == 0
+    assert _correction("BAM03")["reference"] == "BAM00"
+    assert _correction("S6G0")["od_correction_um"] == pytest.approx(-6.0)
+    assert _correction("S6G0")["reference"] == "S3G0"
+    assert _correction("BAM00")["dz_um"] == 0 and _correction("S3G0")["dz_um"] == 0
     assert all(_correction(d["label"])["valid"] for d in ER2B)
     summary = json.load(open(topo.corrections_path(WAFER)))
     assert summary["ok"] and summary["n_dies"] == len(ER2B) and summary["n_failed"] == 0
@@ -140,12 +139,12 @@ def test_wafer_corrections_missing_die(setup):
 
 def test_single_correction_defaults_to_the_projects_test_die(setup):
     g, mp = setup
-    _set_height(mp, "SEGTest", 8552.0)
+    _set_height(mp, "S3G0", 8552.0)
     _set_height(mp, "S6G1", 8549.0)
     _measure_wafer(g)
     r = ta.compute_topography_correction(die="S6G1", wafer=WAFER, **U)
     assert r["status"] == "Success", r["error"]["message"]
-    assert _correction("S6G1")["reference"] == "SEGTest" and _correction("S6G1")["dz_um"] == pytest.approx(-3.0)
+    assert _correction("S6G1")["reference"] == "S3G0" and _correction("S6G1")["dz_um"] == pytest.approx(-3.0)
 
 
 # --- ApplyTopographyOverdrive -------------------------------------------------------
@@ -168,7 +167,7 @@ def test_apply_overdrive(setup):
     # always from the nominal: applying twice does not add up
     assert ta.apply_topography_overdrive(die="BAM03", wafer=WAFER, **U)["status"] == "Success"
     assert mp.get_overtravel() == pytest.approx(52.5)
-    assert ta.apply_topography_overdrive(die="BAMTest", wafer=WAFER, **U)["status"] == "Success"
+    assert ta.apply_topography_overdrive(die="BAM00", wafer=WAFER, **U)["status"] == "Success"
     assert mp.get_overtravel() == pytest.approx(50.0)
     ta.apply_topography_overdrive(die="BAM03", wafer=WAFER, **U)
     assert ta.apply_topography_overdrive(wafer=WAFER, **U)["status"] == "Success"        # no die: nominal
@@ -191,11 +190,11 @@ def test_apply_overdrive_refusals(setup):
     r = ta.apply_topography_overdrive(die="BAM03", wafer=WAFER, **U)                              # invalid
     assert r["error"]["code"] == 400 and "invalid" in r["error"]["message"]
     topo.save_die_entry(WAFER, "BAM03", "topography_correction",
-                        {"valid": True, "reference": "BAM00", "dz_um": 1.0, "od_correction_um": -1.0})
+                        {"valid": True, "reference": "BAM01", "dz_um": 1.0, "od_correction_um": -1.0})
     r = ta.apply_topography_overdrive(die="BAM03", wafer=WAFER, **U)                              # other reference
-    assert r["error"]["code"] == 400 and "BAM00" in r["error"]["message"]
+    assert r["error"]["code"] == 400 and "BAM01" in r["error"]["message"]
     topo.save_die_entry(WAFER, "BAM03", "topography_correction",
-                        {"valid": True, "reference": "BAMTest", "dz_um": 60.0, "od_correction_um": -60.0})
+                        {"valid": True, "reference": "BAM00", "dz_um": 60.0, "od_correction_um": -60.0})
     assert ta.apply_topography_overdrive(die="BAM03", wafer=WAFER, **U)["error"]["code"] == 400   # negative
     assert mp.get_overtravel() == 33.0                                                            # never changed
 
@@ -251,10 +250,10 @@ def test_needle_offset_measure_uses_the_projects_test_die(setup):
                                      "MoveChuckSeparation", "MoveChuckOffAxis", "TakeImageLECDie",
                                      "AnalyzeNeedleMarks", "ComputePadTargetOffset"]
     data = dict(calls)
-    assert data["MoveChuckRowColumn"]["label"] == "SEGTest"
-    assert data["SaveChuckPosition"] == {**U, "name": "ptpa_ref", "label": "SEGTest"}
-    assert data["TakeImageLECDie"]["die"] == "SEGTest" and data["TakeImageLECDie"]["wafer"] == WAFER
-    assert data["ComputePadTargetOffset"]["folder"] == "SEGTest"
+    assert data["MoveChuckRowColumn"]["label"] == "S3G0"
+    assert data["SaveChuckPosition"] == {**U, "name": "ptpa_ref", "label": "S3G0"}
+    assert data["TakeImageLECDie"]["die"] == "S3G0" and data["TakeImageLECDie"]["wafer"] == WAFER
+    assert data["ComputePadTargetOffset"]["folder"] == "S3G0"
     assert data["ComputePadTargetOffset"]["inset_um"] is None        # criteria from the config
 
 
@@ -335,13 +334,13 @@ def test_die_list_direct_only(setup):
 
 def test_via_dies_get_their_via_dies_correction(setup):
     g, mp = setup
-    _set_height(mp, "BAM09", 8546.0)               # 4 um below BAMTest
+    _set_height(mp, "BAM09", 8546.0)               # 4 um below BAM00
     _set_height(mp, "BAM10", 8553.0)               # 3 um above
     _measure_wafer(g)                              # BAM12 / BAM13 not measured
     r = ta.compute_wafer_topography_corrections(wafer=WAFER, **U)
     assert r["status"] == "Success", r["error"]["message"]
     assert _correction("BAM12")["od_correction_um"] == pytest.approx(4.0)
-    assert _correction("BAM12")["copied_from"] == "BAM09" and _correction("BAM12")["reference"] == "BAMTest"
+    assert _correction("BAM12")["copied_from"] == "BAM09" and _correction("BAM12")["reference"] == "BAM00"
     assert _correction("BAM13")["od_correction_um"] == pytest.approx(-3.0)
     assert json.load(open(topo.corrections_path(WAFER)))["dies"]["BAM13"]["copied_from"] == "BAM10"
     # the single-die command does the same
