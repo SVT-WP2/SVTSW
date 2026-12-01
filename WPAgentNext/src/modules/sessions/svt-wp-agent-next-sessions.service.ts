@@ -239,6 +239,35 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
         }
     }
 
+    // THE CHECKS OF THE DB (also for the setup messages, #433)
+
+    /**
+     * The 503s of the session messages, after `user` and `role`: the session of the last run is being closed; the machine
+     * was never read from the DB, no read was answered since the instance became active again after it gave the machine
+     * up (`check`), or the DB agent does not answer (the state's session may be old: nothing is decided on it). The setup
+     * messages (#433) use them too.
+     */
+    refuseWhileDbUnknown(): void {
+        if (this.lastRun.kind === 'closing') {
+            throw SvtWpAgentNextRequestError.unavailable(TEXT.closingLastRun)
+        }
+        const state = this.state.current
+        if (this.lastRun.kind === 'done' && this.state.dbEverRead && state.db.ok) {
+            return
+        }
+        const failure = this.reader.lastFailure
+        throw SvtWpAgentNextRequestError.unavailable(failure?.answered
+            ? failure.reason
+            : COMMAND_TEXT.dbDoesNotAnswer(failure?.reason ?? state.db.lastError ?? TEXT.notReadYet))
+    }
+
+    /** 404 while the last read of the DB found no record of the machine (the session and setup messages). */
+    refuseWithoutRecord(): void {
+        if (this.state.current.machine === null) {
+            throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.NotFound, COMMAND_TEXT.noRecord(this.machineName))
+        }
+    }
+
     // OPEN AND TAKE OVER
 
     /**
@@ -396,31 +425,6 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
     private input(type: keyof typeof SVT_WP_AGENT_NEXT_MESSAGE_LEVELS, context: SvtWpAgentNextRequestContext) {
         const level: EpicUserRole = SVT_WP_AGENT_NEXT_MESSAGE_LEVELS[type]
         return { type, what: type, command: null, level, context }
-    }
-
-    /**
-     * The 503s of the session messages, after `user` and `role`: the session of the last run is being closed; the machine
-     * was never read from the DB, no read was answered since the instance became active again after it gave the machine
-     * up (`check`), or the DB agent does not answer (the state's session may be old: nothing is decided on it).
-     */
-    private refuseWhileDbUnknown(): void {
-        if (this.lastRun.kind === 'closing') {
-            throw SvtWpAgentNextRequestError.unavailable(TEXT.closingLastRun)
-        }
-        const state = this.state.current
-        if (this.lastRun.kind === 'done' && this.state.dbEverRead && state.db.ok) {
-            return
-        }
-        const failure = this.reader.lastFailure
-        throw SvtWpAgentNextRequestError.unavailable(failure?.answered
-            ? failure.reason
-            : COMMAND_TEXT.dbDoesNotAnswer(failure?.reason ?? state.db.lastError ?? TEXT.notReadYet))
-    }
-
-    private refuseWithoutRecord(): void {
-        if (this.state.current.machine === null) {
-            throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.NotFound, COMMAND_TEXT.noRecord(this.machineName))
-        }
     }
 
     /** #431: the instance may have lost its partition while the checks waited; it writes nothing then. */

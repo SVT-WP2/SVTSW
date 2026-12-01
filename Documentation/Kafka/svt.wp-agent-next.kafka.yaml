@@ -11,10 +11,9 @@ info:
     document, the command entry, the requirement and hint keys, the nine statuses).
 
     The whole contract is written here from the start, so that the mock agent and the UI can be built against it. The
-    real agent answers `GetState` since #428, `GetCommands` since #429, `ExecuteCommand` since #430, and `OpenSession`,
-    `CloseSession` and `TakeOverSession` since #432; each other message says which ticket makes the real agent answer it.
-    Until then the real agent answers it `BadRequest`, `Unknown request type: <type>`. Each of those tickets takes its note out,
-    and corrects this file where its work shows that it must change.
+    real agent answers `GetState` since #428, `GetCommands` since #429, `ExecuteCommand` since #430, `OpenSession`,
+    `CloseSession` and `TakeOverSession` since #432, and `SetLoadedWafer` and `SetInstalledProbeCard` since #433: the
+    whole contract. A later change of the behaviour changes this file in the same pull request.
 
     ### The mock agent
     The mock agent (#441, `WPAgentNext/docs/mock.md`) answers this whole contract with a simulated machine, and its
@@ -170,9 +169,15 @@ info:
       WPAgent runs: try again in <n> s` while the agent's consumer of heartbeats has been in its group for less than
       6 s, or is not in it (a start, a crash); else met. An old listener on another broker is not seen.
     - `connected`: 503 `Not connected to the machine: run Initialize first`.
+    - `waferLoaded` (#433): it reads the `setup` of the state. 503 `The setup of <name> is not known: the DB agent does not
+      answer` (`setup` null: the DB was never read); 409 `No wafer is recorded as loaded on <name>: record it first
+      (SetLoadedWafer)`; 409 `The loaded wafer of <name> has no load record: record it again (SetLoadedWafer)` (a wafer
+      on the record with no load row, `setup.wafer.loadId` null: an alignment cannot be recorded for it).
+    - `aligned` (#433): 409 `The loaded wafer is not aligned: run InitProbing first` (`alignment` of the state null).
 
-    Until their ticket the keys `waferLoaded` and `aligned` (#433) have no check in the real agent and pass; the agent
-    says so in its log at its start. The mock agent checks them all (`noOldAgent` without the 503 of its first seconds).
+    Every key has a check in the real agent (#433): a key of a `requires` list without one never passes (the request is
+    `UnexpectedError`), and the agent says so in its log at its start. The mock agent checks them all (`noOldAgent`
+    without the 503 of its first seconds).
 
     ### Sessions
     A session holds the machine (#432): one open session per machine, kept in the DB (`WpAgentSession`), with an owner
@@ -200,6 +205,46 @@ info:
       (`WPAgentNext/docs/messages.md`).
     - **The DB agent is away**: the three session messages answer `Unavailable`; the commands inside an open session keep
       running.
+
+    ### Setup and alignment
+    What is on the machine and whether the wafer is aligned (#433): the loaded wafer and the installed probe card of the
+    machine record (`setup` of the state) and the alignment of the current load of the wafer (`alignment`).
+    - **The setup changes through the agent**, inside the sender's session: `SetLoadedWafer` and `SetInstalledProbeCard`
+      write the machine record through the DB agent with the id of the session (below). A load is a new load row with a
+      new load id, also for the same wafer, so the alignment of the load before is left behind: `alignment` is `null` at
+      once.
+    - **The orientations of `OpenProject` and `InitProbing`**: the command list shows the two commands without
+      `waferOrientation` and `probeCardOrientation`, and a caller that sends one gets `BadRequest`, `<parameter> comes
+      from the machine record: do not send it`. Before the command goes to the tool, the agent adds `waferOrientation`
+      when the state has a loaded wafer with an orientation, and `probeCardOrientation` when it has a probe card with one;
+      with one or both missing it adds what it has. The tool compares them with the project name only when it has both
+      and the name names an orientation; a mismatch is its `BadRequest` with its text. `setup` null (the DB was never
+      read): `Unavailable`, `The setup of <name> is not known: the DB agent does not answer`. **The warning follows the
+      result**: when `result.orientationChecked` is false, `warnings` gets `The orientation was not checked: <reason>`,
+      the reason `the wafer orientation is not recorded`; else `the probe card orientation is not recorded`; else (both
+      were sent) `the project name names no orientation`.
+    - **The alignment record**: after a successful `InitProbing` (`projectName`, `alignmentProject` and `alignDie` of its
+      result), and after a successful `FindHome` that follows a successful `AlignWafer` for the same load (the die of the
+      `AlignWafer` parameters `align_die_col`, `align_die_row`; `alignmentProject` from `facts.projectName` of the
+      `AlignWafer` result, `projectName` from `facts.projectName` of the `FindHome` result), the agent writes one row of
+      `WpAgentWaferAlignment` through the DB agent (`AddWpAgentWaferAlignment`, with the sender's `svt_userId` and the id
+      of the session). The agent remembers the `AlignWafer` in memory only, and forgets it when the load changes, when an
+      `AlignWafer` fails, after an `InitProbing` whatever its outcome (it aligns again: a `FindHome` after it must not
+      record the die and the project of the older `AlignWafer`), and when it restarts. A second `FindHome` after the same
+      `AlignWafer` records one more row. When SENTIO reported no project for one of the two, nothing is written,
+      and `warnings` gets `The alignment was not recorded: SENTIO did not report the open project. Run InitProbing.`
+    - **The write is part of the command**: `operation` stays and the operation slot is held until the DB agent has
+      answered or the wait (`SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`) has ended; then `lastResult` and the new `alignment` in one
+      event. So no setup message comes between an alignment and its record. **When the write fails** (no answer, or a
+      refusal of the DB agent), the command stays a `Success` (the machine did align), `alignment` of the state stays as
+      it was (what the DB has), and `warnings` gets `The alignment was not recorded: <reason>.` and, only when the state
+      has no alignment for this load, `The wafer counts as not aligned: run the alignment again.`
+    - **The warnings of a reply are the `warnings` of `lastResult`**, so that they reach a person whose command took
+      longer than the BFF waits (`InitProbing` takes minutes on a prober).
+    - **"Aligned" means: an alignment was recorded for this load.** It does not mean that SENTIO is aligned now: after a
+      restart of the agent or of the machine, and after a later alignment that failed, the row of the DB is still what the
+      agent shows. The agent does not ask SENTIO. On the `AlignWafer` path the project names are in SENTIO's form; on the
+      `InitProbing` path as the caller wrote them (without the spaces around them).
 
     Hints are never enforced by the agent: `separation` on every command with `movesChuck: true` (the tool refuses
     unless the chuck is in separation), `probingArea` on `MoveChuckContact`. The state lists the hints that its copy of
@@ -320,9 +365,10 @@ paths:
         (with the `progress` of the tool), and `lastResult` after it. The reply has the code and the message of the tool's
         reply; `result` is the `data` of the tool's reply (with its `facts`), or the agent's own for an agent command.
         `requestId` is the one of the request, or one that the agent made; `warnings` is a list of texts, empty when
-        there are none (for example an alignment that could not be recorded in the DB). For `OpenProject` and
-        `InitProbing` the agent adds the orientations of the recorded wafer and probe card (#433). A command can take
-        minutes: a sender waits for its reply, or follows `operation` and `lastResult` of the state.
+        there are none: an orientation that was not checked, an alignment that was not recorded (see "Setup and
+        alignment"); `lastResult` has the same. For `OpenProject` and `InitProbing` the agent adds the orientations of the
+        recorded wafer and probe card, and after an alignment it records it in the DB before it answers (#433). A
+        command can take minutes: a sender waits for its reply, or follows `operation` and `lastResult` of the state.
 
 
         Before the checks of `requires` (#430): `command` must be a text that is not empty (`BadRequest`, `command must
@@ -332,23 +378,26 @@ paths:
         10 minutes is `Conflict`, `The request <id> was taken before` (taken: it passed these checks, also when the
         request was refused later). A name that is not in the command list is `NotFound`, `Unknown command: <name>`, and
         never goes to the tool (`Shutdown` is unknown). While the command list of the tool is not known yet, any name but
-        the three agent commands is `Unavailable`, `The command list of the tool is not known yet`. The agent does not
-        check the parameters of a tool command: the tool does, and its `BadRequest` comes back. The agent commands take
+        the three agent commands is `Unavailable`, `The command list of the tool is not known yet`. `waferOrientation` or
+        `probeCardOrientation` in the `params` of `OpenProject` or `InitProbing` (also `null`) is `BadRequest`,
+        `<parameter> comes from the machine record: do not send it` (#433). The agent does not check the parameters of a
+        tool command: the tool does, and its `BadRequest` comes back. The agent commands take
         only their own (`Initialize`: `force`, a boolean): another one is `BadRequest`, `Unknown parameter '<name>' for
         <command>`, a wrong `force` `Invalid type for 'force': expected boolean`.
 
 
-        The run: `operation` is set when every check has passed (one event). When a read of the agent's own (below) waits
-        for the tool, the command waits for it, at most until that read is 30 s old; then it is `Unavailable`, `The
-        machine does not answer (a read waits since <time>): wait, or send RestartTool`, and was never sent to the tool.
-        A `progress` event of the tool sets `operation.progress`. A `Success` with `data.facts` makes them the copy of
-        the facts (`facts`, `after` the command). Then the slot is free: `operation` null and `lastResult` set, in one
+        The run: `operation` is set when every check has passed (one event). When a read of the agent's own (below)
+        waits for the tool, the command waits for it, at most until that read is 30 s old; then it is `Unavailable`,
+        `The machine does not answer (a read waits since <time>): wait, or send RestartTool`, and was never sent to the
+        tool. A `progress` event of the tool sets `operation.progress`. A `Success` with `data.facts` makes them the
+        copy of the facts (`facts`, `after` the command); after an alignment, its record in the DB (#433). Then the slot
+        is free: `operation` null and `lastResult` set (with the warnings, and the alignment that was recorded), in one
         event. An `Error` of the tool is the reply with its code and message, and the status of that code (400, 404,
-        409, 500, 503; any other code is `UnexpectedError`). After a 409, 500 or 503 of a command with `needsConnection`,
-        while connected, the agent reads the facts once (`ShowStatus`, `after: ShowStatus`); the reply does not wait for
-        it. The tool ends during the command: `Unavailable`, `The tool ended during <command>: the machine may have
-        carried it out. Read the state (ShowStatus) before you send it again.`; after `RestartTool` the text is `The tool
-        was restarted during <command>: ...` with the same end.
+        409, 500, 503; any other code is `UnexpectedError`). After a 409, 500 or 503 of a command with
+        `needsConnection`, while connected, the agent reads the facts once (`ShowStatus`, `after: ShowStatus`); the
+        reply does not wait for it. The tool ends during the command: `Unavailable`, `The tool ended during <command>:
+        the machine may have carried it out. Read the state (ShowStatus) before you send it again.`; after `RestartTool`
+        the text is `The tool was restarted during <command>: ...` with the same end.
 
 
         `Initialize` reads the record of the machine now (`machineRecord`) and sends the tool `Initialize` with its
@@ -528,12 +577,25 @@ paths:
         - Setup
       summary: Record the wafer that is loaded now, or that none is
       description: >-
-        Needs `svt_userId` (role `User` or higher) and the sender's open session; not while a command runs (`Conflict`).
-        Writes the machine record through the DB agent (`UpdateWpMachineLoadedWafer`, with the id of the session) and
-        then reads the machine's data again. It sends nothing to the machine: the physical load is done by hand at the
-        machine, and the agent only records it. `waferId: null` unloads. The orientation is required with a wafer.
-        A new load, or an unload, leaves the alignment behind: `alignment` is `null` after it.
-        **Not answered by the real agent before #433** (`BadRequest`, `Unknown request type: SetLoadedWafer`).
+        Records that a person loaded a wafer by hand, or took it out (`waferId: null`; the orientation is then ignored).
+        It sends nothing to the machine. Answered by the real agent since #433. The checks, in this order: `waferId` an
+        integer or `null` (else `BadRequest`, `waferId must be an integer, or null`, also when it is missing);
+        `orientation` a text or `null` (`orientation must be a text (North, East, South or West), or null`, also when it
+        is missing: the key is required, its value may be `null`); a wafer
+        needs an orientation (`orientation is required with a wafer: North, East, South or West`; a blank text is none);
+        then `user`, `role` (`User`), `session` (the sender's open session, `Locked`) and `idle` (`Conflict` while a
+        command runs; it takes the operation slot until the DB part is done, so that no command starts with the setup of
+        before); then the `Unavailable` and the `NotFound` of the DB of `OpenSession`, and `Unavailable` when the agent
+        does not serve the machine at this moment. Then `UpdateWpMachineLoadedWafer { wpMachineId, loadedWaferId,
+        loadedWaferOrientation, sessionId }` with the sender's `svt_userId` and the id of the session. The answer of the DB
+        agent: `BadRequest` is `BadRequest` with its text (an unknown wafer, a wrong orientation, nothing to unload, a
+        refusal of its guard); `NotFound` is `NotFound` with its text; another status `UnexpectedError`, `The DB agent
+        answered <status>: <message>`; no answer `Unavailable`, `The DB agent does not answer: <reason>`. After a success
+        the agent reads `GetWpMachineOperatingData` and puts the setup and the alignment into the state (one event); the
+        reply is them. A new load, also of the same wafer, or an unload leaves the alignment behind: `alignment` is
+        `null`. When that read fails although the write was done, the reply is still a `Success`, with the setup of the
+        write's reply (the wafer's `loadId` `null`) and `alignment: null`; the state shows the same, and the next periodic
+        read completes it.
       requestBody:
         content:
           application/json:
@@ -565,11 +627,12 @@ paths:
         - Setup
       summary: Record the probe card that is installed now, or that none is
       description: >-
-        Needs `svt_userId` with the role `Expert` or higher, and the sender's open session; not while a command runs
-        (`Conflict`). Writes the machine record through the DB agent (`UpdateWpMachineInstalledProbeCard`, with the id of
-        the session) and then reads the machine's data again. It sends nothing to the machine. `probeCardId: null` removes
-        the probe card.
-        **Not answered by the real agent before #433** (`BadRequest`, `Unknown request type: SetInstalledProbeCard`).
+        As `SetLoadedWafer`, for the probe card, with the role `Expert`, `UpdateWpMachineInstalledProbeCard {
+        wpMachineId, installedProbeCardId, installedProbeCardOrientation, sessionId }` and the reply `{ setup }`.
+        `probeCardId: null` removes the probe card; removing one when none is installed is a `Success`. The orientation is
+        optional as in the DB agent: it may be `null`, also with a probe card (the key itself is required, as in
+        `SetLoadedWafer`); it is ignored with `probeCardId: null`. It sends nothing to the machine and leaves the alignment
+        as it is. Answered by the real agent since #433.
       requestBody:
         content:
           application/json:
@@ -793,7 +856,10 @@ components:
               type: array
               items:
                 type: string
-              description: Empty when there are none.
+              description: >-
+                Empty when there are none: `The orientation was not checked: <reason>`, `The alignment was not recorded:
+                <reason>.`, `The wafer counts as not aligned: run the alignment again.` (#433), the warning of
+                `RestartTool`. The same as `warnings` of `lastResult`.
     OpenSessionMessage:
       properties:
         type:
@@ -913,7 +979,9 @@ components:
               allOf:
                 - $ref: "#/components/schemas/WpAgentStateAlignment"
               nullable: true
-              description: A new load leaves the alignment behind, so this is `null` after a new load or an unload.
+              description: >-
+                A new load leaves the alignment behind, so this is `null` after a new load or an unload (as the DB has it
+                after the write).
     SetInstalledProbeCardMessage:
       properties:
         type:
@@ -936,7 +1004,9 @@ components:
             orientation:
               type: string
               nullable: true
-              description: Enum value of `waferMapOrientation`, or `null`.
+              description: >-
+                Enum value of `waferMapOrientation`, or `null` (also with a probe card: its orientation is optional);
+                ignored without a probe card.
     SetInstalledProbeCardReplyMessage:
       properties:
         type:
@@ -1208,6 +1278,7 @@ components:
               type: array
               items:
                 type: string
+              description: The warnings of the reply of the command.
             finishedAt:
               type: string
               format: date-time
@@ -1220,7 +1291,9 @@ components:
           allOf:
             - $ref: "#/components/schemas/WpAgentStateAlignment"
           nullable: true
-          description: The alignment recorded for the current load of the wafer, or `null`.
+          description: >-
+            The alignment recorded for the current load of the wafer, or `null`: from the last read of the DB, or the
+            agent's own record after an alignment (#433).
         facts:
           type: object
           nullable: true

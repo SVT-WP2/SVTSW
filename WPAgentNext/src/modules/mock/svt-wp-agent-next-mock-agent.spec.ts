@@ -489,6 +489,51 @@ describe('SvtWpAgentNextMockAgent', () => {
             expect(h.state.alignment).toBeNull()
         })
 
+        it('records nothing for a FindHome after an AlignWafer that the end of the tool cut short', async () => {
+            await connected(DEVELOPER)
+            await loaded(DEVELOPER)
+            ok(await h.command('OpenProject', DEVELOPER, { projectName: 'ER2_example_align' }))
+            ok(await h.command('AlignWafer', DEVELOPER, { align_die_col: 0, align_die_row: 0 }))
+            ok(await h.command('_Mock', DEVELOPER, { action: 'hangNext', seconds: 5 }))
+            const cut = h.command('AlignWafer', DEVELOPER, { align_die_col: 0, align_die_row: 0 })
+            await until(() => h.state.operation !== null)
+            ok(await h.command('_Mock', DEVELOPER, { action: 'toolCrash' }))
+            refused(await cut, 'Unavailable', /^The tool ended during AlignWafer: /)
+            await until(() => h.state.tool.running)
+            ok(await h.command('Initialize', DEVELOPER))
+            ok(await h.command('OpenProject', DEVELOPER, { projectName: PROJECT_WEST }))
+            ok(await h.command('FindHome', DEVELOPER))
+            expect(h.state.alignment).toBeNull()
+        })
+
+        it('forgets an AlignWafer after an InitProbing: the FindHome after it records nothing of the older AlignWafer', async () => {
+            await connected(DEVELOPER)
+            await loaded(DEVELOPER)
+            ok(await h.command('OpenProject', DEVELOPER, { projectName: 'ER2_example_align' }))
+            ok(await h.command('AlignWafer', DEVELOPER, { align_die_col: 0, align_die_row: 0 }))
+            const init = { projectName: PROJECT_WEST, alignmentProject: PROJECT_WEST, align_die_col: 0, align_die_row: 3 }
+            ok(await h.command('InitProbing', DEVELOPER, init))
+            const recorded = h.state.alignment
+            expect(recorded).toMatchObject({ alignmentProject: PROJECT_WEST, die: { col: 0, row: 3 } })
+            ok(await h.command('FindHome', DEVELOPER))
+            expect(h.state.alignment).toEqual(recorded)
+            // An InitProbing that fails forgets it too.
+            ok(await h.command('OpenProject', DEVELOPER, { projectName: 'ER2_example_align' }))
+            ok(await h.command('AlignWafer', DEVELOPER, { align_die_col: 0, align_die_row: 0 }))
+            refused(await h.command('InitProbing', DEVELOPER, { ...init, align_die_col: 9 }), 'UnexpectedError', /^InitProbing failed/)
+            ok(await h.command('FindHome', DEVELOPER))
+            expect(h.state.alignment).toEqual(recorded)
+        })
+
+        it('refuses a setup message without the key orientation (the contract requires it; its value may be null)', async () => {
+            ok(await h.send('OpenSession', {}, EXPERT))
+            const text = 'orientation must be a text (North, East, South or West), or null'
+            refused(await h.send('SetLoadedWafer', { waferId: 24 }, EXPERT), 'BadRequest', text)
+            refused(await h.send('SetLoadedWafer', { waferId: null }, EXPERT), 'BadRequest', text)
+            refused(await h.send('SetInstalledProbeCard', { probeCardId: 3 }, EXPERT), 'BadRequest', text)
+            expect(h.state.setup).toEqual({ wafer: null, probeCard: null })
+        })
+
         it('warns when SENTIO reported no project for the alignment of AlignWafer', async () => {
             await connected(DEVELOPER)
             await loaded(DEVELOPER)

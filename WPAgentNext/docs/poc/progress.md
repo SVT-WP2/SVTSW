@@ -16,7 +16,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | done | [#448](https://github.com/SVT-WP2/SVTSW/pull/448), squash-merged into `425-wp-agent-next` as `e706abbf` | `ExecuteCommand`, the requirement checks and the operation slot, `Initialize`, `Disconnect`, `RestartTool`, the reads of the agent's own, the live view (`facts`, `hints`, `addressChanged`, `operation`, `lastResult`) |
 | [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | in review | [#449](https://github.com/SVT-WP2/SVTSW/pull/449) | the consumer of the old WPAgent's heartbeats, `oldAgent` of the state, the check `noOldAgent`; the connection kept across a restart of the consumer of requests (the owner, 2026-12-01) |
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | in review | [#452](https://github.com/SVT-WP2/SVTSW/pull/452) | the checks `user` (401 without the header), `role`, `session`; `OpenSession`, `CloseSession`, `TakeOverSession` in the DB; the close at the stop and after a crash (`AgentRestart`); the read during a session (`SVT_WP_AGENT_NEXT_MACHINE_READ_MS`) |
-| [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | not started | | |
+| [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | in review | [#454](https://github.com/SVT-WP2/SVTSW/pull/454) | `SetLoadedWafer`, `SetInstalledProbeCard`; the checks `waferLoaded`, `aligned` (every key has a check now); the orientations of `OpenProject` and `InitProbing`; the alignment record and its warnings |
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | in review | [#453](https://github.com/SVT-WP2/SVTSW/pull/453) | the page `/wp-machines/details/:wpMachineId`: the clients of the routes and of the stream (with the watch of silence), their mock twins, the page-scoped facade, the header, the session panel, the state panel, the take-over dialog, the Details link of the card |
@@ -431,6 +431,63 @@ and the state panel are as the ticket says. Additions and fixes:
 - The take-over dialog is a component of its own (`EpicWpMachineTakeOverDialogComponent`): the shared confirm dialog
   renders its message as HTML, so a user name must not go there (as the users page, #396).
 - No e2e spec: the ticket asks for Vitest specs only, and the BFF did not change (`npm run e2e::api` was not run).
+
+**#433 (N6).** The setup messages, the two checks, the orientations and the alignment record are as the ticket says.
+Additions and fixes:
+
+- **Where the parts are.** `src/modules/setup/` has the two messages (`SvtWpAgentNextSetup`) and
+  `src/modules/handlers/setup/` their handlers, as the ticket says. The checks `waferLoaded` and `aligned` are registered
+  by `SvtWpAgentNextRequirements` itself (they read the state only, as `connected`), and the record of the alignments is
+  `SvtWpAgentNextAlignments` in `src/modules/commands/pipeline/`: the pipeline awaits it before `finish`, and a service in
+  `modules/setup/` would need the pipeline module while the pipeline needs it (a cycle of modules). The setup service calls
+  its `forget()` after a `SetLoadedWafer`.
+- **"Remove the not enforced yet path"**: a key of a `requires` list without a check never passes now: `check()` throws
+  an `Error` (the dispatcher answers 500 `Unexpected error while processing <type>`), and `onApplicationBootstrap` logs
+  an error that names it (`missing`). The agent still starts (A15). The test: with the guard of #431, every key of every
+  `requires` of the command list (from the real `describe`) and of the messages has a check, and `missing` is empty
+  (`svt-wp-agent-next-requirements.spec.ts`).
+- **The order of the checks of the setup messages**: the data (400) first, then `user`, `role`, `session`, `idle`, then
+  the 503s and the 404 of the DB, which are those of the session messages (`SvtWpAgentNextSessions.refuseWhileDbUnknown`
+  and `refuseWithoutRecord`, public now: one rule), then the 503 of an instance that is not active. So "not read yet"
+  (503) and "no record" (404) come after the 423 of `session`, and in practice the 423 answers them (a state without a
+  read has no session). The mock's order is the same.
+- **Texts the ticket does not give** (the mock's, #441): `waferId must be an integer, or null` (also `probeCardId`; also a
+  missing key), `orientation must be a text (North, East, South or West), or null`, `orientation is required with a
+  wafer: North, East, South or West` (also for a blank text); another status of the DB agent for a setup write is 500
+  `The DB agent answered <status>: <message>`; `NotFound` is 404 with the DB agent's text. A refusal of the alignment
+  write: the DB agent's text for `BadRequest` and `NotFound`, else `The DB agent answered <status>: <message>`; no
+  answer: the client's text (`The DB agent did not answer within <n> ms`, `The DB client is not ready`). A trailing
+  period of a reason is not doubled. A reply of `InitProbing` without `projectName`, `alignmentProject` or `alignDie` (the
+  tool always sends them) is `The alignment was not recorded: the reply of InitProbing has no projectName,
+  alignmentProject or alignDie.`
+- **`SetInstalledProbeCard` whose read after the write fails**: the probe card of the write's reply, the wafer of the
+  state (with its load id), the alignment as it was (the ticket said it for `SetLoadedWafer` only).
+- **The key `orientation` is required in both setup messages** (the review): its value may be `null` (for the probe
+  card also with a probe card: "optional, as in the DB agent"), but a missing key is 400 `orientation must be a text
+  (North, East, South or West), or null`, as the schema of the contract, the types of `Shared/` and the BFF have it.
+  The pull request had taken a missing key as `null`, and so had the mock since #441; both refuse it now.
+- **The `AlignWafer` is forgotten also when the tool ends during it** (it failed). The mock did not do so; it does now
+  (A22, with a case in its spec). Its die is taken from the parameters as integers (an integer text too, as the tool
+  takes it); other values remember nothing. **The review added two cases to the ticket's list**: it is forgotten after
+  an `InitProbing` whatever its outcome (it aligns again with its own die and project; without this, a `FindHome` after
+  it recorded the die and the alignment project of the older `AlignWafer` as the newest alignment of the load), and
+  when the write of a `SetLoadedWafer` gets no answer (the DB agent may have written the load). The mock does the first
+  too (it has no write without an answer). A successful `FindHome` does not forget it: a second `FindHome` records one
+  more row (the ticket's list; Question 1 of the pull request).
+- **The reads of the DB that cross a setup write or an alignment write are left out** (`invalidateReadsInFlight`, as the
+  sessions of #432 do): else a periodic read sent before the write would bring the old setup or alignment back for one
+  period.
+- **The warning of the orientation** takes its reason from what the agent sent (the setup at that moment, which nobody
+  can change while the command holds the slot).
+- **Tests that differ from the text**: the pipeline harness now has a setup by default (the wafer 24 with the load 612
+  and the probe card 3, both `West`, aligned; `recordSetup(aligned)` sets it in the fake DB and in the state with the
+  record) and registers a `noOldAgent` that passes (the guard is not built there); `setRecord` keeps the setup. The
+  sessions harness starts without a setup (as before). The case "marks the operation, shows its progress ..." of the
+  pipeline spec runs `RunPTPA` instead of `InitProbing` (an `InitProbing` records an alignment now). The commands broker
+  spec records the wafer 24 and the probe card 3 in its fake DB. Step 9 of the broker spec of the setup aligns again
+  before the restart: after step 8 the new load has no alignment that could come back.
+- **Not changed**: `Shared/svt-ts-types` (the types of the two messages, their replies, the warnings and the keys were
+  right), `DbAgentNext/`, `WPTool/`, `WPAgent/`, `UI/`.
 
 ## Notes for later tickets
 
@@ -945,6 +1002,50 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     that the page reopens only a dead stream. Until then the page opens the stream again every 30 s while the agent is
     offline (one request; the BFF writes the state now as its first event).
 
+- **#433: the setup and the alignment.** Where things are: [messages.md §8](../messages.md#8-the-setup-and-the-alignment),
+  [architecture.md](../architecture.md#the-setup-and-the-alignment), `src/modules/setup/`, `src/modules/handlers/setup/`,
+  `SvtWpAgentNextAlignments` and the checks in `src/modules/commands/pipeline/`.
+  - **The agent answers all eight messages of the contract now**, with the mock's texts; it is complete for the PoC.
+  - **#434 (the image)**: nothing new in the configuration. The DB agent of the deployment must have #427 (migration 7,
+    `AddWpAgentWaferAlignment`, the guard): the agent writes the setup with `sessionId`, which an older DB agent ignores,
+    and an older one has no `AddWpAgentWaferAlignment` (every alignment would get the warnings).
+  - **#437 (the page)**: `SetLoadedWafer` and `SetInstalledProbeCard` reply `{ setup, alignment }` and `{ setup }`;
+    `alignment` is `null` at once after a new load. `OpenProject` and `InitProbing` have no orientation parameters in
+    the list (a caller that sends one gets 400). The `warnings` of a command are in `lastResult` too, also for a command
+    that the BFF answered with `202`: show them. `unmet` has `waferLoaded` and `aligned`: "record a wafer" and "not
+    aligned" can be shown before a command is sent. A wafer on the record without a load row needs "record it again".
+  - **#438 (the PoC run)**: check on the prober that `facts.projectName` after `AlignWafer` is the alignment project and
+    after `FindHome` the work project (the `AlignWafer` path of the record relies on it), how long `AddWpAgentWaferAlignment`
+    takes after `InitProbing`, and whether the table of open point 1 fits the work.
+  - **Tests**: `SvtWpAgentNextSetupHarness` (`modules/setup/testing`): the sessions harness with the setup service on
+    the same dispatcher. The fake DB client follows the rules of #427 for the setup and the alignments: a new load id for
+    every load (from 700), `loads`, `alignments` (ids from 50), the guard of the open session with its texts,
+    `missingWafers`, `missingProbeCards`; `answerByRules(type)` takes back an `answer(type, ...)`. The pipeline harness
+    has `recordSetup(aligned)`, `SVT_WP_AGENT_NEXT_HARNESS_SETUP` and `alignments`. `test-e2e/setup/` drives the whole
+    path of a wafer with the real tool through Kafka.
+  - **Windows**: Python's `open()` without `encoding` reads and writes `cp1252` there: a script that edits a source file
+    must open it with `encoding='utf-8'` (a `§` came out as one byte and the file was no UTF-8 any more). `sed -i` of Git
+    Bash writes the file with LF line ends.
+
+- **#433 review.** No must-fix; the fixes are on the branch of [#454](https://github.com/SVT-WP2/SVTSW/pull/454), with
+  the findings in its "Review" section.
+  - **A `FindHome` after an `InitProbing` recorded the older `AlignWafer`**: the remembered `AlignWafer` was kept after
+    an `InitProbing`, so `AlignWafer`, `InitProbing`, `FindHome` wrote a second row with the die and the alignment
+    project of the `AlignWafer`, as the newest alignment of the load, although SENTIO had aligned on those of the
+    `InitProbing`. Now any `InitProbing` forgets it (agent and mock, A22).
+  - **The key `orientation`**: the agent and the mock took a missing key as `null`, while the contract, the types and the
+    BFF require it (its value may be `null`). Both refuse it now (400), as a missing `waferId` or `probeCardId`.
+  - Nit: a `SetLoadedWafer` whose write got no answer kept the remembered `AlignWafer`, although the DB agent may have
+    written the new load; it is forgotten now.
+  - **Tests**: the agent had no case for its own deviation (the `AlignWafer` forgotten when the tool ends during it); the
+    cases above are added. Each new case was checked to fail without its fix.
+  - The other deviations of the implementer were judged right (where the parts are, the 500 of a key without a check,
+    the order of the checks of the setup messages, the texts, the probe card whose read fails, the crossed reads).
+  - The three questions of the pull request: 1. a second `FindHome` after the same `AlignWafer` still records one more
+    row (the ticket's list; the owner may want the `AlignWafer` forgotten after a `FindHome` that recorded it);
+    2. a key without a check: the agent starts and refuses with 500 (A15; the spec fails first); 3. the code follows
+    the contract (above): the schema and `Shared/` were right.
+
 ## Facts
 
 What was learned on the machine, or from a library, that the simulator or the plan had wrong or did not know.
@@ -1040,6 +1141,20 @@ What was learned on the machine, or from a library, that the simulator or the pl
   `202` after 20 s, the result from `lastResult` 25.5 s after the click.
 - **`crypto.randomUUID`** (#436) exists only in a secure context (HTTPS, `localhost`); a page served over plain HTTP from
   a host name, as the UI of the servers is, has `crypto.getRandomValues` only.
+
+- **The WP tool on its simulator** (#433): `InitProbing` with `waferOrientation` and `probeCardOrientation` `West` and the
+  project `..._NotchW_ArrowW` answers `orientationChecked: true`; with `..._NotchE_ArrowE` it answers 400 `Wafer
+  orientation mismatch: Project '<name>' requires wafer in East orientation, but wafer is loaded in West orientation.
+  Please reload wafer with correct orientation.` before any machine call (its precheck), so the agent reads nothing after
+  it. Its `data` has `projectName`, `alignmentProject` and `alignDie { col, row }` (the defaults -1 and 1).
+- **With the real DB agent** (#433, a laptop: DbAgentNext of the branch on the e2e broker, a private copy of the example
+  dump `Dev/db-example/backup-prod-2026-11-22.dump` with migration 7, a made-up user and machine record; the agent with
+  the tool on its simulator, through Kafka): the path of a wafer of the ticket gave one `Loaded` row of
+  `WaferLoadedInMachine` per `SetLoadedWafer` (the user of the header in `userId`), one `WpAgentWaferAlignment` row per
+  successful `InitProbing` with the load of that moment, the die -1/1 and `alignedByUserId`; an `UpdateWpMachineLoadedWafer`
+  without `sessionId` while the session was open got `BadRequest`, `Wafer probe machine <id> is held by session <n>: the
+  change must carry its sessionId`; after a stop and a start the setup and the alignment came back from the DB, and the
+  session was closed `AgentRestart`. The steps took 12 s in all.
 
 ## Open points
 

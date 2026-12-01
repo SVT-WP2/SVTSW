@@ -5,9 +5,10 @@ The new agent of one wafer prober: a NestJS service that runs for one WP machine
 ([the plan](../Documentation/decisions/2026-11-wp-agent-next-poc.md), [start page](docs/poc/README.md),
 [progress](docs/poc/progress.md)).
 
-Today (#432) the agent has its own Kafka layer, answers `GetState`, `GetCommands`, `ExecuteCommand`, `OpenSession`,
-`CloseSession` and `TakeOverSession`, publishes its state document on `svt.wp-agent-next.state` every 5 s and after
-every change, and reads the machine's data from the DB agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md))
+Today (#433) the agent has its own Kafka layer, answers the eight messages of its contract (`GetState`, `GetCommands`,
+`ExecuteCommand`, `OpenSession`, `CloseSession`, `TakeOverSession`, `SetLoadedWafer`, `SetInstalledProbeCard`),
+publishes its state document on `svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data
+from the DB agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md))
 as a child process, `wptool serve`: it keeps it running, builds the command list from `wptool describe`, and stops it
 cleanly. `ExecuteCommand` runs one command at a time through it (the operation slot), with the requirement checks; the
 state is the live view of the machine: connected or not, the command in progress, the last result, the machine facts
@@ -15,7 +16,10 @@ with their read time. Every request but `GetState` and `GetCommands` needs the h
 agent whose role is high enough, and a command that changes the machine needs that user's open session (#432): the
 session lives in the DB, a stop or a restart of the agent closes it, and while one is open the agent reads the machine
 by itself. It refuses `Initialize` and every command that changes the machine while a listener of the old WPAgent for
-the same machine sends heartbeats on the same broker (#431). Its Kafka contract, written whole for every message, is
+the same machine sends heartbeats on the same broker (#431). The loaded wafer and the probe card are recorded through
+the agent inside the session (#433); `OpenProject` and `InitProbing` get their orientations from the DB; a move to a die
+needs a recorded wafer that was aligned, and a successful alignment is recorded in the DB for its load. Its Kafka
+contract, written whole for every message, is
 [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
 The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated

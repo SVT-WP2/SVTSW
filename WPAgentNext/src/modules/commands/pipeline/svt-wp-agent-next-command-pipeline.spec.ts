@@ -169,19 +169,19 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             harness.connect()
             await harness.flush()
             const start = harness.sent.length
-            const params = { projectName: 'ER2_example_NotchW_ArrowW', alignmentProject: 'ER2_example_align' }
+            const params = {}
 
-            const replying = harness.send({ command: 'InitProbing', params, requestId: 'r-init' })
+            const replying = harness.send({ command: 'RunPTPA', params, requestId: 'r-init' })
             await harness.flush()
 
             expect(harness.tool.requests.map(({ command, params: sent }) => ({ command, sent }))).toEqual([
-                { command: 'InitProbing', sent: params },
+                { command: 'RunPTPA', sent: params },
             ])
             expect(eventsFrom(start)).toHaveLength(1)
             expect(eventsFrom(start)[0]).toMatchObject({
                 operation: {
                     requestId: 'r-init',
-                    command: 'InitProbing',
+                    command: 'RunPTPA',
                     userId: 12,
                     startedAt: expect.any(String) as string,
                     progress: null,
@@ -198,29 +198,29 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             await harness.flush()
             expect(eventsFrom(start)[2].operation?.progress).toEqual({ step: 2, of: 7, what: null })
 
-            const result = { message: 'InitProbing done', projectName: params.projectName, facts: svtWpAgentNextToolFacts() }
+            const result = { message: 'RunPTPA done', facts: svtWpAgentNextToolFacts() }
             harness.tool.waiting[0].reply(toolSuccess(result))
             const reply = await replying
             await harness.flush()
 
-            expect(data(reply)).toEqual({ requestId: 'r-init', command: 'InitProbing', result, warnings: [] })
+            expect(data(reply)).toEqual({ requestId: 'r-init', command: 'RunPTPA', result, warnings: [] })
             expect(eventsFrom(start)).toHaveLength(4)
             const last = eventsFrom(start)[3]
             expect(last.operation).toBeNull()
             expect(last.unmet).not.toContain('idle')
             expect(last.lastResult).toEqual({
                 requestId: 'r-init',
-                command: 'InitProbing',
+                command: 'RunPTPA',
                 userId: 12,
                 status: 'Success',
                 code: 0,
-                message: 'InitProbing done',
+                message: 'RunPTPA done',
                 warnings: [],
                 finishedAt: expect.any(String) as string,
             })
             expect(last.facts).toEqual({
                 readAt: expect.any(String) as string,
-                after: 'InitProbing',
+                after: 'RunPTPA',
                 x: 0,
                 y: 0,
                 z: 9800,

@@ -631,6 +631,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             reply = await this.machine.run(command, toolParams, { onProgress: (progress) => this.progress(requestId, progress) })
         }
         catch (error) {
+            // An AlignWafer that the end of the tool cut short failed too (#433): no FindHome completes it.
+            this.alignmentAfterFailure(command)
             const message = error instanceof SvtWpAgentNextMockToolEnded
                 ? (this.endReason === 'restart' ? TEXT.toolRestarted(command) : TEXT.toolEnded(command))
                 : `Unexpected error while processing ${Kafka.MessageType.ExecuteCommand}`
@@ -783,6 +785,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         const facts = isObject(data['facts']) ? data['facts'] as Partial<EpicWpAgentStateFacts> : {}
         const loadId = this.db.wafer?.loadId ?? null
         if (command === 'InitProbing') {
+            // InitProbing aligned on its own die and project: an AlignWafer before it is not what SENTIO has now.
+            this.alignWafer = null
             const die = data['alignDie'] as { col: number; row: number }
             return this.writeAlignment({
                 projectName: String(data['projectName']),
@@ -811,8 +815,9 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         return []
     }
 
+    /** An AlignWafer or an InitProbing that failed may have left SENTIO with another alignment (#433). */
     private alignmentAfterFailure(command: string): void {
-        if (command === 'AlignWafer') {
+        if (command === 'AlignWafer' || command === 'InitProbing') {
             this.alignWafer = null
         }
     }
@@ -1120,10 +1125,10 @@ function idOf(data: Record<string, unknown>, key: string): number | null {
     return value as number
 }
 
-/** `orientation`: a text, or `null`. */
+/** `orientation`: a text, or `null`; the key is required, as in the contract (a missing one is 400). */
 function orientationOf(data: Record<string, unknown>): string | null {
     const value = data['orientation']
-    if (value === null || value === undefined) {
+    if (value === null) {
         return null
     }
     if (typeof value !== 'string') {

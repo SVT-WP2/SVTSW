@@ -6,7 +6,7 @@ import {
     EpicWpMachine,
     EpicWpMachineOperatingData,
 } from 'svt-ts-types'
-import { EpicKafkaReplyStatus, SvtDbAgentKafkaUsers, SvtDbAgentKafkaWpAgent } from 'svt-ts-types/kafka'
+import { EpicKafkaReplyStatus, SvtDbAgentKafkaUsers, SvtDbAgentKafkaWpAgent, SvtDbAgentKafkaWpMachines } from 'svt-ts-types/kafka'
 
 import {
     SVT_WP_AGENT_NEXT_DB_NOT_READY,
@@ -23,6 +23,21 @@ export type SvtWpAgentNextFakeDbRequest = {
     options: SvtWpAgentNextDbRequestOptions
 }
 
+/** A row of `WaferLoadedInMachine` that the fake wrote (#427: the history of the loads). */
+export type SvtWpAgentNextFakeDbLoad = {
+    id: number
+    wpMachineId: number
+    waferId: number
+    orientation: string | null
+    status: 'Loaded' | 'Unloaded'
+    userId: number | null
+}
+
+/** The values of the enum `waferMapOrientation` of the DB. */
+const ORIENTATIONS: readonly string[] = ['North', 'South', 'East', 'West']
+/** The largest id of a PostgreSQL `integer`. */
+const MAX_INT = 2147483647
+
 /** How the fake answers: a reply, a promise of one, or an error (a rejection: no reply). */
 export type SvtWpAgentNextFakeDbAnswer = (request: SvtWpAgentNextFakeDbRequest) => SvtWpAgentNextDbReply | Promise<SvtWpAgentNextDbReply>
 
@@ -37,13 +52,29 @@ export type SvtWpAgentNextFakeDbAnswer = (request: SvtWpAgentNextFakeDbRequest) 
  * `OpenWpAgentSession` needs the header, opens one session per machine, and with `takeOver` closes the open one
  * (`TakenOver`) in the same step; `CloseWpAgentSession` closes the open session only. Every session that the fake
  * opened or closed is in {@link sessions}. A function of {@link answer} for these types replaces the rules.
+ *
+ * The setup and the alignments (#433) follow the rules of #427 too, with its texts: `UpdateWpMachineLoadedWafer` writes a
+ * new load (a new load id, also for the same wafer; the alignment of the load before is left behind) or an unload,
+ * `UpdateWpMachineInstalledProbeCard` installs or removes a probe card (removing none is a success), and
+ * `AddWpAgentWaferAlignment` records an alignment of the current load; all three behind the guard of the open session.
+ * Every positive id is a wafer and a probe card, but those in {@link missingWafers} and {@link missingProbeCards}. The
+ * loads are in {@link loads}, the alignments in {@link alignments}.
  */
 export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
 
     readonly requests: SvtWpAgentNextFakeDbRequest[] = []
     /** The sessions that the fake opened or closed, as the DB has them now (an open one has `closedAt: null`). */
     readonly sessions: EpicWpAgentSession[] = []
+    /** The loads and unloads that the fake wrote, in their order. */
+    readonly loads: SvtWpAgentNextFakeDbLoad[] = []
+    /** The alignments that the fake wrote, in their order. */
+    readonly alignments: EpicWpAgentWaferAlignment[] = []
+    /** Wafers and probe cards that do not exist in this DB. */
+    readonly missingWafers = new Set<number>()
+    readonly missingProbeCards = new Set<number>()
     private nextSessionId = 100
+    private nextLoadId = 700
+    private nextAlignmentId = 50
     private readyNow = true
     private readonly machines = new Map<string, EpicWpMachineOperatingData>()
     private readonly users = new Map<number, EpicUser>()
@@ -100,6 +131,11 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
     /** Answers every request of this type with the function, instead of the default answer. */
     answer(type: string, answer: SvtWpAgentNextFakeDbAnswer): void {
         this.answers.set(type, answer)
+    }
+
+    /** Answers the requests of this type by the default answer again (after {@link answer} or {@link hang}). */
+    answerByRules(type: string): void {
+        this.answers.delete(type)
     }
 
     /**
@@ -171,6 +207,15 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         }
         if (type === SvtDbAgentKafkaWpAgent.MessageType.CloseWpAgentSession) {
             return Promise.resolve(this.close(request))
+        }
+        if (type === SvtDbAgentKafkaWpMachines.MessageType.UpdateWpMachineLoadedWafer) {
+            return Promise.resolve(this.loadWafer(request))
+        }
+        if (type === SvtDbAgentKafkaWpMachines.MessageType.UpdateWpMachineInstalledProbeCard) {
+            return Promise.resolve(this.installProbeCard(request))
+        }
+        if (type === SvtDbAgentKafkaWpAgent.MessageType.AddWpAgentWaferAlignment) {
+            return Promise.resolve(this.addAlignment(request))
         }
         if (type === SvtDbAgentKafkaUsers.MessageType.GetAllUsers) {
             const ids = (data['filter'] as { ids?: number[] } | undefined)?.ids
@@ -246,6 +291,146 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         return dbReply(replyType, EpicKafkaReplyStatus.Success, { entity: { ...closed } })
     }
 
+    /** `UpdateWpMachineLoadedWafer` (#427, `DbAgentNext/docs/messages.md` §3.6): its checks in their order, the guard last. */
+    private loadWafer({ type, data, options }: SvtWpAgentNextFakeDbRequest): SvtWpAgentNextDbReply {
+        const replyType = `${type}Reply`
+        const id = data['wpMachineId']
+        const waferId = data['loadedWaferId'] ?? null
+        const orientation = data['loadedWaferOrientation'] ?? null
+        const sessionId = data['sessionId'] ?? null
+        if (!Number.isInteger(id) || !optionalInteger(waferId) || !optionalInteger(sessionId)
+            || (orientation !== null && typeof orientation !== 'string')) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, 'The data of the request is wrong')
+        }
+        const operating = this.machineById(id as number)
+        if (!operating) {
+            return dbReply(replyType, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine ${String(id)} not found`)
+        }
+        const machine = operating.machine
+        if (waferId === null && machine.loadedWaferId === null) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, `No wafer is loaded in wafer probe machine ${machine.id}`)
+        }
+        if (waferId !== null) {
+            const refused = orientation === null
+                ? 'data.loadedWaferOrientation is required to load a wafer'
+                : !ORIENTATIONS.includes(orientation as string)
+                    ? `${String(orientation)} is not a value of the waferMapOrientation enum`
+                    : !exists(waferId as number, this.missingWafers) ? `Wafer ${String(waferId)} does not exist` : null
+            if (refused) {
+                return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, refused)
+            }
+        }
+        const guard = guardOf(operating, sessionId as number | null)
+        if (guard) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, guard)
+        }
+        const userId = options.userId ?? null
+        if (waferId === null) {
+            this.loads.push({
+                id: this.nextLoadId++,
+                wpMachineId: machine.id,
+                waferId: machine.loadedWaferId!,
+                orientation: null,
+                status: 'Unloaded',
+                userId,
+            })
+            machine.loadedWaferId = null
+            machine.loadedWaferOrientation = null
+            operating.loadedWaferLoadId = null
+        }
+        else {
+            const load: SvtWpAgentNextFakeDbLoad = {
+                id: this.nextLoadId++,
+                wpMachineId: machine.id,
+                waferId: waferId as number,
+                orientation: orientation!,
+                status: 'Loaded',
+                userId,
+            }
+            this.loads.push(load)
+            machine.loadedWaferId = load.waferId
+            machine.loadedWaferOrientation = load.orientation
+            operating.loadedWaferLoadId = load.id
+        }
+        // The alignment belongs to a load: a new load, or none, leaves it behind.
+        operating.alignment = null
+        return dbReply(replyType, EpicKafkaReplyStatus.Success, { entity: { ...machine } })
+    }
+
+    /** `UpdateWpMachineInstalledProbeCard` (#427, §3.6): removing a probe card when none is installed is a success. */
+    private installProbeCard({ type, data }: SvtWpAgentNextFakeDbRequest): SvtWpAgentNextDbReply {
+        const replyType = `${type}Reply`
+        const id = data['wpMachineId']
+        const probeCardId = data['installedProbeCardId'] ?? null
+        const orientation = data['installedProbeCardOrientation'] ?? null
+        const sessionId = data['sessionId'] ?? null
+        if (!Number.isInteger(id) || !optionalInteger(probeCardId) || !optionalInteger(sessionId)
+            || (orientation !== null && typeof orientation !== 'string')) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, 'The data of the request is wrong')
+        }
+        const operating = this.machineById(id as number)
+        if (!operating) {
+            return dbReply(replyType, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine ${String(id)} not found`)
+        }
+        if (probeCardId !== null) {
+            const refused = orientation !== null && !ORIENTATIONS.includes(orientation as string)
+                ? `${String(orientation)} is not a value of the waferMapOrientation enum`
+                : !exists(probeCardId as number, this.missingProbeCards) ? `Probe card ${String(probeCardId)} does not exist` : null
+            if (refused) {
+                return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, refused)
+            }
+        }
+        const guard = guardOf(operating, sessionId as number | null)
+        if (guard) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, guard)
+        }
+        const machine = operating.machine
+        machine.installedProbeCardId = probeCardId as number | null
+        machine.installedProbeCardOrientation = probeCardId === null ? null : orientation as string | null
+        return dbReply(replyType, EpicKafkaReplyStatus.Success, { entity: { ...machine } })
+    }
+
+    /** `AddWpAgentWaferAlignment` (#427, §3.19): one row for the current load, behind the guard. */
+    private addAlignment({ type, data, options }: SvtWpAgentNextFakeDbRequest): SvtWpAgentNextDbReply {
+        const replyType = `${type}Reply`
+        const id = data['wpMachineId']
+        const sessionId = data['sessionId']
+        const names = [data['projectName'], data['alignmentProject']]
+        const die = [data['alignDieCol'], data['alignDieRow']]
+        if (!Number.isInteger(id) || !Number.isInteger(sessionId)
+            || !names.every((name) => typeof name === 'string' && name.length >= 1 && name.length <= 255)
+            || !die.every((value) => Number.isInteger(value) && Math.abs(value as number) <= MAX_INT)) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, 'The data of the request is wrong')
+        }
+        const operating = this.machineById(id as number)
+        if (!operating) {
+            return dbReply(replyType, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine ${String(id)} not found`)
+        }
+        const loadId = operating.loadedWaferLoadId
+        if (loadId === null) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null,
+                `Wafer probe machine ${String(id)} has no loaded wafer with a load record: record the wafer again`)
+        }
+        const guard = guardOf(operating, sessionId as number)
+        if (guard) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, guard)
+        }
+        const alignment: EpicWpAgentWaferAlignment = {
+            id: this.nextAlignmentId++,
+            wpMachineId: id as number,
+            waferLoadId: loadId,
+            projectName: names[0] as string,
+            alignmentProject: names[1] as string,
+            alignDieCol: die[0] as number,
+            alignDieRow: die[1] as number,
+            alignedAt: new Date().toISOString(),
+            alignedByUserId: options.userId ?? null,
+        }
+        this.alignments.push({ ...alignment })
+        operating.alignment = { ...alignment }
+        return dbReply(replyType, EpicKafkaReplyStatus.Success, { entity: { ...alignment } })
+    }
+
     private machineById(id: number): EpicWpMachineOperatingData | null {
         return [...this.machines.values()].find(({ machine }) => machine.id === id) ?? null
     }
@@ -261,6 +446,30 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         }
     }
 
+}
+
+function optionalInteger(value: unknown): boolean {
+    return value === null || Number.isInteger(value)
+}
+
+function exists(id: number, missing: ReadonlySet<number>): boolean {
+    return id >= 1 && id <= MAX_INT && !missing.has(id)
+}
+
+/**
+ * The guard of the open session (#427, §3.19): `null` when the write may pass, else the text of the refusal. Without an
+ * open session a write must carry no `sessionId`; with one it must carry its id.
+ */
+function guardOf(operating: EpicWpMachineOperatingData, sessionId: number | null): string | null {
+    const open = operating.session
+    const machineId = operating.machine.id
+    if (open === null) {
+        return sessionId === null ? null : `Session ${sessionId} is not the open session of wafer probe machine ${machineId}`
+    }
+    if (sessionId === null) {
+        return `Wafer probe machine ${machineId} is held by session ${open.id}: the change must carry its sessionId`
+    }
+    return sessionId === open.id ? null : `Session ${sessionId} is not the open session of wafer probe machine ${machineId}`
 }
 
 /** A reply envelope of the DB agent. */
