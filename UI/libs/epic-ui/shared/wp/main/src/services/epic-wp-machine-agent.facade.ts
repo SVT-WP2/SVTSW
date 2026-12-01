@@ -1,0 +1,465 @@
+import { computed, inject, Injectable, OnDestroy, Signal, signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
+import {
+    EpicWafersApiClient,
+    EpicWpAgentApiClient,
+    EpicWpAgentEventsClient,
+    EpicWpMachinesApiClient,
+    EpicWpProbeCardsApiClient,
+    toEpicApiErrorMessage,
+} from 'epic-ui/api'
+import { EpicAuthService } from 'epic-ui/common/auth'
+import { EpicNotificationService } from 'epic-ui/common/components'
+import { ProcessingStore } from 'epic-ui/utils'
+import {
+    BehaviorSubject,
+    catchError,
+    distinctUntilChanged,
+    EMPTY,
+    exhaustMap,
+    firstValueFrom,
+    interval,
+    map,
+    Observable,
+    of,
+    Subject,
+    Subscription,
+    switchMap,
+    takeUntil,
+    tap,
+    timer,
+} from 'rxjs'
+import {
+    EpicAuthUser,
+    EpicWafer,
+    EpicWpAgentCommandList,
+    EpicWpAgentExecuteCommandResponse,
+    EpicWpAgentMachineState,
+    EpicWpAgentReplyStatus,
+    EpicWpAgentRequirement,
+    EpicWpAgentState,
+    EpicWpAgentStateSession,
+    EpicWpMachine,
+    EpicWpProbeCard,
+} from 'svt-ts-types'
+
+import { EpicWpMachineAgent } from '../models'
+
+import Agent = EpicWpMachineAgent
+
+
+/**
+ * The live data of the page of one WP machine (`/wp-machines/details/:wpMachineId`, #436), and the only thing its
+ * components talk to (through the page). **Provided by the page, not in root**: one instance per open page, and no
+ * NgRx store. When the page is left, the stream and every timer end (`ngOnDestroy`).
+ *
+ * - `start(wpMachineId)` reads the machine record (`GET /api/wp-machines/:id`), then the state (`GET .../state`), then
+ *   opens the stream. While the stream is down, it asks for the state every 2 s; when it is open again, it stops.
+ * - The command list is read when the page opens, and again when the tool was started again (`tool.version` or
+ *   `tool.startedAt` changed). While it cannot be read, the page says so and tries again with the next state.
+ * - A `401` of any call is the interceptor's (the log-in page); while the stream is down, the next `GET state` shows it.
+ * - The session calls and `execute` never guess the state: it arrives through the stream.
+ * - A failed call is returned to the caller with the text of the BFF (`CallResult`), and shown as a toast.
+ */
+@Injectable()
+export class EpicWpMachineAgentFacade implements OnDestroy {
+
+    /** The machine record; `null` until it is read. */
+    readonly machine = signal<EpicWpMachine | null>(null)
+    /** The read of the record: a loader, then the record or the usual error block. */
+    readonly machineProcessing = signal<ProcessingStore.EventProcessingState>(ProcessingStore.getDefaultProcessingState(true))
+    /** `{ online, receivedAt, state }` of the BFF, from the stream (or `GET state` while it is down); `null` before the first. */
+    readonly agent = signal<EpicWpAgentMachineState | null>(null)
+    readonly stream = signal<Agent.StreamStatus>('down')
+    /** The stream is down and the page asks for the state every 2 s (from the first ask until the stream is open again). */
+    readonly polling = signal(false)
+    /** The logged-in user. */
+    readonly me: Signal<EpicAuthUser | null>
+    /** The command list of the agent (`GET .../commands`); `null` while it was never read. */
+    readonly commands = signal<EpicWpAgentCommandList | null>(null)
+    /** The text of the last failed read of the command list; `null` after a read that worked. */
+    readonly commandsError = signal<string | null>(null)
+    readonly commandsLoading = signal(false)
+    /** The commands of this visit, oldest first. */
+    readonly activity = signal<Agent.Activity[]>([])
+    /** What the page says once when my session ended without me; `null` when there is nothing to say (or it was dismissed). */
+    readonly sessionNotice = signal<string | null>(null)
+    /** The loaded wafer of the state, as `GET /api/wafers/:id` gives it; `null` while not read or with no wafer. */
+    readonly wafer = signal<EpicWafer | null>(null)
+    /** The installed probe card of the state, as `GET /api/wp-probe-cards/:id` gives it. */
+    readonly probeCard = signal<EpicWpProbeCard | null>(null)
+    /** The time now, every second: the age of the facts. */
+    readonly now = signal(Date.now())
+
+    readonly state = computed<EpicWpAgentState | null>(() => this.agent()?.state ?? null)
+    readonly online = computed(() => !!this.agent()?.online)
+    readonly connected = computed(() => !!this.state()?.connection.connected)
+    readonly session = computed<EpicWpAgentStateSession | null>(() => this.state()?.session ?? null)
+    readonly heldByMe = computed(() => Agent.isMySession(this.session(), this.me()))
+    readonly heldByOther = computed(() => !!this.session() && !this.heldByMe())
+    readonly canTakeOver = computed(() => Agent.canTakeOver(this.me()))
+    /** An operation runs (or a session message holds the slot of the agent). */
+    readonly busy = computed(() => Agent.isBusy(this.state()))
+    readonly lastActivity = computed<Agent.Activity | null>(() => this.activity().at(-1) ?? null)
+
+    // DI
+    protected readonly machinesApi = inject(EpicWpMachinesApiClient)
+    protected readonly agentApi = inject(EpicWpAgentApiClient)
+    protected readonly eventsClient = inject(EpicWpAgentEventsClient)
+    protected readonly wafersApi = inject(EpicWafersApiClient)
+    protected readonly probeCardsApi = inject(EpicWpProbeCardsApiClient)
+    protected readonly authService = inject(EpicAuthService)
+    protected readonly notifications = inject(EpicNotificationService)
+
+    protected readonly destroyed$ = new Subject<void>()
+    protected readonly streamStatus$ = new BehaviorSubject<Agent.StreamStatus>('down')
+    /** The last state document that the page took: the base of the session notice and of the `202` entries. */
+    protected lastState: EpicWpAgentState | null = null
+    /** The `202` entries, each with the document that the page had when its answer came. */
+    protected pendingSince = new Map<string, EpicWpAgentState | null>()
+    protected commandsSubscription: Subscription | null = null
+    protected waferId: number | null = null
+    protected probeCardId: number | null = null
+    protected isDestroyed = false
+
+    constructor() {
+        this.me = toSignal(this.authService.user$, { initialValue: this.authService.user })
+    }
+
+    get machineName(): string | null {
+        return this.machine()?.name ?? null
+    }
+
+    /** Reads the record, then the state, then opens the stream; the clock of the page starts too. */
+    start(wpMachineId: number): void {
+        interval(1000)
+            .pipe(takeUntil(this.destroyed$))
+            .subscribe(() => this.now.set(Date.now()))
+
+        this.machinesApi.fetchOne(wpMachineId)
+            .pipe(takeUntil(this.destroyed$))
+            .subscribe({
+                next: (machine) => {
+                    this.machine.set(machine)
+                    this.machineProcessing.set(ProcessingStore.getDefaultProcessingState())
+                    this.connect(machine.name)
+                },
+                error: (error: unknown) => {
+                    this.machineProcessing.set({
+                        processing: false,
+                        processingError: new Error(toEpicApiErrorMessage(error, `The WP machine ${wpMachineId} could not be read`)),
+                    })
+                },
+            })
+    }
+
+    /** Take control: `OpenSession`. */
+    takeControl(): Promise<Agent.CallResult<EpicWpAgentStateSession>> {
+        return this.sessionCall((name) => this.agentApi.openSession(name, { process: Agent.SESSION_PROCESS }))
+    }
+
+    /** Release: `CloseSession` (the owner only). */
+    release(): Promise<Agent.CallResult<EpicWpAgentStateSession>> {
+        return this.sessionCall((name) => this.agentApi.closeSession(name))
+    }
+
+    /** Take over: `TakeOverSession` (`Expert` and higher; the page asks first, naming the other user). */
+    takeOver(): Promise<Agent.CallResult<EpicWpAgentStateSession>> {
+        return this.sessionCall((name) => this.agentApi.openSession(name, { process: Agent.SESSION_PROCESS, takeOver: true }))
+    }
+
+    /**
+     * Sends a command of the list (`POST .../commands`) with a new `requestId`, and keeps it in `activity`.
+     *
+     * 1. When the command needs a session (`session` in its `requires`) and none is open: take control first. When
+     *    another user holds the machine: stop with that reason (never a take-over by itself).
+     * 2. `pending: false` (`200`): the result and its warnings. `pending: true` (`202`): the result is the `lastResult`
+     *    of a later state with the same `requestId`; when a later state has neither its `operation` nor its
+     *    `lastResult`, the entry ends as "result not known". No retry. An error: its message.
+     */
+    async execute(command: string, params: Record<string, unknown> = {}): Promise<Agent.CallResult<Agent.Activity>> {
+        const name = this.machineName
+        if (!name) {
+            return this.fail(Agent.TEXT.noMachine)
+        }
+        const entry = this.commands()?.commands.find((item) => item.name === command)
+        if (entry?.requires.includes(EpicWpAgentRequirement.Session) && !this.heldByMe()) {
+            const session = this.session()
+            if (session) {
+                return this.fail(Agent.TEXT.heldBy(Agent.holderName(session)))
+            }
+            const opened = await this.takeControl()
+            if (opened.ok === false) {
+                return { ok: false, message: opened.message }
+            }
+        }
+        const requestId = Agent.newRequestId()
+        this.activity.update((list) => [...list, {
+            requestId,
+            command,
+            startedAt: new Date().toISOString(),
+            outcome: 'running',
+            status: null,
+            message: null,
+            warnings: [],
+            result: null,
+            finishedAt: null,
+        }])
+        const reply = await this.call(this.agentApi.executeCommand(name, { command, params, requestId }))
+        if (reply.ok === false) {
+            const message = toEpicApiErrorMessage(reply.error)
+            this.updateActivity(requestId, (item) => ({
+                ...item,
+                outcome: 'failed',
+                message,
+                finishedAt: new Date().toISOString(),
+            }))
+            this.toastError(message)
+            return { ok: false, message }
+        }
+        const answer: EpicWpAgentExecuteCommandResponse = reply.value
+        if (answer.pending === true) {
+            this.updateActivity(requestId, (item) => ({ ...item, outcome: 'pending' }))
+            this.pendingSince.set(requestId, this.lastState)
+            this.resolvePending(this.lastState, false)
+        }
+        else {
+            const { warnings, result } = answer
+            const lastResult = this.lastState?.lastResult
+            this.updateActivity(requestId, (item) => ({
+                ...item,
+                outcome: 'done',
+                status: EpicWpAgentReplyStatus.Success,
+                message: lastResult?.requestId === requestId ? lastResult.message || null : null,
+                warnings,
+                result,
+                finishedAt: new Date().toISOString(),
+            }))
+        }
+        return { ok: true, value: this.activity().find((item) => item.requestId === requestId)! }
+    }
+
+    /** Why a command of the list cannot run now (the header's buttons, "Read now", the commands of #437), or `null`. */
+    whyCannotRun(command: string): string | null {
+        return Agent.whyNamedCommandCannotRun(command, this.commands()?.commands ?? null, this.agent(), this.me(), this.commandsLoading())
+    }
+
+    dismissSessionNotice(): void {
+        this.sessionNotice.set(null)
+    }
+
+    ngOnDestroy(): void {
+        this.isDestroyed = true
+        this.destroyed$.next()
+        this.destroyed$.complete()
+        this.streamStatus$.complete()
+        this.commandsSubscription?.unsubscribe()
+    }
+
+    /** The state first, then the stream (whatever the state answered), and the polling while the stream is down. */
+    protected connect(name: string): void {
+        this.loadCommands(name)
+        this.agentApi.fetchState(name)
+            .pipe(
+                catchError(() => of(null)),
+                takeUntil(this.destroyed$),
+            )
+            .subscribe((value) => {
+                if (value) {
+                    this.take(value)
+                }
+                this.openStream(name)
+            })
+    }
+
+    protected openStream(name: string): void {
+        this.eventsClient.connect(name)
+            .pipe(takeUntil(this.destroyed$))
+            .subscribe((event) => {
+                if (event.kind === 'status') {
+                    this.stream.set(event.status)
+                    this.streamStatus$.next(event.status)
+                }
+                else {
+                    this.take(event.machineState)
+                }
+            })
+
+        this.streamStatus$
+            .pipe(
+                distinctUntilChanged(),
+                switchMap((status) => {
+                    if (status === 'open') {
+                        this.polling.set(false)
+                        return EMPTY
+                    }
+                    return timer(Agent.POLL_INTERVAL_MS, Agent.POLL_INTERVAL_MS)
+                        .pipe(
+                            tap(() => this.polling.set(true)),
+                            exhaustMap(() => this.agentApi.fetchState(name).pipe(catchError(() => EMPTY))),
+                        )
+                }),
+                takeUntil(this.destroyed$),
+            )
+            .subscribe((value) => this.take(value))
+    }
+
+    /** Takes a value of the stream or of `GET state`, unless its state is older than the one the page has. */
+    protected take(value: EpicWpAgentMachineState): void {
+        const current = this.agent()?.state
+        if (current && value.state && Agent.isOlderState(value.state, current)) {
+            return
+        }
+        this.agent.set(value)
+        const state = value.state
+        if (!state || !Agent.isNewDocument(this.lastState, state)) {
+            return
+        }
+        const previous = this.lastState
+        this.lastState = state
+
+        const notice = Agent.sessionNoticeOf(previous, state, this.me()?.id ?? null)
+        if (notice) {
+            this.sessionNotice.set(notice)
+            this.notifications.warning(notice, this.machineName)
+        }
+        const name = this.machineName
+        if (name && (Agent.isToolChanged(previous, state) || (this.commandsError() !== null && !this.commandsLoading()))) {
+            this.loadCommands(name)
+        }
+        this.resolvePending(state, true)
+        this.followSetup(state)
+    }
+
+    /**
+     * Ends the `202` entries that a state can end: `done` (or `failed`) with the `lastResult` of the same `requestId`;
+     * `unknown` when a newer document than the one at the `202` has neither its `operation` nor its `lastResult`.
+     */
+    protected resolvePending(state: EpicWpAgentState | null, isNewState: boolean): void {
+        const lastResult = state?.lastResult
+        if (lastResult) {
+            // A command that answered `200` gets the message of its `lastResult` (the answer has none).
+            this.updateActivity(lastResult.requestId, (item) => item.outcome === 'done' && item.message === null
+                ? { ...item, message: lastResult.message || null }
+                : item)
+        }
+        for (const [requestId, since] of this.pendingSince) {
+            const found = Agent.pendingOutcomeOf(requestId, state)
+            if (found.outcome === 'done') {
+                this.pendingSince.delete(requestId)
+                this.updateActivity(requestId, (item) => Agent.withLastResult(item, found.lastResult))
+            }
+            else if (found.outcome === 'unknown' && isNewState && state && Agent.isNewDocument(since, state)) {
+                this.pendingSince.delete(requestId)
+                this.updateActivity(requestId, (item) => ({
+                    ...item,
+                    outcome: 'unknown',
+                    message: Agent.TEXT.resultNotKnown,
+                    finishedAt: new Date().toISOString(),
+                }))
+            }
+        }
+    }
+
+    /** Reads the loaded wafer and the installed probe card of the state when they change. */
+    protected followSetup(state: EpicWpAgentState): void {
+        const waferId = state.setup?.wafer?.id ?? null
+        if (waferId !== this.waferId) {
+            this.waferId = waferId
+            this.wafer.set(null)
+            if (waferId !== null) {
+                this.wafersApi.fetchOne(waferId)
+                    .pipe(
+                        catchError(() => EMPTY),
+                        takeUntil(this.destroyed$),
+                    )
+                    .subscribe((wafer) => {
+                        if (this.waferId === wafer?.id) {
+                            this.wafer.set(wafer)
+                        }
+                    })
+            }
+        }
+        const probeCardId = state.setup?.probeCard?.id ?? null
+        if (probeCardId !== this.probeCardId) {
+            this.probeCardId = probeCardId
+            this.probeCard.set(null)
+            if (probeCardId !== null) {
+                this.probeCardsApi.fetchOne(probeCardId)
+                    .pipe(
+                        catchError(() => EMPTY),
+                        takeUntil(this.destroyed$),
+                    )
+                    .subscribe((probeCard) => {
+                        if (this.probeCardId === probeCard?.id) {
+                            this.probeCard.set(probeCard)
+                        }
+                    })
+            }
+        }
+    }
+
+    protected loadCommands(name: string): void {
+        this.commandsSubscription?.unsubscribe()
+        this.commandsLoading.set(true)
+        this.commandsSubscription = this.agentApi.fetchCommands(name)
+            .pipe(takeUntil(this.destroyed$))
+            .subscribe({
+                next: (list) => {
+                    this.commands.set(list)
+                    this.commandsError.set(null)
+                    this.commandsLoading.set(false)
+                },
+                error: (error: unknown) => {
+                    // The text of the BFF, or the short default: the header puts it inside its own sentence.
+                    this.commandsError.set(toEpicApiErrorMessage(error))
+                    this.commandsLoading.set(false)
+                },
+            })
+    }
+
+    protected async sessionCall(
+        request: (name: string) => Observable<{ session: EpicWpAgentStateSession }>,
+    ): Promise<Agent.CallResult<EpicWpAgentStateSession>> {
+        const name = this.machineName
+        if (!name) {
+            return this.fail(Agent.TEXT.noMachine)
+        }
+        const reply = await this.call(request(name))
+        if (reply.ok === false) {
+            return this.fail(toEpicApiErrorMessage(reply.error))
+        }
+        return { ok: true, value: reply.value.session }
+    }
+
+    /**
+     * The first value of a call, or its error, or an error when the page is left before the answer. It never rejects:
+     * zone.js reports a promise that rejects at once (a mock answer) as unhandled before `await` takes it.
+     */
+    protected call<TValue>(request$: Observable<TValue>): Promise<{ ok: true; value: TValue } | { ok: false; error: unknown }> {
+        return firstValueFrom(
+            request$.pipe(
+                map((value) => ({ ok: true as const, value })),
+                catchError((error: unknown) => of({ ok: false as const, error })),
+                takeUntil(this.destroyed$),
+            ),
+            { defaultValue: { ok: false as const, error: new Error(Agent.TEXT.pageLeft) } },
+        )
+    }
+
+    protected fail(message: string): Agent.CallResult<never> {
+        this.toastError(message)
+        return { ok: false, message }
+    }
+
+    protected toastError(message: string): void {
+        if (!this.isDestroyed) {
+            this.notifications.error(message, this.machineName)
+        }
+    }
+
+    protected updateActivity(requestId: string, change: (item: Agent.Activity) => Agent.Activity): void {
+        this.activity.update((list) => list.map((item) => item.requestId === requestId ? change(item) : item))
+    }
+
+}

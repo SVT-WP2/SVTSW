@@ -19,7 +19,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | not started | | |
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
-| [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | not started | | |
+| [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | in review | [#453](https://github.com/SVT-WP2/SVTSW/pull/453) | the page `/wp-machines/details/:wpMachineId`: the clients of the routes and of the stream (with the watch of silence), their mock twins, the page-scoped facade, the header, the session panel, the state panel, the take-over dialog, the Details link of the card |
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | not started | | |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
@@ -380,6 +380,57 @@ fixes:
   session 88 of user 12 by default (`holdSession`, `endSession`), and its specs of the reads of the agent's own that
   used the check of the connection use the read during a session (`harness.second()`) or end the session first. The
   broker specs of #430 and #431 open a session (`SvtWpAgentNextTestAgent.openSession()`).
+
+**#436 (U2).** The page `/wp-machines/details/:wpMachineId`, its clients, the facade, the header, the session panel
+and the state panel are as the ticket says. Additions and fixes:
+
+- **The stream client is `EpicWpAgentEventsClient`** in `epic-ui/api` (`wp-agent/services/`), with the token
+  `EPIC_WP_AGENT_EVENT_SOURCE_FACTORY` that makes the `EventSource` (a spec gives a fake one). Its values are
+  `{ kind: 'status', status: 'open' | 'down' }` and `{ kind: 'state', machineState }` (`EpicWpAgentEvents`). Data that
+  is not an `EpicWpAgentMachineState` is dropped. The `EventSource` runs outside the Angular zone, the values are given
+  inside it.
+- **A stream that gives no event for 30 s counts as dead**: the client says `down`, closes the `EventSource` and opens
+  a new one at once (`EpicWpAgentEvents.SILENCE_MS`). Found by hand: after a stop of the BFF behind the dev server of
+  `npm run start::ui`, the browser kept the old request of the stream open with nothing coming and no error, so the page
+  never noticed, and the stream did not come back when the BFF did (a "Done when" of the ticket). The keep-alive of the
+  BFF has no data, so the browser does not dispatch it and the page cannot tell a dead stream from a quiet one: while
+  the agent is offline, the page opens the stream again every 30 s (one request; its first event is the state now).
+  The ticket's client had only the 5 s after the browser gave up. A question on the pull request.
+- **The facade drops a state older than the one it shows** (same `agent.startedAt`, lower `seq`, or the same `seq`
+  sent earlier), as the BFF does: a `GET state` that a state of the stream overtook. The ticket did not say.
+- **The polling starts 2 s after the stream was opened and is not open yet**, as well as after a break: the facade
+  starts with the stream `down`. `polling` (a signal) is true from the first ask until the stream is open; the header
+  shows "No live stream: the page reads the state every 2 s" only then, so that the mark does not blink at every load.
+- **The calls of the facade never reject**: they resolve to `CallResult` (`{ ok: true, value }` or `{ ok: false,
+  message }`). zone.js reports a promise that rejects at once (a mock answer, `throwError`) as unhandled before a
+  native `await` takes it; a call that resolves to its error has no such case.
+- **A `202` entry ends as "result not known" only with a newer state document than the one the page had at the
+  `202`**: a state that the page already had when the answer came does not end it (the request may still be in the
+  agent's checks). The ticket says "a state that shows neither"; this waits for the next one (at most 5 s while the
+  agent is online). A `200` entry takes the message of the `lastResult` of its `requestId` when a state brings it (the
+  answer of `POST commands` has none).
+- **`requestId`** is `crypto.randomUUID()`, or a UUID made from `crypto.getRandomValues` where `randomUUID` is missing:
+  `randomUUID` exists only in a secure context (HTTPS or `localhost`), and the dev and prod UI are served over plain
+  HTTP from a host name.
+- **Connect** while not connected; **Reconnect** and **Disconnect** while connected (the ticket listed the three with
+  Reconnect "when connected"; Disconnect while not connected sends nothing useful). Their reasons come from the
+  command list: while the list is not read, every button that sends a command says "The command list of the agent is
+  being read" or "could not be read"; the page has no knowledge of single commands (A19).
+- **Texts the ticket does not give**: `The command list of the agent could not be read: the page tries again with the
+  next state`, `... is being read`, `The agent has no command <name>`, `A command is running` (`idle` unmet with no
+  `operation`: a session message holds the slot), `Your last command: <command>: <outcome>` (the header), `checking`
+  (the agent before the first answer), `no wafer recorded`, `none recorded`, `not known: the agent has not read the DB
+  yet` (`setup: null`), `no command runs`, `no command ended in this run of the agent`, the take-over dialog.
+- **The notice of a lost session** is shown in the session panel until it is dismissed (**OK**), and once as a toast.
+- **`busy`** is an `operation` or `idle` in `unmet` (a session message holds the slot too).
+- **The mock twins** are one small agent per machine name (`EpicWpAgentMockAgents`, shared by the two clients):
+  `CERN WP` free, `Prague WP` held by "Mock Operator" (user 99, no mock log-in) with a wafer and an alignment, so that
+  "held by another user" and "Take over" can be tried with no backend. `RunPTPA` is the command of five seconds. It
+  uses the address of the mock record (`getMockEpicWpMachinesList`).
+- **`EpicWpAgentMock.newState(change)`** (`epic-ui/api/__mock__`) is a whole state document for the specs and the mock.
+- The take-over dialog is a component of its own (`EpicWpMachineTakeOverDialogComponent`): the shared confirm dialog
+  renders its message as HTML, so a user name must not go there (as the users page, #396).
+- No e2e spec: the ticket asks for Vitest specs only, and the BFF did not change (`npm run e2e::api` was not run).
 
 ## Notes for later tickets
 
@@ -839,6 +890,61 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     `OpenSession` in the seconds before a read finds the DB agent away is accepted (it is true then: the machine is
     held; the ticket decides on the session of the state).
 
+- **#436: the page.** Where things are: [UI/docs/ARCHITECTURE.md §11 "The page of a
+  machine"](../../../UI/docs/ARCHITECTURE.md#the-page-of-a-machine), Pattern D of §6, the page
+  `UI/apps/epic-measure-ui/src/modules/wp-machines/pages/wp-machine-details/`, the facade, the models and the
+  components in `UI/libs/epic-ui/shared/wp/main/src/`, the clients in `UI/libs/epic-ui/api/main/src/wp-agent/` and
+  their mock twins in `UI/libs/epic-ui/api/__mock__/src/wp-agent/`.
+  - **#437: send a command with `facade.execute(command, params)`.** It takes control first when the command needs a
+    session and nobody holds the machine, stops with "Held by <name>" when another user does, and resolves to
+    `CallResult<Activity>` (it never rejects; a failure is also a toast). `facade.activity()` is the list of the commands
+    of this visit (oldest first), each with `requestId`, `command`, `startedAt`, `outcome` (`running`, `pending`,
+    `done`, `failed`, `unknown`), `status`, `message`, `warnings`, `result`, `finishedAt`. The header shows only the
+    last one (`lastActivity`); the activity list of #437 shows them all.
+  - **#437: why a command cannot run** is `facade.whyCannotRun(name)` (the list, the state and my user), or
+    `EpicWpMachineAgent.whyCommandCannotRun(command, agent, me)` for an entry of the list. Hints are not reasons
+    (`command.hints` and `state.hints`): show them as warnings. The commands are `facade.commands()?.commands`,
+    `null` while the list was never read (`commandsLoading`, `commandsError`).
+  - **#437: the setup.** `EpicWpAgentApiClient.setLoadedWafer` and `setInstalledProbeCard` exist (PUT, the bodies of
+    `svt-ts-types`); the facade has no method for them yet, and the state panel shows the setup read-only. A setup
+    change needs the sender's session: take control first, as `execute` does. The facade reads the wafer and the probe
+    card of the state by id (`facade.wafer()`, `facade.probeCard()`).
+  - **#437: the components get their data as inputs from the page**, and the rules live in `models/`
+    (`EpicWpMachineAgentView`, `EpicWpMachineAgent`), each with a spec. The page is the only thing that injects the
+    facade.
+  - **Try it**: "Use Mock Data" (`localStorage['epic.mockSettings'] = {"useMockData":true}`), `/app/wp-machines/list`,
+    the arrow of `CERN WP` or `Prague WP`; log in as `user` or `expert`. With the mock agent of #441: the stack of the
+    #435 note, the page of `CERN WP` (id 1 of the mock DB agent).
+  - **Two users in one browser**: the cookie of the session is per host, so `http://localhost:7755/app` and
+    `http://[::1]:7755/app` are two sessions side by side (the dev server listens on `localhost`, which is `::1` on
+    Windows 11: `127.0.0.1:7755` does not answer).
+  - **#437: the dev server and the stream**: after a stop of the BFF, the page finds the dead stream within 30 s
+    (above). Through the nginx of the image this was not tried by #436.
+  - The real agent fills `session.userName` (#432); the page says `user <id>` only while the agent cannot read the name.
+  - **#437: the page reads `:wpMachineId` once**, when it is made. Angular keeps the component when only the parameter
+    of the route changes, so a link from the page of one machine to the page of another would keep the first
+    machine's facade. No such link exists; a ticket that adds one starts the facade again for the new id.
+
+- **#436 review.** No must-fix; the fixes are on the branch of [#453](https://github.com/SVT-WP2/SVTSW/pull/453), with
+  the findings in its "Review" section.
+  - **Why a command cannot run follows the agent's order now**: `toolRunning` and `idle` before `noOldAgent` (the
+    contract, "Requirements": `session`, `toolRunning`, `idle`, `machineRecord`, `noOldAgent`, `connected`,
+    `waferLoaded`, `aligned`). The ticket's table had `noOldAgent` before them, so with an old WPAgent active while the
+    tool was down or a command ran, the page gave another reason than the agent.
+  - **`connection.lastError` is shown while connected too**: the agent writes `The machine does not answer since
+    <time>` there while connected (#430); the page showed the last error only while not connected.
+  - Nits: the note of a command list that cannot be read repeated its own sentence when the BFF gave no text (it is
+    `EpicWpMachineAgentView.commandsErrorOf` now, with a spec); `db.ok: false` before the agent's first read
+    (`checkedAt: null`) says "The agent has not read the DB yet", not "The DB agent does not answer".
+  - The deviations of the implementer were judged right: the watch of silence, dropping an older state, the polling
+    after 2 s, the calls that never reject, the end of a `202` with a newer document only, `getRandomValues`, Connect
+    and Reconnect/Disconnect by the connection, the mock's `Prague WP` held by another user, the dialog of its own.
+  - Left: a `202` entry that ended as "result not known" does not take a `lastResult` with its `requestId` that comes
+    later (the ticket: it ends; the state panel shows the last result anyway).
+  - Open for the owner (question 1 of #453): a keep-alive of the BFF with data, which the browser would dispatch, so
+    that the page reopens only a dead stream. Until then the page opens the stream again every 30 s while the agent is
+    offline (one request; the BFF writes the state now as its first event).
+
 ## Facts
 
 What was learned on the machine, or from a library, that the simulator or the plan had wrong or did not know.
@@ -917,6 +1023,23 @@ What was learned on the machine, or from a library, that the simulator or the pl
   blocks; through the dev proxy of `npm run start::ui` for 130 s: 27 states and 8 pings, at most 1 ms after
   `receivedAt`. `GET state` of a stopped agent: `online: false` in 3.02 s; `POST commands` then `503` in 85 ms. A BFF on a
   new broker with no agent created the five topics and answered after 8 s.
+
+- **zone.js 0.16.3 and native `async`/`await`** (#436): a promise that rejects inside its executor (a `firstValueFrom` of
+  an Observable that errors at once, such as `throwError` of a mock client) is reported by zone.js as an unhandled
+  rejection (`api.onUnhandledError`, a `console.error`) before a native `await` attaches its handler, although the
+  code handles it. A real `HttpClient` call errors later and is not affected. The facade of the page resolves its
+  calls to their error instead of rejecting.
+- **The dev server of `npm run start::ui` and Server-Sent Events** (#436, Angular 21, the proxy of `proxy.conf.json`):
+  when the BFF behind it stops, the browser's request of the stream stays open (`200`, nothing comes, no error). Once
+  the client dropped it, each new request got `500` from the dev server while the BFF was down, then `200` again.
+- **Measured on a laptop** (#436, the mock agent, the local broker, the dev server): a change of the session reached the
+  page of the other user within 1 s; the agent stopped: `agent offline` 14.5 s later (15 s after its last state); the
+  agent started again: online again 6 s after its log said "This instance serves CERN WP now", with no reload (the
+  first state of the new run came with the next period); the BFF stopped: the stream found dead after 30 s, then a
+  `GET state` every 2 s; the BFF back: the stream open again within 10 s; `Initialize` held 25 s by `_Mock hangNext`:
+  `202` after 20 s, the result from `lastResult` 25.5 s after the click.
+- **`crypto.randomUUID`** (#436) exists only in a secure context (HTTPS, `localhost`); a page served over plain HTTP from
+  a host name, as the UI of the servers is, has `crypto.getRandomValues` only.
 
 ## Open points
 

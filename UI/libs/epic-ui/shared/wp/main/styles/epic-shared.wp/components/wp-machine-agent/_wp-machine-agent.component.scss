@@ -1,0 +1,38 @@
+@import 'vars';
+
+
+// The marks and the texts of the page of one WP machine (header, session, state).
+.epic-wp-machine-agent {
+    &__mark--success {
+        background: $color-success-50;
+        color: $color-success-300;
+    }
+
+    &__mark--error {
+        background: $color-error-50;
+        color: $color-error-300;
+    }
+
+    &__mark--warning {
+        background: $color-warning-50;
+        color: $color-warning-300;
+        font-weight: 600;
+    }
+
+    &__mark--info {
+        background: $color-info-50;
+        color: $color-info-300;
+    }
+
+    &__text--success {
+        color: $color-success-300;
+    }
+
+    &__text--error {
+        color: $color-error-300;
+    }
+
+    &__text--warning {
+        color: $color-warning-300;
+    }
+}
