@@ -33,6 +33,7 @@ flowchart LR
 
     WPN["WPAgentNext<br/>(NestJS, one per machine;<br/>proof of concept)"] -->|"svt.db-agent.request"| K1
     K4(["Kafka<br/>svt.wp-agent-next.*"]) <--> WPN
+    BFF -->|"svt.wp-agent-next.request<br/>reads .state"| K4
 ```
 
 Three facts decide most questions:
@@ -42,14 +43,16 @@ Three facts decide most questions:
 2. **Every request over Kafka is a request with a reply.** The reply goes to the request topic plus `.reply`, and
    the client matches it by a correlation id ([conventions](Kafka/SvtKafkaConventions.md)).
 3. **The UI talks only to its BFF.** The BFF has no connection to WPAgent or TestAgent: what the UI shows about
-   probers and tests comes from the database, through the DB agent.
+   probers and tests comes from the database, through the DB agent. The one exception is the new agent of a prober,
+   WPAgentNext (a proof of concept): the BFF sends it requests and reads its state events, and passes the state on to
+   the browser as Server-Sent Events ([#435](https://github.com/SVT-WP2/SVTSW/issues/435)).
 
 ## 2. Services
 
 | Service | Role | Stack | Folder | Owner | Contract | Docs |
 |---|---|---|---|---|---|---|
 | `epic-measure-ui` | The UI: a single-page application | Angular, Nx | `UI/apps/epic-measure-ui` | ok-cern | HTTP types in `Shared/svt-ts-types` | [UI/docs](../UI/docs/ARCHITECTURE.md), [UI/CLAUDE.md](../UI/CLAUDE.md) |
-| `epic-measure-api` | The BFF: turns the HTTP requests of the UI into Kafka requests to the DB agent | NestJS, kafkajs | `UI/apps/epic-measure-api` | ok-cern | client of the DB agent contract | same |
+| `epic-measure-api` | The BFF: turns the HTTP requests of the UI into Kafka requests to the DB agent, and to the agents of the probers (WPAgentNext: `/api/wp-agent`, with their state as Server-Sent Events) | NestJS, kafkajs | `UI/apps/epic-measure-api` | ok-cern | client of the DB agent contract and of [`svt.wp-agent-next.kafka.yaml`](Kafka/svt.wp-agent-next.kafka.yaml) | same |
 | `svt-db-agent-next` | The DB agent of every environment: serves the database to all other services | NestJS, MikroORM, PostgreSQL | `DbAgentNext/` | ok-cern | [`svt.db-agent-next.kafka.yaml`](Kafka/svt.db-agent-next.kafka.yaml) | [DbAgentNext/docs](../DbAgentNext/docs/README.md): the domain model, the schema, the messages |
 | `svt-db-agent` | The C++ DB agent. Frozen, without support ([decision](decisions/2026-11-db-agent-next-only.md)). Not a part of the system under development | C++ | `DbAgent/` | ycorrales | [`svt.db-agent.kafka.yaml`](Kafka/svt.db-agent.kafka.yaml) | none for this system: the folder describes its own frozen state |
 | `epic-db-agent` | The mock DB agent: the same messages, data in memory. For UI work without a database; not deployed | NestJS | `UI/apps/epic-db-agent` | ok-cern | the DB agent contract | [UI/docs](../UI/docs/ARCHITECTURE.md) |
@@ -81,9 +84,9 @@ request with a reply.
 | `svt.wp-agent.heartbeat` | WPAgent, every 2 s | ITS3TestAgent, WPAgent's own health check | liveness, and the status of the machine (`proberConnected`, `proberInitialized`) |
 | `svt.wp-agent.connection-status` | WPAgent | none yet | an event on every change of the status of the machine (on or off, initialized) |
 | `svt.wp-agent.cache` | WPAgent, with each heartbeat | none | a snapshot of the state of the agent. Not in a contract |
-| `svt.wp-agent-next.request` | the clients of WPAgentNext (the BFF from #435) | WPAgentNext (consumer group `svt-wp-agent-next.<machine>`, never commits); only the agent of the named machine answers | requests to the agent of one machine: state, commands, session, setup |
+| `svt.wp-agent-next.request` | the clients of WPAgentNext: the BFF (module `wp-agent`, replies read by the group `epic-ui.wp-agent-client`) | WPAgentNext (consumer group `svt-wp-agent-next.<machine>`, never commits); only the agent of the named machine answers | requests to the agent of one machine: state, commands, session, setup |
 | `svt.wp-agent-next.request.reply` | WPAgentNext | its clients | replies |
-| `svt.wp-agent-next.state` | WPAgentNext, after every change and every 5 s (key: the machine name) | the BFF (from #435) | the state document of a machine and of its agent |
+| `svt.wp-agent-next.state` | WPAgentNext, after every change and every 5 s (key: the machine name) | the BFF (a new consumer group at every start, `epic-ui.wp-agent-state.<random>`, from the end of the topic) | the state document of a machine and of its agent |
 | `svt.test-agent.request` | the TestAgent tools | TestAgent | commands to run tests |
 | `svt.test-agent.request.reply` | TestAgent | none outside TestAgent | replies and progress |
 
