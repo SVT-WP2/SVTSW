@@ -49,6 +49,7 @@ export namespace EpicWpAgentMock {
         noWafer: (name: string) => `No wafer is recorded as loaded on ${name}: record it first (SetLoadedWafer)`,
         notAligned: 'The loaded wafer is not aligned: run InitProbing first',
         orientationRequired: 'orientation is required with a wafer: North, East, South or West',
+        badOrientation: 'orientation must be a text (North, East, South or West), or null',
         unknownParam: (name: string, command: string) => `Unknown parameter '${name}' for ${command}`,
         missingParam: (name: string, command: string) => `Missing required parameter '${name}' for ${command}`,
         wrongType: (name: string, type: string) => `Invalid type for '${name}': expected ${type}`,
@@ -326,6 +327,15 @@ export namespace EpicWpAgentMock {
             }
         }
         return null
+    }
+
+    /**
+     * The body of a setup call has the key `orientation`, a text or `null` (the agent's first check since #433: a missing
+     * key is a `400`, although its value may be `null`).
+     */
+    export function hasOrientationKey(request: object): boolean {
+        const orientation = (request as { orientation?: unknown }).orientation
+        return 'orientation' in request && (orientation === null || typeof orientation === 'string')
     }
 
     function checkValue(name: string, param: EpicWpAgentCommandParam, value: unknown): string | null {

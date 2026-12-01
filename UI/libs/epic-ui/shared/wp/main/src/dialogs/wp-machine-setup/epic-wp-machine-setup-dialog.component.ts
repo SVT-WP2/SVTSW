@@ -80,7 +80,8 @@ export class EpicWpMachineSetupDialogComponent implements OnInit {
     readonly search = toSignal(this.searchControl.valueChanges, { initialValue: '' })
     readonly canRecord = computed(() => !this.disabledReason() && !this.processing()
         && Dialog.canRecord(this.kind, this.id(), this.orientation()))
-    readonly canRecordNothing = computed(() => !this.disabledReason() && !this.processing())
+    readonly canRecordNothing = computed(() => !this.disabledReason() && !this.processing()
+        && Dialog.canRecordNothing(this.dialogData.current))
     readonly orientationRequired = Dialog.isOrientationRequired(this.kind)
 
     // DI

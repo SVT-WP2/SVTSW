@@ -2,9 +2,10 @@ import { provideHttpClient } from '@angular/common/http'
 import { TestBed } from '@angular/core/testing'
 import { EpicWpAgentEvents } from 'epic-ui/api'
 import { firstValueFrom } from 'rxjs'
-import { EpicWpAgentRequirement } from 'svt-ts-types'
+import { EpicWpAgentRequirement, EpicWpAgentSetInstalledProbeCardRequest, EpicWpAgentSetLoadedWaferRequest } from 'svt-ts-types'
 
 import { EpicAuthMock } from '../../auth'
+import { EpicWpAgentMock } from '../models'
 
 import { EpicWpAgentEventsClientMock } from './epic-wp-agent-events.api-client.mock'
 import { EpicWpAgentApiClientMock } from './epic-wp-agent.api-client.mock'
@@ -168,6 +169,22 @@ describe('the WP agent of the mock mode', () => {
             expect(await loadWafer(null, null)).toMatchObject({ value: { setup: { wafer: null } } })
         })
 
+        it('the key orientation is required in both calls, as the agent has it since #433; its value may be null', async () => {
+            await ready()
+            const badOrientation = { status: 400, error: { message: 'orientation must be a text (North, East, South or West), or null' } }
+            const noWaferKey = { waferId: null } as unknown as EpicWpAgentSetLoadedWaferRequest
+            const noProbeCardKey = { probeCardId: 3 } as unknown as EpicWpAgentSetInstalledProbeCardRequest
+            const wafer = firstValueFrom(api.setLoadedWafer('CERN WP', noWaferKey)).catch((error: unknown) => error)
+            const probeCard = firstValueFrom(api.setInstalledProbeCard('CERN WP', noProbeCardKey)).catch((error: unknown) => error)
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(await wafer).toMatchObject(badOrientation)
+            expect(await probeCard).toMatchObject(badOrientation)
+
+            const recorded = firstValueFrom(api.setInstalledProbeCard('CERN WP', { probeCardId: 3, orientation: null }))
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(await recorded).toMatchObject({ setup: { probeCard: { id: 3, orientation: null } } })
+        })
+
         it('the probe card needs the role Expert', async () => {
             await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
             await expect(firstValueFrom(api.setInstalledProbeCard('CERN WP', { probeCardId: 3, orientation: null })))
@@ -197,6 +214,23 @@ describe('the WP agent of the mock mode', () => {
             const after = (await Promise.all([state(), vi.advanceTimersByTimeAsync(1000)]))[0]
             expect(after.lastResult).toMatchObject({ command: 'MoveChuckXY', status: 'BadRequest', code: 400 })
             expect(after.operation).toBeNull()
+        })
+
+        it('the tool refuses at once, also a long command: no steps of progress first', async () => {
+            logIn('expert')
+            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
+            await execute('Initialize')
+            const loaded = firstValueFrom(api.setLoadedWafer('CERN WP', { waferId: 24, orientation: 'West' }))
+            await Promise.all([loaded, vi.advanceTimersByTimeAsync(1000)])
+            const answer = firstValueFrom(api.executeCommand('CERN WP', { command: 'InitProbing', params: { projectName: 'P1' } }))
+                .then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error }))
+            await vi.advanceTimersByTimeAsync(EpicWpAgentMock.COMMAND_MS)
+            expect(await answer).toMatchObject({
+                error: { status: 400, error: { message: 'Missing required parameter \'alignmentProject\' for InitProbing' } },
+            })
+            const after = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+            expect(after.lastResult).toMatchObject({ command: 'InitProbing', status: 'BadRequest', code: 400 })
+            expect(after.alignment).toBeNull()
         })
 
         it('contact outside the probing area: the tool\'s 409', async () => {

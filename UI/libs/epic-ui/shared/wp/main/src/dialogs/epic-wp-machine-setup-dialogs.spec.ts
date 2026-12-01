@@ -104,6 +104,14 @@ describe('the dialogs of the page of a WP machine', () => {
             expect(dialogRef.close).toHaveBeenCalledWith(true)
         })
 
+        it('Record as unloaded is disabled while no wafer is recorded (the DB agent refuses to unload nothing)', async () => {
+            open('wafer')
+            expect(button('setup-nothing').disabled).toBe(true)
+            button('setup-nothing').click()
+            await fixture.whenStable()
+            expect(record).not.toHaveBeenCalled()
+        })
+
         it('an error of the agent is shown, and the dialog stays open', async () => {
             record.mockResolvedValue({ ok: false, message: 'orientation is required with a wafer: North, East, South or West' })
             open('wafer', { id: 24, orientation: 'West' })
@@ -141,6 +149,7 @@ describe('the dialogs of the page of a WP machine', () => {
         it('lists the probe cards; the orientation is optional', async () => {
             open('probeCard')
             expect(fixture.componentInstance.options()).toEqual([{ id: 3, label: 'Probe Card #3' }])
+            expect(button('setup-nothing').disabled).toBe(true)
             fixture.componentInstance.idControl.setValue(3)
             fixture.detectChanges()
             expect(button('setup-record').disabled).toBe(false)
@@ -148,9 +157,10 @@ describe('the dialogs of the page of a WP machine', () => {
             expect(record).toHaveBeenCalledWith({ id: 3, orientation: null })
         })
 
-        it('Record as removed sends none', async () => {
+        it('Record as removed sends none; disabled while none is recorded', async () => {
             open('probeCard', { id: 3, orientation: 'North' })
             expect(textOf(button('setup-nothing'))).toBe('Record as removed')
+            expect(button('setup-nothing').disabled).toBe(false)
             await fixture.componentInstance.onRecordNothing()
             expect(record).toHaveBeenCalledWith({ id: null, orientation: null })
         })

@@ -105,7 +105,7 @@ export class EpicWpAgentMockAgent {
     /**
      * `POST commands`: the agent's checks, then the command takes its time (with a progress when it is long) and ends
      * with a `lastResult`. A refusal of the tool (a wrong parameter, a die that is not on the map, contact outside the
-     * probing area) ends it with the tool's code and text, as the agent passes them on. `_Wait` answers `202` after 2 s
+     * probing area) ends it at once with the tool's code and text, as the agent passes them on. `_Wait` answers `202` after 2 s
      * and ends later, as the BFF does after 20 s.
      */
     execute(user: EpicAuthUser | null, request: EpicWpAgentExecuteCommandRequest): Observable<EpicWpAgentExecuteCommandResponse> {
@@ -149,6 +149,11 @@ export class EpicWpAgentMockAgent {
             }
             done$.next({ requestId, pending: false, command: command.name, result: { message: outcome.message }, warnings: [] })
             done$.complete()
+        }
+        if (this.toolRefusal(command, params)) {
+            // The tool checks the parameters and the contact before it does anything: its refusal comes at once.
+            setTimeout(finish, Mock.COMMAND_MS)
+            return done$.asObservable()
         }
         if (command.name === Mock.PENDING_COMMAND) {
             const seconds = typeof params['seconds'] === 'number' ? params['seconds'] : 10
@@ -212,6 +217,9 @@ export class EpicWpAgentMockAgent {
     }
 
     setLoadedWafer(user: EpicAuthUser | null, request: EpicWpAgentSetLoadedWaferRequest): Observable<EpicWpAgentSetLoadedWaferResponse> {
+        if (!Mock.hasOrientationKey(request)) {
+            return throwError(() => Mock.httpError(HttpStatusCode.BadRequest, Mock.TEXT.badOrientation))
+        }
         if (request.waferId !== null && !request.orientation?.trim()) {
             return throwError(() => Mock.httpError(HttpStatusCode.BadRequest, Mock.TEXT.orientationRequired))
         }
@@ -232,6 +240,9 @@ export class EpicWpAgentMockAgent {
         user: EpicAuthUser | null,
         request: EpicWpAgentSetInstalledProbeCardRequest,
     ): Observable<EpicWpAgentSetInstalledProbeCardResponse> {
+        if (!Mock.hasOrientationKey(request)) {
+            return throwError(() => Mock.httpError(HttpStatusCode.BadRequest, Mock.TEXT.badOrientation))
+        }
         const keys = [...USER_KEYS, EpicWpAgentRequirement.Session, EpicWpAgentRequirement.Idle]
         const refusal = this.check(user, 'SetInstalledProbeCard', EpicUserRole.Expert, keys)
         if (refusal) {

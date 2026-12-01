@@ -62,6 +62,14 @@ export namespace EpicWpMachineSetupDialog {
         return id !== null && (!isOrientationRequired(kind) || !!orientation)
     }
 
+    /**
+     * **Record as unloaded** / **Record as removed** can be pressed: the state records a wafer or a probe card now. With
+     * none, there is nothing to take out (the DB agent refuses to unload a machine that has no wafer).
+     */
+    export function canRecordNothing(current: Request | null): boolean {
+        return typeof current?.id === 'number'
+    }
+
     /** The request of **Record** (`id` and the orientation, or `null` for none), or of **Record as unloaded/removed** (`nothing`). */
     export function requestOf(id: number | null, orientation: string | null, nothing = false): Request {
         if (nothing || id === null) {
