@@ -126,6 +126,9 @@ start, a crash, the stop) an instance is **joining**, and acts as standby.
   (`standby`, `stop`, `not active again`). The pipeline of the commands then sends `Disconnect` when the tool is
   connected (#430), after the command in flight, so that the machine is given back; a command that was in the tool then
   and connected after it (an `Initialize`) is followed by `Disconnect` at its end. The consumer of heartbeats stops.
+  With a second instance of the same name (a mistake of configuration), the consumer that comes back claims no
+  partition (it holds none after its crash), so the partition may go to the other instance: this one is then standby
+  and gives the machine up.
 - A clean stop of the active instance leaves the group at once, and the standby one gets the partition. After a crash
   the broker waits for the session timeout of the consumer, 10 s.
 - After every change of the group the active consumer starts at the end of the topic (the group has no stored
@@ -276,9 +279,9 @@ flowchart LR
   user as the DB agent has it, for the role of #432.
 - **`SvtWpAgentNextOwnReads`**: the requests that the agent sends the tool by itself, `ShowStatus` after a failed
   command and `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open.
-  One at a time; never while the slot is held, the tool does not run, or the instance is not active. `waitFor()` lets a command wait for one, at most
-  until it is 30 s old; a read without a reply after 30 s puts `The machine does not answer since <time>` into
-  `connection.lastError` until its reply.
+  One at a time; never while the slot is held, the tool does not run, or the instance is not active. `waitFor()` lets
+  a command wait for one, at most until it is 30 s old; a read without a reply after 30 s puts `The machine does not
+  answer since <time>` into `connection.lastError` until its reply.
 - **`SvtWpAgentNextCommandPipeline`**: `execute(data, context)`: the data, the `requestId` (`SvtWpAgentNextSeenRequests`
   of `modules/kafka`, the rule of the correlation ids), the entry of the list, the checks, then the run (`operation`,
   the wait, the request with its `progress`, the facts, `finish`: the slot freed, `operation` null and `lastResult` in

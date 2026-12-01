@@ -612,6 +612,24 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     The pipeline spec plays a restart of the consumer with `harness.instance.left()` and `assigned([0])`, standby with
     `assigned([])`, the stop with `stop()`; it fakes only `setTimeout` for the 30 s, so that `flush` still runs.
 
+- **#431 review.** No must-fix; the fixes are on the branch of [#449](https://github.com/SVT-WP2/SVTSW/pull/449), with
+  the findings in its "Review" section. The guard, the owner's rule and the choices of the pull request were found
+  right; what changed:
+  - **Tests of the owner's rule** for the paths that had none: a second loss of the partition after a return starts
+    the 30 s again (they count from the last loss), a second `left()` while joining does not, and the shutdown clears
+    the timer; a command that is in the tool when the consumer leaves is answered, and gives nothing back when the
+    instance is active again within 30 s; when it is not, one `Disconnect` goes after that command.
+  - **A rejection that is not an `Error` has a readable text** (`errorText` of `modules/kafka`). The NestJS client of
+    the DB agent rejects with the error of a reply, an object (`{ status: 'error', message }` from a NestJS server),
+    which was written `[object Object]`: `The DB agent does not answer: [object Object]` (seen by the pull request on
+    the local broker). Now its `message`, else the object as JSON. Left: such a reply still reads "does not answer"
+    (the DB agent did answer); another text would change the contract's texts of `machineRecord`.
+  - **Two instances of one name and a crash of the active one's consumer**: the consumer that comes back claims no
+    partition (#428 clears what it holds at a crash), so the partition may go to the other instance, and the first one
+    then gives the machine up as standby. A mistake of configuration (A2); written in architecture.md, not changed.
+  - Docs: the contract's empty lines, long lines of README.md and architecture.md, and `noOldAgent` in messages.md (it
+    reads the consumer's `topic` and join time too, not only the state).
+
 ## Facts
 
 What was learned on the machine, or from a library, that the simulator or the plan had wrong or did not know.

@@ -14,8 +14,7 @@ machine: connected or not, the command in progress, the last result, the machine
 send a command comes with #432 (until then a request without `svt_userId` runs with no user, and one with it must name
 a user that exists). It refuses `Initialize` and every command that changes the machine while a listener of the old
 WPAgent for the same machine sends heartbeats on the same broker (#431). Its Kafka contract, written whole for every
-message, is
-[`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
+message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
 The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated
 machine in memory, for building the BFF and the page without the tool, the DB agent or a prober
@@ -186,5 +185,5 @@ How it works inside: [docs/architecture.md](docs/architecture.md). What it does 
 [`.github/workflows/wp-agent-next.yml`](../.github/workflows/wp-agent-next.yml): on pull requests and pushes to
 `master` that touch this folder, `Shared/svt-ts-types`, `WPTool`, `Shared/svt-wp-core` or the workflow: Python 3.12
 and the tool, install, lint, typecheck, unit tests, build (both entry points), then the specs of the Kafka layer, of the
-commands, of the mock, of the guard against the old WPAgent and of the tool against a broker service (one KRaft node on `localhost:9185`). The image, its publishing and the
-deploy come with #434.
+commands, of the mock, of the guard against the old WPAgent and of the tool against a broker service (one KRaft node on
+`localhost:9185`). The image, its publishing and the deploy come with #434.

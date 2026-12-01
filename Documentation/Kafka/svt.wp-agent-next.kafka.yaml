@@ -331,7 +331,6 @@ paths:
         SENTIO, and a dead connection shows as `connected: false`). They hold no slot, set no `operation`, and none
         starts while the slot is held. One that has no reply after 30 s sets `connection.lastError`.
 
-
         While the agent is not active (see "One agent per machine"), it runs nothing: a command whose checks end then, or
         that waited for a read of the agent's own, is `Unavailable`, `This agent instance does not serve <name> at this
         moment: send the command again in a few seconds`, and was never sent to the tool; no read of its own goes out.
