@@ -436,6 +436,31 @@ describe('SvtWpAgentNextRequestConsumer', () => {
             expect(instance.role).toBe('joining')
         })
 
+        it('keeps the machine across a crash that kafkajs starts again and that joins within 30 s (the owner, 2026-12-01)', () => {
+            vi.useFakeTimers()
+            const release = vi.fn()
+            instance.onRelease(release)
+            consumers[0].fire(EVENTS.GROUP_JOIN, { memberAssignment: { [REQUEST_TOPIC]: [0] } })
+
+            consumers[0].fire(EVENTS.CRASH, { error: new Error('retriable'), groupId: 'g', restart: true })
+            vi.advanceTimersByTime(20_000)
+            consumers[0].fire(EVENTS.GROUP_JOIN, { memberAssignment: { [REQUEST_TOPIC]: [0] } })
+            vi.advanceTimersByTime(60_000)
+
+            expect(instance.isActive).toBe(true)
+            expect(release).not.toHaveBeenCalled()
+        })
+
+        it('gives the machine up at once at the stop of the consumer', async () => {
+            const release = vi.fn()
+            instance.onRelease(release)
+            consumers[0].fire(EVENTS.GROUP_JOIN, { memberAssignment: { [REQUEST_TOPIC]: [0] } })
+
+            await service.stop()
+
+            expect(release.mock.calls).toEqual([['stop']])
+        })
+
     })
 
     describe('the stop (#429)', () => {

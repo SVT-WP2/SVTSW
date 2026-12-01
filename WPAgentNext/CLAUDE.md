@@ -55,8 +55,14 @@ barrel. The whole app is `strict`.
   agent imports nothing of `modules/mock/` (`npm run lint` refuses such an import outside the mock and the specs). The
   command list is built in one place, `src/modules/commands/`, for both.
 - **One instance serves a machine.** Only an active instance (its consumer holds the partition of the request topic)
-  sends state events and reads the DB; a standby one waits. A start step of an active agent goes into the listeners of
-  `SvtWpAgentNextInstanceService.onActive`, a step it gives up into `onInactive`.
+  sends state events, reads the DB, and runs commands and reads of its own; a standby one waits. A start step of an
+  active agent goes into the listeners of `SvtWpAgentNextInstanceService.onActive`, a step it gives up into `onRelease`.
+  An instance that loses the partition for a moment (a crash of its consumer) keeps its machine for 30 s
+  (`keepsMachine`): it runs nothing meanwhile, and gives the machine up only when it is not active again by then, when
+  it becomes standby, or when it stops (the owner's decision of 2026-12-01).
+- **Two programs never drive one machine (A16).** The guard of `src/modules/old-agent/` reads the heartbeats of the old
+  WPAgent on `svt.wp-agent.heartbeat`, and never creates that topic (`allowAutoTopicCreation: false`, and a look with an
+  admin client before it subscribes).
 - **Nothing stops the agent (A15).** An error is a reply or a state. The broker or the DB agent being away is a state;
   the agent keeps trying and says so. No step of the start ends the process because the DB agent is away.
 - **The tool is a child process (A4)**, `wptool serve`, owned by `SvtWpAgentNextToolProcess` (`src/modules/tool/`): every

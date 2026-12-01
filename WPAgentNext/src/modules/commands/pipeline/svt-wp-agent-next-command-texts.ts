@@ -28,6 +28,7 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     noAddress: (name: string) => `The record of ${name} has no address`,
     notConnected: 'Not connected to the machine: run Initialize first',
     // The run
+    notActive: (name: string) => `This agent instance does not serve ${name} at this moment: send the command again in a few seconds`,
     machineDoesNotAnswer: (since: string) => `The machine does not answer (a read waits since ${since}): wait, or send RestartTool`,
     toolEnded: (command: string) =>
         `The tool ended during ${command}: the machine may have carried it out. Read the state (ShowStatus) before you send it again.`,

@@ -53,11 +53,11 @@ describe('SvtWpAgentNextInstanceService', () => {
         expect(warn).toHaveBeenCalledTimes(3)
     })
 
-    it('tells its listeners when it becomes active (and whether for the first time) and when it stops being active', () => {
+    it('tells its listeners when it becomes active (and whether for the first time) and when it gives the machine up', () => {
         const active = vi.fn()
-        const inactive = vi.fn()
+        const release = vi.fn()
         instance.onActive(active)
-        instance.onInactive(inactive)
+        instance.onRelease(release)
 
         instance.assigned([0])
         instance.assigned([0])
@@ -66,7 +66,108 @@ describe('SvtWpAgentNextInstanceService', () => {
         instance.assigned([0])
 
         expect(active.mock.calls).toEqual([[{ first: true }], [{ first: false }]])
-        expect(inactive).toHaveBeenCalledTimes(1)
+        expect(release.mock.calls).toEqual([['standby']])
+    })
+
+    describe('keeping the machine across a restart of the consumer (the owner, 2026-12-01)', () => {
+
+        let release: ReturnType<typeof vi.fn>
+
+        beforeEach(() => {
+            release = vi.fn()
+            instance.onRelease(release)
+            instance.assigned([0])
+        })
+
+        it('keeps the machine while joining, and gives nothing up when it is active again within 30 s', () => {
+            instance.left()
+            expect(instance.isActive).toBe(false)
+            expect(instance.keepsMachine).toBe(true)
+
+            vi.advanceTimersByTime(29_000)
+            instance.assigned([0])
+            vi.advanceTimersByTime(60_000)
+
+            expect(instance.keepsMachine).toBe(true)
+            expect(release).not.toHaveBeenCalled()
+        })
+
+        it('gives the machine up once when it is not active again within 30 s', () => {
+            instance.left()
+            vi.advanceTimersByTime(29_999)
+            expect(release).not.toHaveBeenCalled()
+
+            vi.advanceTimersByTime(1)
+            expect(release.mock.calls).toEqual([['not active again']])
+            expect(instance.keepsMachine).toBe(false)
+
+            vi.advanceTimersByTime(60_000)
+            instance.assigned([])
+            expect(release).toHaveBeenCalledTimes(1)
+            expect(warn.mock.calls.map(([line]) => String(line))).toContain('This instance gives WPSIM up (not active again within 30 s)')
+        })
+
+        it('gives the machine up at once when it becomes standby, also while joining', () => {
+            instance.assigned([])
+            expect(release.mock.calls).toEqual([['standby']])
+
+            instance.assigned([0])
+            instance.left()
+            instance.assigned([])
+            expect(release.mock.calls).toEqual([['standby'], ['standby']])
+            vi.advanceTimersByTime(60_000)
+            expect(release).toHaveBeenCalledTimes(2)
+        })
+
+        it('gives the machine up at once at the stop', () => {
+            instance.stop()
+            expect(release.mock.calls).toEqual([['stop']])
+            expect(instance.role).toBe('joining')
+            vi.advanceTimersByTime(60_000)
+            expect(release).toHaveBeenCalledTimes(1)
+        })
+
+        it('counts the 30 s from the last loss: a second loss after a return starts them again', () => {
+            instance.left()
+            vi.advanceTimersByTime(10_000)
+            instance.assigned([0])
+            vi.advanceTimersByTime(10_000)
+            instance.left()
+
+            // 30 s after the first loss: the machine is still kept.
+            vi.advanceTimersByTime(29_999)
+            expect(release).not.toHaveBeenCalled()
+            expect(instance.keepsMachine).toBe(true)
+            vi.advanceTimersByTime(1)
+            expect(release.mock.calls).toEqual([['not active again']])
+        })
+
+        it('does not start the 30 s again while it is still joining (a crash and then the stop event of one consumer)', () => {
+            instance.left()
+            vi.advanceTimersByTime(20_000)
+            instance.left()
+            vi.advanceTimersByTime(10_000)
+            expect(release.mock.calls).toEqual([['not active again']])
+        })
+
+        it('gives nothing up after its shutdown: the timer of the 30 s is cleared', () => {
+            instance.left()
+            instance.onApplicationShutdown()
+            vi.advanceTimersByTime(60_000)
+            expect(release).not.toHaveBeenCalled()
+        })
+
+        it('has given nothing up before it was ever active', () => {
+            const fresh = new SvtWpAgentNextInstanceService(configService)
+            const freshRelease = vi.fn()
+            fresh.onRelease(freshRelease)
+            fresh.assigned([])
+            fresh.left()
+            fresh.stop()
+            expect(fresh.keepsMachine).toBe(false)
+            expect(freshRelease).not.toHaveBeenCalled()
+        })
+
     })
 
     it('keeps telling the other listeners when one of them throws', () => {

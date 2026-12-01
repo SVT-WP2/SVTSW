@@ -5,15 +5,16 @@ The new agent of one wafer prober: a NestJS service that runs for one WP machine
 ([the plan](../Documentation/decisions/2026-11-wp-agent-next-poc.md), [start page](docs/poc/README.md),
 [progress](docs/poc/progress.md)).
 
-Today (#430) the agent has its own Kafka layer, answers `GetState`, `GetCommands` and `ExecuteCommand`, publishes its
+Today (#431) the agent has its own Kafka layer, answers `GetState`, `GetCommands` and `ExecuteCommand`, publishes its
 state document on `svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data from the DB
 agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md)) as a child process, `wptool serve`: it keeps it running,
 builds the command list from `wptool describe`, and stops it cleanly. `ExecuteCommand` runs one command at a time
 through it (the operation slot), with the requirement checks of this ticket; the state is the live view of the
 machine: connected or not, the command in progress, the last result, the machine facts with their read time. Who may
 send a command comes with #432 (until then a request without `svt_userId` runs with no user, and one with it must name
-a user that exists). Its Kafka contract, written whole for every message, is
-[`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
+a user that exists). It refuses `Initialize` and every command that changes the machine while a listener of the old
+WPAgent for the same machine sends heartbeats on the same broker (#431). Its Kafka contract, written whole for every
+message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
 The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated
 machine in memory, for building the BFF and the page without the tool, the DB agent or a prober
@@ -165,11 +166,12 @@ WPAgentNext/
 │       ├── db/                     the client of the DB agent (and its fake in testing/), the periodic read
 │       ├── health/                 GET /health
 │       ├── tool/                   the tool process wptool serve, its client of the JSON lines, the command list of describe
-│       ├── commands/               the command list built from wptool describe (the agent's from #429, the mock's)
+│       ├── commands/               the command list built from wptool describe (the agent's from #429, the mock's); pipeline/: ExecuteCommand
+│       ├── old-agent/              the guard against the old WPAgent: the consumer of its heartbeats, the check noOldAgent
 │       ├── contract/               the types of the contract checked at run time, for the specs
 │       └── mock/                   the mock agent: its machine, its memory, its handlers, data/wptool-describe.json
 ├── test/fake-tool/                 the fake tool of the specs: fake-tool.mjs (its commands are listed at its top), describe.json
-├── test-e2e/                       the specs that need a broker (kafka/, mock/, tool/)
+├── test-e2e/                       the specs that need a broker (kafka/, commands/, mock/, old-agent/, tool/)
 ├── docs/                           architecture.md, messages.md, mock.md, poc/ (the notes of the proof of concept)
 ├── tsconfig.json  tsconfig.app.json  tsconfig.spec.json
 └── nest-cli.json  webpack.config.js  eslint.config.mjs  vitest.config.ts  vitest.e2e.config.ts  vitest.shared.ts
@@ -183,5 +185,5 @@ How it works inside: [docs/architecture.md](docs/architecture.md). What it does 
 [`.github/workflows/wp-agent-next.yml`](../.github/workflows/wp-agent-next.yml): on pull requests and pushes to
 `master` that touch this folder, `Shared/svt-ts-types`, `WPTool`, `Shared/svt-wp-core` or the workflow: Python 3.12
 and the tool, install, lint, typecheck, unit tests, build (both entry points), then the specs of the Kafka layer, of the
-mock and of the tool against a broker service (one KRaft node on `localhost:9185`). The image, its publishing and the
-deploy come with #434.
+commands, of the mock, of the guard against the old WPAgent and of the tool against a broker service (one KRaft node on
+`localhost:9185`). The image, its publishing and the deploy come with #434.

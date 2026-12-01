@@ -130,7 +130,7 @@ export class SvtWpAgentNextPipelineHarness {
         const tool = this.tool as unknown as SvtWpAgentNextToolProcess
         this.requirements = new SvtWpAgentNextRequirements(configService, this.state, this.slot, this.reader, tool, this.users)
         const ticks = { onTick: (listener: () => void) => this.onTick(listener) }
-        this.ownReads = new SvtWpAgentNextOwnReads(this.state, this.slot, tool, ticks, fullSettings)
+        this.ownReads = new SvtWpAgentNextOwnReads(this.state, this.slot, tool, ticks, this.instance, fullSettings)
         this.ownReads.onModuleInit()
         // While `describe` has not worked, the list has the agent's commands only (SvtWpAgentNextToolCommands).
         const commands = {
