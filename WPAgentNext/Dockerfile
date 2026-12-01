@@ -90,7 +90,7 @@ HEALTHCHECK --interval=10s --timeout=5s --retries=3 --start-period=30s \
 USER svt
 
 # On docker stop, tini gives SIGTERM to node: the agent closes its session and lets the tool give the machine back, up
-# to about 35 s (the services have stop_grace_period: 45s). The tool (python3 -m wptool, the default of
+# to about 40 s (the services have stop_grace_period: 45s). The tool (python3 -m wptool, the default of
 # SVT_WP_AGENT_NEXT_TOOL_COMMAND) leads a process group of its own; tini reaps it.
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "main.js"]

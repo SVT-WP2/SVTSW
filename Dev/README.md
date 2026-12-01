@@ -253,8 +253,9 @@ Open <http://localhost:7575/app> (or, natively from `UI/`, `npm run start::api` 
 
 The quickest way to give the page an agent without the tool is the mock agent (no tool, no prober; it reads and
 writes nothing in the database): it serves the machine `WPMIT` of the example data (record 1), or the name and id
-of `WP_AGENT_NEXT_MOCK_MACHINE` and `WP_AGENT_NEXT_MOCK_MACHINE_ID` in `.env`. It never serves the same name as a real
-agent on this broker.
+of `WP_AGENT_NEXT_MOCK_MACHINE` and `WP_AGENT_NEXT_MOCK_MACHINE_ID` in `.env`. Never start it with the name of a real
+agent on this broker (A22): the two share the consumer group of that name, so one of them answers and the other waits
+as standby, and the page may show the mock while you think it shows the machine.
 
 ```powershell
 docker compose -f docker-compose.swtsw.yml up -d --build svt-wp-agent-next-mock

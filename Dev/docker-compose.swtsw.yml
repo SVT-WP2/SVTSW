@@ -50,7 +50,7 @@ services:
       dockerfile: WPAgentNext/Dockerfile
       args:
         APP_VERSION: local
-    # On a stop the agent closes its session and lets the tool give the machine back: up to 35 s.
+    # On a stop the agent closes its session and lets the tool give the machine back: up to about 40 s.
     stop_grace_period: 45s
     volumes:
       # The lock folder of the tool, shared by every agent container of this computer.

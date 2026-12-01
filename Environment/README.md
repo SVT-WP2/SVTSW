@@ -206,13 +206,14 @@ deployed: [`WPAgentNext/docs/runtime-and-deployment.md`](../WPAgentNext/docs/run
   deploys it to every `svt-wp-agent-next-*` service of the dev compose file that is not commented out
   (`wp-agent-next.yml`); a release tag `svt-wp-agent-next-<version>` deploys the release image to dev. Manual deploys:
   `WPAgent Next :: Manual`. A deploy stops the agent: its session is closed and the tool gives the machine back; a
-  person takes control and connects again. The service has `stop_grace_period: 45s` (a stop takes up to about 35 s).
+  person takes control and connects again. The service has `stop_grace_period: 45s` (a stop takes up to about 40 s).
 - `SVT_WP_AGENT_NEXT_LOG_VERBOSITY` in `.env` sets the log of every agent service (optional, `STANDARD`).
   `SVT_WP_AGENT_NEXT_TOOL_TESTING` is never set here: the test commands of the tool are for the local stack only.
 
 To add a machine: create its `WaferProbeMachine` record in the DB of the environment, copy a block of the compose file
 and change the service, the container, the version variable (twice) and the machine name, and add the version line
-to `versions.env.example`. The workflows need no change.
+to `versions.env.example`. The workflows need no change. After the merge into `master` the service starts with the
+next deploy of the agent, or at once with `Environment :: Apply`, which adds its version line to `versions.env`.
 
 ### The lock folder of the WP tool
 

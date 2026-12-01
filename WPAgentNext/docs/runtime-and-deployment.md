@@ -36,7 +36,14 @@ docker build -f WPAgentNext/Dockerfile -t svt-wp-agent-next .
   `npm run build`, with `/app/node_modules`.
 - **The tool**: `Shared/svt-wp-core[sentio]` and `WPTool/` installed with `pip` from the repository (not from PyPI, not
   editable), so `python3 -m wptool` works, which is the default of `SVT_WP_AGENT_NEXT_TOOL_COMMAND`. The die maps
-  of the shared package are part of it (a move to a die by its label works).
+  of the shared package are part of it (a move to a die by its label works). The agent starts it with
+  `--no-log-file`. A person who runs `wptool run` or `call` in the container gives `--no-log-file` too: the working
+  folder `/app` is not writable by the user of the image, and without it the tool stops at once
+  (`cannot open wptool.log: Permission denied`).
+- **The build context** is an allow-list (`Dockerfile.dockerignore`): of `WPTool/` and `Shared/svt-wp-core/` only
+  `pyproject.toml`, `README.md` and the package folder, so that what a developer keeps there (a venv, `wptool.log`, a
+  config of the tool, the records of the e2e runs, which can name the real address of a prober) never reaches a layer
+  of the image.
 - **An init process**: `tini` is PID 1 (`ENTRYPOINT ["/usr/bin/tini", "--"]`). It passes `SIGTERM` on to `node`, and
   reaps every process that ends: the tool leads a process group of its own (`detached`), and a tool that was killed
   does not stay as a zombie.
@@ -87,8 +94,10 @@ of the service.
 To add a machine: create its `WaferProbeMachine` record in the DB of the environment (its `name` is the machine name
 of the service, `hostName` and `connectionPort` the address that the tool connects to, as they are); copy a block of
 `Environment/<Env>/docker-compose-svtsw-<env>.yml` and change the service, the container, the version variable (twice)
-and the machine name; add the version line to `versions.env.example`. Nothing else: the workflows deploy every
-service of the file that is not commented out.
+and the machine name; add the version line to `versions.env.example`. The workflows need no change: they deploy every
+service of the file that is not commented out. The new service starts with the next deploy of the agent, or at once
+with `Environment :: Apply` (`environment-apply.yml`, from `master`): like a deploy, it adds the new version line of
+`versions.env.example` to the server's `versions.env`, and starts the service with that version.
 
 ## The stop
 
@@ -101,12 +110,14 @@ agent then stops in this order (`SvtWpAgentNextLifecycle`):
 2. The open session is closed with `AgentRestart` (at most 3 s, after a session or setup message that is writing).
 3. The tool: `Shutdown`, then `SIGTERM` after 20 s, then `SIGKILL` after 10 s more. A tool that gets `Shutdown` gives
    the machine back and ends with exit code 0.
-4. The last state event, the client of the DB agent, the producer.
+4. The reply of a request that was in flight (at most 5 s), the last state event, the client of the DB agent, the
+   producer.
 
-So a stop can take up to about 35 s when the tool does not answer; on the simulator it takes about 10 s. Docker's
-default is 10 s, then `SIGKILL`, which could leave SENTIO in remote mode: the services have `stop_grace_period: 45s`,
-and a container started by hand is stopped with `docker stop -t 45`. The exit code of a clean stop is 143: NestJS ends
-the process with the signal again after its shutdown hooks (137 would be a kill).
+So when the tool does not answer, it has ended at the latest about 38 s after the signal (about 5 s, 3 s, then 20 s
+and 10 s), and the whole stop takes up to about 40 s; on the simulator it takes 4 to 10 s. Docker's default is 10 s,
+then `SIGKILL` to every process of the container, which could leave SENTIO in remote mode: the services have
+`stop_grace_period: 45s`, and a container started by hand is stopped with `docker stop -t 45`. The exit code of a
+clean stop is 143: NestJS ends the process with the signal again after its shutdown hooks (137 would be a kill).
 
 The log of a stop of the simulator service with a session open and the tool connected:
 

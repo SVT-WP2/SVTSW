@@ -152,7 +152,7 @@ services:
     image: ghcr.io/svt-wp2/svt-wp-agent-next:${SVT_WP_AGENT_NEXT_WPSIM_VERSION:?missing - set it in versions.env}
     container_name: svt.wp-agent-next-wpsim--dev
     restart: unless-stopped
-    # On a stop the agent closes its session and lets the tool give the machine back: up to 35 s
+    # On a stop the agent closes its session and lets the tool give the machine back: up to about 40 s
     # (WPAgentNext/docs/runtime-and-deployment.md).
     stop_grace_period: 45s
     networks:
@@ -191,7 +191,7 @@ services:
   #   image: ghcr.io/svt-wp2/svt-wp-agent-next:${SVT_WP_AGENT_NEXT_WPMIT_VERSION:?missing - set it in versions.env}
   #   container_name: svt.wp-agent-next-wpmit--dev
   #   restart: unless-stopped
-  #   # On a stop the agent closes its session and lets the tool give the machine back: up to 35 s
+  #   # On a stop the agent closes its session and lets the tool give the machine back: up to about 40 s
   #   # (WPAgentNext/docs/runtime-and-deployment.md).
   #   stop_grace_period: 45s
   #   networks:
