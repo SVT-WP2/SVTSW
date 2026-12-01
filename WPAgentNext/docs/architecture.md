@@ -398,8 +398,9 @@ What is on the machine and whether the wafer is aligned (A11 to A13, #433); what
   successful `FindHome` that follows a successful `AlignWafer` of the same load (the remembered `AlignWafer`: its load,
   its die, `facts.projectName`; in memory only), `AddWpAgentWaferAlignment` with the user's header and the id of the
   session, again with `invalidateReadsInFlight()` around it. It never throws: a write that fails is a warning, and the
-  alignment of the state stays. It forgets the `AlignWafer` on `forget()` (the setup calls it after a `SetLoadedWafer`)
-  and when an `AlignWafer` fails; a `FindHome` of another load id records nothing. The pipeline awaits it before
+  alignment of the state stays. It forgets the `AlignWafer` on `forget()` (the setup calls it after a `SetLoadedWafer`
+  that was written or got no answer), when an `AlignWafer` fails, and after any `InitProbing` (`afterSuccess`,
+  `afterFailure`); a `FindHome` of another load id records nothing. The pipeline awaits it before
   `finish`, so the write is part of the operation: the slot stays held, and no setup write comes between an alignment
   and its record.
 - **"Aligned"** is what the DB recorded for the load (state decision 9): the agent never asks SENTIO.

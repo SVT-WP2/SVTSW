@@ -370,13 +370,15 @@ the record of the alignments; [architecture](architecture.md#the-setup-and-the-a
 **`SetLoadedWafer { waferId, orientation }`**, role `User`: records that a person loaded a wafer by hand (`waferId` an
 integer) or took it out (`null`; the orientation is then ignored). **`SetInstalledProbeCard { probeCardId,
 orientation }`**, role `Expert`: the same for the probe card; `null` removes it (also when none is installed: a
-`Success`); the orientation is optional. Neither sends anything to the machine. Their checks, in this order:
+`Success`); its orientation may be `null`, also with a probe card. In both, the key `orientation` is required (its value
+may be `null`), as the contract and the types of `Shared/` say. Neither sends anything to the machine. Their checks, in
+this order:
 
 | What | Reply |
 |---|---|
 | `waferId` (`probeCardId`) is not an integer or `null` (also a missing key) | 400 `waferId must be an integer, or null` (`probeCardId must be ...`) |
-| `orientation` is given and is not a text or `null` | 400 `orientation must be a text (North, East, South or West), or null` |
-| `SetLoadedWafer`: a wafer without an orientation (`null`, missing, or blank) | 400 `orientation is required with a wafer: North, East, South or West` |
+| `orientation` is not a text or `null` (also a missing key) | 400 `orientation must be a text (North, East, South or West), or null` |
+| `SetLoadedWafer`: a wafer without an orientation (`null`, or blank) | 400 `orientation is required with a wafer: North, East, South or West` |
 | `user`, `role`, `session`, `idle` | the texts of [§6](#6-executecommand); `idle` takes the operation slot |
 | the DB was never read, or the last read failed; the last read found no record | the 503 and the 404 of the session messages ([§7](#7-the-sessions)) |
 | the instance is not active any more (#431) | 503 `This agent instance does not serve <name> at this moment: send the command again in a few seconds` |
@@ -398,7 +400,8 @@ state (the guard of #427). Its answer:
 **After a `Success`** the agent reads `GetWpMachineOperatingData` and puts the setup and the alignment (with the
 session and the machine) into the state: one event. A load is a new load row with a new load id, also for the same
 wafer, so the alignment of the load before is left behind: `alignment` is `null` at once (a person records a wafer again
-only after touching it). `SetLoadedWafer` also forgets a remembered `AlignWafer` (below). The reply is `{ setup,
+only after touching it). `SetLoadedWafer` also forgets a remembered `AlignWafer` (below), also when its write gets no
+answer (the DB agent may have written the load all the same). The reply is `{ setup,
 alignment }` (`{ setup }` for the probe card) as the state has it. **When that read fails** although the write was done,
 the reply is still a `Success`, with the setup of the write's reply (a wafer's `loadId` is `null`: that reply has none)
 and, for a wafer, `alignment: null`; the state shows the same (`waferLoaded` then says `The loaded wafer of <name> has no
@@ -436,7 +439,9 @@ wpMachineId, sessionId, projectName, alignmentProject, alignDieCol, alignDieRow 
   the two is null or empty, nothing is sent, and the reply gets the warning `The alignment was not recorded: SENTIO did
   not report the open project. Run InitProbing.` The agent forgets the `AlignWafer` when the load changes (a
   `SetLoadedWafer`, or another load id in the state at the `FindHome`), when an `AlignWafer` fails (an `Error` of the tool,
-  or the end of the tool during it), and when it restarts. Without it, `FindHome` records nothing.
+  or the end of the tool during it), after an `InitProbing` whatever its outcome (it aligns again with its own die and
+  project, so a `FindHome` after it must not record those of the older `AlignWafer`), and when it restarts. Without it,
+  `FindHome` records nothing. A second `FindHome` after the same `AlignWafer` records one more row (the ticket's rule).
 
 **The write is part of the operation**: the slot is freed and `lastResult` set after the DB agent has answered or its
 wait (`SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`) has ended, so no `SetLoadedWafer` can come between an alignment and its

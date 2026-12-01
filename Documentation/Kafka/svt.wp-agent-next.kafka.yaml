@@ -229,7 +229,9 @@ info:
       `AlignWafer` result, `projectName` from `facts.projectName` of the `FindHome` result), the agent writes one row of
       `WpAgentWaferAlignment` through the DB agent (`AddWpAgentWaferAlignment`, with the sender's `svt_userId` and the id
       of the session). The agent remembers the `AlignWafer` in memory only, and forgets it when the load changes, when an
-      `AlignWafer` fails, and when it restarts. When SENTIO reported no project for one of the two, nothing is written,
+      `AlignWafer` fails, after an `InitProbing` whatever its outcome (it aligns again: a `FindHome` after it must not
+      record the die and the project of the older `AlignWafer`), and when it restarts. A second `FindHome` after the same
+      `AlignWafer` records one more row. When SENTIO reported no project for one of the two, nothing is written,
       and `warnings` gets `The alignment was not recorded: SENTIO did not report the open project. Run InitProbing.`
     - **The write is part of the command**: `operation` stays and the operation slot is held until the DB agent has
       answered or the wait (`SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`) has ended; then `lastResult` and the new `alignment` in one
@@ -578,7 +580,8 @@ paths:
         Records that a person loaded a wafer by hand, or took it out (`waferId: null`; the orientation is then ignored).
         It sends nothing to the machine. Answered by the real agent since #433. The checks, in this order: `waferId` an
         integer or `null` (else `BadRequest`, `waferId must be an integer, or null`, also when it is missing);
-        `orientation` a text or `null` (`orientation must be a text (North, East, South or West), or null`); a wafer
+        `orientation` a text or `null` (`orientation must be a text (North, East, South or West), or null`, also when it
+        is missing: the key is required, its value may be `null`); a wafer
         needs an orientation (`orientation is required with a wafer: North, East, South or West`; a blank text is none);
         then `user`, `role` (`User`), `session` (the sender's open session, `Locked`) and `idle` (`Conflict` while a
         command runs; it takes the operation slot until the DB part is done, so that no command starts with the setup of
@@ -627,8 +630,9 @@ paths:
         As `SetLoadedWafer`, for the probe card, with the role `Expert`, `UpdateWpMachineInstalledProbeCard {
         wpMachineId, installedProbeCardId, installedProbeCardOrientation, sessionId }` and the reply `{ setup }`.
         `probeCardId: null` removes the probe card; removing one when none is installed is a `Success`. The orientation is
-        optional (a missing one is `null`), and ignored with `null`. It sends nothing to the machine and leaves the
-        alignment as it is. Answered by the real agent since #433.
+        optional as in the DB agent: it may be `null`, also with a probe card (the key itself is required, as in
+        `SetLoadedWafer`); it is ignored with `probeCardId: null`. It sends nothing to the machine and leaves the alignment
+        as it is. Answered by the real agent since #433.
       requestBody:
         content:
           application/json:
@@ -1001,8 +1005,8 @@ components:
               type: string
               nullable: true
               description: >-
-                Enum value of `waferMapOrientation`, or `null`; optional (a missing one is `null`), ignored without a
-                probe card.
+                Enum value of `waferMapOrientation`, or `null` (also with a probe card: its orientation is optional);
+                ignored without a probe card.
     SetInstalledProbeCardReplyMessage:
       properties:
         type:

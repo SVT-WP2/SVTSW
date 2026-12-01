@@ -461,12 +461,19 @@ Additions and fixes:
   tool always sends them) is `The alignment was not recorded: the reply of InitProbing has no projectName,
   alignmentProject or alignDie.`
 - **`SetInstalledProbeCard` whose read after the write fails**: the probe card of the write's reply, the wafer of the
-  state (with its load id), the alignment as it was (the ticket said it for `SetLoadedWafer` only). A missing
-  `orientation` is `null` (the schema of the contract still lists the key, as the senders send it).
+  state (with its load id), the alignment as it was (the ticket said it for `SetLoadedWafer` only).
+- **The key `orientation` is required in both setup messages** (the review): its value may be `null` (for the probe
+  card also with a probe card: "optional, as in the DB agent"), but a missing key is 400 `orientation must be a text
+  (North, East, South or West), or null`, as the schema of the contract, the types of `Shared/` and the BFF have it.
+  The pull request had taken a missing key as `null`, and so had the mock since #441; both refuse it now.
 - **The `AlignWafer` is forgotten also when the tool ends during it** (it failed). The mock did not do so; it does now
-  (A22, the one change of the mock, with a case in its spec). Its die is taken from the parameters as integers (an
-  integer text too, as the tool takes it); other values remember nothing. The ticket lists when to forget; a successful
-  `InitProbing` or `FindHome` does not forget it (Question 1 of the pull request).
+  (A22, with a case in its spec). Its die is taken from the parameters as integers (an integer text too, as the tool
+  takes it); other values remember nothing. **The review added two cases to the ticket's list**: it is forgotten after
+  an `InitProbing` whatever its outcome (it aligns again with its own die and project; without this, a `FindHome` after
+  it recorded the die and the alignment project of the older `AlignWafer` as the newest alignment of the load), and
+  when the write of a `SetLoadedWafer` gets no answer (the DB agent may have written the load). The mock does the first
+  too (it has no write without an answer). A successful `FindHome` does not forget it: a second `FindHome` records one
+  more row (the ticket's list; Question 1 of the pull request).
 - **The reads of the DB that cross a setup write or an alignment write are left out** (`invalidateReadsInFlight`, as the
   sessions of #432 do): else a periodic read sent before the write would bring the old setup or alignment back for one
   period.
@@ -1019,6 +1026,25 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - **Windows**: Python's `open()` without `encoding` reads and writes `cp1252` there: a script that edits a source file
     must open it with `encoding='utf-8'` (a `§` came out as one byte and the file was no UTF-8 any more). `sed -i` of Git
     Bash writes the file with LF line ends.
+
+- **#433 review.** No must-fix; the fixes are on the branch of [#454](https://github.com/SVT-WP2/SVTSW/pull/454), with
+  the findings in its "Review" section.
+  - **A `FindHome` after an `InitProbing` recorded the older `AlignWafer`**: the remembered `AlignWafer` was kept after
+    an `InitProbing`, so `AlignWafer`, `InitProbing`, `FindHome` wrote a second row with the die and the alignment
+    project of the `AlignWafer`, as the newest alignment of the load, although SENTIO had aligned on those of the
+    `InitProbing`. Now any `InitProbing` forgets it (agent and mock, A22).
+  - **The key `orientation`**: the agent and the mock took a missing key as `null`, while the contract, the types and the
+    BFF require it (its value may be `null`). Both refuse it now (400), as a missing `waferId` or `probeCardId`.
+  - Nit: a `SetLoadedWafer` whose write got no answer kept the remembered `AlignWafer`, although the DB agent may have
+    written the new load; it is forgotten now.
+  - **Tests**: the agent had no case for its own deviation (the `AlignWafer` forgotten when the tool ends during it); the
+    cases above are added. Each new case was checked to fail without its fix.
+  - The other deviations of the implementer were judged right (where the parts are, the 500 of a key without a check,
+    the order of the checks of the setup messages, the texts, the probe card whose read fails, the crossed reads).
+  - The three questions of the pull request: 1. a second `FindHome` after the same `AlignWafer` still records one more
+    row (the ticket's list; the owner may want the `AlignWafer` forgotten after a `FindHome` that recorded it);
+    2. a key without a check: the agent starts and refuses with 500 (A15; the spec fails first); 3. the code follows
+    the contract (above): the schema and `Shared/` were right.
 
 ## Facts
 
