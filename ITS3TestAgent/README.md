@@ -63,6 +63,8 @@ python3 its3_test_agent.py L3W14_S4 --config its3_test_agent_config_er2b_tile_la
 Implemented in `testdie_procedure.py` (the default procedure is unchanged). After the usual
 initialization, WPAgent:
 
+0. measures the brightness correction (flatfield) of the wafer, used by every LEC image
+   (`FlatfieldCalibration`);
 1. measures the LEC topography of every die of the wafer map (`LECTopography<type>`) and
    computes each die's overdrive correction (`ComputeWaferTopographyCorrections`); a die off
    by more than 40 um fails the wafer and nothing is tested;
@@ -73,10 +75,14 @@ initialization, WPAgent:
    honoured), pad-target offset, wide, topography-corrected overdrive, contact; then
    `set_daq` and the **Sequence** commands as in the default procedure.
 
+At the end, the LECs of the tested dies are imaged and their needle marks analysed
+(`LECImaging<type>`).
+
 Optional config keys: `testdie_wafer_type` (default: prefix of `wp_project_bam`),
-`testdie_run_topography` (default true; false reuses the wafer's saved topography),
-`testdie_final_imaging` (default false; LEC image + needle-mark analysis of the tested dies
-at the end), `testdie_timeouts_s`. The wafer name of the command line is also the name of the
+`testdie_flatfield` / `testdie_run_topography` (default true; false reuses the wafer's saved
+flatfield / topography), `testdie_final_imaging` (default true), `testdie_timeouts_s`.
+`its3_test_agent_config_er2b_testdie_contact_only.json` runs the procedure without any test
+(contact only). The wafer name of the command line is also the name of the
 WPAgent topography / imaging folders.
 
 ## Config template variables

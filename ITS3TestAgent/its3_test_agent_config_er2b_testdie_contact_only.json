@@ -1,5 +1,5 @@
 {
-  "_comment": "ER2B, test-die procedure, CONTACT ONLY: no tests and no set_daq; every TEST=yes die of the run list is contacted with the topography-corrected overdrive and released. Run with --procedure testdie.",
+  "_comment": "ER2B, test-die procedure, CONTACT ONLY: no tests and no set_daq; every TEST=yes die of the run list is contacted with the topography-corrected overdrive and released; at the end the LECs of the contacted dies are imaged and their needle marks analysed. Run with --procedure testdie.",
 
   "mosaix_root": "/home/its3/mosaix_testing/software/mosaix_test",
   "build_dir": "build",
@@ -17,6 +17,7 @@
   },
 
   "testdie_wafer_type": "ER2B",
+  "testdie_flatfield": true,
   "testdie_run_topography": true,
   "testdie_final_imaging": true,
 

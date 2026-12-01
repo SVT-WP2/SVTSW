@@ -6,6 +6,8 @@ stays unchanged. The prober side runs in WPAgent (commands and sequences of the
 Contacting domain); this module only orders them:
 
   Preparation (once per wafer, after the usual initialization)
+    0. FlatfieldCalibration                 brightness correction of the wafer, used by every
+                                            LEC image (failure: stop)
     1. LECTopography<type>                  focus heights of every die of the wafer map
     2. ComputeWaferTopographyCorrections    overdrive correction of every die; a die off by
                                             more than 40 um fails the wafer -> stop
@@ -23,14 +25,16 @@ Contacting domain); this module only orders them:
          MoveChuckContact
          -> set_daq and the Sequence commands, exactly as in the default procedure
        then back to the project's nominal overdrive (ApplyTopographyOverdrive without a die)
-  Optional
-    5. LECImaging<type> on the tested dies  (config "testdie_final_imaging": true)
+  At the end (config "testdie_final_imaging", default true)
+    5. LECImaging<type> on the tested dies  LEC image + needle-mark analysis of each
 
 Config keys (all optional; the rest of the config is shared with the default procedure):
     "testdie_wafer_type":      "ER2B"   default: prefix of wp_project_bam (ER2B_babyMOSAIX_... -> ER2B)
+    "testdie_flatfield":       true     false = reuse the flatfield already measured for this wafer
     "testdie_run_topography":  true     false = reuse the topography already measured for this wafer
-    "testdie_final_imaging":   false    LEC image + needle-mark analysis of the tested dies at the end
-    "testdie_timeouts_s":      {"topography": 14400, "needle_offset": 3600, "imaging": 14400, "move": 180}
+    "testdie_final_imaging":   true     LEC image + needle-mark analysis of the tested dies at the end
+    "testdie_timeouts_s":      {"flatfield": 1800, "topography": 14400, "needle_offset": 3600,
+                                "imaging": 14400, "move": 180}
 """
 
 from __future__ import annotations
@@ -45,7 +49,8 @@ from its3_test_agent import ITS3Runner, build_chip_name, load_run_list
 
 log = logging.getLogger("its3")
 
-DEFAULT_TIMEOUTS = {"topography": 14400.0, "needle_offset": 3600.0, "imaging": 14400.0, "move": 180.0}
+DEFAULT_TIMEOUTS = {"flatfield": 1800.0, "topography": 14400.0, "needle_offset": 3600.0,
+                    "imaging": 14400.0, "move": 180.0}
 
 
 def _ok(resp: dict) -> bool:
@@ -100,6 +105,15 @@ class TestDieRunner(ITS3Runner):
         log.info("=" * 60)
         log.info("TEST-DIE PREPARATION  (wafer=%s, type=%s)", self.wafer, wtype)
         log.info("=" * 60)
+        if self.cfg.get("testdie_flatfield", True):
+            log.info("--- Brightness correction (flatfield) of the wafer ---")
+            if not self._send_wp("MoveChuckSeparation", timeout=600.0) or \
+               not self._send_wp("FlatfieldCalibration", {"wafer": self.wafer},
+                                 timeout=self._timeout("flatfield")):
+                log.error("Flatfield failed: wafer NOT tested")
+                return False
+        else:
+            log.info("--- Flatfield: reusing the one already measured for %s ---", self.wafer)
         if self.cfg.get("testdie_run_topography", True):
             log.info("--- LEC topography of the wafer ---")
             if not self._send_wp(f"LECTopography{wtype}",
@@ -252,7 +266,7 @@ class TestDieRunner(ITS3Runner):
         pbar.close()
         log.info("Done. %d/%d chips tested.", len(tested), len(test_chips))
 
-        if self.cfg.get("testdie_final_imaging", False) and tested:
+        if self.cfg.get("testdie_final_imaging", True) and tested:
             log.info("=" * 60)
             log.info("FINAL LEC IMAGING of the %d tested dies", len(tested))
             log.info("=" * 60)
