@@ -296,7 +296,10 @@ events and the stream are as the ticket says. Additions and fixes:
   `toEpicDbAgentKafkaRecord` call it; their callers and their spec did not change.
 - **The connect check** reads the reply topics of each client from NestJS's protected `responsePatterns`
   (`epicKafkaClientReplyTopics`): a client is ready when it holds a partition of each of them (a client with none is
-  ready). Its unit spec got the reply topic on its fake clients, and two cases.
+  ready). Its unit spec got the reply topic on its fake clients, and two cases, and a case with a real `ClientKafka`
+  that fails when NestJS renames or drops `responsePatterns` (an upgrade would otherwise make every client "ready" at
+  once). The owner's answer (2026-12-01, the question of #450): keep `responsePatterns` with that guard, rather than a
+  list of reply topics kept by each module.
 - **The topics** are `EPIC_MEASURE_API_KAFKA_TOPICS` (the BFF) and `E2E_KAFKA_TOPICS` (the harness), the WP agent's from
   `SvtWpAgentNextKafka.TOPIC_SETTINGS`. The unit spec of `ensureEpicMeasureApiKafkaTopics` got the WP topics in the
   lists of the broker of its two cases, and a third case.
@@ -698,7 +701,10 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     `401`. No reply: `503 The WP agent of <name> does not answer` (3 s for the reads, 10 s for the session and the
     setup).
   - **When the DB agent is away** every route of the BFF answers `503` after the 30 s of the guard's cache, these too;
-    an open stream stays open and its states keep coming. A stream open when the session ends stays open.
+    an open stream stays open and its states keep coming: **the owner's decision (2026-12-01, #450): keep the stream
+    alive while the DB agent is down.** Opening it, or opening it again after it dropped, still needs the DB agent once
+    the guard's cache is over; changing that is a change of the guard, a ticket of its own. A stream open when the
+    session ends stays open.
   - **Try it** with the mock agent next to the mock DB agent ([mock.md](../mock.md)): `npm run start::db-agent` and
     `npm run start::api` in `UI/`, `npm run start:mock` in `WPAgentNext/` with `CERN WP`, id 1 and
     `docs/mock-users.example.json`; log in as `admin` / `admin`. `_Mock hangNext` with `seconds: 30`, then any tool

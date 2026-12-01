@@ -4,7 +4,11 @@ import { ClientKafka } from '@nestjs/microservices'
 
 import { EpicRequestContext } from '../common'
 
-import { connectEpicMeasureApiKafkaClients, ensureEpicMeasureApiKafkaTopics } from './epic-measure-api-kafka.setup'
+import {
+    connectEpicMeasureApiKafkaClients,
+    epicKafkaClientReplyTopics,
+    ensureEpicMeasureApiKafkaTopics,
+} from './epic-measure-api-kafka.setup'
 
 
 const admin = vi.hoisted(() => ({
@@ -77,6 +81,28 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
 
         expect(admin.createTopics).not.toHaveBeenCalled()
         expect(admin.disconnect).toHaveBeenCalled()
+    })
+
+})
+
+describe('epicKafkaClientReplyTopics', () => {
+
+    /**
+     * The guard of a NestJS upgrade: the reply topics are read from the protected `responsePatterns` of a real
+     * `ClientKafka` (NestJS 11.0.12). If NestJS renames or drops it, every client would count as ready at once, and the
+     * connect check at boot would wait for nothing; this case fails first.
+     */
+    it('reads the reply topics of a real ClientKafka, once each', () => {
+        const client = new ClientKafka({ client: { brokers: ['localhost:9092'] } })
+        client.subscribeToResponseOf('svt.db-agent.request')
+        client.subscribeToResponseOf('svt.wp-agent-next.request')
+        client.subscribeToResponseOf('svt.db-agent.request')
+
+        expect(epicKafkaClientReplyTopics(client)).toEqual(['svt.db-agent.request.reply', 'svt.wp-agent-next.request.reply'])
+    })
+
+    it('has no reply topic for a client that subscribed to no reply', () => {
+        expect(epicKafkaClientReplyTopics(new ClientKafka({ client: { brokers: ['localhost:9092'] } }))).toEqual([])
     })
 
 })

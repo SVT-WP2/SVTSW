@@ -562,8 +562,10 @@ id: 2
 Every route of the BFF passes the log-in guard, which reads the user from the DB agent and keeps it for 30 s
 (§10). So when the DB agent is away, the routes of this module answer for about 30 s more and then `503`
 (`The user database does not answer`), although the WP agent itself would still run commands inside an open
-session. **A stream that is open stays open**, and its states keep coming. Accepted for the PoC; a guard that keeps
-working without the DB agent is a decision for the owner.
+session. **A stream that is open stays open**, and its states keep coming: the owner's decision of 2026-12-01 (#435),
+not only a limit of the PoC. Opening a stream, or opening it again after it dropped, passes the guard, so it needs the
+DB agent once the user's 30 s in the cache are over. Letting the routes of this module work without the DB agent
+would be a change of the guard, a ticket of its own.
 
 ### Tests
 
