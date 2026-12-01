@@ -81,6 +81,7 @@ def _correction(label):
 # --- map ---------------------------------------------------------------------------
 
 def test_test_dies_from_the_map():
+    assert not any(d["label"] == "BAMTest" for d in ER2B)
     assert project_test_die(BABY) == "BAM00" and project_test_die(MOSAIX) == "S3G0"
     assert map_test_die("ER2B", "MOSAIX") == "S3G0"
     assert not any(d["label"] == "SEGTest" for d in ER2B)
@@ -206,7 +207,7 @@ def test_save_chuck_position_records_the_overdrive(setup):
     g, mp = setup
     mp.set_overtravel(45.0)
     with patch("actions.WPContactingActions.update_current_info"):
-        r = ca.save_chuck_position(name="ptpa_ref", label="BAMTest", **U)
+        r = ca.save_chuck_position(name="ptpa_ref", label="BAM00", **U)
     assert r["status"] == "Success", r["error"]["message"]
     assert WPContacting.load_position(BABY, "ptpa_ref")["overtravel_um"] == 45.0
 
@@ -261,8 +262,8 @@ def test_needle_offset_measure_uses_the_projects_test_die(setup):
 
 def test_die_list_labels_filter(setup):
     g, mp = setup
-    one_list = ["BAM03", "S3G0", "BAMTest"]
-    assert [d["label"] for d in ta.get_die_list(labels=one_list, **U)["steps"]] == ["BAM03", "BAMTest"]
+    one_list = ["BAM03", "S3G0", "BAM00"]
+    assert [d["label"] for d in ta.get_die_list(labels=one_list, **U)["steps"]] == ["BAM00", "BAM03"]
     g.projectName = MOSAIX
     assert [d["label"] for d in ta.get_die_list(labels="S3G0, BAM03", **U)["steps"]] == ["S3G0"]
     assert len(ta.get_die_list(labels=[], **U)["steps"]) == sum(d["SN_prefix"] == "MOSAIX" for d in ER2B)

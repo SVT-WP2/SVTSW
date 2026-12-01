@@ -74,9 +74,9 @@ def test_die_list_per_project(setup):
     g, mp = setup
     r = ta.get_die_list(**U)
     labels = [s["label"] for s in r["steps"]]
-    assert r["status"] == "Success" and "BAMTest" in labels and "BAM00" in labels
+    assert r["status"] == "Success" and "BAM02" in labels and "BAM00" in labels
     assert not any(lab.startswith("S3G") or lab.startswith("S6G") for lab in labels)
-    assert {"label": "BAMTest", "col": -4, "row": 1} in r["steps"]
+    assert {"label": "BAM02", "col": -3, "row": 1} in r["steps"]
     g.projectName = MOSAIX
     labels = [s["label"] for s in ta.get_die_list(**U)["steps"]]
     assert labels and all(lab[:3] in ("S3G", "S6G") for lab in labels)
@@ -92,19 +92,19 @@ def test_die_list_per_project(setup):
 
 def test_measure_die_positions_and_statistics(setup):
     g, mp = setup
-    mp.die_height[(-4, 1)] = 15310.0
+    mp.die_height[(-3, 1)] = 15310.0
     mp.tilt = 0.001                                # 1 um per mm along Y
-    r = _measure("BAMTest")
+    r = _measure("BAM02")
     assert r["status"] == "Success", r["error"]["message"]
-    rec = topo.die_measurement(WAFER, "BAMTest")
+    rec = topo.die_measurement(WAFER, "BAM02")
     sx, sy = raster_start("LEC")
-    x0, y0 = 100000.0 - 4 * 30000.0, -400000.0 + 25000.0
+    x0, y0 = 100000.0 - 3 * 30000.0, -400000.0 + 25000.0
     assert [(p["x_um"], p["y_um"]) for p in rec["points"]] == [(x0 + sx, y0 + sy - i * 2476) for i in range(9)]
     assert rec["n_points"] == 9 and rec["complete"]
     assert rec["slope_um_per_mm"] == pytest.approx(1.0, abs=1e-3)
     expected = [15310.0 + 0.001 * (sy - i * 2476) for i in range(9)]
     assert rec["mean_focus_um"] == pytest.approx(sum(expected) / 9, abs=0.01)
-    assert rec["die"] == {"col": -4, "row": 1} and rec["project"] == BABY and rec["wafer_type"] == "ER2B"
+    assert rec["die"] == {"col": -3, "row": 1} and rec["project"] == BABY and rec["wafer_type"] == "ER2B"
     assert all("chuck_z_um" in p for p in rec["points"])
     assert mp.get_chuck_xy() == (x0, y0)           # back at the die position
     assert os.path.exists(os.path.join("Contacting", "topography", WAFER, "LEC_topography.json"))
@@ -113,42 +113,42 @@ def test_measure_die_positions_and_statistics(setup):
 def test_failed_autofocus_is_recorded_and_skipped(setup):
     g, mp = setup
     mp.fail_at = {2, 5}
-    r = _measure("BAMTest")
+    r = _measure("BAM02")
     assert r["status"] == "Success"
-    rec = topo.die_measurement(WAFER, "BAMTest")
+    rec = topo.die_measurement(WAFER, "BAM02")
     assert rec["n_points"] == 7 and rec["complete"]
     assert [f["index"] for f in rec["failed"]] == [2, 5]
     mp.calls, mp.fail_at = 0, set(range(5))
-    r = _measure("BAMTest")
+    r = _measure("BAM02")
     assert r["status"] == "Success" and "INCOMPLETE" in r["error"]["message"]
-    assert not topo.die_measurement(WAFER, "BAMTest")["complete"]
+    assert not topo.die_measurement(WAFER, "BAM02")["complete"]
     assert len(topo.load_topography(WAFER)["history"]) == 2
 
 
 def test_measure_refusals_and_move_failure(setup):
     g, mp = setup
     assert _measure("S3G0")["error"]["code"] == 400                     # MOSAIX die, baby project open
-    assert ta.measure_lec_topography_die(label="BAMTest", wafer="", **U)["error"]["code"] == 400
+    assert ta.measure_lec_topography_die(label="BAM02", wafer="", **U)["error"]["code"] == 400
     sm.force_state(S.Aligned)
     with patch.object(mp, "go_to_die", side_effect=RuntimeError("fence")):
-        r = _measure("BAMTest")
+        r = _measure("BAM02")
     assert r["error"]["code"] == 500 and sm.get_state() == S.Error
     assert topo.load_topography(WAFER)["dies"] == {}
 
 
 def test_measure_selected_positions(setup):
     g, mp = setup
-    r = _measure("BAMTest", positions=[8, 0, 4, 4])            # sorted, duplicates dropped
+    r = _measure("BAM02", positions=[8, 0, 4, 4])            # sorted, duplicates dropped
     assert r["status"] == "Success", r["error"]["message"]
-    rec = topo.die_measurement(WAFER, "BAMTest")
+    rec = topo.die_measurement(WAFER, "BAM02")
     sx, sy = raster_start("LEC")
     y0 = -400000.0 + 25000.0
     assert [p["index"] for p in rec["points"]] == [0, 4, 8] and rec["positions"] == [0, 4, 8]
     assert [p["y_um"] for p in rec["points"]] == [y0 + sy - i * 2476 for i in (0, 4, 8)]
     assert rec["min_points"] == 2 and rec["complete"]
-    assert _measure("BAMTest", positions="0,4,8")["status"] == "Success"      # command-line form
+    assert _measure("BAM02", positions="0,4,8")["status"] == "Success"      # command-line form
     for bad in ([9], [-1], ["a"]):
-        assert _measure("BAMTest", positions=bad)["error"]["code"] == 400
+        assert _measure("BAM02", positions=bad)["error"]["code"] == 400
 
 
 # --- ComputeTopographyCorrection -------------------------------------------------
