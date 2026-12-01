@@ -58,10 +58,13 @@ export function svtWpAgentNextSetupIdOf(data: Record<string, unknown>, key: 'waf
     return value as number
 }
 
-/** `orientation` of the request: a text (trimmed; an empty one is none), or `null`/absent. */
+/**
+ * `orientation` of the request: a text (trimmed; an empty one is none), or `null`. The key is required, as in the contract
+ * (400 for anything else, also a missing key); its value may be `null`.
+ */
 export function svtWpAgentNextSetupOrientationOf(data: Record<string, unknown>): string | null {
     const value = data['orientation']
-    if (value === null || value === undefined) {
+    if (value === null) {
         return null
     }
     if (typeof value !== 'string') {
@@ -82,7 +85,8 @@ export function svtWpAgentNextSetupOrientationOf(data: Record<string, unknown>):
  *   wafer, a wrong orientation, nothing to unload, a refusal of the guard), `NotFound` 404, any other 500, no answer 503.
  *   The reads of the DB that cross the write are left out of the state.
  * - **After it**: a read of `GetWpMachineOperatingData` puts the setup and the alignment into the state (one event). A new
- *   load has no alignment, and the agent forgets an `AlignWafer` that a `FindHome` would complete. When that read fails
+ *   load has no alignment, and the agent forgets an `AlignWafer` that a `FindHome` would complete (also when the write of a
+ *   wafer gets no answer: the DB agent may have written it all the same). When that read fails
  *   although the write is done, the reply is still a `Success`, with the setup of the write's reply (a wafer's `loadId`
  *   null) and, for a wafer, `alignment: null`; the state shows the same, and the next periodic read completes it.
  */
@@ -120,16 +124,24 @@ export class SvtWpAgentNextSetup {
         const checked = await this.requirements.check(this.input(type, context), REQUIRES)
         try {
             const { machineId, sessionId } = this.beforeWrite(type)
-            const reply = await this.write(
-                Machines.MessageType.UpdateWpMachineLoadedWafer,
-                {
-                    wpMachineId: machineId,
-                    loadedWaferId: waferId,
-                    loadedWaferOrientation: waferId === null ? null : orientation,
-                    sessionId,
-                },
-                checked.userId!,
-            )
+            let reply: SvtWpAgentNextDbReply
+            try {
+                reply = await this.write(
+                    Machines.MessageType.UpdateWpMachineLoadedWafer,
+                    {
+                        wpMachineId: machineId,
+                        loadedWaferId: waferId,
+                        loadedWaferOrientation: waferId === null ? null : orientation,
+                        sessionId,
+                    },
+                    checked.userId!,
+                )
+            }
+            catch (error) {
+                // No answer: the DB agent may have written the load all the same.
+                this.alignments.forget()
+                throw error
+            }
             const written = this.writtenMachineOf(reply)
             // A new load, or an unload: an AlignWafer of the load before is not completed by a FindHome.
             this.alignments.forget()
@@ -152,7 +164,7 @@ export class SvtWpAgentNextSetup {
         }
     }
 
-    /** `SetInstalledProbeCard { probeCardId, orientation }`: `probeCardId` null removes the probe card; the orientation is optional. */
+    /** `SetInstalledProbeCard { probeCardId, orientation }`: `probeCardId` null removes the probe card; the orientation may be null. */
     async setInstalledProbeCard(
         data: Record<string, unknown>,
         context: SvtWpAgentNextRequestContext,

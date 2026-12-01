@@ -352,6 +352,67 @@ describe('the setup in the run of a command (#433: waferLoaded, aligned, the ori
             expect(dbRequests('AddWpAgentWaferAlignment')).toEqual([])
         })
 
+        it('records nothing for a FindHome after an AlignWafer during which the tool ended', async () => {
+            harness.tool.answer = (command) => command === 'FindHome'
+                ? toolSuccess({ message: 'Found home', facts: svtWpAgentNextToolFacts({ projectName: WORK }) })
+                : command === 'AlignWafer'
+                    ? toolSuccess({ message: 'Wafer aligned', facts: svtWpAgentNextToolFacts({ projectName: ALIGN }) })
+                    : undefined
+            await harness.send({ command: 'AlignWafer', params: { align_die_col: 2, align_die_row: 3 } })
+            expect(harness.alignments.remembered).not.toBeNull()
+            harness.tool.answer = (command) => command === 'FindHome'
+                ? toolSuccess({ message: 'Found home', facts: svtWpAgentNextToolFacts({ projectName: WORK }) })
+                : undefined
+            const cut = harness.send({ command: 'AlignWafer', params: { align_die_col: 2, align_die_row: 3 } })
+            await vi.waitFor(() => expect(harness.tool.waiting.map(({ command }) => command)).toEqual(['AlignWafer']))
+
+            harness.tool.end()
+            expect(failure(await cut))
+                .toMatchObject({ code: 503, message: expect.stringMatching(/^The tool ended during AlignWafer: /) as unknown })
+            harness.tool.ready()
+
+            expect(harness.alignments.remembered).toBeNull()
+            expect(data(await harness.send({ command: 'FindHome' })).warnings).toEqual([])
+            expect(dbRequests('AddWpAgentWaferAlignment')).toEqual([])
+        })
+
+        it('forgets an AlignWafer after an InitProbing that succeeded: a FindHome records nothing of the older one', async () => {
+            const project = (command: string) => command === 'AlignWafer' ? 'old_align' : WORK
+            harness.tool.answer = (command) => command === 'InitProbing'
+                ? toolSuccess(initProbingResult())
+                : toolSuccess({ message: command, facts: svtWpAgentNextToolFacts({ projectName: project(command) }) })
+            await harness.send({ command: 'AlignWafer', params: { align_die_col: 7, align_die_row: 7 } })
+            expect(harness.alignments.remembered).toMatchObject({ die: { col: 7, row: 7 } })
+
+            expect(data(await harness.send({ command: 'InitProbing', params: { projectName: WORK, alignmentProject: ALIGN } })).warnings)
+                .toEqual([])
+            expect(harness.alignments.remembered).toBeNull()
+            expect(data(await harness.send({ command: 'FindHome' })).warnings).toEqual([])
+
+            // One row, the one of InitProbing: the newest alignment of the load is the one that SENTIO has.
+            expect(dbRequests('AddWpAgentWaferAlignment').map(({ data: sent }) => sent)).toEqual([
+                { wpMachineId: 1, sessionId: 88, projectName: WORK, alignmentProject: ALIGN, alignDieCol: -1, alignDieRow: 1 },
+            ])
+            expect(harness.state.current.alignment).toMatchObject({ alignmentProject: ALIGN, die: { col: -1, row: 1 } })
+        })
+
+        it('forgets an AlignWafer after an InitProbing that failed: it may have aligned again, or broken the alignment', async () => {
+            const project = (command: string) => command === 'AlignWafer' ? ALIGN : WORK
+            harness.tool.answer = (command) => command === 'InitProbing'
+                ? toolError(500, 'InitProbing failed at step 6 of 7 (Align the wafer on die col=-1, row=1): SENTIO refused')
+                : toolSuccess({ message: command, facts: svtWpAgentNextToolFacts({ projectName: project(command) }) })
+            await harness.send({ command: 'AlignWafer', params: { align_die_col: 2, align_die_row: 3 } })
+
+            expect(failure(await harness.send({ command: 'InitProbing', params: { projectName: WORK, alignmentProject: ALIGN } })))
+                .toMatchObject({ code: 500 })
+            harness.tool.waiting.forEach((request) => request.reply(toolSuccess({ message: 'read' })))
+            await harness.flush()
+
+            expect(harness.alignments.remembered).toBeNull()
+            expect(data(await harness.send({ command: 'FindHome' })).warnings).toEqual([])
+            expect(dbRequests('AddWpAgentWaferAlignment')).toEqual([])
+        })
+
         it('records nothing when the load changed between AlignWafer and FindHome', async () => {
             harness.tool.answer = (command) => toolSuccess({
                 message: command,

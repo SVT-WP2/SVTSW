@@ -63,7 +63,9 @@ function integer(value: unknown): number | null {
  *   `AlignWafer` the agent remembers, in memory only, the load, the die (its parameters) and `facts.projectName` of its
  *   reply (the alignment project); `projectName` is `facts.projectName` of the `FindHome` reply. Both in SENTIO's form.
  *   When SENTIO reported no project for one of the two, nothing is written and the reply has a warning. The agent forgets
- *   the `AlignWafer` when the load changes, when an `AlignWafer` fails, and when it restarts.
+ *   the `AlignWafer` when the load changes, when an `AlignWafer` fails, after an `InitProbing` (it aligns again, whatever
+ *   its outcome: a `FindHome` after it must not record the die and the project of the older `AlignWafer`), and when it
+ *   restarts.
  * - **A write that fails** (the DB agent does not answer, or refuses) leaves the command a `Success` and the alignment of
  *   the state as it was (what the DB has); the reply and `lastResult` get `The alignment was not recorded: <reason>.`, and
  *   `The wafer counts as not aligned: run the alignment again.` when the state has no alignment of this load.
@@ -92,14 +94,17 @@ export class SvtWpAgentNextAlignments {
         return this.alignWafer
     }
 
-    /** Forgets the `AlignWafer`: the load changed (`SetLoadedWafer`). */
+    /** Forgets the `AlignWafer`: the load changed, or may have changed (`SetLoadedWafer`). */
     forget(): void {
         this.alignWafer = null
     }
 
-    /** After a tool command that failed (an `Error` of the tool, or the end of the tool during it). */
+    /**
+     * After a tool command that failed (an `Error` of the tool, or the end of the tool during it): an `AlignWafer` or an
+     * `InitProbing` may have left SENTIO with another alignment, so no `FindHome` completes the remembered `AlignWafer`.
+     */
     afterFailure(command: string): void {
-        if (command === SvtWpAgentNextAlignmentCommand.AlignWafer) {
+        if (command === SvtWpAgentNextAlignmentCommand.AlignWafer || command === SvtWpAgentNextAlignmentCommand.InitProbing) {
             this.alignWafer = null
         }
     }
@@ -118,6 +123,8 @@ export class SvtWpAgentNextAlignments {
         const facts = isObject(data['facts']) ? data['facts'] : {}
         switch (command) {
             case SvtWpAgentNextAlignmentCommand.InitProbing: {
+                // InitProbing aligned on its own die and project: an AlignWafer before it is not what SENTIO has now.
+                this.alignWafer = null
                 const die = isObject(data['alignDie']) ? data['alignDie'] : {}
                 const row = {
                     projectName: text(data['projectName']),

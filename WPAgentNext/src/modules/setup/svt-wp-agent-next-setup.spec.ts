@@ -153,12 +153,14 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
         it('refuses a wafer without an orientation and wrong types (400) before the checks, and sends nothing', async () => {
             const cases: [Record<string, unknown>, string][] = [
                 [{ waferId: 24, orientation: null }, 'orientation is required with a wafer: North, East, South or West'],
-                [{ waferId: 24 }, 'orientation is required with a wafer: North, East, South or West'],
                 [{ waferId: 24, orientation: '  ' }, 'orientation is required with a wafer: North, East, South or West'],
                 [{ waferId: '24', orientation: 'West' }, 'waferId must be an integer, or null'],
                 [{ waferId: 2.5, orientation: 'West' }, 'waferId must be an integer, or null'],
                 [{ orientation: 'West' }, 'waferId must be an integer, or null'],
                 [{ waferId: 24, orientation: 5 }, 'orientation must be a text (North, East, South or West), or null'],
+                // The key is required, as in the contract (its value may be null).
+                [{ waferId: 24 }, 'orientation must be a text (North, East, South or West), or null'],
+                [{ waferId: null }, 'orientation must be a text (North, East, South or West), or null'],
             ]
             for (const [data, message] of cases) {
                 expect(failure(await loadWafer(data))).toEqual({ status: 'BadRequest', code: 400, message })
@@ -250,6 +252,38 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
             expect(dbRequests('AddWpAgentWaferAlignment')).toEqual([])
         })
 
+        it('forgets an AlignWafer also when the write of a wafer gets no answer: the DB agent may have written it', async () => {
+            await loadWafer({ waferId: 24, orientation: 'West' })
+            harness.connect()
+            harness.tool.answer = (command) => toolSuccess({
+                message: command,
+                facts: svtWpAgentNextToolFacts({ projectName: command === 'AlignWafer' ? ALIGN : WORK }),
+            })
+            success(await harness.send({ command: 'AlignWafer', params: { align_die_col: 1, align_die_row: 1 } }))
+            harness.db.answer(LOAD, () => Promise.reject(new Error('The DB agent did not answer within 2000 ms')))
+
+            expect(failure(await loadWafer({ waferId: 25, orientation: 'West' }))).toMatchObject({ code: 503 })
+
+            expect(harness.alignments.remembered).toBeNull()
+            success(await harness.send({ command: 'FindHome' }))
+            expect(dbRequests('AddWpAgentWaferAlignment')).toEqual([])
+        })
+
+        it('keeps an AlignWafer when the DB agent refuses the write: the load did not change', async () => {
+            await loadWafer({ waferId: 24, orientation: 'West' })
+            harness.connect()
+            harness.tool.answer = (command) => toolSuccess({
+                message: command,
+                facts: svtWpAgentNextToolFacts({ projectName: command === 'AlignWafer' ? ALIGN : WORK }),
+            })
+            success(await harness.send({ command: 'AlignWafer', params: { align_die_col: 1, align_die_row: 1 } }))
+            harness.db.missingWafers.add(999)
+
+            expect(failure(await loadWafer({ waferId: 999, orientation: 'West' }))).toMatchObject({ code: 400 })
+
+            expect(harness.alignments.remembered).toMatchObject({ loadId: 700 })
+        })
+
         it('answers 503 while the DB agent is away: the last read failed, or the write gets no answer', async () => {
             harness.db.ready = false
             await harness.readDb()
@@ -305,7 +339,7 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
 
         beforeEach(() => make(EXPERT))
 
-        it('installs a probe card (the orientation is optional) and removes it, also when none is installed', async () => {
+        it('installs a probe card (the orientation may be null) and removes it, also when none is installed', async () => {
             expect(success(await installProbeCard({ probeCardId: 3, orientation: 'West' }, EXPERT)))
                 .toEqual({ setup: { wafer: null, probeCard: { id: 3, orientation: 'West' } } })
             expect(dbRequests(INSTALL)).toEqual([{
@@ -314,7 +348,7 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
             }])
             expect(harness.state.current.setup?.probeCard).toEqual({ id: 3, orientation: 'West' })
 
-            expect(success(await installProbeCard({ probeCardId: 4 }, EXPERT)))
+            expect(success(await installProbeCard({ probeCardId: 4, orientation: null }, EXPERT)))
                 .toEqual({ setup: { wafer: null, probeCard: { id: 4, orientation: null } } })
             expect(success(await installProbeCard({ probeCardId: null, orientation: 'West' }, EXPERT)))
                 .toEqual({ setup: { wafer: null, probeCard: null } })
@@ -348,6 +382,17 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
                 .toEqual({ status: 'BadRequest', code: 400, message: 'Probe card 77 does not exist' })
             expect(failure(await installProbeCard({ probeCardId: '3', orientation: null }, EXPERT)))
                 .toEqual({ status: 'BadRequest', code: 400, message: 'probeCardId must be an integer, or null' })
+        })
+
+        it('needs the key orientation, as the contract says (400 without it, also when it removes the probe card)', async () => {
+            for (const data of [{ probeCardId: 3 }, { probeCardId: null }]) {
+                expect(failure(await installProbeCard(data, EXPERT))).toEqual({
+                    status: 'BadRequest',
+                    code: 400,
+                    message: 'orientation must be a text (North, East, South or West), or null',
+                })
+            }
+            expect(dbRequests(INSTALL)).toEqual([])
         })
 
     })
