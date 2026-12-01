@@ -6,17 +6,17 @@ The new agent of one wafer prober: a NestJS service that runs for one WP machine
 [progress](docs/poc/progress.md)).
 
 Today (#432) the agent has its own Kafka layer, answers `GetState`, `GetCommands`, `ExecuteCommand`, `OpenSession`,
-`CloseSession` and `TakeOverSession`, publishes its
-state document on `svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data from the DB
-agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md)) as a child process, `wptool serve`: it keeps it running,
-builds the command list from `wptool describe`, and stops it cleanly. `ExecuteCommand` runs one command at a time
-through it (the operation slot), with the requirement checks of this ticket; the state is the live view of the
-machine: connected or not, the command in progress, the last result, the machine facts with their read time. Every
-request but `GetState` and `GetCommands` needs the header `svt_userId` of a user of the DB agent whose role is high
-enough, and a command that changes the machine needs that user's open session (#432): the session lives in the DB, a
-stop or a restart of the agent closes it, and while one is open the agent reads the machine by itself. It refuses `Initialize` and every command that changes the machine while a listener of the old
-WPAgent for the same machine sends heartbeats on the same broker (#431). Its Kafka contract, written whole for every
-message, is [`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
+`CloseSession` and `TakeOverSession`, publishes its state document on `svt.wp-agent-next.state` every 5 s and after
+every change, and reads the machine's data from the DB agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md))
+as a child process, `wptool serve`: it keeps it running, builds the command list from `wptool describe`, and stops it
+cleanly. `ExecuteCommand` runs one command at a time through it (the operation slot), with the requirement checks; the
+state is the live view of the machine: connected or not, the command in progress, the last result, the machine facts
+with their read time. Every request but `GetState` and `GetCommands` needs the header `svt_userId` of a user of the DB
+agent whose role is high enough, and a command that changes the machine needs that user's open session (#432): the
+session lives in the DB, a stop or a restart of the agent closes it, and while one is open the agent reads the machine
+by itself. It refuses `Initialize` and every command that changes the machine while a listener of the old WPAgent for
+the same machine sends heartbeats on the same broker (#431). Its Kafka contract, written whole for every message, is
+[`svt.wp-agent-next.kafka.yaml`](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml).
 
 The same app has a second entry point, **the mock agent** (#441): it answers the whole contract with a simulated
 machine in memory, for building the BFF and the page without the tool, the DB agent or a prober

@@ -225,9 +225,11 @@ through the DB agent (`OpenWpAgentSession`, `CloseWpAgentSession` of #427). `Svt
 - **The session of the last run**: when the instance becomes active (`onActive` with `first`, or after it gave the
   machine up), the first read that is answered says whether a session is open that this run did not open. If so, the
   service closes it (`CloseWpAgentSession { reason: 'AgentRestart' }`, no header), again with every read until it
-  worked; meanwhile the state shows no session and the three messages answer 503. A return within 30 s (the consumer of
-  requests restarted, #431) checks nothing: the session is this run's own. A standby instance reads nothing and closes
-  nothing.
+  worked; meanwhile the state shows no session and the three messages answer 503. On an activation after the machine
+  was given up, the state drops the session it had (another instance may have closed it, or opened its own) until that
+  first read is answered, and the three messages answer 503 as before the first read. A return within 30 s (the consumer
+  of requests restarted, #431) checks nothing: the session is this run's own. A standby instance reads nothing and
+  closes nothing.
 - **The stop**: `closeAtStop(keptMachine)`, called by the lifecycle (below): when the instance kept the machine, the
   session messages that write end first, then the open session (or the one of the last run) is closed with
   `AgentRestart` and no header; at most 3 s in all, and a failure is logged.

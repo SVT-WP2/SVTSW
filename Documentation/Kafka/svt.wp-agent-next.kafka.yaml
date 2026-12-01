@@ -193,8 +193,10 @@ info:
       first read of the DB that is answered when the agent becomes active shows the session that was left open: the agent
       closes it the same way, again with every read until it worked; meanwhile the state shows no session and the three
       session messages answer `Unavailable`, `The agent is closing the session of its last run: try again`. Only the
-      active agent closes; a session that it opened in this run is never closed that way. An agent that crashed and is
-      not started again leaves its session open: start it, or close the session in the DB agent by hand
+      active agent closes; a session that it opened in this run is never closed that way. An agent that becomes active
+      again after it gave the machine up (standby, or not active again within 30 s) shows no session until a read of the
+      DB is answered, and the three session messages answer `Unavailable` as before the first read. An agent that crashed
+      and is not started again leaves its session open: start it, or close the session in the DB agent by hand
       (`WPAgentNext/docs/messages.md`).
     - **The DB agent is away**: the three session messages answer `Unavailable`; the commands inside an open session keep
       running.
@@ -407,8 +409,9 @@ paths:
         Needs `svt_userId` (role `User` or higher; `user`, `role`). `process` is 1 to 50 characters after trimming
         (`Manual` when absent), else `BadRequest`, `process must be a text of 1 to 50 characters` (before the checks). Then,
         in this order: the session of the last run is being closed: `Unavailable`, `The agent is closing the session of its
-        last run: try again`; the machine was never read from the DB, or the DB agent does not answer: `Unavailable`, `The
-        DB agent does not answer: <reason>` (or `The DB agent answered <status>: <message>`); the DB has no record of the
+        last run: try again`; the machine was never read from the DB (or not since the agent became active again, see
+        "Sessions"), or the DB agent does not answer: `Unavailable`, `The DB agent does not answer: <reason>` (or `The DB
+        agent answered <status>: <message>`); the DB has no record of the
         machine: `NotFound`, `The DB has no WP machine named <name>`. Then by the session of the state: the sender's own is
         returned as it is (nothing is written, `process` does not change); another user's is `Locked`, `The machine is
         held by <name> (<process>) since <time>`; with none, the DB agent opens one for the sender
@@ -1224,8 +1227,9 @@ components:
           description: >-
             The last copy of the machine facts that the tool read, with the time of the read, or `null` when they were never
             read (from #430): the `data.facts` of a `Success` (`after` the command), or of a read of the agent's own (`after:
-            ShowStatus`): after a failed command, during a session, and when a session opens (#432). A reply without facts (`GetChuckPosition`, `GetChuckXY`,
-            `Disconnect`, an `Error`) keeps the copy. A fact that was not read is `null`, and its reason is in `errors`.
+            ShowStatus`): after a failed command, during a session, and when a session opens (#432). A reply without facts
+            (`GetChuckPosition`, `GetChuckXY`, `Disconnect`, an `Error`) keeps the copy. A fact that was not read is `null`,
+            and its reason is in `errors`.
           required: [readAt, after, x, y, z, chuckZPositionState, currentWorkingArea, cameraMountPoint, waferMapDiePosition, dieIndex, totalDiesNumber, projectName, errors]
           properties:
             readAt:

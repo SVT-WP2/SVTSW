@@ -363,7 +363,9 @@ fixes:
   the session, then takes the slot with `SvtWpAgentNextRequirements.takeIdle(type)` (no `await` in between).
 - **The session of the last run** is checked at the first activation, and also when the instance is active again after
   it gave the machine up (standby, or not active again within 30 s); not after a return within 30 s (#431). A session
-  that this run opened is never closed that way.
+  that this run opened is never closed that way. On such a later activation the state drops the session that it had
+  (another instance may have closed it since) until the first read is answered, and the three messages answer 503 as
+  before the first read (the review).
 - **The stop** waits for a session message that writes (within the 3 s), then closes the session of the state, or the
   one of the last run that is still being closed. Only an instance that kept the machine (`keepsMachine` as the stop
   began) closes anything.
@@ -816,6 +818,26 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     data, userId)`, `readDb()` (the periodic read), `dbRequests(...types)`. The fake DB client follows the session
     rules of #427 (`sessions`, `openSession(name)`, `machine(name)`), and `holdBack(type)`/`release(type)` keep its
     answers back for the races. `test-e2e/sessions/` drives a real agent with the real tool through a NestJS `ClientKafka`.
+
+- **#432 review.** No must-fix; the fixes are on the branch of [#452](https://github.com/SVT-WP2/SVTSW/pull/452), with
+  the findings in its "Review" section.
+  - **An instance that is active again after it gave the machine up** (standby, or not active again within 30 s) kept
+    the session of its state until its first read of the DB was answered: the `session` check let the old owner's
+    commands through in that time (an `Initialize` could connect for a user whose session another instance had closed),
+    and a `TakeOverSession` closed the other instance's session as `TakenOver`. Now that activation drops the session
+    from the state, and the three messages answer 503 `The DB agent does not answer: the machine was not read from the
+    DB yet` until a read is answered; that read closes a session of the last run, or brings this run's own back.
+  - **Tests**: the case "GetState and GetCommands ignore the header" sent only `GetState`; `TakeOverSession` had no
+    case for "not read yet" (503) and "no record" (404); the read after a new session was checked for the setup, not
+    the alignment. All added.
+  - The deviations of the implementer were judged right (the names, the 503s before the tables, the second refusal, the
+    crossed read, the slot of `TakeOverSession`, the stop, the retry after the period). Left: the 503 `The DB agent
+    answered <status>: <message>` after two refused opens says what the DB agent said, not what to do next (#430's text
+    of `machineRecord`).
+  - The two questions of the pull request: `operation.userId` and `lastResult.userId` stay `number | null` (never null
+    from the agent since #432; a change of `Shared/` that the BFF and the page use is the owner's call); the 423 of
+    `OpenSession` in the seconds before a read finds the DB agent away is accepted (it is true then: the machine is
+    held; the ticket decides on the session of the state).
 
 ## Facts
 

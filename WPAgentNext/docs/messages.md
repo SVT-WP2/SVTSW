@@ -275,7 +275,7 @@ characters after trimming, `Manual` when absent; else 400 `process must be a tex
 | What | Reply |
 |---|---|
 | the session of the last run is being closed (below) | 503 `The agent is closing the session of its last run: try again` |
-| the machine was never read from the DB, or the last read failed (the DB agent is away) | 503 `The DB agent does not answer: <reason>` (`<reason>` the text of the failed read, or `the machine was not read from the DB yet`); 503 `The DB agent answered <status>: <message>` when it answered another status |
+| the machine was never read from the DB (also: not since the instance became active again after it gave the machine up, below), or the last read failed (the DB agent is away) | 503 `The DB agent does not answer: <reason>` (`<reason>` the text of the failed read, or `the machine was not read from the DB yet`); 503 `The DB agent answered <status>: <message>` when it answered another status |
 | the last read found no record of the machine (`OpenSession`, `TakeOverSession`) | 404 `The DB has no WP machine named <name>` |
 
 So while the DB agent is away the three messages answer 503 (also `OpenSession` of another user), and the commands
@@ -338,7 +338,11 @@ refuse every setup write of the old WPAgent and of today's WP machines page.
   messages answer 503 `The agent is closing the session of its last run: try again`. A session that the agent opened in
   this run is never closed this way, also not after a return within 30 s of its consumer of requests (#431).
 - **Two agents with one machine name**: only the active one closes. A standby instance closes nothing and reads nothing;
-  when it becomes active (the other one ended), the other one's session is a session of the last run.
+  when it becomes active (the other one ended), the other one's session is a session of the last run. An instance that
+  becomes active again after it gave the machine up (standby, or not active again within 30 s) drops the session that
+  its state had: until a read of the DB is answered, the state shows no session, commands get the 423 of `session`, and
+  the three messages answer 503 `The DB agent does not answer: the machine was not read from the DB yet`. A session
+  that this run opened and that is still open then comes back with that read.
 - **An agent that crashed and is not started again leaves its session open.** Start it again (its start closes the
   session), or close the session in the DB agent by hand: send `CloseWpAgentSession` to the DB agent (topic
   `svt.db-agent.request`, as any request of the DB agent, `DbAgentNext/docs/messages.md`) with the data
