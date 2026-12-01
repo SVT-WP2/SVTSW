@@ -179,7 +179,8 @@ WPAgentNext/
 │       └── mock/                   the mock agent: its machine, its memory, its handlers, data/wptool-describe.json
 ├── test/fake-tool/                 the fake tool of the specs: fake-tool.mjs (its commands are listed at its top), describe.json
 ├── test-e2e/                       the specs that need a broker (kafka/, commands/, mock/, old-agent/, tool/)
-├── docs/                           architecture.md, messages.md, mock.md, poc/ (the notes of the proof of concept)
+├── docs/                           architecture.md, messages.md, mock.md, runtime-and-deployment.md, poc/ (the notes of the proof of concept)
+├── Dockerfile  Dockerfile.dockerignore   the image (built from the repository root)
 ├── tsconfig.json  tsconfig.app.json  tsconfig.spec.json
 └── nest-cli.json  webpack.config.js  eslint.config.mjs  vitest.config.ts  vitest.e2e.config.ts  vitest.shared.ts
 ```
@@ -193,4 +194,17 @@ How it works inside: [docs/architecture.md](docs/architecture.md). What it does 
 `master` that touch this folder, `Shared/svt-ts-types`, `WPTool`, `Shared/svt-wp-core` or the workflow: Python 3.12
 and the tool, install, lint, typecheck, unit tests, build (both entry points), then the specs of the Kafka layer, of the
 commands, of the mock, of the guard against the old WPAgent and of the tool against a broker service (one KRaft node on
-`localhost:9185`). The image, its publishing and the deploy come with #434.
+`localhost:9185`). On a pull request it then builds the image and runs the tool in it; on `master` and on a release
+tag it publishes the image and deploys it to dev. Manual builds and deploys: `wp-agent-next-manual.yml`; releases:
+`wp-agent-next-release.yml` ([docs/runtime-and-deployment.md](docs/runtime-and-deployment.md#the-workflows)).
+
+## The image
+
+One Docker image with Node 22, Python 3.12, the agent and the WP tool ([`Dockerfile`](Dockerfile), built from the
+repository root); one compose service per machine. The image, its services, the stop, the health check, the lock
+folder of the tool and the rules for a real machine: [docs/runtime-and-deployment.md](docs/runtime-and-deployment.md).
+The local stack with the agent on the simulator, and with a real machine: [Dev/README.md](../Dev/README.md).
+
+```bash
+docker build -f WPAgentNext/Dockerfile -t svt-wp-agent-next .
+```

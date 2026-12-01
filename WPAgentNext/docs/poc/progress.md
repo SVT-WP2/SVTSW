@@ -17,7 +17,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | in review | [#449](https://github.com/SVT-WP2/SVTSW/pull/449) | the consumer of the old WPAgent's heartbeats, `oldAgent` of the state, the check `noOldAgent`; the connection kept across a restart of the consumer of requests (the owner, 2026-12-01) |
 | [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | in review | [#452](https://github.com/SVT-WP2/SVTSW/pull/452) | the checks `user` (401 without the header), `role`, `session`; `OpenSession`, `CloseSession`, `TakeOverSession` in the DB; the close at the stop and after a crash (`AgentRestart`); the read during a session (`SVT_WP_AGENT_NEXT_MACHINE_READ_MS`) |
 | [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | in review | [#454](https://github.com/SVT-WP2/SVTSW/pull/454) | `SetLoadedWafer`, `SetInstalledProbeCard`; the checks `waferLoaded`, `aligned` (every key has a check now); the orientations of `OpenProject` and `InitProbing`; the alignment record and its warnings |
-| [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
+| [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | in review | | the image (Node 22, Python 3.12, the tool, `tini`), the compose services of dev (`svt-wp-agent-next-wpsim`) and prod (none on), the shared lock folder of the tool, the three workflows, the local stack with the simulator, the mock and a real machine |
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | in review | [#453](https://github.com/SVT-WP2/SVTSW/pull/453) | the page `/wp-machines/details/:wpMachineId`: the clients of the routes and of the stream (with the watch of silence), their mock twins, the page-scoped facade, the header, the session panel, the state panel, the take-over dialog, the Details link of the card |
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | in review | [#455](https://github.com/SVT-WP2/SVTSW/pull/455) | the commands panel built from the command list (groups, reasons, hints, marks, the form of each command), the confirm dialog, the activity panel, the setup dialog (wafer, probe card), `recordSetup`, the mock twin's commands and rules |
@@ -530,13 +530,53 @@ Additions and fixes:
   while the agent is offline stays open, and only a dead one is opened again. The mock twin needs nothing (it never
   goes quiet).
 
+**#434 (N7).** The image, the compose services, the lock folder, the workflows and the local stack are as the ticket
+says. Additions and choices:
+
+- **The image** (`WPAgentNext/Dockerfile`): the runtime stage is `python:3.12-slim-bookworm` with `/usr/local/bin/node`
+  copied from `node:22-bookworm-slim` (both Debian 12, so `node` finds its C library; both versions fixed by the
+  tags). No `npm` in the runtime: the production `node_modules` come from the build stage. `tini` and `procps` from
+  Debian (`pkill`, `ps`); the user `svt`, uid and gid 10001; `/tmp/wptool` with mode `1777`. The health check is
+  `node -e` with `fetch` every 10 s, start period 30 s. About 465 MB.
+- **`WPAgentNext/package.json` got the five version scripts** (`next-major-version` ... `next-snapshot-version`, as
+  `DbAgentNext`): `wp-agent-next-release.yml` runs them. No code of the agent changed.
+- **The service lists are the compose files.** The ticket asked for two lists, one per environment, each in one place;
+  the dev list is needed by `wp-agent-next.yml` and `wp-agent-next-manual.yml`. The deploy jobs read the services from
+  the compose file of the environment (the keys `svt-wp-agent-next-*` that are not commented out, with `sed`), so the
+  compose file is the one list, and a list can never name a service that is commented out. Dev: `svt-wp-agent-next-wpsim`;
+  prod: none (its deploy fails with a message while none is on; the option is hidden anyway).
+- **The lock folder**: on the servers the host folder `/opt/docker/svtsw/wptool-lock` (`type: bind`,
+  `create_host_path: false`), made once per host by an admin with `sudo install -d -m 1777 ...`; a missing folder stops
+  only the agent's container (`bind source path does not exist`). On the local stack the named volume
+  `svt-wptool-lock--local`, which compose makes and which takes the `1777` of the image's folder.
+- **The local stack** (`Dev/docker-compose.swtsw.yml`): `svt-db-agent-next` (built from `DbAgentNext/Dockerfile`, with
+  `DB_SCHEMA` in `Dev/.env.example`) replaces the C++ `svt-db-agent`. The mock (`svt-wp-agent-next-mock`, machine
+  `WPMIT` record 1 of the example data by default) and a third service that the ticket did not name,
+  `svt-wp-agent-next-machine` (a real machine, `SVT_WP_AGENT_NEXT_TOOL_MOCK=false`, the name from `WP_AGENT_NEXT_MACHINE`,
+  default `WPMIT`), are behind the compose profiles `mock` and `real-machine`: a plain `up` does not start them, naming
+  the service does. So a mock and a real agent of one name are never started together by accident (A22). The three
+  share the image `svt-wp-agent-next:local`.
+- **`wp-agent.yml`**: the tag filter got `'!svt-wp-agent-next-*'`, and the `if` of `docker-registry-create--release` and
+  of the commented `deploy-dev--release` got `&& !startsWith(github.ref, 'refs/tags/svt-wp-agent-next-')`. Nothing else.
+- **The block of WPMIT** names one more condition than the ticket: the old WPAgent of WPMIT is stopped (A16).
+- **`Environment/deploy-service.sh` did not change.** Checked: the service `svt-wp-agent-next-wpsim` gives
+  `SVT_WP_AGENT_NEXT_WPSIM_VERSION` and the container `svt.wp-agent-next-wpsim--dev` (the name of its block); the
+  retired service `svt-wp-agent` is matched by its exact name, so its clean-up never touches the new services; the
+  template line is added to `versions.env` at the first deploy; the agent answers `/health` within seconds, far below
+  the 180 s of `--wait`.
+- **Left**: the `sessionTimeout` of the DB client's consumer (the nit of the #428 review: 30 s by kafkajs's default, so
+  after a broker restart the DB client can send again only after about 38 s). The deployment does not need it; it is a
+  change of the agent's code for a ticket of its own.
+- **Not changed**: the code of the agent, the contract and the mock (no behaviour changed), `WPTool/`, `WPAgent/`,
+  `Environment/deploy-service.sh`.
+
 ## Notes for later tickets
 
 What a ticket learned that a later one needs: a name that was chosen, a helper that exists, a trap.
 
 - **Known when the plan was written (29 Nov 2026).** The tickets were written from the code of `405-wp-tool` at `95a857c5`. At that commit `ShowStatus` needs no connection, and the tool connects for `call` only when a command needs it. The run of the tool on the real prober had not happened yet.
 - **The record of WPMIT.** Its `hostName` on the servers holds only a part of the host name, because the old system service adds a prefix. The new agent uses a record as it is. So the PoC run uses a record in the local database of the local stack, and the records of the servers stay as they are ([#434](https://github.com/SVT-WP2/SVTSW/issues/434), [#438](https://github.com/SVT-WP2/SVTSW/issues/438)).
-- **`Dev/docker-compose.swtsw.yml`** still built the old C++ DB agent when the plan was written ([#434](https://github.com/SVT-WP2/SVTSW/issues/434)).
+- **`Dev/docker-compose.swtsw.yml`** still built the old C++ DB agent when the plan was written ([#434](https://github.com/SVT-WP2/SVTSW/issues/434)). (Done in #434: it builds `svt-db-agent-next` now.)
 - **#427: the DB agent's messages for the WP agent.** The behaviour is `DbAgentNext/docs/messages.md` §3.19, the
   contract the tag *WP Agent* of `Documentation/Kafka/svt.db-agent-next.kafka.yaml`.
   - Types: `SvtDbAgentKafkaWpAgent` in `svt-ts-types/kafka` (`MessageType`, the message and reply classes,
@@ -1087,6 +1127,48 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     row (the ticket's list; the owner may want the `AlignWafer` forgotten after a `FindHome` that recorded it);
     2. a key without a check: the agent starts and refuses with 500 (A15; the spec fails first); 3. the code follows
     the contract (above): the schema and `Shared/` were right.
+  - **The owner's answers of 2026-12-01 on [#454](https://github.com/SVT-WP2/SVTSW/pull/454)**: (1) a second
+    `FindHome` after the same `AlignWafer` records one more alignment row: kept as it is; (2) any `InitProbing` forgets
+    the remembered `AlignWafer` (the review's rule): accepted.
+
+- **#434: the image and the deployment.** Where things are:
+  [runtime-and-deployment.md](../runtime-and-deployment.md) (the image, the variables, the services, the stop, the
+  health check, the workflows, the lock folder, one agent per real machine), `WPAgentNext/Dockerfile`,
+  `Environment/README.md` ("WPAgentNext: one service per WP machine"), `Dev/README.md` ("The WP agent on the
+  simulator", "The WP agent with a real machine").
+  - **#438: how a person starts the local stack.** All from `Dev/`, after `Copy-Item .env.example .env` and a
+    `SVT_UI_AUTH_SECRET` of their own: `docker compose -f docker-compose.kafka-local.yml up -d`, then
+    `docker compose -f docker-compose.postgres.yml up -d`; `npm ci` and `npm run db:restore` in `DbAgentNext/` (it
+    replaces the database `svt_sw_db`); `docker compose -f docker-compose.swtsw.yml up -d --build svt-db-agent-next`;
+    the first Admin by hand (`npm run auth:hash-password` in `UI/`, then the `INSERT` in
+    `docker exec -it postgres-db--local psql -U postgres -d svt_sw_db`); `up -d --build svt-wp-agent-next-wpsim`
+    (the simulator) and `up -d --build svt-ui`; <http://localhost:7575/app>, log in, make the users of the roles
+    `User`, `Expert`, `Developer` and the record `WPSIM` (host `simulator`, port `35555`) on the admin pages; the page of
+    `WPSIM`. **With the mock** instead of the simulator: `up -d --build svt-wp-agent-next-mock` (serves `WPMIT`, record 1
+    of the example data). **With the real machine**: every other agent of the machine stopped (the old WPAgent's
+    service and listeners, the mock of the same name), the record of the local database with the real host name and
+    port (typed into the local UI only), the checks of `Test-NetConnection` and from inside the container, then
+    `up -d --build svt-wp-agent-next-machine` (name from `WP_AGENT_NEXT_MACHINE`, default `WPMIT`), or `npm start` in
+    `WPAgentNext/` with `SVT_WP_AGENT_NEXT_MACHINE_NAME` and `SVT_WP_AGENT_NEXT_TOOL_MOCK=false` when the container
+    does not reach the machine. Step 8 of `Dev/README.md` has the values that work on the simulator.
+  - **#438: until #437 is merged** the page has no command forms and no setup dialogs: the setup and the commands go as
+    messages on `svt.wp-agent-next.request` (the Kafka UI of the local stack can send them, with the header
+    `svt_userId`).
+  - **#438: the stop gives the machine back.** `docker compose -f docker-compose.swtsw.yml stop <service>` gives the
+    agent 45 s; `docker stop` without `-t 45` gives 10 s (enough on the simulator, not for a tool that hangs).
+  - **The roll-out on the servers after the merge into `master`** (the owner's): the admin makes the lock folder
+    (`sudo install -d -m 1777 /opt/docker/svtsw/wptool-lock`) before the first deploy; an Admin creates the record
+    `WPSIM` in the dev database; the package `ghcr.io/svt-wp2/svt-wp-agent-next` is private like the others (the
+    pull login of the host covers it). The first deploy adds `SVT_WP_AGENT_NEXT_WPSIM_VERSION=dev` to `versions.env`.
+    Open point 3 (a service for the real machine) is unchanged: its block is commented out in both environments.
+  - **What else is wrong in `Dev/`** (found here, not changed): the old `wp-agent` service starts a mock listener
+    (`MOCK_LOCAL`) with every plain `up`; `Dev/db-example/README.md` does not list `backup-prod-2026-11-22.dump`, the
+    dump that `npm run db:restore` uses; the services of `docker-compose.swtsw.yml` have no restart policy, so a DB
+    agent that starts before a new broker is ready ends (`This server does not host this topic-partition`) and must be
+    started again; the example data's record `WPMIT` holds a part of a host name (the old system service's form), so
+    the real-machine run changes it in the local database.
+  - **Tests**: no new spec. The image was checked by hand (the commands and outputs are in the pull request); CI's
+    `docker-build` runs `wptool --version` and `describe` in it.
 
 - **#437: the commands, the activity and the setup.** Where things are: [UI/docs/ARCHITECTURE.md §11 "The page of a
   machine"](../../../UI/docs/ARCHITECTURE.md#the-page-of-a-machine); in `UI/libs/epic-ui/shared/wp/main/src/`: the
@@ -1244,6 +1326,29 @@ What was learned on the machine, or from a library, that the simulator or the pl
   without `sessionId` while the session was open got `BadRequest`, `Wafer probe machine <id> is held by session <n>: the
   change must carry its sessionId`; after a stop and a start the setup and the alignment came back from the DB, and the
   session was closed `AgentRestart`. The steps took 12 s in all.
+
+- **The image on a laptop** (#434, Docker Desktop 27.3, compose 2.29): Python 3.12.16, Node 22.23.5, 465 MB.
+  `python3 -m wptool --version` gives `wp-tool 0.1.0 (tool contract 0.1)`; `describe` 32 commands, the same JSON as
+  the mock's copy; a `run` file `Initialize`, `MoveChuckSeparation`, `OpenProject` of `ER2_MOSAIX_Vertical_V0_NotchW_ArrowW`
+  (West, West), `MoveChuckRowColumn label=SEG1` moved to col 0, row 1 (the die maps of the shared package are found).
+- **Measured with the agent in its container** (#434, the simulator, the DB agent of the branch, a private broker):
+  the container was `healthy` within 15 s of its start; the steps of step 8 of `Dev/README.md` took 5 to 61 ms each;
+  `pkill -KILL` of the tool: a new run of the tool after 1 s, no zombie; `docker compose stop` with a session open and
+  the tool connected: 10 s from `SIGTERM` to the end (the consumer left in about 5 s, then the session closed
+  `AgentRestart` and `The tool ended (exit code 0)`), exit code 143; a standby instance served from the second in
+  which the active one left. The first start of the agent on a broker that was still starting: it said so, tried again
+  every 5 s and came up by itself (A15).
+- **Exit code 143** of a clean stop (#434): NestJS's shutdown hook ends the process with the signal again after the
+  hooks ran, so `node` and `tini` end with 128 + 15. A `SIGKILL` after the grace time would be 137.
+- **`create_host_path: false`** (#434, compose 2.29): `docker compose config` prints it as `bind: {}`; the daemon then
+  refuses a missing source with `invalid mount config for type "bind": bind source path does not exist`, and creates
+  nothing.
+- **The tool on its simulator takes no lock** (`wptool run --help`: "--mock: no TCP connection, no lock"); the lock
+  folder matters for a real machine, or for `WPTOOL_TEST_MACHINE=sim-over-tcp`.
+- **Windows, Git Bash and Docker** (#434): Git Bash turns an argument `/opt/...` into `C:\Program Files\Git\opt\...`
+  (`docker run -v /opt:...` then fails with `mkdir C:\Program Files\Git\opt: Access is denied`): set
+  `MSYS_NO_PATHCONV=1`, or use PowerShell. A KRaft `CLUSTER_ID` must be 22 characters of base64url (16 bytes); one of
+  23 characters made the broker of a copy of the local stack restart without end, with no error in its log.
 
 ## Open points
 

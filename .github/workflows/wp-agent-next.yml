@@ -1,13 +1,29 @@
 name: WPAgent Next
 
-# CI for svt-wp-agent-next, the NestJS agent of one wafer probe machine
-# (WPAgentNext/, a standalone app with its own package.json and lockfile),
-# modelled on db-agent-next.yml. Only the job `ci` for now: the image, its
-# publishing and the deploy come with #434.
+# Automatic CI/build/deploy for svt-wp-agent-next, the NestJS agent of one wafer
+# probe machine (WPAgentNext/, a standalone app with its own package.json and
+# lockfile), modelled on db-agent-next.yml. Manual ops (one-off build, deploy to
+# dev) live in wp-agent-next-manual.yml, releases in wp-agent-next-release.yml.
 #
 # The app also compiles the contract types of Shared/svt-ts-types (path
-# aliases of WPAgentNext/tsconfig.json), and its tool spec runs the WP tool
-# (WPTool/, with Shared/svt-wp-core), so the path filter covers them all.
+# aliases of WPAgentNext/tsconfig.json), and the image holds the WP tool
+# (WPTool/, with Shared/svt-wp-core), so the path filter covers them all: a
+# change of the tool builds a new image of the agent. The image builds with the
+# repository root as context (WPAgentNext/Dockerfile).
+#
+# One image, one compose service per WP machine (svt-wp-agent-next-<machine>).
+# A deploy deploys every svt-wp-agent-next-* service of the environment's
+# compose file that is not commented out (Environment/<Env>/docker-compose-
+# svtsw-<env>.yml): that file is the one list of the services of each
+# environment, so a deploy never names a service that is off. Dev has the
+# simulator, svt-wp-agent-next-wpsim; prod has none yet (its deploy is in
+# wp-agent-next-manual.yml, off).
+#
+# Release commits (svt-wp-agent-next@<version>, pushed to master by
+# WPAgent Next :: Release) are a no-op here: every master-push job skips them,
+# because the release image is built straight from the svt-wp-agent-next-* tag
+# (docker-registry-create--release), not from the commit. The tags of the old
+# agent (svt-wp-agent-<version>, wp-agent.yml) do not match this filter.
 on:
   push:
     branches:
@@ -18,6 +34,8 @@ on:
       - 'WPTool/**'
       - 'Shared/svt-wp-core/**'
       - '.github/workflows/wp-agent-next.yml'
+    tags:
+      - 'svt-wp-agent-next-*'
   pull_request:
     paths:
       - 'WPAgentNext/**'
@@ -28,9 +46,12 @@ on:
 
 concurrency:
   group: wp-agent-next-${{ github.ref }}
+  # Cancel old PR runs only. On master a new run waits, so it never stops a deploy.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: svt-wp2/svt-wp-agent-next
   # package.json `engines`: ^22.17.0 || >=24; '22' resolves to the latest 22.x.
   NODE_VERSION: '22'
 
@@ -45,8 +66,14 @@ jobs:
   # Dev/docker-compose.e2e.yml and of ui-e2e.yml). The tool spec
   # (test-e2e/tool/) runs `python -m wptool serve --mock`: Python 3.12 and the
   # tool are installed for it; with CI set it fails when it cannot start the
-  # tool, instead of being skipped.
+  # tool, instead of being skipped. Runs on PRs and on normal master pushes;
+  # skipped on release commits and on tags (the release image builds straight
+  # from the tag in docker-registry-create--release).
   ci:
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master'
+          && !startsWith(github.event.head_commit.message, 'svt-wp-agent-next@'))
     runs-on: ubuntu-latest
     # A tool process that never ends must not hold a runner for 6 hours.
     timeout-minutes: 30
@@ -101,3 +128,191 @@ jobs:
       - run: npm run e2e
         env:
           SVT_WP_AGENT_NEXT_E2E_KAFKA: '1'
+
+  # Pull requests only: build the image the way master will, without pushing,
+  # and run the tool in it, so a broken Dockerfile or a tool that does not
+  # install is caught before merge. Shares the build cache with the push jobs.
+  docker-build:
+    if: github.event_name == 'pull_request'
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: WPAgentNext/Dockerfile
+          push: false
+          # Into the local image store, for the checks below.
+          load: true
+          tags: svt-wp-agent-next:ci
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+          cache-from: type=gha,scope=wp-agent-next
+          cache-to: type=gha,mode=max,scope=wp-agent-next
+      - name: The tool in the image
+        run: |
+          set -euo pipefail
+          docker run --rm svt-wp-agent-next:ci python3 -m wptool --version
+          docker run --rm svt-wp-agent-next:ci python3 -m wptool describe > "${RUNNER_TEMP}/describe.json"
+          jq -e '.commands | length > 0' "${RUNNER_TEMP}/describe.json" > /dev/null
+          echo "wptool describe: $(jq '.commands | length' "${RUNNER_TEMP}/describe.json") commands"
+
+  # Runtime image build + push for dev. Master push only; skipped on release
+  # commits (that image is built from the tag below).
+  docker-registry-create:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master'
+      && !startsWith(github.event.head_commit.message, 'svt-wp-agent-next@')
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.vars.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        run: echo "short_sha=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: WPAgentNext/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.short_sha }}
+          cache-from: type=gha,scope=wp-agent-next
+          cache-to: type=gha,mode=max,scope=wp-agent-next
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:dev
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
+
+  # Runtime image build + push for release. Tag pushes only. Builds straight
+  # from the tag (no CI gate, mirroring db-agent-next.yml). Publishes
+  # :<version>, plus :latest only for stable (non-SNAPSHOT) releases.
+  docker-registry-create--release:
+    if: startsWith(github.ref, 'refs/tags/svt-wp-agent-next-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        # Strip the `svt-wp-agent-next-` prefix so the image tag matches the
+        # semver (svt-wp-agent-next-1.2.3 -> 1.2.3). Stable releases also
+        # publish :latest; SNAPSHOT releases do not.
+        run: |
+          TAG="${GITHUB_REF#refs/tags/svt-wp-agent-next-}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAG}"
+          if ! echo "$TAG" | grep -qi "SNAPSHOT"; then
+            TAGS="${TAGS}"$'\n'"${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+          fi
+          {
+            echo "tags<<EOF"
+            echo "$TAGS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: WPAgentNext/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha,scope=wp-agent-next
+          cache-to: type=gha,mode=max,scope=wp-agent-next
+          tags: ${{ steps.vars.outputs.tags }}
+
+  # Deploys pin the image version in /opt/docker/svtsw/dev/versions.env and
+  # recreate ONLY the service being deployed inside the svt-svtsw--dev compose
+  # project (see Environment/README.md), one service of the dev list after the
+  # other. A deploy stops the agent: its session is closed and the tool gives
+  # the machine back; a person takes control and connects again
+  # (WPAgentNext/docs/runtime-and-deployment.md).
+  deploy-dev:
+    # Same guard as docker-registry-create: don't deploy version-bump commits.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master'
+      && !startsWith(github.event.head_commit.message, 'svt-wp-agent-next@')
+    needs: docker-registry-create
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-wp-agent-next-* services to dev
+        # Override the workflow-level `defaults.run.working-directory: WPAgentNext`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          IMAGE_TAG: ${{ needs.docker-registry-create.outputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The services that are on: the uncommented svt-wp-agent-next-* keys of the compose file.
+          SERVICES="$(sed -n 's/^  \(svt-wp-agent-next-[a-z0-9-]*\):[[:space:]]*$/\1/p' Environment/Dev/docker-compose-svtsw-dev.yml)"
+          if [ -z "${SERVICES}" ]; then
+            echo "No svt-wp-agent-next-* service is on in docker-compose-svtsw-dev.yml: nothing to deploy."
+            exit 0
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh dev "${service}" "${IMAGE_TAG}"
+          done
+
+  # Auto-deploy a release image to dev as soon as it's built. Runs on every
+  # svt-wp-agent-next-* tag (any release type), after
+  # docker-registry-create--release has pushed the image. Deploys the
+  # release-versioned image (svt-wp-agent-next:<version>) to every service of
+  # the dev list, replacing whatever the master-push deploy-dev last pinned.
+  deploy-dev--release:
+    if: startsWith(github.ref, 'refs/tags/svt-wp-agent-next-')
+    needs: docker-registry-create--release
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-wp-agent-next-* services to dev
+        # Override the workflow-level `defaults.run.working-directory: WPAgentNext`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF#refs/tags/svt-wp-agent-next-}"
+          # The services that are on: the uncommented svt-wp-agent-next-* keys of the compose file.
+          SERVICES="$(sed -n 's/^  \(svt-wp-agent-next-[a-z0-9-]*\):[[:space:]]*$/\1/p' Environment/Dev/docker-compose-svtsw-dev.yml)"
+          if [ -z "${SERVICES}" ]; then
+            echo "No svt-wp-agent-next-* service is on in docker-compose-svtsw-dev.yml: nothing to deploy."
+            exit 0
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh dev "${service}" "${VERSION}"
+          done

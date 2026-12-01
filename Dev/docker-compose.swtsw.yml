@@ -1,11 +1,14 @@
 services:
-  svt-db-agent:
-    container_name: svt.db-agent
+  # The DB agent: svt-db-agent-next, the NestJS app DbAgentNext/ (the C++ DbAgent/ is frozen and is not
+  # started here any more). It applies its database migrations at each start.
+  svt-db-agent-next:
+    container_name: svt.db-agent-next
     build:
-      context: ../DbAgent
-      dockerfile: Dockerfile
+      # The repository root: the image also compiles Shared/ (see DbAgentNext/Dockerfile).
+      context: ..
+      dockerfile: DbAgentNext/Dockerfile
       args:
-        VERSION: dev
+        APP_VERSION: local
     # Lets DB_HOST=host.docker.internal reach a native Postgres (needed on Linux).
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -18,8 +21,11 @@ services:
       - "SVT_DB_AGENT_DB_USER=${DB_USER:-postgres}"
       - "SVT_DB_AGENT_DB_PASS=${DB_PASS:-postgres}"
       - "SVT_DB_AGENT_DB_NAME=${DB_NAME:-svt_sw_db}"
+      - "SVT_DB_AGENT_DB_SCHEMA=${DB_SCHEMA:-main}"
       - "SVT_DB_AGENT_KAFKA_SERVER=${KAFKA_SERVER:-kafka}"
       - "SVT_DB_AGENT_KAFKA_PORT=${KAFKA_PORT:-9084}"
+      - "SVT_DB_AGENT_LOGGER_TERM_VERBOSITY=${DB_AGENT_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
     networks:
       - svt-network--local
 
@@ -29,6 +35,85 @@ services:
       context: ../WPAgent
       dockerfile: Dockerfile
     #   docker compose run wp-agent listen --config=configs/ProbeConfigCERN_DEV.json
+    networks:
+      - svt-network--local
+
+  # WPAgentNext, the new agent of a WP machine (WPAgentNext/, README.md "The WP agent on the simulator"):
+  # the agent with the WP tool on its simulator, for the machine record WPSIM of your database. It drives
+  # no machine. One image for the three services below: WPAgentNext/Dockerfile.
+  svt-wp-agent-next-wpsim:
+    container_name: svt.wp-agent-next-wpsim
+    image: svt-wp-agent-next:local
+    build:
+      # The repository root: the image also compiles Shared/ and installs WPTool/ (see WPAgentNext/Dockerfile).
+      context: ..
+      dockerfile: WPAgentNext/Dockerfile
+      args:
+        APP_VERSION: local
+    # On a stop the agent closes its session and lets the tool give the machine back: up to 35 s.
+    stop_grace_period: 45s
+    volumes:
+      # The lock folder of the tool, shared by every agent container of this computer.
+      - wptool-lock:/tmp/wptool
+    environment:
+      - "SVT_WP_AGENT_NEXT_MACHINE_NAME=WPSIM"
+      - "SVT_WP_AGENT_NEXT_TOOL_MOCK=true"
+      - "SVT_WP_AGENT_NEXT_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
+      # true: the test commands of the tool (_Wait, _Sim). Local only: never set in Environment/.
+      - "SVT_WP_AGENT_NEXT_TOOL_TESTING=${WP_AGENT_NEXT_TOOL_TESTING:-false}"
+      - "SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY=${WP_AGENT_NEXT_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
+    networks:
+      - svt-network--local
+
+  # The mock agent (WPAgentNext/docs/mock.md): a simulated machine with its sessions, setup and users in
+  # memory; no tool, no prober, and it reads and writes nothing in the DB. The quickest way to give the
+  # page of the UI an agent. Not started by a plain `up`: name it (`up -d --build svt-wp-agent-next-mock`).
+  # It serves a machine of your database, by its name and the id of its record (defaults: WPMIT, id 1, of
+  # the example data of db-example/). Never with the same name as a real agent on this broker.
+  svt-wp-agent-next-mock:
+    container_name: svt.wp-agent-next-mock
+    image: svt-wp-agent-next:local
+    build:
+      context: ..
+      dockerfile: WPAgentNext/Dockerfile
+      args:
+        APP_VERSION: local
+    profiles:
+      - mock
+    command: ["node", "main.mock.js"]
+    environment:
+      - "SVT_WP_AGENT_NEXT_MACHINE_NAME=${WP_AGENT_NEXT_MOCK_MACHINE:-WPMIT}"
+      - "SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID=${WP_AGENT_NEXT_MOCK_MACHINE_ID:-1}"
+      - "SVT_WP_AGENT_NEXT_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
+      - "SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY=${WP_AGENT_NEXT_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
+    networks:
+      - svt-network--local
+
+  # The agent of a real machine, for the PoC run (README.md, "The WP agent with a real machine"): the
+  # tool connects to the host name and port of the machine record of your LOCAL database, when a person
+  # sends Initialize. Not started by a plain `up`: name it (`up -d --build svt-wp-agent-next-machine`).
+  # Stop every other agent of that machine first (the old WPAgent's listeners, an agent of the servers).
+  svt-wp-agent-next-machine:
+    container_name: svt.wp-agent-next-machine
+    image: svt-wp-agent-next:local
+    build:
+      context: ..
+      dockerfile: WPAgentNext/Dockerfile
+      args:
+        APP_VERSION: local
+    profiles:
+      - real-machine
+    stop_grace_period: 45s
+    volumes:
+      - wptool-lock:/tmp/wptool
+    environment:
+      - "SVT_WP_AGENT_NEXT_MACHINE_NAME=${WP_AGENT_NEXT_MACHINE:-WPMIT}"
+      - "SVT_WP_AGENT_NEXT_TOOL_MOCK=false"
+      - "SVT_WP_AGENT_NEXT_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
+      - "SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY=${WP_AGENT_NEXT_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
     networks:
       - svt-network--local
 
@@ -49,6 +134,12 @@ services:
       - "${UI_PORT:-7575}:${UI_PORT:-7575}"
     networks:
       - svt-network--local
+
+volumes:
+  # The lock folder of the WP tool (/tmp/wptool in every agent container): two agents of this computer
+  # never drive one machine.
+  wptool-lock:
+    name: svt-wptool-lock--local
 
 networks:
   svt-network--local:

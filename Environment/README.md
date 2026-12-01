@@ -10,7 +10,7 @@ as systemd services on the same host:
 | Stack | Compose file | systemd unit | Contents |
 | ----- | ------------ | ------------ | -------- |
 | kafka | `docker-compose-kafka-<env>.yml` | `svt.kafka--<env>.service` | Kafka broker (KRaft) + Kafka UI; **owns** the `svt-network--<env>` network |
-| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next` and one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now) (join the network as `external`) |
+| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next`, one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now), and one `svt-wp-agent-next-<machine>` per WP machine of the new agent (dev: the simulator; the real machine commented out in both) (join the network as `external`) |
 
 On the server each environment is one self-contained folder:
 
@@ -179,6 +179,78 @@ environment:
 
 To go back to the old agent, set `hostName` to `cern.ch` again before you start it.
 
+## WPAgentNext: one service per WP machine
+
+The new agent of a WP machine ([`WPAgentNext/`](../WPAgentNext/README.md), the proof of concept
+[#425](https://github.com/SVT-WP2/SVTSW/issues/425)) runs side by side with WPAgent. How it runs, stops and is
+deployed: [`WPAgentNext/docs/runtime-and-deployment.md`](../WPAgentNext/docs/runtime-and-deployment.md).
+
+- One image, `ghcr.io/svt-wp2/svt-wp-agent-next` (the agent and the WP tool, Node 22 and Python 3.12), and one
+  compose service per machine, `svt-wp-agent-next-<machine in lower case>`, with its version line
+  `SVT_WP_AGENT_NEXT_<MACHINE>_VERSION` in `versions.env`. `SVT_WP_AGENT_NEXT_MACHINE_NAME` is the `name` of the
+  `WaferProbeMachine` record; the agent reads the address of the machine from the DB agent at every connect, so a
+  changed record needs no restart. A started agent never connects by itself: it connects when a person sends
+  `Initialize` on the page of the machine in the UI.
+- **Dev: `svt-wp-agent-next-wpsim` is on.** The tool runs on its simulator (`SVT_WP_AGENT_NEXT_TOOL_MOCK=true`) and
+  drives no machine: it lets people try the page of the UI on the dev server. It needs a record named `WPSIM` in the
+  dev database. Create it once, as an Admin, in the UI: **Admin → General → WP Machines → Create New**, name `WPSIM`,
+  any serial number, host name and port (for example `simulator` and `35555`: the simulator connects to nothing), and
+  any location, connection type, software and vendor. Without the record the agent runs and says that the machine has
+  no record.
+- **Dev and prod: `svt-wp-agent-next-wpmit` (the real machine) is commented out**, with the conditions to switch it on
+  in the comment above it: the run of [#438](https://github.com/SVT-WP2/SVTSW/issues/438) is done, the people who own
+  the machine agree, no other agent service of WPMIT is on in the other environment, and the old agent of WPMIT is
+  stopped. Prod has no simulator service; its deploy option (`deploy-prod--manual` of `wp-agent-next-manual.yml`) is
+  hidden while prod has no service, and needs a release (`WPAgent Next :: Release`) before the first prod deploy.
+- **Deploys**: a push to `master` that changes `WPAgentNext/`, `WPTool/` or the shared code builds the image and
+  deploys it to every `svt-wp-agent-next-*` service of the dev compose file that is not commented out
+  (`wp-agent-next.yml`); a release tag `svt-wp-agent-next-<version>` deploys the release image to dev. Manual deploys:
+  `WPAgent Next :: Manual`. A deploy stops the agent: its session is closed and the tool gives the machine back; a
+  person takes control and connects again. The service has `stop_grace_period: 45s` (a stop takes up to about 35 s).
+- `SVT_WP_AGENT_NEXT_LOG_VERBOSITY` in `.env` sets the log of every agent service (optional, `STANDARD`).
+  `SVT_WP_AGENT_NEXT_TOOL_TESTING` is never set here: the test commands of the tool are for the local stack only.
+
+To add a machine: create its `WaferProbeMachine` record in the DB of the environment, copy a block of the compose file
+and change the service, the container, the version variable (twice) and the machine name, and add the version line
+to `versions.env.example`. The workflows need no change.
+
+### The lock folder of the WP tool
+
+The tool takes a lock file per machine in `/tmp/wptool/`, so that two tools never drive one machine. Every agent
+container of the host, in both environments, mounts **one host folder** there: `/opt/docker/svtsw/wptool-lock`. A
+second `Initialize` of the same machine from another container then answers `409 ... is used by another wptool`. An
+admin makes the folder once per host, **before the first deploy of a `master` that has the WPAgentNext services**
+(while it is missing, the containers of the agent do not start: `bind source path does not exist`; the other services
+are not touched):
+
+```bash
+sudo install -d -m 1777 /opt/docker/svtsw/wptool-lock
+```
+
+Mode `1777`: the user of the image (uid 10001) makes its lock files there, and only their maker can remove them. The
+folder is not under `/tmp`, so it is there again after a reboot.
+
+### One agent per real machine
+
+Two rules that the software does not see:
+
+- **Dev and prod are two brokers on one host, and one prober.** The new agent's check for the old WPAgent sees the
+  heartbeats of its own broker only, and a dev agent and a prod agent of one machine do not see each other (the lock
+  folder above stops the second `Initialize` on this host). So a real machine has **one agent service on the host, in
+  dev or in prod, never in both**, and its old agent (the system service, every listener) is stopped first.
+- **One service per machine name on a broker.** A second agent with the same name waits as standby and takes over when
+  the first one stops; two are a mistake of configuration.
+
+### Switching WPMIT to WPAgentNext
+
+WPAgentNext (`svt-wp-agent-next-wpmit`) connects to `hostName` as the record has it, as the containerised WPAgent
+does, so the `WPMIT` record must hold the full host name of the machine first: the steps of
+[Switching WPMIT from the old agent](#switching-wpmit-from-the-old-agent) apply, with `svt-wp-agent-next-wpmit` as the
+service that is switched on. Do it only with the conditions above, and stop every other agent of WPMIT first: the old
+system service, every listener, an agent of the other environment, and an agent on a laptop of the PoC run. The PoC
+run itself ([#438](https://github.com/SVT-WP2/SVTSW/issues/438)) changes no record here: it uses a record of the local
+database of the local stack ([Dev/README.md](../Dev/README.md), "The WP agent with a real machine").
+
 ## The two DB agent services
 
 The DB agent is developed as the NestJS app `DbAgentNext/` (docs in
@@ -228,7 +300,10 @@ sudo cp .env.example /opt/docker/svtsw/dev/.env
 sudo chmod 600 /opt/docker/svtsw/dev/.env
 sudoedit /opt/docker/svtsw/dev/.env
 
-# 3. systemd units
+# 3. The lock folder of the WP tool, shared by the agent containers of dev and prod (once per host)
+sudo install -d -m 1777 /opt/docker/svtsw/wptool-lock
+
+# 4. systemd units
 sudo cp svt.kafka--dev.service svt.svtsw--dev.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now svt.kafka--dev.service
@@ -240,7 +315,7 @@ For **prod**, first replace the bootstrap `latest` tags in
 want running.
 
 > **Registry credentials (once per host):** the app packages
-> (`ghcr.io/svt-wp2/svt-ui`, `svt-db-agent`, `svt-db-agent-next`) are private. Install a long-lived
+> (`ghcr.io/svt-wp2/svt-ui`, `svt-db-agent`, `svt-db-agent-next`, `svt-wp-agent-next`) are private. Install a long-lived
 > pull login for root — a classic PAT with only `read:packages` (ideally on a
 > service account): `sudo docker login ghcr.io -u <account>` (paste the PAT at
 > the password prompt). The systemd units' boot-time pulls use it. CI deploys

@@ -26,6 +26,10 @@ npm run pre-pull-request   # lint + typecheck + unit tests — run this before o
 SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e   # the specs on the e2e broker on 9185 (.env.test): the agent, the mock, the real tool
 ```
 
+```bash
+docker build -f WPAgentNext/Dockerfile -t svt-wp-agent-next .   # from the repository root: the image (docs/runtime-and-deployment.md)
+```
+
 ## Code style
 
 The rules of `../DbAgentNext` (and of the UI workspace), enforced by this folder's `eslint.config.mjs`: 4-space indent,

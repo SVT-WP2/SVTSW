@@ -1,0 +1,33 @@
+# Ignore file of WPAgentNext/Dockerfile (BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile).
+# The build context is the repository root: send WPAgentNext/, Shared/svt-ts-types/, Shared/svt-wp-core/ and WPTool/
+# only, and of them only what the build of the agent and the install of the tool read.
+*
+!WPAgentNext
+!Shared/svt-ts-types
+!Shared/svt-wp-core
+!WPTool
+
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/*.egg-info
+**/.env*
+
+WPAgentNext/dist
+WPAgentNext/coverage
+WPAgentNext/docs
+WPAgentNext/test
+WPAgentNext/test-e2e
+WPAgentNext/**/*.spec.ts
+WPAgentNext/**/*.md
+Shared/svt-ts-types/**/*.md
+
+# The tool: its package and its README.md (pyproject.toml names it: the install fails without it).
+WPTool/tests
+WPTool/e2e
+WPTool/docs
+WPTool/examples
+WPTool/build
+Shared/svt-wp-core/tests
+Shared/svt-wp-core/build

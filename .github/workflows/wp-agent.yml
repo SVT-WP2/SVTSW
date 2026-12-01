@@ -22,6 +22,8 @@ on:
       - '.github/workflows/wp-agent.yml'
     tags:
       - 'svt-wp-agent-*'
+      # The tags of the new agent (svt-wp-agent-next-<version>, wp-agent-next.yml) are not this agent's.
+      - '!svt-wp-agent-next-*'
   pull_request:
     paths:
       - 'WPAgent/**'
@@ -126,7 +128,9 @@ jobs:
   # from the tag (no test/build gate, mirroring ui.yml / db-agent.yml).
   # Publishes :<version>, plus :latest only for stable (non-SNAPSHOT) releases.
   docker-registry-create--release:
-    if: startsWith(github.ref, 'refs/tags/svt-wp-agent-')
+    if: >-
+      startsWith(github.ref, 'refs/tags/svt-wp-agent-')
+      && !startsWith(github.ref, 'refs/tags/svt-wp-agent-next-')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -216,7 +220,9 @@ jobs:
   # release-versioned image (svt-wp-agent:<version>), replacing whatever the
   # master-push deploy-dev last pinned for the service.
   # deploy-dev--release:
-  #   if: startsWith(github.ref, 'refs/tags/svt-wp-agent-')
+  #   if: >-
+  #     startsWith(github.ref, 'refs/tags/svt-wp-agent-')
+  #     && !startsWith(github.ref, 'refs/tags/svt-wp-agent-next-')
   #   needs: docker-registry-create--release
   #   runs-on: self-hosted
   #   environment: dev
