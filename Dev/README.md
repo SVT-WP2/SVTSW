@@ -370,13 +370,17 @@ Tear down in reverse order (apps and DB first, Kafka last, since Kafka owns the
 network):
 
 ```powershell
-docker compose -f docker-compose.swtsw.yml down
+docker compose -f docker-compose.swtsw.yml --profile mock --profile real-machine down
 docker compose -f docker-compose.postgres.yml down
 docker compose -f docker-compose.kafka-local.yml down
 
 # add -v to also delete the volumes (wipes Kafka + Postgres data):
 docker compose -f docker-compose.kafka-local.yml down -v
 ```
+
+The two `--profile` options make `down` remove the containers of the mock and of the real-machine agent too: a plain
+`down` leaves the container of a service that is behind a profile. `down` stops each agent with its 45 s, so the tool
+gives the machine back.
 
 ## Adding your service to the stack
 
