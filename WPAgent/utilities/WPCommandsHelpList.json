@@ -435,6 +435,14 @@
     "execution_time": "1-2 hours (all dies)"
   },
 
+  "FlatfieldCalibration": {
+    "description": "Sequence (sequencer/FlatfieldCalibration.yaml): illumination flatfield of a wafer in the open project (BrightnessCorrection without OpenProject / InitProbing): wafer centre, 5x5 tiles, flatfield model. Output Imaging/<wafer>/CALIBRATION_COLOR/flatfield.npy, used by every LEC stitch of that wafer.",
+    "category": "Imaging",
+    "data": {"wafer": {"required": true, "type": "string", "description": "Wafer name, e.g. L3W15 (same as the imaging)"}},
+    "example": "python main.py send FlatfieldCalibration --data='{\"wafer\":\"L3W15\"}'",
+    "execution_time": "2-5 minutes"
+  },
+
   "LECTopographyER2": {
     "description": "Sequence (sequencer/LECTopography_ER2.yaml): MeasureLECTopographyDie on every die of the ER2 babyMOSAIX and MOSAIX projects.",
     "category": "Contacting",

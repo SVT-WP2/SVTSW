@@ -118,6 +118,7 @@ COMMAND_ROUTER = {
     "TakeImageL0_1-3":    _yaml_command("TakeImageL0_1-3", "sequencer/TakeImageL0_1-3.yaml"),
     "TakeImageL0_2-4":    _yaml_command("TakeImageL0_2-4", "sequencer/TakeImageL0_2-4.yaml"),
     "BrightnessCorrection":    _yaml_command("BrightnessCorrection", "sequencer/BrightnessCorrection.yaml"),
+    "FlatfieldCalibration":    _yaml_command("FlatfieldCalibration", "sequencer/FlatfieldCalibration.yaml"),
     "TakeImageLECDie":    _yaml_command("TakeImageLECDie", "sequencer/TakeImageLECDie.yaml"),
     "NeedleOffsetMeasure":    _yaml_command("NeedleOffsetMeasure", "sequencer/NeedleOffsetMeasure.yaml"),
     "MoveToPadTarget":    _yaml_command("MoveToPadTarget", "sequencer/MoveToPadTarget.yaml"),

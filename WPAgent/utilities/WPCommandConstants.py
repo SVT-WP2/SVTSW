@@ -86,6 +86,7 @@ SEQUENCE_COMMANDS: set[str] = {
     "TakeImageL0_1-3",
     "TakeImageL0_2-4",
     "BrightnessCorrection",
+    "FlatfieldCalibration",
     "TakeImageLECDie",
     "NeedleOffsetMeasure",
     "MoveToPadTarget",
