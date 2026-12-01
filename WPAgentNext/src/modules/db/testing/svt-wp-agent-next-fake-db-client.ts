@@ -32,14 +32,23 @@ export type SvtWpAgentNextFakeDbAnswer = (request: SvtWpAgentNextFakeDbRequest) 
  * listeners of `onReady`, as the real client does when its consumer gets its partition. The machines that
  * `GetWpMachineOperatingData` knows are set with {@link setMachine}, the users that `GetAllUsers` knows with
  * {@link setUser}; any other type is answered by {@link answer}, else `BadRequest Unknown request type`.
+ *
+ * The sessions (#432) follow the rules of the DB agent (#427, `DbAgentNext/docs/messages.md` §3.19), with its texts:
+ * `OpenWpAgentSession` needs the header, opens one session per machine, and with `takeOver` closes the open one
+ * (`TakenOver`) in the same step; `CloseWpAgentSession` closes the open session only. Every session that the fake
+ * opened or closed is in {@link sessions}. A function of {@link answer} for these types replaces the rules.
  */
 export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
 
     readonly requests: SvtWpAgentNextFakeDbRequest[] = []
+    /** The sessions that the fake opened or closed, as the DB has them now (an open one has `closedAt: null`). */
+    readonly sessions: EpicWpAgentSession[] = []
+    private nextSessionId = 100
     private readyNow = true
     private readonly machines = new Map<string, EpicWpMachineOperatingData>()
     private readonly users = new Map<number, EpicUser>()
     private readonly answers = new Map<string, SvtWpAgentNextFakeDbAnswer>()
+    private readonly heldBack = new Map<string, (() => void)[]>()
 
     /** False: every request rejects with `The DB client is not ready`. */
     get ready(): boolean {
@@ -68,6 +77,17 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         }
     }
 
+    /** The operating data of a machine by its name, as the fake has it now (a copy), or `null`. */
+    machine(name: string): EpicWpMachineOperatingData | null {
+        const data = this.machines.get(name.toLowerCase())
+        return data ? structuredClone(data) : null
+    }
+
+    /** The open session of a machine by its name, as the fake has it now (a copy), or `null`. */
+    openSession(name: string): EpicWpAgentSession | null {
+        return this.machine(name)?.session ?? null
+    }
+
     /** A user that `GetAllUsers` gives (by the filter `ids`, or all of them); `removeUser` takes it away. */
     setUser(user: EpicUser): void {
         this.users.set(user.id, structuredClone(user))
@@ -82,6 +102,30 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         this.answers.set(type, answer)
     }
 
+    /**
+     * Requests of this type wait (the DB agent is slow) until {@link release}, then get the answer that they would have
+     * got then: the rules of the fake act at that moment, as the DB agent does when it handles the request.
+     */
+    holdBack(type: string): void {
+        if (!this.heldBack.has(type)) {
+            this.heldBack.set(type, [])
+        }
+    }
+
+    /** Answers the requests of this type that were held back, in their order, and holds back no more. */
+    release(type: string): void {
+        const waiting = this.heldBack.get(type) ?? []
+        this.heldBack.delete(type)
+        for (const answer of waiting) {
+            answer()
+        }
+    }
+
+    /** The number of requests of this type that wait for {@link release}. */
+    heldBackCount(type: string): number {
+        return this.heldBack.get(type)?.length ?? 0
+    }
+
     /** Requests of this type never get a reply (as a DB agent that hangs; the real client would time out). */
     hang(type: string): void {
         this.answers.set(type, () => new Promise<never>(() => undefined))
@@ -93,6 +137,19 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         if (!this.ready) {
             return Promise.reject(new Error(SVT_WP_AGENT_NEXT_DB_NOT_READY))
         }
+        const waiting = this.heldBack.get(type)
+        if (waiting) {
+            return new Promise<SvtWpAgentNextDbReply>((resolve, reject) => {
+                waiting.push(() => {
+                    this.answerNow(request).then(resolve, reject)
+                })
+            })
+        }
+        return this.answerNow(request)
+    }
+
+    private answerNow(request: SvtWpAgentNextFakeDbRequest): Promise<SvtWpAgentNextDbReply> {
+        const { type, data } = request
         const answer = this.answers.get(type)
         if (answer) {
             try {
@@ -109,6 +166,12 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
                 ? dbReply(`${type}Reply`, EpicKafkaReplyStatus.Success, { entity: structuredClone(machine) })
                 : dbReply(`${type}Reply`, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine '${name}' not found`))
         }
+        if (type === SvtDbAgentKafkaWpAgent.MessageType.OpenWpAgentSession) {
+            return Promise.resolve(this.open(request))
+        }
+        if (type === SvtDbAgentKafkaWpAgent.MessageType.CloseWpAgentSession) {
+            return Promise.resolve(this.close(request))
+        }
         if (type === SvtDbAgentKafkaUsers.MessageType.GetAllUsers) {
             const ids = (data['filter'] as { ids?: number[] } | undefined)?.ids
             const items = [...this.users.values()].filter(({ id }) => !ids || ids.includes(id)).sort((a, b) => a.id - b.id)
@@ -116,6 +179,86 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
             return Promise.resolve(dbReply(`${type}Reply`, EpicKafkaReplyStatus.Success, page))
         }
         return Promise.resolve(dbReply(`${type}Reply`, EpicKafkaReplyStatus.BadRequest, null, `Unknown request type: ${type}`))
+    }
+
+    private open({ type, data, options }: SvtWpAgentNextFakeDbRequest): SvtWpAgentNextDbReply {
+        const replyType = `${type}Reply`
+        if (options.userId === undefined) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, `${type} needs the header svt_userId`)
+        }
+        const id = data['wpMachineId']
+        const process = typeof data['process'] === 'string' ? data['process'].trim() : ''
+        if (!Number.isInteger(id) || process.length < 1 || process.length > 50) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, 'The data of the request is wrong')
+        }
+        const machine = this.machineById(id as number)
+        if (!machine) {
+            return dbReply(replyType, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine ${String(id)} not found`)
+        }
+        const now = new Date().toISOString()
+        if (machine.session) {
+            if (data['takeOver'] !== true) {
+                return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null,
+                    `Wafer probe machine ${String(id)} is held by session ${machine.session.id}`)
+            }
+            this.keep({ ...machine.session, closedAt: now, closeReason: 'TakenOver', closedByUserId: options.userId })
+        }
+        const session: EpicWpAgentSession = {
+            id: this.nextSessionId++,
+            wpMachineId: id as number,
+            userId: options.userId,
+            process,
+            openedAt: now,
+            closedAt: null,
+            closeReason: null,
+            closedByUserId: null,
+        }
+        machine.session = { ...session }
+        this.keep(session)
+        return dbReply(replyType, EpicKafkaReplyStatus.Success, { entity: { ...session } })
+    }
+
+    private close({ type, data, options }: SvtWpAgentNextFakeDbRequest): SvtWpAgentNextDbReply {
+        const replyType = `${type}Reply`
+        const id = data['wpMachineId']
+        const sessionId = data['sessionId']
+        const reason = data['reason']
+        if (!Number.isInteger(id) || !Number.isInteger(sessionId) || (reason !== 'Closed' && reason !== 'AgentRestart')) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null, 'The data of the request is wrong')
+        }
+        const machine = this.machineById(id as number)
+        if (!machine) {
+            return dbReply(replyType, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine ${String(id)} not found`)
+        }
+        const open = machine.session
+        if (!open || open.id !== sessionId) {
+            return dbReply(replyType, EpicKafkaReplyStatus.BadRequest, null,
+                `Session ${String(sessionId)} is not the open session of wafer probe machine ${String(id)}`)
+        }
+        const closed: EpicWpAgentSession = {
+            ...open,
+            closedAt: new Date().toISOString(),
+            closeReason: reason,
+            closedByUserId: options.userId ?? null,
+        }
+        machine.session = null
+        this.keep(closed)
+        return dbReply(replyType, EpicKafkaReplyStatus.Success, { entity: { ...closed } })
+    }
+
+    private machineById(id: number): EpicWpMachineOperatingData | null {
+        return [...this.machines.values()].find(({ machine }) => machine.id === id) ?? null
+    }
+
+    /** Puts a session into {@link sessions}, or replaces the one with its id. */
+    private keep(session: EpicWpAgentSession): void {
+        const index = this.sessions.findIndex(({ id }) => id === session.id)
+        if (index < 0) {
+            this.sessions.push({ ...session })
+        }
+        else {
+            this.sessions[index] = { ...session }
+        }
     }
 
 }

@@ -26,8 +26,19 @@ envelope, the statuses, the headers, the schemas) is the contract,
    `<type> → <status> in <n> ms user=<id, -, or invalid> [<correlation id>]`, never a raw value of the request.
 
 The header `svt_userId` is read (its text, `null` for a header without text, nothing when it is missing) and handed to
-the handler. For `ExecuteCommand` a header that is there must name a user that exists; a request without it runs with
-no user (#430, [below](#6-executecommand)). The role comes with #432.
+the handler. Every message but `GetState` and `GetCommands` needs it, and checks the user and the role (#432; the texts
+are in [§6](#6-executecommand), `user` and `role`). `GetState` and `GetCommands` ignore it, also a wrong one.
+
+**The users** (`SvtWpAgentNextUsers`, `src/modules/users/`): the agent reads a user by its id with `GetAllUsers {
+filter: { ids: [id] } }`, **without** the header (the DB agent refuses a request whose header names a user that it does
+not have, and the agent wants the answer "no such user"), and keeps each answer 30 s. No such user: 401. While the DB
+agent does not answer, a user read before counts as it was, however old; one never read is 503. It never logs a name or
+a login. **The roles** are `User` < `Expert` < `Developer` < `Admin` (`isEpicUserRoleAtLeast` of
+`Shared/svt-ts-types`): a command needs its `level` of the command list; `OpenSession`, `CloseSession` and
+`SetLoadedWafer` need `User`, `TakeOverSession` and `SetInstalledProbeCard` `Expert` (`SVT_WP_AGENT_NEXT_MESSAGE_LEVELS`).
+A request never carries a role. **The header is passed on**: the agent's writes to the DB agent for a user (the session
+messages; the setup of #433) carry the same `svt_userId`; its own requests (the periodic read, the reads of users, the
+close of a session at a stop or after a crash) carry none.
 
 ## 2. GetState
 
@@ -77,13 +88,14 @@ What the state holds today:
 |---|---|
 | `wpMachineName`, `agent` | from the configuration and the start (`agent.mock` is `SVT_WP_AGENT_NEXT_TOOL_MOCK`) |
 | `db` | the last read of the DB agent: `ok`, `lastError`, `checkedAt` |
-| `machine`, `setup`, `alignment`, `session` | from the last read that was answered (below); `session.userName` is `null` until #432 |
+| `machine`, `setup`, `alignment` | from the last read that was answered (below) |
+| `session` | the open session (#432, [§7](#7-the-sessions)): what the DB says, from the last read that was answered or the agent's own last write; `userName` is the `name` of the owner, `null` while the agent cannot read it. `null` while the session of the last run is being closed |
 | `oldAgent` | the heartbeats of the old WPAgent for this machine (#431, [below](#6-executecommand), `noOldAgent`): `seenAt` the time the agent got the last one, `active` while it is less than 10 s old. Only a change of `active` makes an event |
 | `tool` | the tool process (#429): `running` once it sent `ready`, its `version` and `startedAt`, `restarts` (the starts after the first), `lastExit` `{ code, signal, at }` after it ended ([architecture](architecture.md#the-tool)) |
 | `connection` | from the `status` events of the tool (#429) and from `Initialize` and `Disconnect` (#430, [below](#6-executecommand)): `connected`, `since` when it turned true, `address` and `port` while connected (what the agent sent with `Initialize`; the simulator's tool reports `mock:0`), `addressChanged` (the record of the last read of the DB has another address, trimmed, or port than the connection), `lastError` (below). The agent sends no `Initialize` by itself |
 | `operation` | the command that runs (#430): set when every check passed, with the `progress` events of the tool; `null` when it ended |
 | `lastResult` | the last command of this run that passed its checks, and `RestartTool` (#430) |
-| `facts` | the copy of the machine facts (#430): the `data.facts` of a `Success` (`after` the command), or of the read after a failed command (`after: ShowStatus`); a reply without facts keeps it |
+| `facts` | the copy of the machine facts (#430): the `data.facts` of a `Success` (`after` the command), or of a read of the agent's own (`after: ShowStatus`: after a failed command, during a session, when a session opens); a reply without facts keeps it |
 | `unmet` | `toolRunning` while the tool does not run; `connected` while it is not connected; `idle` while the operation slot is held (#430); `waferLoaded` while the record has no wafer with a load record; `aligned` while there is no alignment |
 | `hints` | while connected and with facts (#430): `separation` when the copy says the chuck is not in separation (in separation: `In Separation`, or `In Default` with `cameraMountPoint` `OffAxisCamera`, the rule of the tool); `probingArea` when `currentWorkingArea` is not `Probing` |
 
@@ -116,11 +128,13 @@ waits at most `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`:
 
 | Reply | State |
 |---|---|
-| `Success` | `db.ok` true; `machine { id, address: hostName, port: connectionPort }`; `setup.wafer` `{ id: loadedWaferId, orientation: loadedWaferOrientation, loadId: loadedWaferLoadId }` or null; `setup.probeCard` `{ id: installedProbeCardId, orientation: installedProbeCardOrientation }` or null; `alignment { loadId: waferLoadId, alignedAt, projectName, alignmentProject, die: { col: alignDieCol, row: alignDieRow }, userId: alignedByUserId }` or null; `session { id, userId, userName: null, process, openedAt }` or null |
+| `Success` | `db.ok` true; `machine { id, address: hostName, port: connectionPort }`; `setup.wafer` `{ id: loadedWaferId, orientation: loadedWaferOrientation, loadId: loadedWaferLoadId }` or null; `setup.probeCard` `{ id: installedProbeCardId, orientation: installedProbeCardOrientation }` or null; `alignment { loadId: waferLoadId, alignedAt, projectName, alignmentProject, die: { col: alignDieCol, row: alignDieRow }, userId: alignedByUserId }` or null; `session { id, userId, userName, process, openedAt }` or null, as the sessions show it ([§7](#7-the-sessions)) |
 | `NotFound` | `db.ok` true; `machine`, `setup`, `alignment`, `session` null |
 | any other status | `db.ok` false, `db.lastError` `The DB agent answered <status>: <message>`; the rest stays |
 | no reply | `db.ok` false, `db.lastError` `The DB client is not ready` or `The DB agent did not answer within <n> ms`; the rest stays |
 
+A read that was on its way while the agent wrote a session (sent before the write was answered, answered after it was
+sent) puts only `db` and `machine` into the state: its session, setup and alignment may be older than the write (#432).
 `db.checkedAt` is the time of the last attempt. The agent also keeps whether the DB agent ever answered since the start
 (`dbEverRead`): later tickets answer "not read yet" (503) apart from "no record" (404). A changed `hostName` shows in the
 next state, with no restart; the address is kept nowhere else. The check `machineRecord` of `Initialize` (#430) reads
@@ -129,7 +143,7 @@ once more, at that moment, whether the instance is active or not ([below](#6-exe
 ## 6. ExecuteCommand
 
 `{ "type": "ExecuteCommand", "data": { "wpMachineName": "<name>", "command": "<name>", "params": { ... }, "requestId": "<id>" } }`
-with the header `svt_userId` (until #432 a request without it runs with no user: `userId: null`) →
+with the header `svt_userId` →
 `ExecuteCommandReply` with `{ requestId, command, result, warnings }`: `result` is the `data` of the tool's reply (or
 the agent's own for `RestartTool`), `warnings` a list of texts, empty when there are none. The code is in
 `src/modules/commands/pipeline/` ([architecture](architecture.md#the-run-of-a-command)).
@@ -156,18 +170,21 @@ that needs no `await` runs at once, so nothing changes between `session`, `toolR
 
 | Key | Fails with |
 |---|---|
-| `user` | No header: passes with no user (`userId: null` in `operation` and `lastResult`; the owner's answer on #448, until the permissions of #432). A header that is there: 401 `The header svt_userId must be a positive integer` (no user id, up to 2147483647); 401 `Unknown user: <id>` (the DB agent has no such user: `GetAllUsers` with the filter `ids`, by `SvtWpAgentNextUsers`, which keeps a user 30 s); 503 `The DB agent does not answer: the user <id> cannot be checked` (no reply, for a user that was never read; one read before counts as it was) |
+| `user` | 401 `ExecuteCommand needs a user: send the header svt_userId` (no header; the session messages say their own type); 401 `The header svt_userId must be a positive integer` (not a positive integer in plain decimal form up to 2147483647, `^[1-9][0-9]{0,9}$`: an empty value, `0`, `-1`, `1.5`, `01`, `abc`); 401 `Unknown user: <id>` (the DB agent has no such user); 503 `The DB agent does not answer: the user <id> cannot be checked` (no reply, for a user that was never read; one read before counts as it was) |
+| `role` (#432) | 403 `User <id> is switched off` (`isActive` false, whatever the role); 403 `<what> needs the role <level>; user <id> has the role <role>` (`<what>` the command or the message type, `<level>` its level) |
+| `session` (#432) | It reads nothing: the session of the state. 423 `<what> needs a session: take control first (OpenSession)` (none is open); 423 `The machine is held by <name> (<process>) since <time>` (another user's: `<name>` the owner's name, or `user <id>` while the agent cannot read it, `<time>` its `openedAt`). The old owner's next command after a take-over gets the second text |
 | `toolRunning` | 503 `The tool is not running`; after an end of the tool `The tool is not running (it ended: <exit> at <time>): wait until it runs again` |
 | `idle` | 409 `<what> is running since <time>: wait for it to end`. It takes the operation slot in the same step; a check after it that fails frees it |
 | `machineRecord` (`Initialize`) | a read of the DB now (`GetWpMachineOperatingData`), not the copy of the state; its answer changes the state as the periodic read does. 404 `The DB has no WP machine named <name>`; 503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another status); 409 `The record of <name> has no address` (`hostName` empty after trimming, or a port that is not 1 to 65535) |
 | `noOldAgent` (`Initialize`, and every command with `changesMachine`; #431) | It sends nothing: it reads the state and what the consumer of heartbeats knows, in this order: 409 `An old WPAgent listener runs for <name> (heartbeat <n> s ago): stop it first` (`oldAgent.active`: a heartbeat for this machine in the last 10 s); met when the broker has no topic `svt.wp-agent.heartbeat`; 503 `The agent cannot tell yet whether an old WPAgent runs: try again in <n> s` while the consumer of heartbeats has been in its group for less than 6 s, or is not in it (`<n>` is the rest of the 6 s, or 6); else met. Which heartbeat is for this machine, and the consumer: [architecture](architecture.md#the-old-wpagent) |
 | `connected` | 503 `Not connected to the machine: run Initialize first` |
-| `role`, `session`, `waferLoaded`, `aligned` | no check yet: they pass (#432, #433). The agent logs once at its start which keys are not enforced |
+| `waferLoaded`, `aligned` | no check yet: they pass (#433). The agent logs once at its start which keys are not enforced |
+
+So for one command the order is 401 before 403 before 423 before 503 (`toolRunning`) before 409 (`idle`).
 
 **The run** of every command but `RestartTool` (it holds the slot that `idle` took):
 
-1. `operation` is `{ requestId, command, userId, startedAt, progress: null }` (`userId` null without the header): one
-   event.
+1. `operation` is `{ requestId, command, userId, startedAt, progress: null }`: one event.
 2. When a read of the agent's own (below) waits for the tool, the command waits for it, at most until that read is
    30 s old. Then: 503 `The machine does not answer (a read waits since <time>): wait, or send RestartTool`, and the
    command was never sent. When the tool ended meanwhile: the 503 of `toolRunning`, never sent either.
@@ -212,9 +229,14 @@ it: 503 `The tool was restarted during <command>: ...` with the same end. An err
 
 - The read after a failed command (step 7): `ShowStatus`.
 - **The check of the connection**: `ShowStatus { facts: false }` at every tick of the state timer (5 s) while the tool
-  is connected and no session is open (from #432 the read during a session takes over while one is). It sends nothing
-  to SENTIO; the tool closes a dead connection, and its `status` event makes the state say `connected: false` with `The
-  connection to the machine was lost`.
+  is connected and no session is open. It sends nothing to SENTIO; the tool closes a dead connection, and its `status`
+  event makes the state say `connected: false` with `The connection to the machine was lost`.
+- **The read during a session** (#432, A14): while a session is open, the tool is connected and no command runs, the
+  agent reads the machine (`ShowStatus`, `after: ShowStatus`) when its copy of the facts is older than
+  `SVT_WP_AGENT_NEXT_MACHINE_READ_MS` (5000 by default); it looks once a second. A read that failed (it changes nothing
+  but what the tool reports; a lost connection shows through the `status` event) is tried again after that period,
+  not every second. It takes the place of the check of the connection while a session is open. Without a session the
+  agent never reads the machine by itself (but after a failed command).
 - They hold no slot and set no `operation`; none starts while the slot is held, while another one waits for its reply,
   while the tool does not run, or while the instance is not active.
 - One that has no reply after 30 s: `connection.lastError` is `The machine does not answer since <time>` (one event),
@@ -235,16 +257,108 @@ in flight. A command that is in the tool then and connects after it (an `Initial
 end. One `Disconnect` at a time; none once the stop of the tool began (its `Shutdown`, or the end of its input after the
 command in flight, gives the machine back).
 
-## 7. The other messages
+## 7. The sessions
 
-`OpenSession`, `CloseSession`, `TakeOverSession` (#432), `SetLoadedWafer`, `SetInstalledProbeCard` (#433): the
-contract describes them whole; until their ticket the agent answers them `BadRequest` `Unknown request type: <type>`.
-Each ticket adds its section here.
+A session holds the machine (A10; #432): one open session per machine, in the DB (`WpAgentSession`, written with
+`OpenWpAgentSession` and `CloseWpAgentSession` of the DB agent), with an owner and a `process`, and no time limit. A
+command that changes the machine (`session` in its `requires`) needs the sender's open session. A session is not the
+connection: opening or closing one connects and disconnects nothing. The code is `src/modules/sessions/`
+([architecture](architecture.md#the-sessions)).
+
+**The session in the state** is what the DB says: the last read that was answered, or the agent's own last write (the
+agent is the only writer of the sessions of its machine). A write is a state event at once.
+
+**The checks of the three messages**, in this order: `process` (`OpenSession`, `TakeOverSession`: a text of 1 to 50
+characters after trimming, `Manual` when absent; else 400 `process must be a text of 1 to 50 characters`), then
+`user` and `role` (and `idle` for `TakeOverSession`) with the texts of [§6](#6-executecommand), then:
+
+| What | Reply |
+|---|---|
+| the session of the last run is being closed (below) | 503 `The agent is closing the session of its last run: try again` |
+| the machine was never read from the DB (also: not since the instance became active again after it gave the machine up, below), or the last read failed (the DB agent is away) | 503 `The DB agent does not answer: <reason>` (`<reason>` the text of the failed read, or `the machine was not read from the DB yet`); 503 `The DB agent answered <status>: <message>` when it answered another status |
+| the last read found no record of the machine (`OpenSession`, `TakeOverSession`) | 404 `The DB has no WP machine named <name>` |
+
+So while the DB agent is away the three messages answer 503 (also `OpenSession` of another user), and the commands
+inside a session that is open keep running: the check `session` uses the session of the state.
+
+**`OpenSession { process? }`**, role `User`, by the session of the state:
+
+| The machine has | Result |
+|---|---|
+| no open session | `OpenWpAgentSession { wpMachineId, process }` with the sender's header; reply `{ session }` |
+| the sender's own session | reply `{ session }`, the session as it is: nothing is written, `process` does not change |
+| another user's session | 423 `The machine is held by <name> (<process>) since <time>` |
+
+When the DB agent refuses the open (a session was opened in the same moment), the agent reads the DB again and answers
+by the table once more (a second refusal: 503 `The DB agent answered <status>: <message>`). No reply: 503 `The DB
+agent does not answer: <reason>`.
+
+**`TakeOverSession { process? }`**, role `Expert`, not while a command runs (`idle`, 409: the command of the old owner
+ends first):
+
+| The machine has | Result |
+|---|---|
+| no open session | as `OpenSession` |
+| the sender's own session | reply `{ session }`, nothing is written |
+| another user's session | `OpenWpAgentSession { wpMachineId, process, takeOver: true }` with the sender's header: the DB closes the old one (`TakenOver`, `closedByUserId` the sender) and opens the new one in one step; reply `{ session }`, the new one |
+
+**A new session** (both messages): the state has it at once (one event); then the agent reads
+`GetWpMachineOperatingData` once and puts the session, the setup and the alignment of that read into the state (until
+now anybody could change the setup, and the copy can be one period old; from here on the guard of #427 keeps them
+true); then, when the tool is connected, it reads the machine (`ShowStatus`) and waits for it at most 5 s (a SENTIO
+that does not answer keeps the tool waiting up to 900 s; the facts go into the state when they come); then it answers.
+A failure of either read does not fail the message.
+
+**`CloseSession`**, role `User`: no session is open: 409 `No session is open`; another user's: 423 `The machine is held
+by <name> (<process>) since <time>` (they take it over first); then `idle` (409 while a command runs). Then
+`CloseWpAgentSession { wpMachineId, sessionId, reason: 'Closed' }` with the sender's header; reply `{ session }`, the
+closed one; the state shows none. The connection stays as it is. When the DB agent refuses (the session was closed in
+the DB meanwhile), the agent reads the DB again and answers 409 or 423 by what it says.
+
+**The machine is held while a session changes**: `CloseSession` and `TakeOverSession` take the operation slot when
+their checks have passed (no `await` between the last check and the slot), and free it when the DB agent has answered
+(for a new session, after the read of the DB that follows). They set no `operation`; `unmet` has `idle`. A command
+meanwhile gets 409 `<type> is running since <time>: wait for it to end`; after a take-over the old owner's command gets
+the 423 of `session`. `OpenSession` takes no slot.
+
+**A user who was switched off while holding the machine**: the owner's commands and `CloseSession` get 403 (`role`
+comes first), the session stays open, and a user with the role `Expert` or higher ends it with a take-over.
+
+**A stop or a restart of the agent closes the session** (A10): whoever held the machine takes control again, because
+the agent no longer knows what was running; and an open session with no agent behind it would make the guard of #427
+refuse every setup write of the old WPAgent and of today's WP machines page.
+
+- **A clean stop** (the shutdown hook; `docker stop`, Ctrl+C): after the consumer of requests has stopped and before the
+  tool and the client of the DB agent stop, the agent closes its open session with `CloseWpAgentSession { wpMachineId,
+  sessionId, reason: 'AgentRestart' }` and no header (`closedByUserId` null). A session message that writes is let end
+  first. It waits at most 3 s in all, and logs a failure. Only an instance that kept the machine closes anything.
+- **After a crash**: when the instance becomes active (for a single instance, at its start), the first read of the DB
+  that is answered shows the session that was left open, one that this run did not open. The agent closes it the same
+  way (no header), and again with every read until it worked; meanwhile the state shows no session, and the three
+  messages answer 503 `The agent is closing the session of its last run: try again`. A session that the agent opened in
+  this run is never closed this way, also not after a return within 30 s of its consumer of requests (#431).
+- **Two agents with one machine name**: only the active one closes. A standby instance closes nothing and reads nothing;
+  when it becomes active (the other one ended), the other one's session is a session of the last run. An instance that
+  becomes active again after it gave the machine up (standby, or not active again within 30 s) drops the session that
+  its state had: until a read of the DB is answered, the state shows no session, commands get the 423 of `session`, and
+  the three messages answer 503 `The DB agent does not answer: the machine was not read from the DB yet`. A session
+  that this run opened and that is still open then comes back with that read.
+- **An agent that crashed and is not started again leaves its session open.** Start it again (its start closes the
+  session), or close the session in the DB agent by hand: send `CloseWpAgentSession` to the DB agent (topic
+  `svt.db-agent.request`, as any request of the DB agent, `DbAgentNext/docs/messages.md`) with the data
+  `{ "wpMachineId": <machine.id>, "sessionId": <session.id>, "reason": "AgentRestart" }`, the two ids from
+  `GetWpMachineOperatingData { "wpMachineName": "<name>" }` (or from the last state event of the agent). Then
+  `GetWpMachineOperatingData` shows `session: null`.
+
+## 8. The other messages
+
+`SetLoadedWafer`, `SetInstalledProbeCard` (#433): the contract describes them whole; until their ticket the agent
+answers them `BadRequest` `Unknown request type: <type>`. The ticket adds its section here.
 
 The mock agent (#441, [mock.md](mock.md)) answers all eight already, with the texts of those tickets; it is what the BFF
 and the page are built against until the agent answers them.
 
-## 8. Known limits
+## 9. Known limits
 
 - A request produced while no agent of its machine runs, or in the moment of a restart or of a change of the group
   (a second instance joining or leaving), gets no reply: its sender times out.
@@ -259,6 +373,8 @@ and the page are built against until the agent answers them.
   producer that sent again) that reaches the topic only after a restart of the agent, or after the partition went to
   another instance, is run there. The producer of a sender sends again within seconds, so this needs a restart in
   exactly that moment.
+- A session that a crashed agent left open stays open until that agent starts again, or until somebody closes it in
+  the DB agent by hand ([§7](#7-the-sessions)). A session has no time limit and never ends by itself.
 - The first read of the DB at the start: the consumer of requests and the client of the DB agent join their groups at
   the same time. When the instance becomes active before the client can send, that read fails with
   `The DB client is not ready` (one state event says so), and the agent reads again as soon as the client can send.

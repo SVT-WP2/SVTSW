@@ -132,9 +132,10 @@ with a message that names the entry. Use made-up names: the repository is public
   unknown, missing, wrong type, not one of the choices, out of the limits).
 - **Durations:** a command takes 0.3 s; one with `long: true` 5 s; `InitProbing` 1 s per step with a `progress` of each
   (7 steps, 9 when the alignment project is another one); all times `SVT_WP_AGENT_NEXT_MOCK_SPEED`.
-- **Reads:** as the real agent: the facts change with a command, with the read during a session (every period while a
-  session is open, the tool connected and nothing runs), with the read after a command that failed with 409, 500 or
-  503, and with "Read now" (`ShowStatus`).
+- **Reads:** as the real agent: the facts change with a command, with the read during a session (every period of the
+  state while a session is open, the tool connected and nothing runs; the mock does not read
+  `SVT_WP_AGENT_NEXT_MACHINE_READ_MS`, whose default is that period), with the read after a command that failed with
+  409, 500 or 503, and with "Read now" (`ShowStatus`).
 
 ## The test command `_Mock`
 
@@ -170,7 +171,9 @@ For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCom
 - The DB agent: no `GetWpMachineOperatingData` is sent, the read of every period is the mock's memory, and there is no
   machine without a record and no wafer without a load record. The guard of the session (#427) holds because the mock
   checks the session before it writes.
-- A session of the last run: the mock starts with none; nothing is closed with `AgentRestart`.
+- A session of the last run: the mock starts with none; nothing is closed with `AgentRestart`, and the 503 `The agent is
+  closing the session of its last run: try again` never comes. An instance that is active again after it gave the
+  machine up keeps the session of its memory (its memory is its DB), where the agent shows none until it read the DB.
 - Two instances of one machine name work as the real agent's (active and standby), each with its own memory. An instance
   that gives its machine up (it becomes standby, or is not active again within 30 s) keeps its simulated connection (the
   real agent sends `Disconnect`, #430, #431): no other instance shares its machine. A command that reaches the mock is

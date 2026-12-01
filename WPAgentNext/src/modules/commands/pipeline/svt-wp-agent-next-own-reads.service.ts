@@ -14,8 +14,11 @@ import { svtWpAgentNextFactsOf } from './svt-wp-agent-next-facts'
 import { SvtWpAgentNextOperationSlot } from './svt-wp-agent-next-operation-slot.service'
 
 
-/** The two reads of the agent's own of this ticket: the facts after a failed command, and the check of the connection. */
-export type SvtWpAgentNextOwnReadKind = 'facts' | 'connection'
+/**
+ * The reads of the agent's own: the facts after a failed command and the check of the connection (#430), and the read of
+ * the machine during a session (#432).
+ */
+export type SvtWpAgentNextOwnReadKind = 'facts' | 'connection' | 'session'
 
 type OwnRead = {
     kind: SvtWpAgentNextOwnReadKind
@@ -34,7 +37,7 @@ export type SvtWpAgentNextOwnReadWait = { ok: true } | { ok: false; since: strin
 /**
  * The requests that the agent sends the tool by itself (#430): `ShowStatus` to read the facts after a failed command,
  * and `ShowStatus { facts: false }`, the check of the connection (it sends nothing to SENTIO; a dead connection is closed
- * by the tool and shows as `connected: false`). #432 adds the read during a session.
+ * by the tool and shows as `connected: false`); and the read during a session (#432, A14), `ShowStatus`.
  *
  * - They do not hold the operation slot and do not set `operation`; none starts while the slot is held, while another
  *   one waits for its reply, nor while the instance is not active (it may keep the connection for 30 s after its
@@ -43,8 +46,12 @@ export type SvtWpAgentNextOwnReadWait = { ok: true } | { ok: false; since: strin
  * - One that has no reply after `ownReadLimitMs`: `connection.lastError` is `The machine does not answer since <time>`,
  *   until the reply comes (then the text it replaced is back).
  * - **The check of the connection** goes out at every tick of the state timer while the tool is connected and no session
- *   is open (until #432: always while connected), so that the page does not say "connected" for a machine that was
- *   switched off while nobody held it.
+ *   is open, so that the page does not say "connected" for a machine that was switched off while nobody held it.
+ * - **The read during a session** (#432) takes its place while a session is open: once a second ({@link readDuringSession})
+ *   the agent reads the machine when the session is open, the tool connected, nothing runs, and the copy of the facts is
+ *   older than `machineReadMs` (`SVT_WP_AGENT_NEXT_MACHINE_READ_MS`). Without a session the agent never reads the
+ *   machine by itself (but after a failed command). A read that failed is tried again after `machineReadMs`, not every
+ *   second. A session that opens reads the machine once ({@link readAtSessionStart}).
  */
 @Injectable()
 export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdown {
@@ -52,6 +59,9 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
     private readonly logger = new Logger(SvtWpAgentNextOwnReads.name)
     private readonly settings: SvtWpAgentNextCommandSettings
     private pending: OwnRead | null = null
+    private sessionTimer?: NodeJS.Timeout
+    /** `Date.now()` when the last read of the machine (a full `ShowStatus`) was sent: a failed one is not repeated at once. */
+    private lastFullReadAt = 0
 
     constructor(
         private readonly state: SvtWpAgentNextStateService,
@@ -71,9 +81,12 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
 
     onModuleInit(): void {
         this.publisher.onTick(() => this.checkConnection())
+        this.sessionTimer = setInterval(() => this.readDuringSession(), this.settings.sessionReadCheckMs)
+        this.sessionTimer.unref()
     }
 
     onApplicationShutdown(): void {
+        clearInterval(this.sessionTimer)
         clearTimeout(this.pending?.timer)
     }
 
@@ -92,6 +105,46 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
             return false
         }
         return this.start('facts')
+    }
+
+    /**
+     * The read during a session (#432): when a session is open, the tool connected, nothing runs, and the copy of the facts
+     * (and the last read that was sent) is older than `machineReadMs`. Returns whether it was sent. The timer calls it
+     * once a second.
+     */
+    readDuringSession(): boolean {
+        const state = this.state.current
+        if (state.session === null || !state.connection.connected || state.operation !== null) {
+            return false
+        }
+        const readAt = state.facts ? Date.parse(state.facts.readAt) : 0
+        if (Date.now() - Math.max(readAt, this.lastFullReadAt) < this.settings.machineReadMs) {
+            return false
+        }
+        return this.start('session')
+    }
+
+    /**
+     * The read of the machine when a session opens (#432, A14), so that the copy is true from the first moment of the
+     * session: when the tool is connected, after the read that waits now (if one does), one `ShowStatus`. Resolves when
+     * its facts are in the state, or after `sessionStartReadMs` (5 s) at most: a SENTIO that does not answer keeps the
+     * tool waiting, and the message must not wait for it (the facts go into the state when they come). Resolves `false`
+     * when nothing was read in that time; a failure of the read fails nothing.
+     */
+    async readAtSessionStart(): Promise<boolean> {
+        if (!this.state.current.connection.connected) {
+            return false
+        }
+        const deadline = Date.now() + this.settings.sessionStartReadMs
+        const before = this.pending
+        if (before && !(await this.within(before.done, deadline))) {
+            return false
+        }
+        if (!this.start('session')) {
+            return false
+        }
+        const read = this.pending
+        return read ? this.within(read.done, deadline) : false
     }
 
     /**
@@ -119,11 +172,25 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
         return { ok: false, since: new Date(read.startedAt).toISOString() }
     }
 
+    /** Waits for `done` until `deadline` (`Date.now()`); true when it came first. */
+    private async within(done: Promise<void>, deadline: number): Promise<boolean> {
+        let timer: NodeJS.Timeout | undefined
+        const late = new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()))
+        })
+        const result = await Promise.race([done.then(() => true), late])
+        clearTimeout(timer)
+        return result
+    }
+
     private start(kind: SvtWpAgentNextOwnReadKind): boolean {
         if (!this.instance.isActive || this.slot.held || this.pending || !this.tool.running) {
             return false
         }
         const startedAt = Date.now()
+        if (kind !== 'connection') {
+            this.lastFullReadAt = startedAt
+        }
         const reply = this.tool.request('ShowStatus', kind === 'connection' ? { facts: false } : {})
         const read: OwnRead = {
             kind,
@@ -147,7 +214,7 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
         }
         const data = reply.data
         const facts = typeof data === 'object' && data !== null ? (data as Record<string, unknown>)['facts'] : undefined
-        if (read.kind === 'facts' && typeof facts === 'object' && facts !== null) {
+        if (read.kind !== 'connection' && typeof facts === 'object' && facts !== null) {
             this.state.update({ facts: svtWpAgentNextFactsOf(facts, 'ShowStatus') })
         }
     }

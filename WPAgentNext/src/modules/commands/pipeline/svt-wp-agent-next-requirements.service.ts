@@ -7,6 +7,8 @@ import {
     EpicWpAgentReplyStatus,
     EpicWpAgentRequirement,
     EpicWpAgentStateMachine,
+    EpicWpAgentStateSession,
+    isEpicUserRoleAtLeast,
 } from 'svt-ts-types'
 
 import { SvtWpAgentNextConfig } from '../../../config'
@@ -35,9 +37,9 @@ export type SvtWpAgentNextCheckInput = {
 
 /** What the checks found, for the run after them. */
 export type SvtWpAgentNextChecked = {
-    /** The sender, from `user`: `null` for a request without `svt_userId` (until #432), or when no check of `user` ran. */
+    /** The sender, from `user`; `null` only when no check of `user` ran. */
     userId: number | null
-    /** The sender as the DB agent has it, from `user` (#432 checks its role), or `null`. */
+    /** The sender as the DB agent has it, from `user` (`role` checks it), or `null` when no check of `user` ran. */
     user: EpicUser | null
     /** The slot that `idle` took: the run frees it. */
     slot: SvtWpAgentNextSlotHolder | null
@@ -66,10 +68,10 @@ function failure(status: EpicWpAgentReplyStatus, message: string): SvtWpAgentNex
  * a request's `requires` in their order and refuses with the first one that fails. A key without a check passes; the
  * agent says once at its start which keys are not enforced yet.
  *
- * This ticket (#430) registers `user` (a header that is there names a user that exists; a request without it passes
- * with no user, the owner's answer on #448), `toolRunning`, `idle` (it takes the operation slot), `machineRecord` (a read
- * of the DB now) and `connected`. #432 adds the permissions (`role`, and `user` for a request without the header) and
- * `session`; #431 `noOldAgent`; #433 `waferLoaded` and `aligned` ({@link register}).
+ * Registered here: `user` (the header `svt_userId` names a user that the DB agent has), `role` (the user is switched on
+ * and has the level; #432), `session` (the sender owns the open session of the state; #432), `toolRunning`, `idle` (it
+ * takes the operation slot), `machineRecord` (a read of the DB now) and `connected` (#430). #431 registers
+ * `noOldAgent`, #433 `waferLoaded` and `aligned` ({@link register}).
  */
 @Injectable()
 export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
@@ -88,6 +90,8 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
     ) {
         this.machineName = configService.get('machineName', { infer: true })
         this.register(EpicWpAgentRequirement.User, (input, _state, found) => this.checkUser(input, found))
+        this.register(EpicWpAgentRequirement.Role, (input, _state, found) => this.checkRole(input, found))
+        this.register(EpicWpAgentRequirement.Session, (input, state, found) => this.checkSession(input, state, found))
         this.register(EpicWpAgentRequirement.ToolRunning, (_input, state) => this.checkToolRunning(state))
         this.register(EpicWpAgentRequirement.Idle, (input, _state, found) => this.takeSlot(input, found))
         this.register(EpicWpAgentRequirement.MachineRecord, (_input, _state, found) => this.readRecord(found))
@@ -101,7 +105,7 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         return Object.values(EpicWpAgentRequirement).filter((key) => this.checks.has(key))
     }
 
-    /** Sets the check of a key; a later ticket replaces the one of an earlier one (`user` of #432). */
+    /** Sets the check of a key; a later ticket may replace the one of an earlier one. */
     register(key: EpicWpAgentRequirement, check: SvtWpAgentNextCheck): void {
         this.checks.set(key, check)
     }
@@ -110,7 +114,7 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
     onApplicationBootstrap(): void {
         const open = Object.values(EpicWpAgentRequirement).filter((key) => !this.checks.has(key))
         if (open.length) {
-            this.logger.warn(`Not enforced yet (they pass): ${open.join(', ')}; a request without svt_userId runs with no user`)
+            this.logger.warn(`Not enforced yet (they pass): ${open.join(', ')}`)
         }
     }
 
@@ -140,12 +144,25 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         return found
     }
 
-    // THE CHECKS OF #430
+    /**
+     * `idle` for a session message that checks the session itself before it (`CloseSession`, #432): tests and takes the
+     * slot in one step, or throws the 409 of `idle`. The caller frees it.
+     */
+    takeIdle(what: string): SvtWpAgentNextSlotHolder {
+        const found: SvtWpAgentNextChecked = { userId: null, user: null, slot: null, record: null }
+        const refusal = this.takeSlot({ what }, found)
+        if (refusal) {
+            throw refusal
+        }
+        return found.slot!
+    }
+
+    // THE CHECKS
 
     /**
-     * `user`, until #432: a request without the header passes with no user; a header that is there must be a user id of a
-     * user that the DB agent has (401), or one that was read before while the DB agent does not answer (else 503). Only
-     * the read of the user returns a promise.
+     * `user` (#430, #432): the header must be there (401), be a user id (401), and name a user that the DB agent has
+     * (401), or one that was read before while the DB agent does not answer (else 503). Only the read of the user returns
+     * a promise.
      */
     private checkUser(
         input: SvtWpAgentNextCheckInput,
@@ -153,7 +170,7 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
     ): SvtWpAgentNextRequestError | null | Promise<SvtWpAgentNextRequestError | null> {
         const header = input.context.userId
         if (header === undefined) {
-            return null
+            return failure(EpicWpAgentReplyStatus.Unauthorized, TEXT.needsUser(input.type))
         }
         const id = header === null ? null : svtWpAgentNextUserIdOf(header)
         if (id === null) {
@@ -173,6 +190,45 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         })
     }
 
+    /**
+     * `role` (#432, A9): the user that `user` found is switched on, and its role is at least the level of what it sends
+     * (`Admin` is above `Developer`: `isEpicUserRoleAtLeast`, the one order of the roles).
+     */
+    private checkRole(input: SvtWpAgentNextCheckInput, found: SvtWpAgentNextChecked): SvtWpAgentNextRequestError | null {
+        const user = found.user
+        if (!user) {
+            // `user` comes before `role` in every `requires`; without it there is nobody to check.
+            return failure(EpicWpAgentReplyStatus.Unauthorized, TEXT.needsUser(input.type))
+        }
+        if (!user.isActive) {
+            return failure(EpicWpAgentReplyStatus.Forbidden, TEXT.switchedOff(user.id))
+        }
+        if (!isEpicUserRoleAtLeast(user.role, input.level)) {
+            return failure(EpicWpAgentReplyStatus.Forbidden, TEXT.needsRole(input.what, input.level, user.id, String(user.role)))
+        }
+        return null
+    }
+
+    /**
+     * `session` (#432, A10): the sender owns the open session, as the state has it (the last read of the DB, or the last
+     * write of the agent). It reads nothing, so that it runs in one step with `toolRunning` and `idle`; while the DB agent
+     * does not answer, the commands of an open session keep running.
+     */
+    private checkSession(
+        input: SvtWpAgentNextCheckInput,
+        state: Readonly<SvtWpAgentNextStateBody>,
+        found: SvtWpAgentNextChecked,
+    ): SvtWpAgentNextRequestError | null {
+        const session = state.session
+        if (!session) {
+            return failure(EpicWpAgentReplyStatus.Locked, TEXT.needsSession(input.what))
+        }
+        if (session.userId !== found.userId) {
+            return failure(EpicWpAgentReplyStatus.Locked, svtWpAgentNextHeldBy(session))
+        }
+        return null
+    }
+
     private checkToolRunning(state: Readonly<SvtWpAgentNextStateBody>): SvtWpAgentNextRequestError | null {
         if (this.tool.running) {
             return null
@@ -185,7 +241,7 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
     }
 
     /** `idle`: tests and takes the slot in one step. */
-    private takeSlot(input: SvtWpAgentNextCheckInput, found: SvtWpAgentNextChecked): SvtWpAgentNextRequestError | null {
+    private takeSlot(input: Pick<SvtWpAgentNextCheckInput, 'what'>, found: SvtWpAgentNextChecked): SvtWpAgentNextRequestError | null {
         const holder = this.slot.holder
         if (holder) {
             return failure(EpicWpAgentReplyStatus.Conflict, TEXT.running(holder.what, holder.since))
@@ -214,4 +270,12 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         }
     }
 
+}
+
+/**
+ * `The machine is held by <name> (<process>) since <time>`, for a session of another user: the name of the owner as the
+ * state has it, or `user <id>` while the agent could not read it.
+ */
+export function svtWpAgentNextHeldBy(session: Readonly<EpicWpAgentStateSession>): string {
+    return TEXT.heldBy(session.userName ?? `user ${session.userId}`, session.process, session.openedAt)
 }

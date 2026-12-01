@@ -4,6 +4,7 @@ import { LogLevel } from '@nestjs/common'
 export const SVT_WP_AGENT_NEXT_DEFAULT_HTTP_PORT = 7686
 export const SVT_WP_AGENT_NEXT_DEFAULT_STATE_INTERVAL_MS = 5000
 export const SVT_WP_AGENT_NEXT_DEFAULT_DB_TIMEOUT_MS = 5000
+export const SVT_WP_AGENT_NEXT_DEFAULT_MACHINE_READ_MS = 5000
 export const SVT_WP_AGENT_NEXT_DEFAULT_TOOL_LOG_LEVEL = 'INFO'
 
 /** Typed configuration of the application, built once from the validated environment. */
@@ -16,6 +17,8 @@ export type SvtWpAgentNextConfig = {
     stateIntervalMs: number
     /** How long a request to the DB agent may take. */
     dbTimeoutMs: number
+    /** The read during a session (#432): the agent reads the machine when its copy of the facts is older than this. */
+    machineReadMs: number
     /** Nest log levels derived from `SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY`. */
     logLevels: LogLevel[]
     kafka: {

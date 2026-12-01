@@ -20,6 +20,7 @@ import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 import {
     buildSvtWpAgentNextCommandList,
     readSvtWpAgentNextToolDescribe,
+    SVT_WP_AGENT_NEXT_MESSAGE_LEVELS,
     SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP,
     SvtWpAgentNextAgentCommand,
     SvtWpAgentNextCommandList,
@@ -95,14 +96,8 @@ const STATUS_OF_CODE: Readonly<Record<number, EpicWpAgentReplyStatus>> = {
     503: EpicWpAgentReplyStatus.Unavailable,
 }
 
-/** The levels of the messages that are not commands (the plan's message table). */
-const MESSAGE_LEVELS: Readonly<Record<string, EpicUserRole>> = {
-    [Kafka.MessageType.OpenSession]: EpicUserRole.User,
-    [Kafka.MessageType.CloseSession]: EpicUserRole.User,
-    [Kafka.MessageType.TakeOverSession]: EpicUserRole.Expert,
-    [Kafka.MessageType.SetLoadedWafer]: EpicUserRole.User,
-    [Kafka.MessageType.SetInstalledProbeCard]: EpicUserRole.Expert,
-}
+/** The levels of the messages that are not commands: the one table of the agent (#432). */
+const MESSAGE_LEVELS: Readonly<Record<string, EpicUserRole>> = SVT_WP_AGENT_NEXT_MESSAGE_LEVELS
 
 /** `TEXT.endedWhileConnected`: it stays in `connection.lastError` until a new connection. */
 const REMOTE_MODE_WARNING = /^The tool ended while connected \(.*\): SENTIO may be left in remote mode\./
@@ -267,6 +262,7 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
     closeSession(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Kafka.CloseSessionReplyMessageData {
         const type = Kafka.MessageType.CloseSession
         const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, userRequires())
+        this.requireSessionDb()
         const session = this.db.session
         if (!session) {
             throw refusal(409, TEXT.noSessionOpen)
@@ -276,7 +272,6 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         }
         this.takeSlot(type)
         try {
-            this.requireDb()
             const closed = this.db.closeSession(session.id)
             this.readDb()
             return { session: this.stateSession(closed) }
@@ -292,11 +287,12 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         const requires = [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role, EpicWpAgentRequirement.Idle]
         const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, requires)
         try {
+            this.requireSessionDb()
+            this.requireMachineRead()
             const session = this.db.session
             if (!session || session.userId === user.id) {
                 return { session: this.openOrReturn(user, process) }
             }
-            this.requireDb()
             const opened = this.db.openSession(user.id, process, true)
             this.readDb()
             this.readFactsNow()
@@ -521,6 +517,17 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         }
     }
 
+    /**
+     * The session messages (#432), after `user` and `role`: 503 when the machine was never read from the DB, or while the
+     * "DB agent" does not answer (`_Mock dbDown`): the session of the state may be old, so nothing is decided on it.
+     */
+    private requireSessionDb(): void {
+        if (!this.state.dbEverRead) {
+            throw refusal(503, TEXT.dbDoesNotAnswer(this.current.db.lastError ?? 'the machine was not read from the DB yet'))
+        }
+        this.requireDb()
+    }
+
     /** A write needs the "DB agent": 503 while `_Mock dbDown` is on. */
     private requireDb(): void {
         if (this.dbDown) {
@@ -567,6 +574,7 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
 
     /** `OpenSession` (and `TakeOverSession` with no other user's session): the own session as it is, or a new one. */
     private openOrReturn(user: SvtWpAgentNextMockUser, process: string): EpicWpAgentStateSession {
+        this.requireSessionDb()
         this.requireMachineRead()
         const session = this.db.session
         if (session?.userId === user.id) {
@@ -575,7 +583,6 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         if (session) {
             throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Locked, this.heldBy(session))
         }
-        this.requireDb()
         const opened = this.db.openSession(user.id, process, false)
         this.readDb()
         // The copy of the facts is true from the first moment of the session (#432).

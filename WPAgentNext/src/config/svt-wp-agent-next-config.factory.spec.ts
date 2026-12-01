@@ -12,6 +12,7 @@ const COMPLETE_ENV: Record<string, string> = {
     SVT_WP_AGENT_NEXT_HTTP_PORT: '7777',
     SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS: '2000',
     SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS: '3000',
+    SVT_WP_AGENT_NEXT_MACHINE_READ_MS: '2500',
     SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY: 'VERBOSE',
     SVT_WP_AGENT_NEXT_TOOL_MOCK: 'true',
     SVT_WP_AGENT_NEXT_TOOL_COMMAND: ' ["C:\\\\Program Files\\\\Python\\\\python.exe", "-m", "wptool"] ',
@@ -41,6 +42,7 @@ describe('createSvtWpAgentNextConfig', () => {
             httpPort: 7777,
             stateIntervalMs: 2000,
             dbTimeoutMs: 3000,
+            machineReadMs: 2500,
             logLevels: ['error', 'warn', 'log', 'verbose'],
             kafka: { brokers: ['kafka.example:9085'] },
             toolMock: true,
@@ -62,6 +64,7 @@ describe('createSvtWpAgentNextConfig', () => {
             httpPort: 7686,
             stateIntervalMs: 5000,
             dbTimeoutMs: 5000,
+            machineReadMs: 5000,
             logLevels: ['error', 'warn', 'log'],
             kafka: { brokers: ['localhost:9085'] },
             toolMock: false,
@@ -70,6 +73,13 @@ describe('createSvtWpAgentNextConfig', () => {
             toolTesting: false,
             version: 'local',
         })
+    })
+
+    it('takes the period of the read during a session from 1000 to 600000 ms', () => {
+        for (const value of ['1000', '600000']) {
+            const config = createSvtWpAgentNextConfig({ ...COMPLETE_ENV, SVT_WP_AGENT_NEXT_MACHINE_READ_MS: value })
+            expect(config.machineReadMs).toBe(Number(value))
+        }
     })
 
     it('trims the machine name and the broker, and keeps the case of the name', () => {
@@ -124,6 +134,9 @@ describe('createSvtWpAgentNextConfig', () => {
             ['SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS', '1500.5'],
             ['SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS', '99'],
             ['SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS', 'soon'],
+            ['SVT_WP_AGENT_NEXT_MACHINE_READ_MS', '999'],
+            ['SVT_WP_AGENT_NEXT_MACHINE_READ_MS', '600001'],
+            ['SVT_WP_AGENT_NEXT_MACHINE_READ_MS', 'often'],
             ['SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY', 'LOUD'],
             ['SVT_WP_AGENT_NEXT_TOOL_MOCK', 'yes'],
             ['SVT_WP_AGENT_NEXT_TOOL_COMMAND', '[python, -m, wptool]'],

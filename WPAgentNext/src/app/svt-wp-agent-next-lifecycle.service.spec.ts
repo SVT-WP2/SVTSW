@@ -10,6 +10,7 @@ import {
     SvtWpAgentNextKafkaTopics,
     SvtWpAgentNextRequestConsumer,
 } from '../modules/kafka'
+import { SvtWpAgentNextSessions } from '../modules/sessions'
 import { SvtWpAgentNextStatePublisher } from '../modules/state'
 import { SvtWpAgentNextToolCommands, SvtWpAgentNextToolProcess } from '../modules/tool'
 
@@ -18,11 +19,14 @@ import { SvtWpAgentNextLifecycle } from './svt-wp-agent-next-lifecycle.service'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** The order of the start and of the stop (#428, with the steps of the tool of #429), on fakes that note each call. */
+/**
+ * The order of the start and of the stop (#428, with the steps of the tool of #429 and of the session of #432), on fakes
+ * that note each call.
+ */
 describe('SvtWpAgentNextLifecycle', () => {
 
     let calls: string[]
-    let instance: { isActive: boolean }
+    let instance: { isActive: boolean; keepsMachine: boolean }
 
     function lifecycle(withTool = true): SvtWpAgentNextLifecycle {
         const config: Partial<SvtWpAgentNextConfig> = { machineName: 'WPSIM', kafka: { brokers: ['localhost:9185'] } }
@@ -40,8 +44,9 @@ describe('SvtWpAgentNextLifecycle', () => {
             start: later('consumer.start'),
             stop: async () => {
                 calls.push('consumer.stop')
-                // The consumer leaves its group: the instance is not active after it.
+                // The consumer leaves its group: the instance is not active after it, and gives its machine up.
                 instance.isActive = false
+                instance.keepsMachine = false
                 await sleep(0)
             },
             settle: (ms: number) => later(`consumer.settle ${ms}`)(),
@@ -49,6 +54,7 @@ describe('SvtWpAgentNextLifecycle', () => {
         const publisher = { start: note('publisher.start'), last: (wasActive: boolean) => later(`publisher.last ${String(wasActive)}`)() }
         const tool = { start: note('tool.start'), stop: later('tool.stop (ended)', 30) }
         const commands = { refresh: later('commands.refresh'), stop: note('commands.stop') }
+        const sessions = { closeAtStop: (keptMachine: boolean) => later(`sessions.closeAtStop ${String(keptMachine)}`, 10)() }
         return new SvtWpAgentNextLifecycle(
             new ConfigService(config) as ConfigService<SvtWpAgentNextConfig, true>,
             topics as unknown as SvtWpAgentNextKafkaTopics,
@@ -59,12 +65,14 @@ describe('SvtWpAgentNextLifecycle', () => {
             instance as unknown as SvtWpAgentNextInstanceService,
             withTool ? tool as unknown as SvtWpAgentNextToolProcess : undefined,
             withTool ? commands as unknown as SvtWpAgentNextToolCommands : undefined,
+            undefined,
+            withTool ? sessions as unknown as SvtWpAgentNextSessions : undefined,
         )
     }
 
     beforeEach(() => {
         calls = []
-        instance = { isActive: true }
+        instance = { isActive: true, keepsMachine: true }
         vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
     })
 
@@ -81,19 +89,30 @@ describe('SvtWpAgentNextLifecycle', () => {
         ])
     })
 
-    it('stops in the order of #429: consumer, tool, the reply in flight and one last event, DB client, producer', async () => {
+    it('stops in the order of #429 and #432: consumer, the session, tool, the reply in flight and one last event, DB client, producer',
+        async () => {
+            await lifecycle().stop()
+
+            expect(calls).toEqual([
+                'topics.stop',
+                'consumer.stop',
+                'sessions.closeAtStop true',
+                'commands.stop',
+                'tool.stop (ended)',
+                'consumer.settle 5000',
+                'publisher.last true',
+                'db.stop',
+                'producer.disconnect',
+            ])
+        })
+
+    it('lets the sessions know whether the instance kept the machine as the stop began (a standby one closes nothing)', async () => {
+        instance.isActive = false
+        instance.keepsMachine = false
+
         await lifecycle().stop()
 
-        expect(calls).toEqual([
-            'topics.stop',
-            'consumer.stop',
-            'commands.stop',
-            'tool.stop (ended)',
-            'consumer.settle 5000',
-            'publisher.last true',
-            'db.stop',
-            'producer.disconnect',
-        ])
+        expect(calls).toContain('sessions.closeAtStop false')
     })
 
     it('sends no last event when the instance was not active as the stop began', async () => {

@@ -15,7 +15,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#429](https://github.com/SVT-WP2/SVTSW/issues/429) N2 | done | [#447](https://github.com/SVT-WP2/SVTSW/pull/447), squash-merged into `425-wp-agent-next` as `4e1eb931` | the tool process `wptool serve` and its client of the JSON lines, the restarts and the stop, `GetCommands` from `describe`, the fake tool, the tool spec, Python in CI |
 | [#430](https://github.com/SVT-WP2/SVTSW/issues/430) N3 | done | [#448](https://github.com/SVT-WP2/SVTSW/pull/448), squash-merged into `425-wp-agent-next` as `e706abbf` | `ExecuteCommand`, the requirement checks and the operation slot, `Initialize`, `Disconnect`, `RestartTool`, the reads of the agent's own, the live view (`facts`, `hints`, `addressChanged`, `operation`, `lastResult`) |
 | [#431](https://github.com/SVT-WP2/SVTSW/issues/431) N4 | in review | [#449](https://github.com/SVT-WP2/SVTSW/pull/449) | the consumer of the old WPAgent's heartbeats, `oldAgent` of the state, the check `noOldAgent`; the connection kept across a restart of the consumer of requests (the owner, 2026-12-01) |
-| [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | not started | | |
+| [#432](https://github.com/SVT-WP2/SVTSW/issues/432) N5 | in review | [#452](https://github.com/SVT-WP2/SVTSW/pull/452) | the checks `user` (401 without the header), `role`, `session`; `OpenSession`, `CloseSession`, `TakeOverSession` in the DB; the close at the stop and after a crash (`AgentRestart`); the read during a session (`SVT_WP_AGENT_NEXT_MACHINE_READ_MS`) |
 | [#433](https://github.com/SVT-WP2/SVTSW/issues/433) N6 | not started | | |
 | [#434](https://github.com/SVT-WP2/SVTSW/issues/434) N7 | not started | | |
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
@@ -333,6 +333,53 @@ events and the stream are as the ticket says. Additions and fixes:
   so that the HTTP server can close.
 - **nginx**: a `location` of its own for the events route (a regular expression, so it wins over `/api/`).
 - The title of the Routes spec did not change; no test of the existing routes changed.
+
+**#432 (N5).** The users, the roles, the sessions and the read during a session are as the ticket says. Additions and
+fixes:
+
+- **Names.** The users service is #430's `SvtWpAgentNextUsers.find(id)` (the ticket: `SvtWpAgentNextUsersService.getUser`),
+  with `nameOf(id)` for the name of the owner. The sessions are `SvtWpAgentNextSessions` (`src/modules/sessions/`), the
+  handlers `src/modules/handlers/sessions/`. The levels of the messages that are not commands are one table,
+  `SVT_WP_AGENT_NEXT_MESSAGE_LEVELS` of `modules/commands` (the mock uses it too).
+- **The 503s of the session messages come right after `user` and `role`** (and `idle` for `TakeOverSession`), before
+  their tables, in this order: the session of the last run is being closed; the machine was never read, or the last
+  read failed (`db.ok` false: "the DB agent is away"), with the text of that read (`The DB agent does not answer:
+  <reason>`, or `The DB agent answered <status>: <message>`); then 404 without a record (not for `CloseSession`). So
+  `OpenSession` of another user answers 503 while the DB agent is away ("Done when"), not the 423 of the table, and so
+  do the sender's own session and `CloseSession` (the ticket names 503 for all three). The mock does the same now (A22):
+  `requireSessionDb`.
+- **A refusal of the DB agent**: `OpenSession`/`TakeOverSession` read the DB again and answer by the table once more; a
+  second refusal is 503 `The DB agent answered <status>: <message>` (a text of #430). `CloseSession` refused (the
+  session was closed in the DB meanwhile) reads again and answers 409 or 423 by what the DB says.
+- **A read that crossed a write is left out.** A periodic read that was sent before a write of a session was answered,
+  and answered after it was sent, could bring back the session that the write ended (commands of the new owner would
+  get 423 for one period). The sessions service calls `SvtWpAgentNextDbReader.invalidateReadsInFlight()` when it sends a
+  write and when the answer comes; such a read puts only `db` and `machine` into the state. The ticket did not cover it.
+- **The view of the session**: `SvtWpAgentNextDbReader.viewSessionsWith(view)`; the sessions service shows the session of
+  a read with the name of the owner (`users.nameOf`; a user never read is read in the background and the name comes with
+  a later change), or none while the session of the last run is being closed. `stateOfOperatingData` takes the view.
+- **`TakeOverSession` frees the slot when the DB part is done** (the write, and the read of the DB after a new session),
+  before the read of the machine: a read of the agent's own never starts while the slot is held. `CloseSession` checks
+  the session, then takes the slot with `SvtWpAgentNextRequirements.takeIdle(type)` (no `await` in between).
+- **The session of the last run** is checked at the first activation, and also when the instance is active again after
+  it gave the machine up (standby, or not active again within 30 s); not after a return within 30 s (#431). A session
+  that this run opened is never closed that way. On such a later activation the state drops the session that it had
+  (another instance may have closed it since) until the first read is answered, and the three messages answer 503 as
+  before the first read (the review).
+- **The stop** waits for a session message that writes (within the 3 s), then closes the session of the state, or the
+  one of the last run that is still being closed. Only an instance that kept the machine (`keepsMachine` as the stop
+  began) closes anything.
+- **The read during a session**: a read that failed is tried again after `SVT_WP_AGENT_NEXT_MACHINE_READ_MS`, not every
+  second (the agent counts from the last full read that it sent, as from `facts.readAt`). The read when a session opens
+  waits first for a read of the agent's own that is on its way (within the 5 s). `facts` takes the facts of every full
+  `ShowStatus` of the agent's own (`after: ShowStatus`).
+- **`operation.userId` and `lastResult.userId` stay `number | null`** in `Shared/svt-ts-types` and the contract (the
+  owner's answer of #430); since #432 they are always the sender. The contract says so; the types did not change
+  (Question 1 of the pull request).
+- **Tests that differ from the text**: users kept 30 s are tested with a fake `Date`; the pipeline harness now holds the
+  session 88 of user 12 by default (`holdSession`, `endSession`), and its specs of the reads of the agent's own that
+  used the check of the connection use the read during a session (`harness.second()`) or end the session first. The
+  broker specs of #430 and #431 open a session (`SvtWpAgentNextTestAgent.openSession()`).
 
 ## Notes for later tickets
 
@@ -745,6 +792,52 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     `36d17e24`, in `WPAgentNext/test-e2e/kafka/kafka.e2e-spec.ts` before its first case: "This server does not host this
     topic-partition" while its harness created the topics on the fresh broker of CI. The same code passed on the commit
     before; nothing of `WPAgentNext/` changed in #450.
+
+- **#432: the users, the roles and the sessions.** Where things are: [messages.md §7](../messages.md#7-the-sessions),
+  [architecture.md](../architecture.md#the-sessions), `src/modules/sessions/`, `src/modules/users/`, the checks in
+  `svt-wp-agent-next-requirements.service.ts`.
+  - **Every request but `GetState` and `GetCommands` needs `svt_userId`** (401 `<type> needs a user: send the header
+    svt_userId`). `found.userId` of the checks is always a number after `user`.
+  - **#433: the setup messages** check with `requirements.check({ type, what: type, command: null, level:
+    SVT_WP_AGENT_NEXT_MESSAGE_LEVELS[type], context }, [User, Role, Session, Idle])` and free the slot in a `finally`;
+    before they write: `TEXT.notActive` when the instance is not active. Their writes carry the user's header (`{ userId }`
+    of `SvtWpAgentNextDbClient.request`) and `sessionId` (`state.session.id`). **Call
+    `SvtWpAgentNextDbReader.invalidateReadsInFlight()` when a write is sent and when it is answered** (as
+    `SvtWpAgentNextSessions.write` does), then `readNow()`: else a periodic read that crossed the write brings back the old
+    setup for one period. The 503s of the DB in the sessions (`refuseWhileDbUnknown`) fit the setup messages too.
+  - **#433: `waferLoaded` and `aligned`** are the only keys left without a check (the log line at the start says so).
+  - **#433: the read during a session** runs once a second; a command waits behind it. Its facts are `after:
+    ShowStatus`.
+  - **#435, #436 (the BFF and the page)**: the three session messages are answered by the real agent now, with the texts
+    of the mock. The session of the state has `userName` (`null` while the agent cannot read it). While the DB agent is
+    away the three answer 503, and the commands inside an open session keep running. After a restart of the agent no
+    session is open (`AgentRestart`): a person takes control again. A command of a user whose session was taken over
+    gets 423 `The machine is held by <name> (<process>) since <time>`.
+  - **Tests**: `SvtWpAgentNextSessionsHarness` (`modules/sessions/testing`): the pipeline harness with no session and the
+    sessions on the same dispatcher, users 12 (Developer), 13 (User), 14 (Expert), 15 (Admin), 16 (User); `request(type,
+    data, userId)`, `readDb()` (the periodic read), `dbRequests(...types)`. The fake DB client follows the session
+    rules of #427 (`sessions`, `openSession(name)`, `machine(name)`), and `holdBack(type)`/`release(type)` keep its
+    answers back for the races. `test-e2e/sessions/` drives a real agent with the real tool through a NestJS `ClientKafka`.
+
+- **#432 review.** No must-fix; the fixes are on the branch of [#452](https://github.com/SVT-WP2/SVTSW/pull/452), with
+  the findings in its "Review" section.
+  - **An instance that is active again after it gave the machine up** (standby, or not active again within 30 s) kept
+    the session of its state until its first read of the DB was answered: the `session` check let the old owner's
+    commands through in that time (an `Initialize` could connect for a user whose session another instance had closed),
+    and a `TakeOverSession` closed the other instance's session as `TakenOver`. Now that activation drops the session
+    from the state, and the three messages answer 503 `The DB agent does not answer: the machine was not read from the
+    DB yet` until a read is answered; that read closes a session of the last run, or brings this run's own back.
+  - **Tests**: the case "GetState and GetCommands ignore the header" sent only `GetState`; `TakeOverSession` had no
+    case for "not read yet" (503) and "no record" (404); the read after a new session was checked for the setup, not
+    the alignment. All added.
+  - The deviations of the implementer were judged right (the names, the 503s before the tables, the second refusal, the
+    crossed read, the slot of `TakeOverSession`, the stop, the retry after the period). Left: the 503 `The DB agent
+    answered <status>: <message>` after two refused opens says what the DB agent said, not what to do next (#430's text
+    of `machineRecord`).
+  - The two questions of the pull request: `operation.userId` and `lastResult.userId` stay `number | null` (never null
+    from the agent since #432; a change of `Shared/` that the BFF and the page use is the owner's call); the 423 of
+    `OpenSession` in the seconds before a read finds the DB agent away is accepted (it is true then: the machine is
+    held; the ticket decides on the session of the state).
 
 ## Facts
 

@@ -244,4 +244,74 @@ describe('SvtWpAgentNextDbReader', () => {
         expect(events().map((event) => Date.parse(event.sentAt) - start)).toEqual([5000, 10_000, 15_000])
     })
 
+    describe('the sessions (#432)', () => {
+
+        const session = fakeWpAgentSession({ id: 7, userId: 16 })
+
+        it('shows the session of a read as the view gives it (the sessions service: the name, or none)', async () => {
+            db.setMachine('WPSIM', fakeWpMachineOperatingData({ session }))
+            const seen: unknown[] = []
+            reader.viewSessionsWith((row) => {
+                seen.push(row)
+                return row && { id: row.id, userId: row.userId, userName: 'Bo Example', process: row.process, openedAt: row.openedAt }
+            })
+
+            await reader.readNow()
+            expect(state.current.session)
+                .toEqual({ id: 7, userId: 16, userName: 'Bo Example', process: 'Manual', openedAt: session.openedAt })
+
+            db.setMachine('WPSIM', null)
+            await reader.readNow()
+            expect(seen).toEqual([session, null])
+            expect(state.current.session).toBeNull()
+        })
+
+        it('leaves the session, the setup and the alignment of a read that crossed a write of the agent out of the state', async () => {
+            db.setMachine('WPSIM', fakeWpMachineOperatingData({ session }))
+            await reader.readNow()
+            const view = vi.fn(() => null)
+            reader.viewSessionsWith(view)
+            db.setMachine('WPSIM', fakeWpMachineOperatingData({
+                machine: fakeWpMachine({ hostName: '192.0.2.11', loadedWaferId: 24, loadedWaferOrientation: 'West' }),
+                loadedWaferLoadId: 612,
+            }))
+            db.holdBack('GetWpMachineOperatingData')
+
+            const crossing = reader.readNow()
+            reader.invalidateReadsInFlight()
+            db.release('GetWpMachineOperatingData')
+            const read = await crossing
+
+            expect(read).toEqual({ kind: 'record', machine: { id: 1, address: '192.0.2.11', port: 35555 } })
+            expect(view).not.toHaveBeenCalled()
+            expect(state.current.session).toMatchObject({ id: 7 })
+            expect(state.current.setup?.wafer).toBeNull()
+            expect(state.current.machine).toEqual({ id: 1, address: '192.0.2.11', port: 35555 })
+            expect(state.current.db.ok).toBe(true)
+
+            // The next read is applied whole.
+            await reader.readNow()
+            expect(view).toHaveBeenCalledTimes(1)
+            expect(state.current.session).toBeNull()
+            expect(state.current.setup?.wafer).toEqual({ id: 24, orientation: 'West', loadId: 612 })
+        })
+
+        it('keeps why the last read failed, and whether the DB agent answered, until a read is answered', async () => {
+            expect(reader.lastFailure).toBeNull()
+            db.ready = false
+            await reader.readNow()
+            expect(reader.lastFailure).toEqual({ reason: 'The DB client is not ready', answered: false })
+
+            db.ready = true
+            db.answer('GetWpMachineOperatingData', () => dbReply(REPLY, EpicKafkaReplyStatus.BadRequest, null, 'names 2 machines'))
+            await reader.readNow()
+            expect(reader.lastFailure).toEqual({ reason: 'The DB agent answered BadRequest: names 2 machines', answered: true })
+
+            db.answer('GetWpMachineOperatingData', () => dbReply(REPLY, EpicKafkaReplyStatus.NotFound, null, 'not found'))
+            await reader.readNow()
+            expect(reader.lastFailure).toBeNull()
+        })
+
+    })
+
 })

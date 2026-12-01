@@ -91,15 +91,28 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             expect(data(await harness.send({ command: 'ShowStatus', params: null })).command).toBe('ShowStatus')
         })
 
-        it('runs a command without svt_userId with no user (userId null in operation and lastResult)', async () => {
-            const replying = harness.send({ command: 'ShowStatus', requestId: 'r-anonymous' }, { userId: undefined })
+        it('refuses a command without svt_userId (401, #432), also one that only reads, before anything goes to the tool', async () => {
+            for (const command of ['ShowStatus', 'MoveChuckWide', 'RestartTool']) {
+                expect(failure(await harness.send({ command }, { userId: undefined }))).toEqual({
+                    status: 'Unauthorized',
+                    code: 401,
+                    message: 'ExecuteCommand needs a user: send the header svt_userId',
+                })
+            }
+            expect(harness.tool.requests).toEqual([])
+            expect(harness.tool.terminated).toBe(0)
+            expect(harness.state.current.lastResult).toBeNull()
+        })
+
+        it('runs a command with the user of the header (userId in operation and lastResult)', async () => {
+            const replying = harness.send({ command: 'ShowStatus', requestId: 'r-user' })
             await harness.flush()
-            expect(harness.state.current.operation).toMatchObject({ requestId: 'r-anonymous', userId: null })
+            expect(harness.state.current.operation).toMatchObject({ requestId: 'r-user', userId: 12 })
 
             harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool' }))
 
             expect(data(await replying).command).toBe('ShowStatus')
-            expect(harness.state.current.lastResult).toMatchObject({ requestId: 'r-anonymous', userId: null, status: 'Success' })
+            expect(harness.state.current.lastResult).toMatchObject({ requestId: 'r-user', userId: 12, status: 'Success' })
         })
 
         it('refuses a user that the DB agent does not have (401) before anything goes to the tool', async () => {
@@ -359,11 +372,11 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
 
     describe('reads of the agent\'s own', () => {
 
-        it('lets a command wait for a read that is fast, then runs it', async () => {
+        it('lets a command wait for a read that is fast (the read during a session), then runs it', async () => {
             harness.connect()
-            harness.tick()
+            expect(harness.second()).toBe(true)
             expect(harness.tool.commands).toEqual(['ShowStatus'])
-            expect(harness.tool.requests[0].params).toEqual({ facts: false })
+            expect(harness.tool.requests[0].params).toEqual({})
 
             const replying = harness.send({ command: 'MoveChuckWide' })
             await harness.flush()
@@ -380,7 +393,7 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
         it('says after the limit that the machine does not answer, refuses a command (never sent), clears it on the reply', async () => {
             make({ ownReadLimitMs: 150 })
             harness.connect()
-            harness.tick()
+            harness.second()
             const sentAt = new Date().toISOString().slice(0, 16)
             const replying = harness.send({ command: 'MoveChuckWide' })
 
@@ -411,7 +424,7 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             harness.connect()
             // The read went out 1 s ago by its clock: the command's wait is over at once, before the read's own timer.
             const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 1000)
-            harness.tick()
+            harness.second()
             clock.mockRestore()
 
             const refusal = failure(await harness.send({ command: 'MoveChuckWide' }))
@@ -425,6 +438,7 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
         })
 
         it('checks the connection at every tick while connected and no session is open; one read at a time', async () => {
+            harness.endSession()
             harness.tick()
             expect(harness.tool.requests).toEqual([])
 
@@ -451,12 +465,12 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             const running = harness.send({ command: 'MoveChuckWide' })
             await harness.flush()
 
-            harness.tick()
+            expect(harness.second()).toBe(false)
 
             expect(harness.tool.commands).toEqual(['MoveChuckWide'])
             harness.tool.waiting[0].reply(toolSuccess({ message: 'Moved' }))
             await running
-            harness.tick()
+            expect(harness.second()).toBe(true)
             expect(harness.tool.commands).toEqual(['MoveChuckWide', 'ShowStatus'])
         })
 
@@ -667,18 +681,23 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
         })
 
         it('answers 404 without a record and 503 when the DB agent does not answer, and sends nothing to the tool', async () => {
-            harness.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, null)
-            expect(failure(await harness.send({ command: 'Initialize' }))).toEqual({
-                status: 'NotFound',
-                code: 404,
-                message: 'The DB has no WP machine named WPSIM',
-            })
+            // The user was read before: it counts while the DB agent does not answer.
+            await harness.users.find(12)
             harness.db.ready = false
             expect(failure(await harness.send({ command: 'Initialize' }))).toEqual({
                 status: 'Unavailable',
                 code: 503,
                 message: 'The DB agent does not answer: The DB client is not ready',
             })
+            harness.db.ready = true
+            harness.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, null)
+            expect(failure(await harness.send({ command: 'Initialize' }))).toEqual({
+                status: 'NotFound',
+                code: 404,
+                message: 'The DB has no WP machine named WPSIM',
+            })
+            // Without a record there is no session either (#432): the next command needs one.
+            expect(harness.state.current.session).toBeNull()
             expect(harness.tool.requests).toEqual([])
             expect(harness.state.current.lastResult).toBeNull()
         })
@@ -862,7 +881,7 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
 
         it('runs no command while not active: one that waited for a read of the agent\'s own is refused when the read ends', async () => {
             harness.connect()
-            harness.tick()
+            harness.second()
             const replying = harness.send({ command: 'MoveChuckWide' })
             await harness.flush()
             expect(harness.state.current.operation).toMatchObject({ command: 'MoveChuckWide' })
@@ -877,6 +896,7 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
         })
 
         it('reads nothing of its own while not active: no check of the connection, and it is back once active', async () => {
+            harness.endSession()
             harness.connect()
             harness.instance.left()
 

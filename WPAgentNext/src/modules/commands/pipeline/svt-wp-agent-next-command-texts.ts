@@ -2,8 +2,8 @@ import { EpicWpAgentReplyStatus } from 'svt-ts-types'
 
 
 /**
- * The texts of `ExecuteCommand` and of its checks (#430), word for word as the ticket gives them where it does; the mock
- * agent (#441) has the same ones. Every refusal says what to do next.
+ * The texts of `ExecuteCommand` and of its checks (#430; the user, the role and the session: #432), word for word as the
+ * tickets give them where they do; the mock agent (#441) has the same ones. Every refusal says what to do next.
  */
 export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     // The data of the request (400)
@@ -17,9 +17,15 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     unknownCommand: (name: string) => `Unknown command: ${name}`,
     listNotKnown: 'The command list of the tool is not known yet',
     // The checks (`requires`)
+    needsUser: (type: string) => `${type} needs a user: send the header svt_userId`,
     badHeader: 'The header svt_userId must be a positive integer',
     unknownUser: (id: number) => `Unknown user: ${id}`,
     userNotChecked: (id: number) => `The DB agent does not answer: the user ${id} cannot be checked`,
+    switchedOff: (id: number) => `User ${id} is switched off`,
+    needsRole: (what: string, level: string, id: number, role: string) =>
+        `${what} needs the role ${level}; user ${id} has the role ${role}`,
+    needsSession: (what: string) => `${what} needs a session: take control first (OpenSession)`,
+    heldBy: (name: string, process: string, since: string) => `The machine is held by ${name} (${process}) since ${since}`,
     toolNotRunning: 'The tool is not running',
     toolNotRunningSince: (exit: string, at: string) => `The tool is not running (it ended: ${exit} at ${at}): wait until it runs again`,
     running: (what: string, since: string) => `${what} is running since ${since}: wait for it to end`,

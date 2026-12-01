@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 
 import { SvtWpAgentNextCommandsHandlersModule } from './commands'
+import { SvtWpAgentNextSessionsHandlersModule } from './sessions'
 import { SvtWpAgentNextStateHandlersModule } from './state'
 
 
@@ -11,7 +12,7 @@ import { SvtWpAgentNextStateHandlersModule } from './state'
  * messages itself.
  */
 @Module({
-    imports: [SvtWpAgentNextStateHandlersModule, SvtWpAgentNextCommandsHandlersModule],
+    imports: [SvtWpAgentNextStateHandlersModule, SvtWpAgentNextCommandsHandlersModule, SvtWpAgentNextSessionsHandlersModule],
 })
 export class SvtWpAgentNextHandlersModule {
 }

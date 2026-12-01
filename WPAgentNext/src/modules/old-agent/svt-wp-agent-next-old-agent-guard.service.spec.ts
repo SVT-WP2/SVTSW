@@ -231,7 +231,8 @@ describe('SvtWpAgentNextOldAgentGuard', () => {
             // Initialize: the read of the record comes first.
             harness.db.setMachine(MACHINE, null)
             expect(failure(await harness.send({ command: 'Initialize' }))).toMatchObject({ code: 404 })
-            // Not connected: the old agent is the reply, not "Not connected".
+            // Not connected: the old agent is the reply, not "Not connected" (the read of no record ended the session).
+            harness.holdSession()
             expect(failure(await harness.send({ command: 'MoveChuckWide' }))).toMatchObject({ code: 409 })
             expect(harness.tool.requests).toEqual([])
         })

@@ -11,9 +11,9 @@ info:
     document, the command entry, the requirement and hint keys, the nine statuses).
 
     The whole contract is written here from the start, so that the mock agent and the UI can be built against it. The
-    real agent answers `GetState` since #428, `GetCommands` since #429 and `ExecuteCommand` since #430; each other message
-    says which ticket makes the real agent answer it. Until
-    then the real agent answers it `BadRequest`, `Unknown request type: <type>`. Each of those tickets takes its note out,
+    real agent answers `GetState` since #428, `GetCommands` since #429, `ExecuteCommand` since #430, and `OpenSession`,
+    `CloseSession` and `TakeOverSession` since #432; each other message says which ticket makes the real agent answer it.
+    Until then the real agent answers it `BadRequest`, `Unknown request type: <type>`. Each of those tickets takes its note out,
     and corrects this file where its work shows that it must change.
 
     ### The mock agent
@@ -86,7 +86,7 @@ info:
     | `kafka_correlationId` | sender | copied into the reply; never used twice |
     | `kafka_replyTopic` | sender | where the reply goes; a request without it is run and gets no reply |
     | `kafka_replyPartition` | sender | the partition of the reply; a NestJS client sends the partition that it reads |
-    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). A header that is there must name a user that exists (`ExecuteCommand` from #430). A message that changes something needs it: the session and setup messages from #432; `ExecuteCommand` without it runs with no user (`userId: null`) until the permissions of #432 |
+    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). Every message but `GetState` and `GetCommands` needs it, and it must name a user that exists (#432; see "Requirements"). `GetState` and `GetCommands` ignore it, also a wrong one. The agent passes it on in its writes to the DB agent for that user (the session messages); its own requests to the DB agent carry none |
     | `kafka_nest-is-disposed` | agent, on every reply | one zero byte: a NestJS `ClientKafka` ends its wait after this one reply |
 
     A header value is read as the UTF-8 text of its value. A header that a record has twice, or that has an empty value,
@@ -136,12 +136,22 @@ info:
     commands need `waferLoaded` and `aligned` is one table in one file of the agent; the run on the machine (#438) may
     change it.
 
-    The texts of the refusals (#430), each with the code of its status:
-    - `user`: a header that is there must name a user that exists: 401 `The header svt_userId must be a positive
-      integer`; 401 `Unknown user: <id>` (the DB agent has no such user; the agent reads it with `GetAllUsers` by id and
-      keeps it 30 s); 503 `The DB agent does not answer: the user <id> cannot be checked` (no reply, for a user that was
-      never read; one that was read before keeps counting). A request without the header passes with no user
-      (`userId: null` in `operation` and `lastResult`) until #432 adds the permissions.
+    The texts of the refusals (#430, #432), each with the code of its status:
+    - `user`: 401 `<type> needs a user: send the header svt_userId` (no header; `<type>` is the message type); 401 `The
+      header svt_userId must be a positive integer` (not `^[1-9][0-9]{0,9}$` up to 2147483647: an empty value, `0`,
+      `-1`, `1.5`, `01`, `abc`); 401 `Unknown user: <id>` (the DB agent has no such user; the agent reads it with
+      `GetAllUsers` by id, without the header, and keeps the answer 30 s); 503 `The DB agent does not answer: the user
+      <id> cannot be checked` (no reply, for a user that was never read; one that was read before keeps counting as it
+      was, however old).
+    - `role` (#432): 403 `User <id> is switched off` (`isActive` false); 403 `<what> needs the role <level>; user <id> has
+      the role <role>` (`<what>` is the command, or the message type). The level of a command is its `level`; of the
+      other messages: `OpenSession`, `CloseSession`, `SetLoadedWafer` `User`; `TakeOverSession`, `SetInstalledProbeCard`
+      `Expert`. The roles in their order: `User` < `Expert` < `Developer` < `Admin`.
+    - `session` (#432): 423 `<what> needs a session: take control first (OpenSession)` (no session is open); 423 `The
+      machine is held by <name> (<process>) since <time>` (another user's session; `<name>` is the owner's name, or
+      `user <id>` while the agent cannot read it; `<time>` is `openedAt`). It uses the session of the state, so the
+      commands of an open session keep running while the DB agent does not answer. After a take-over the old owner's next
+      command gets the second text.
     - `toolRunning`: 503 `The tool is not running`, or, after an end of the tool, `The tool is not running (it ended:
       <exit> at <time>): wait until it runs again` (`<exit>` is `exit code <n>` or `signal <name>`).
     - `idle`: 409 `<what> is running since <time>: wait for it to end` (`<what>` is the command, or the message type of
@@ -161,9 +171,35 @@ info:
       6 s, or is not in it (a start, a crash); else met. An old listener on another broker is not seen.
     - `connected`: 503 `Not connected to the machine: run Initialize first`.
 
-    Until their tickets the keys `role`, `session` (#432), `waferLoaded` and `aligned` (#433) have no check in the real
-    agent and pass; the agent says so in its log at its start. The mock agent checks them all (`noOldAgent` without the
-    503 of its first seconds).
+    Until their ticket the keys `waferLoaded` and `aligned` (#433) have no check in the real agent and pass; the agent
+    says so in its log at its start. The mock agent checks them all (`noOldAgent` without the 503 of its first seconds).
+
+    ### Sessions
+    A session holds the machine (#432): one open session per machine, kept in the DB (`WpAgentSession`), with an owner
+    and no time limit. A session is not the connection: opening or closing one connects and disconnects nothing.
+    - **The session in the state is what the DB says**: the last read of the DB agent, or the last write of the agent
+      itself (the agent is the only writer of the sessions of its machine). A change of the session is a state event at
+      once. `session.userName` is the `name` of the owner, `null` while the agent cannot read it.
+    - **The machine is held while a session changes**: `CloseSession` and `TakeOverSession` take the operation slot when
+      their checks have passed, and free it when the DB agent has answered. They set no `operation`; `unmet` has `idle`
+      meanwhile, and a command gets the 409 of `idle` with the message type as `<what>`.
+    - **The read during a session** (A14): while a session is open, the tool is connected and no command runs, the agent
+      reads the machine (`ShowStatus`) when its copy of the facts is older than `SVT_WP_AGENT_NEXT_MACHINE_READ_MS` (5 s
+      by default); it looks once a second. It takes the place of the check of the connection. Without a session the agent
+      never reads the machine by itself (but once after a failed command). A session that opens (also by a take-over)
+      reads the machine once before the reply, when the tool is connected, and waits at most 5 s for it.
+    - **A stop or a restart of the agent closes the session** (A10). On a clean stop the agent closes the open session
+      with `CloseWpAgentSession { reason: 'AgentRestart' }` and no header (it waits at most 3 s). After a crash, the
+      first read of the DB that is answered when the agent becomes active shows the session that was left open: the agent
+      closes it the same way, again with every read until it worked; meanwhile the state shows no session and the three
+      session messages answer `Unavailable`, `The agent is closing the session of its last run: try again`. Only the
+      active agent closes; a session that it opened in this run is never closed that way. An agent that becomes active
+      again after it gave the machine up (standby, or not active again within 30 s) shows no session until a read of the
+      DB is answered, and the three session messages answer `Unavailable` as before the first read. An agent that crashed
+      and is not started again leaves its session open: start it, or close the session in the DB agent by hand
+      (`WPAgentNext/docs/messages.md`).
+    - **The DB agent is away**: the three session messages answer `Unavailable`; the commands inside an open session keep
+      running.
 
     Hints are never enforced by the agent: `separation` on every command with `movesChuck: true` (the tool refuses
     unless the chuck is in separation), `probingArea` on `MoveChuckContact`. The state lists the hints that its copy of
@@ -276,8 +312,8 @@ paths:
         - Commands
       summary: Run one command of the machine or of the agent
       description: >-
-        Runs one command of `GetCommands`. Needs `svt_userId`; the role must be at least the `level` of the command (#432;
-        until then a request without the header runs with no user, and one with it must name a user that exists). The
+        Runs one command of `GetCommands`. Needs `svt_userId` of a user whose role is at least the `level` of the command,
+        and, for a command with `session` in its `requires`, the open session of that user (#432). The
         agent checks the `requires` of the command in their order (see "Requirements"); the first one that is not met is
         the reply. An unknown command is `NotFound`. The check `idle` takes the one operation slot: a second command while
         one runs is `Conflict`, not queued. The command is never retried. `operation` of the state shows it while it runs
@@ -326,10 +362,11 @@ paths:
         when the stop of the agent began meanwhile, `Unavailable`, `The agent stops: the tool is not started again`.
 
 
-        Reads of the agent's own: the read of the facts after a failed command, and the check of the connection
+        Reads of the agent's own: the read of the facts after a failed command, the check of the connection
         (`ShowStatus { facts: false }` at every state period while connected and no session is open; it sends nothing to
-        SENTIO, and a dead connection shows as `connected: false`). They hold no slot, set no `operation`, and none
-        starts while the slot is held. One that has no reply after 30 s sets `connection.lastError`.
+        SENTIO, and a dead connection shows as `connected: false`), and the read during a session (`ShowStatus`, see
+        "Sessions"; #432). They hold no slot, set no `operation`, and none starts while the slot is held; a command that
+        arrives during one waits for it. One that has no reply after 30 s sets `connection.lastError`.
 
         While the agent is not active (see "One agent per machine"), it runs nothing: a command whose checks end then, or
         that waited for a read of the agent's own, is `Unavailable`, `This agent instance does not serve <name> at this
@@ -369,12 +406,20 @@ paths:
         - Sessions
       summary: Take the machine for the sender
       description: >-
-        Needs `svt_userId` (role `User` or higher). No session is open: the DB opens one for the sender, with `process`
-        (`Manual` when absent). The sender's own open session is open: it is returned as it is. Another user's session is
-        open: `Locked`, `The machine is held by <name> (<process>) since <time>`. Opening a session reads the machine
-        fresh when it is connected. A session is not the connection: opening one connects nothing. A session has no time
-        limit; a stop or a restart of the agent closes it.
-        **Not answered by the real agent before #432** (`BadRequest`, `Unknown request type: OpenSession`).
+        Needs `svt_userId` (role `User` or higher; `user`, `role`). `process` is 1 to 50 characters after trimming
+        (`Manual` when absent), else `BadRequest`, `process must be a text of 1 to 50 characters` (before the checks). Then,
+        in this order: the session of the last run is being closed: `Unavailable`, `The agent is closing the session of its
+        last run: try again`; the machine was never read from the DB (or not since the agent became active again, see
+        "Sessions"), or the DB agent does not answer: `Unavailable`, `The DB agent does not answer: <reason>` (or `The DB
+        agent answered <status>: <message>`); the DB has no record of the
+        machine: `NotFound`, `The DB has no WP machine named <name>`. Then by the session of the state: the sender's own is
+        returned as it is (nothing is written, `process` does not change); another user's is `Locked`, `The machine is
+        held by <name> (<process>) since <time>`; with none, the DB agent opens one for the sender
+        (`OpenWpAgentSession` with the sender's `svt_userId`). When the DB agent refuses because a session was opened in
+        the same moment, the agent reads the DB again and answers by the same table. A new session is a state event at
+        once; the agent then reads `GetWpMachineOperatingData` (the session, the setup and the alignment of its first
+        moment) and, when the tool is connected, the machine (`ShowStatus`, at most 5 s), and answers. Opening a session
+        connects nothing. A session has no time limit; a stop or a restart of the agent closes it.
       requestBody:
         content:
           application/json:
@@ -406,10 +451,13 @@ paths:
         - Sessions
       summary: Give the machine free
       description: >-
-        Needs `svt_userId`: only the owner of the open session closes it (`Locked` for anybody else, who takes it over
-        first). Not while a command runs (`Conflict`). Closing a session disconnects nothing. The reply has the session as
-        it was closed.
-        **Not answered by the real agent before #432** (`BadRequest`, `Unknown request type: CloseSession`).
+        Needs `svt_userId` (role `User` or higher; `user`, `role`). Then, in this order: the two `Unavailable` of
+        `OpenSession` (the session of the last run is being closed; the DB was never read, or the DB agent does not
+        answer); no session is open: `Conflict`, `No session is open`; another user owns it: `Locked`, `The machine is held
+        by <name> (<process>) since <time>` (that user takes it over first); `idle`: a command runs, `Conflict` (the check
+        takes the operation slot until the DB agent has answered). Then `CloseWpAgentSession { reason: 'Closed' }` with the
+        sender's `svt_userId`. The reply has the session as it was closed; the state shows none (one event). Closing a
+        session disconnects nothing.
       requestBody:
         content:
           application/json:
@@ -441,11 +489,14 @@ paths:
         - Sessions
       summary: Take the machine from the owner of its session
       description: >-
-        Needs `svt_userId` with the role `Expert` or higher. For the owner it does nothing and returns the session. For
-        anybody else the DB closes the old session (`TakenOver`) and opens a new one for the sender in one step. With no
-        session open it opens one. Refused while a command runs (`Conflict`): the command ends first. After it the old
-        owner's next command gets `Locked`, `The machine is held by <name> (<process>) since <time>`.
-        **Not answered by the real agent before #432** (`BadRequest`, `Unknown request type: TakeOverSession`).
+        Needs `svt_userId` with the role `Expert` or higher (`user`, `role`, then `idle`: refused while a command runs,
+        `Conflict`; the command ends first; the check takes the operation slot until the DB agent has answered). `process`
+        as for `OpenSession`. Then the two `Unavailable` and the `NotFound` of `OpenSession`, then by the session of the
+        state: with none, as `OpenSession`; the sender's own is returned as it is (nothing is written); another user's:
+        `OpenWpAgentSession { takeOver: true }` with the sender's `svt_userId`, which closes the old session (`TakenOver`)
+        and opens the new one in one step. The reply is the new session, after the reads of `OpenSession`. After it the old
+        owner's next command gets `Locked`, `The machine is held by <name> (<process>) since <time>`. A session whose
+        owner was switched off is ended this way: the owner's commands and `CloseSession` get `Forbidden`.
       requestBody:
         content:
           application/json:
@@ -1109,7 +1160,9 @@ components:
             userId:
               type: integer
               nullable: true
-              description: The sender (`svt_userId`), or `null` for a request without the header (#430).
+              description: >-
+                The sender (`svt_userId`). Since #432 every command has one; the type keeps `null`, which only a request
+                without the header got before #432.
             startedAt:
               type: string
               format: date-time
@@ -1142,7 +1195,9 @@ components:
             userId:
               type: integer
               nullable: true
-              description: The sender (`svt_userId`), or `null` for a request without the header (#430).
+              description: >-
+                The sender (`svt_userId`). Since #432 every command has one; the type keeps `null`, which only a request
+                without the header got before #432.
             status:
               $ref: "#/components/schemas/ReplyStatus"
             code:
@@ -1171,9 +1226,10 @@ components:
           nullable: true
           description: >-
             The last copy of the machine facts that the tool read, with the time of the read, or `null` when they were never
-            read (from #430): the `data.facts` of a `Success` (`after` the command), or of the read of the agent's own
-            after a failed command (`after: ShowStatus`). A reply without facts (`GetChuckPosition`, `GetChuckXY`,
-            `Disconnect`, an `Error`) keeps the copy. A fact that was not read is `null`, and its reason is in `errors`.
+            read (from #430): the `data.facts` of a `Success` (`after` the command), or of a read of the agent's own (`after:
+            ShowStatus`): after a failed command, during a session, and when a session opens (#432). A reply without facts
+            (`GetChuckPosition`, `GetChuckXY`, `Disconnect`, an `Error`) keeps the copy. A fact that was not read is `null`,
+            and its reason is in `errors`.
           required: [readAt, after, x, y, z, chuckZPositionState, currentWorkingArea, cameraMountPoint, waferMapDiePosition, dieIndex, totalDiesNumber, projectName, errors]
           properties:
             readAt:
@@ -1284,7 +1340,7 @@ components:
         userName:
           type: string
           nullable: true
-          description: The name of the owner; `null` while the agent has not read it (#432 reads it).
+          description: The `name` of the owner, from the users of the DB agent; `null` while the agent cannot read it.
         process:
           type: string
           description: What the owner runs, for example `Manual`.

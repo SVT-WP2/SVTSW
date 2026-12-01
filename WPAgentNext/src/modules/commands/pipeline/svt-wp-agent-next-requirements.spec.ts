@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common'
 import { EpicUserRole, EpicWpAgentReplyStatus, EpicWpAgentRequirement } from 'svt-ts-types'
 import { EpicKafkaReplyStatus } from 'svt-ts-types/kafka'
 
+import { SVT_WP_AGENT_NEXT_MESSAGE_LEVELS } from '..'
 import { dbReply, fakeUser } from '../../db/testing'
 import { SvtWpAgentNextRequestError } from '../../dispatch'
 import describe_ from '../../mock/data/wptool-describe.json'
@@ -51,21 +52,17 @@ describe('SvtWpAgentNextRequirements', () => {
         harness = new SvtWpAgentNextPipelineHarness(svtWpAgentNextPipelineCommandList(describe_))
     })
 
-    it('enforces user, toolRunning, idle, machineRecord and connected; the others pass', async () => {
-        expect(harness.requirements.enforced).toEqual([R.User, R.ToolRunning, R.Idle, R.MachineRecord, R.Connected])
+    it('enforces user, role, session, toolRunning, idle, machineRecord and connected; the others pass', async () => {
+        expect(harness.requirements.enforced).toEqual([R.User, R.Role, R.Session, R.ToolRunning, R.Idle, R.MachineRecord, R.Connected])
 
-        await expect(outcome(harness.requirements.check(input(), [R.Role, R.Session, R.NoOldAgent, R.WaferLoaded, R.Aligned])))
-            .resolves.toBe('passed')
+        await expect(outcome(harness.requirements.check(input(), [R.NoOldAgent, R.WaferLoaded, R.Aligned]))).resolves.toBe('passed')
     })
 
-    it('says once at the start which keys are not enforced yet', () => {
+    it('says once at the start which keys are not enforced yet (noOldAgent is registered by its guard, #431)', () => {
         const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
         try {
             harness.requirements.onApplicationBootstrap()
-            expect(warn).toHaveBeenCalledWith(
-                'Not enforced yet (they pass): role, session, noOldAgent, waferLoaded, aligned; a request without svt_userId runs with '
-                + 'no user',
-            )
+            expect(warn).toHaveBeenCalledWith('Not enforced yet (they pass): noOldAgent, waferLoaded, aligned')
         }
         finally {
             warn.mockRestore()
@@ -84,19 +81,31 @@ describe('SvtWpAgentNextRequirements', () => {
 
         afterEach(() => vi.restoreAllMocks())
 
-        it('lets a request without the header pass with no user, and reads nothing', async () => {
-            await expect(check(undefined)).resolves.toMatchObject({ userId: null, user: null })
+        it('refuses a request without the header (401, with the type of the message), and reads nothing', async () => {
+            await expect(outcome(check(undefined))).resolves.toEqual({
+                status: EpicWpAgentReplyStatus.Unauthorized,
+                message: 'ExecuteCommand needs a user: send the header svt_userId',
+            })
+            await expect(outcome(harness.requirements.check(
+                input({ type: 'OpenSession', context: { userId: undefined, correlationId: null, receivedAt: new Date() } }),
+                [R.User],
+            ))).resolves.toMatchObject({ message: 'OpenSession needs a user: send the header svt_userId' })
             expect(harness.db.requests).toEqual([])
         })
 
         it('refuses a header that is no user id (401), and reads nothing', async () => {
-            for (const header of [null, '', '0', '-3', '12.5', '012', 'ada', '2147483648']) {
+            for (const header of [null, '', '0', '-1', '-3', '1.5', '12.5', '012', '01', 'abc', 'ada', '2147483648', '99999999999']) {
                 await expect(outcome(check(header))).resolves.toEqual({
                     status: EpicWpAgentReplyStatus.Unauthorized,
                     message: 'The header svt_userId must be a positive integer',
                 })
             }
             expect(harness.db.requests).toEqual([])
+        })
+
+        it('takes the largest user id, 2147483647', async () => {
+            harness.db.setUser(fakeUser({ id: 2147483647 }))
+            await expect(check('2147483647')).resolves.toMatchObject({ userId: 2147483647 })
         })
 
         it('reads the user of the header from the DB agent (GetAllUsers by id, no header), and it is the sender', async () => {
@@ -147,6 +156,131 @@ describe('SvtWpAgentNextRequirements', () => {
             await expect(check('12')).resolves.toMatchObject({ userId: 12 })
         })
 
+    })
+
+    describe('role (#432)', () => {
+
+        const ROLES = [EpicUserRole.User, EpicUserRole.Expert, EpicUserRole.Developer, EpicUserRole.Admin]
+
+        it('lets each of the four roles do what its level and the levels below allow, and refuses the rest (403)', async () => {
+            for (const [index, role] of ROLES.entries()) {
+                harness = new SvtWpAgentNextPipelineHarness(svtWpAgentNextPipelineCommandList(describe_))
+                harness.db.setUser(fakeUser({ role }))
+                for (const [levelIndex, level] of ROLES.slice(0, 3).entries()) {
+                    const result = await outcome(harness.requirements.check(input({ what: 'Something', level }), [R.User, R.Role]))
+                    if (index >= levelIndex) {
+                        expect(result, `${role} for ${level}`).toBe('passed')
+                    }
+                    else {
+                        expect(result, `${role} for ${level}`).toEqual({
+                            status: EpicWpAgentReplyStatus.Forbidden,
+                            message: `Something needs the role ${level}; user 12 has the role ${role}`,
+                        })
+                    }
+                }
+            }
+        })
+
+        it('checks the level of each command of the list (User, Expert, Developer)', async () => {
+            const list = svtWpAgentNextPipelineCommandList(describe_).commands
+            const levels = new Set(list.map(({ level }) => level))
+            expect([...levels].sort()).toEqual([EpicUserRole.Developer, EpicUserRole.Expert, EpicUserRole.User].sort())
+            harness.db.setUser(fakeUser({ role: EpicUserRole.User }))
+            for (const command of list) {
+                const checking = harness.requirements.check(input({ what: command.name, command, level: command.level }), [R.User, R.Role])
+                const refusal = {
+                    status: EpicWpAgentReplyStatus.Forbidden,
+                    message: `${command.name} needs the role ${command.level}; user 12 has the role User`,
+                }
+                expect(await outcome(checking), command.name).toEqual(command.level === EpicUserRole.User ? 'passed' : refusal)
+            }
+        })
+
+        it('has the levels of the plan for the other messages: TakeOverSession and SetInstalledProbeCard need Expert', () => {
+            expect(SVT_WP_AGENT_NEXT_MESSAGE_LEVELS).toEqual({
+                OpenSession: EpicUserRole.User,
+                CloseSession: EpicUserRole.User,
+                TakeOverSession: EpicUserRole.Expert,
+                SetLoadedWafer: EpicUserRole.User,
+                SetInstalledProbeCard: EpicUserRole.Expert,
+            })
+        })
+
+        it('refuses a user who is switched off (403), whatever the role, before the level', async () => {
+            harness.db.setUser(fakeUser({ role: EpicUserRole.Admin, isActive: false }))
+
+            await expect(outcome(harness.requirements.check(input({ level: EpicUserRole.User }), [R.User, R.Role]))).resolves.toEqual({
+                status: EpicWpAgentReplyStatus.Forbidden,
+                message: 'User 12 is switched off',
+            })
+        })
+
+    })
+
+    describe('session (#432)', () => {
+
+        it('passes for the owner of the open session of the state, and reads nothing for it', async () => {
+            await harness.users.find(12)
+            const before = harness.db.requests.length
+
+            await expect(outcome(harness.requirements.check(input(), [R.User, R.Session]))).resolves.toBe('passed')
+            expect(harness.db.requests).toHaveLength(before)
+        })
+
+        it('refuses without an open session (423): take control first', async () => {
+            harness.endSession()
+
+            await expect(outcome(harness.requirements.check(input({ what: 'MoveChuckWide' }), [R.User, R.Session]))).resolves.toEqual({
+                status: EpicWpAgentReplyStatus.Locked,
+                message: 'MoveChuckWide needs a session: take control first (OpenSession)',
+            })
+        })
+
+        it('refuses while another user holds the machine (423), with the owner\'s name, or its id while the name is unknown', async () => {
+            harness.db.setUser(fakeUser({ id: 13, login: 'max.example', name: 'Max Example' }))
+            harness.state.update({
+                session: { id: 7, userId: 13, userName: 'Max Example', process: 'Probing', openedAt: '2026-12-02T13:54:10.000Z' },
+            })
+
+            await expect(outcome(harness.requirements.check(input(), [R.User, R.Session]))).resolves.toEqual({
+                status: EpicWpAgentReplyStatus.Locked,
+                message: 'The machine is held by Max Example (Probing) since 2026-12-02T13:54:10.000Z',
+            })
+
+            harness.state.update({ session: { ...harness.state.current.session!, userName: null } })
+            await expect(outcome(harness.requirements.check(input(), [R.User, R.Session]))).resolves.toMatchObject({
+                message: 'The machine is held by user 13 (Probing) since 2026-12-02T13:54:10.000Z',
+            })
+        })
+
+    })
+
+    it('runs the checks of a command in their order: 401 before 403 before 423 before 503 before 409', async () => {
+        const requires = [R.User, R.Role, R.Session, R.ToolRunning, R.Idle]
+        const run = (userId: string | undefined) => outcome(harness.requirements.check(
+            input({
+                what: 'MoveChuckWide',
+                level: EpicUserRole.Developer,
+                context: { userId, correlationId: null, receivedAt: new Date() },
+            }),
+            requires,
+        ))
+        // At first everything fails: the user 14 is below the level, the user 13 does not own the session, the tool does
+        // not run, and the slot is held.
+        harness.db.setUser(fakeUser({ id: 13, login: 'max.example', name: 'Max Example' }))
+        harness.db.setUser(fakeUser({ id: 14, login: 'eve.example', name: 'Eve Example', role: EpicUserRole.User }))
+        harness.tool.running = false
+        const held = harness.slot.take('RunPTPA')
+
+        await expect(run(undefined)).resolves.toMatchObject({ status: EpicWpAgentReplyStatus.Unauthorized })
+        await expect(run('14')).resolves.toMatchObject({ status: EpicWpAgentReplyStatus.Forbidden })
+        await expect(run('13')).resolves.toMatchObject({ status: EpicWpAgentReplyStatus.Locked })
+        await expect(run('12')).resolves.toMatchObject({ status: EpicWpAgentReplyStatus.Unavailable })
+        harness.tool.running = true
+        await expect(run('12')).resolves.toMatchObject({ status: EpicWpAgentReplyStatus.Conflict })
+        harness.slot.free(held)
+        await expect(run('12')).resolves.toBe('passed')
+        harness.slot.free(harness.slot.holder)
     })
 
     it('toolRunning: 503 while the tool does not run, with its last exit when there is one', async () => {
@@ -289,10 +423,7 @@ describe('SvtWpAgentNextRequirements', () => {
     it('waits for nothing between the checks that need no await: none of them gives a promise', () => {
         harness.connect()
 
-        const running = harness.requirements.check(
-            input({ context: { userId: undefined, correlationId: null, receivedAt: new Date() } }),
-            [R.User, R.Session, R.ToolRunning, R.Idle, R.Connected],
-        )
+        const running = harness.requirements.check(input(), [R.ToolRunning, R.Idle, R.Connected])
 
         // The slot is taken before the caller gets back control: nothing could come in between.
         expect(harness.slot.held).toBe(true)
