@@ -209,6 +209,9 @@ class WPAgentClient:
     # High-level helpers used by the runner
     # ------------------------------------------------------------------
 
+    def prober_initialization(self) -> dict:
+        return self.send("Initialize")
+    
     def user_login(self) -> dict:
         return self.send("UserLogIn")
 
@@ -509,6 +512,12 @@ class ITS3Runner:
                 log.error("WPAgent listener appears down (last heartbeat %.1fs ago)", age)
             return False
 
+        # --- 0. Initialization (safe, always runs) ---
+        resp = wp.prober_initialization()
+        if resp.get("status", "").lower() not in ("success", "ok"):
+            log.error("ProberInitialization failed: %s", resp)
+            return False
+
         # --- 1. UserLogIn (safe, always runs) ---
         resp = wp.user_login()
         if resp.get("status", "").lower() not in ("success", "ok"):
@@ -793,7 +802,7 @@ class ITS3Runner:
         prog_dir = self.cfg.get("fpga_program_dir",
                                 "/home/its3/mosaix_testing/software/fx3_tools")
         setup = self.cfg.get("fpga_program_setup", "prober_mit")
-        cmd = f"./program_mts.py {setup} {fw_path}" # --no-spi for DME
+        cmd = f"./program_mts.py {setup} {fw_path} --no-spi" # --no-spi for DME
 
         log.info("Programming FPGA with %s firmware: %s", fw_key, fw_path)
         rc = self._run_cmd(cmd, label=f"fpga:{fw_key}", cwd=prog_dir)
@@ -881,7 +890,7 @@ class ITS3Runner:
         #     log.warning("MoveChuckXY to contact position failed: %s", resp.get("output", resp))
 
         # Manual relative move before contact
-        manual_offsets = {"SEG": (0.0, 0.0), "BAM": (0.0, 0.0)}  # um, Relative -- set your values
+        manual_offsets = {"SEG": (10.0, 0.0), "BAM": (10.0, 0.0)}  # um, Relative -- set your values
         dx, dy = manual_offsets.get(chip_type.upper(), (0.0, 0.0))
         if dx or dy:
             log.info("%s chip: manual relative move before contact: x=%.1f y=%.1f um", chip_type, dx, dy)

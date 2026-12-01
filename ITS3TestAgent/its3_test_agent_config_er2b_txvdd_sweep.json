@@ -41,6 +41,6 @@
   ],
 
   "Sequence": [
-"./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_prbs_txvdd_sweep.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output}"
+"./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_crosstalk.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output}"
 ]
 }
