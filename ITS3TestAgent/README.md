@@ -51,6 +51,34 @@ python3 its3_test_agent.py L1W04_S4 --log-file run.log
    (`DIE` + `_` + `wafer`, e.g. `BAM16_L1W04_S4`) and runs
    every **Sequence** command with `{chip_name}` substituted.
 
+## Test-die procedure (`--procedure testdie`)
+
+An alternative to the default procedure (PTPA on every die), selected per run:
+
+```bash
+python3 its3_test_agent.py L3W14_S4 --config its3_test_agent_config_er2b_tile_ladder.json \
+    --log-file L3W14_testdie.log --procedure testdie
+```
+
+Implemented in `testdie_procedure.py` (the default procedure is unchanged). After the usual
+initialization, WPAgent:
+
+1. measures the LEC topography of every die of the wafer map (`LECTopography<type>`) and
+   computes each die's overdrive correction (`ComputeWaferTopographyCorrections`); a die off
+   by more than 40 um fails the wafer and nothing is tested;
+2. per chip project, in the order of the run list: PTPA, contact, LEC image and needle-mark
+   offset on the project's test die (`NeedleOffsetMeasure`, BAMTest / SEGTest on ER2B); if it
+   fails, that project's chips are skipped;
+3. per chip: precise move from the test die (`MoveChuckRowColumn` precise, `die_overrides`
+   honoured), pad-target offset, wide, topography-corrected overdrive, contact; then
+   `set_daq` and the **Sequence** commands as in the default procedure.
+
+Optional config keys: `testdie_wafer_type` (default: prefix of `wp_project_bam`),
+`testdie_run_topography` (default true; false reuses the wafer's saved topography),
+`testdie_final_imaging` (default false; LEC image + needle-mark analysis of the tested dies
+at the end), `testdie_timeouts_s`. The wafer name of the command line is also the name of the
+WPAgent topography / imaging folders.
+
 ## Config template variables
 
 These placeholders in command strings get replaced automatically:

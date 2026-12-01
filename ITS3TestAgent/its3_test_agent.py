@@ -13,6 +13,7 @@ Usage:
     python3 its3_test_agent.py L1W04_S4 --dry-run              # print, don't execute
     python3 its3_test_agent.py L1W04_S4 --config my_config.json
     python3 its3_test_agent.py L1W04_S4 --log-file run.log     # also log to file
+    python3 its3_test_agent.py L1W04_S4 --procedure testdie    # test-die procedure (testdie_procedure.py)
 """
 
 from __future__ import annotations
@@ -1151,6 +1152,10 @@ def main() -> int:
                         help="Also write log output to this file")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print commands without executing them")
+    parser.add_argument("--procedure", choices=("ptpa", "testdie"), default="ptpa",
+                        help="ptpa (default): PTPA on every die, as always; testdie: topography, "
+                             "PTPA and needle-mark offset on a test die per project, precise "
+                             "moves and topography-corrected overdrive (testdie_procedure.py)")
     args = parser.parse_args()
 
     setup_logging(args.log_file)
@@ -1163,8 +1168,13 @@ def main() -> int:
     with open(config_path) as f:
         config = json.load(f)
 
-    runner = ITS3Runner(config, config_dir=config_path.parent,
-                        wafer=args.wafer, dry_run=args.dry_run)
+    runner_class = ITS3Runner
+    if args.procedure == "testdie":
+        from testdie_procedure import TestDieRunner
+        runner_class = TestDieRunner
+        log.info("Procedure: test die (testdie_procedure.py)")
+    runner = runner_class(config, config_dir=config_path.parent,
+                          wafer=args.wafer, dry_run=args.dry_run)
     return runner.run()
 
 
