@@ -321,7 +321,8 @@ events and the stream are as the ticket says. Additions and fixes:
   answer DTOs exist for Swagger only (the state as `object`); the BFF answers the keys of the type, never extra keys of
   a reply. The state document is passed on as the agent sent it.
 - **A reply of `GetState` that an event overtook is not kept**: a state of the same run (`agent.startedAt`) with a
-  lower `seq` than the one kept. `GET state` then answers what is kept.
+  lower `seq` than the one kept, or (the review) the same `seq` with an earlier `sentAt`: an event that came after the
+  reply of `GetState` made after it. `GET state` then answers what is kept.
 - **Texts the ticket does not give**: `The WP agent of <name> is not online: it sent no state in the last 15 s. Check
   that it runs, then send the command again` (503 of `POST commands`); `The WP agent of <name> sent a reply that the BFF
   cannot read` (500: no envelope, a `Success` without data, a `GetState` without a readable state); `The WP agent of
@@ -714,7 +715,8 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     reply. The e2e spec `test-e2e/wp-agent/` has a fake agent (`E2eFakeWpAgent`: a kafkajs consumer and producer)
     and short waits through `TestSetup.init(customize)`.
   - The last state event of an agent instance that stops can still come after a standby instance took over (#429);
-    the BFF keeps the newest state of the same run only, and takes a state of another run as it comes.
+    the BFF keeps the newest state of the same run only (by `seq`, then `sentAt`), and takes a state of another run as
+    it comes.
   - **Windows, a worktree: the pre-commit hook runs the main checkout's.** The `config.worktree` of a worktree can set
     `core.hooksPath` to the main checkout's `UI/.husky/_`; lint-staged then runs in the main checkout against the
     worktree's index, fails with new files ("Unstaged changes could not be restored due to a merge conflict"), blocks the

@@ -511,7 +511,9 @@ agent's `error.message` as its message (`epicWpAgentReplyError`; `processKafkaRe
   the log). It leaves its group in `onModuleDestroy`.
 - It keeps the last state of each machine (by the name trimmed, in lower case) with the time it arrived, and gives
   each one to the streams. The reply of a `GetState` is kept the same way. A state of the same run of the agent
-  (`agent.startedAt`) with a lower `seq` than the one kept is older (a reply that an event overtook): not kept.
+  (`agent.startedAt`) that is older than the one kept is not kept: a lower `seq` (a reply that an event overtook), or
+  the same `seq` with an earlier `sentAt` (an event that came after the reply of `GetState` made after it: the reply
+  has the `seq` of the last event and `sentAt` of its own moment). So a stream never goes back to an older state.
 - A record that cannot be read (not JSON, not a `WpMachineState` event, no machine name, `seq` or `sentAt`) is logged
   and dropped.
 - The last state event of an agent instance that stops can come after the stop of its tool, up to about 35 s after the

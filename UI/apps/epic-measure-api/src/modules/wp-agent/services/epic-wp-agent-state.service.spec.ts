@@ -136,6 +136,17 @@ describe('EpicWpAgentStateService', () => {
             expect(service.machineState('CERN WP').state).toBe(newRun)
         })
 
+        it('keeps no event with the seq of the kept reply of GetState, which was made after it (the reply came first)', () => {
+            const event = epicWpAgentTestState('CERN WP', 5)
+            const reply = epicWpAgentTestState('CERN WP', 5, { sentAt: new Date(Date.parse(event.sentAt) + 2_000).toISOString() })
+
+            service.store(reply)
+
+            expect(service.store(event)).toBeNull()
+            expect(service.machineState('CERN WP').state).toBe(reply)
+            expect(service.store(epicWpAgentTestState('CERN WP', 6))).not.toBeNull()
+        })
+
         it('gives every state that it keeps to received$', () => {
             const received: EpicWpAgentStateReceived[] = []
             service.received$.subscribe((item) => received.push(item))

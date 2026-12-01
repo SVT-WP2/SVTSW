@@ -459,6 +459,34 @@ describe('EpicWpAgentService', () => {
             ])
         })
 
+        it('serves many streams at once, each with the states of its machine; one that ends leaves the others running', () => {
+            const streams = [MACHINE, 'cern wp', 'Prague WP'].map((wpMachineName) => {
+                const received: MessageEvent[] = []
+                const stream = service.events(wpMachineName).subscribe({ next: (event) => received.push(event) })
+                return { received, stream }
+            })
+            const seqs = (received: MessageEvent[]) => received
+                .filter((event) => event.type === undefined)
+                .map((event) => (event.data as EpicWpAgentMachineState).state?.seq ?? null)
+            const pings = (received: MessageEvent[]) => received.filter((event) => event.type === 'ping').length
+
+            states.store(epicWpAgentTestState(MACHINE, 1))
+            streams[0].stream.unsubscribe()
+            states.store(epicWpAgentTestState(MACHINE, 2))
+            states.store(epicWpAgentTestState('Prague WP', 7))
+            vi.advanceTimersByTime(15_000)
+
+            expect(streams.map(({ received }) => seqs(received))).toEqual([[null, 1], [null, 1, 2, 2], [null, 7, 7]])
+            expect(streams.map(({ received }) => pings(received))).toEqual([0, 1, 1])
+            const internals = states as unknown as { receivedSubject: { observed: boolean } }
+            expect(internals.receivedSubject.observed).toBe(true)
+
+            streams.forEach(({ stream }) => stream.unsubscribe())
+
+            expect(internals.receivedSubject.observed).toBe(false)
+            expect(vi.getTimerCount()).toBe(0)
+        })
+
         it('holds nothing once the client goes: no timer, no subscription of the states', () => {
             states.store(epicWpAgentTestState(MACHINE))
             open()

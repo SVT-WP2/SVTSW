@@ -35,6 +35,20 @@ export function readEpicWpAgentState(value: unknown): EpicWpAgentState | null {
 }
 
 /**
+ * `state` is older than `kept`, both of the same run of the agent (`agent.startedAt`): a lower `seq`, or the same `seq`
+ * with an earlier `sentAt`. An event has the next `seq`; the reply of `GetState` has the `seq` of the last event and
+ * `sentAt` of the moment it was made. So a reply of `GetState` that an event overtook is older, and so is an event that
+ * arrives after the reply of `GetState` made after it (the reply topic and the state topic are not read in one order).
+ * A state of another run is never older: it is taken as it comes.
+ */
+export function isOlderEpicWpAgentState(state: EpicWpAgentState, kept: EpicWpAgentState): boolean {
+    if (state.agent?.startedAt !== kept.agent?.startedAt) {
+        return false
+    }
+    return state.seq < kept.seq || (state.seq === kept.seq && Date.parse(state.sentAt) < Date.parse(kept.sentAt))
+}
+
+/**
  * The state events of the WP agents (`svt.wp-agent-next.state`), for the rest of the module:
  *
  * - It reads the topic with kafkajs directly, in a consumer group that is new at every start of the BFF
@@ -117,13 +131,13 @@ export class EpicWpAgentStateService implements OnModuleInit, OnModuleDestroy {
 
     /**
      * Keeps `state` as the last state of its machine, with the time now, and gives it to `received$`. A state of the
-     * same run of the agent (`agent.startedAt`) with a lower `seq` than the one kept is older (a reply of `GetState`
-     * that was overtaken by an event): it is not kept, and the result is `null`.
+     * same run of the agent (`agent.startedAt`) that is older than the one kept is not kept, and the result is `null`:
+     * see `isOlderEpicWpAgentState`.
      */
     store(state: EpicWpAgentState): EpicWpAgentStateReceived | null {
         const key = epicWpAgentMachineKey(state.wpMachineName)
         const last = this.states.get(key)
-        if (last && last.state.agent?.startedAt === state.agent?.startedAt && state.seq < last.state.seq) {
+        if (last && isOlderEpicWpAgentState(state, last.state)) {
             return null
         }
         const receivedAtMs = Date.now()
