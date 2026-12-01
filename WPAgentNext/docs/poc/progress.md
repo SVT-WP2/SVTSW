@@ -1092,7 +1092,8 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     checks it): add it to `whyCommandCannotRun` in the agent's order.
   - **What asks first** (`EpicWpMachineCommands.needsConfirmation`): `movesChuck` or `changesMachine` at the level
     `Developer`, and `RestartTool`. In the list of the tool today that is `AlignWafer`, `FindHome`, `MoveChuckXY`,
-    `MoveChuckXYPrecise`, `MoveChuckZ` and the other `Developer` moves.
+    `MoveChuckXYPrecise`, `MoveChuckZ`, the other `Developer` moves, and `LocalMode` (it changes the machine). The
+    `Developer` commands that only read (`GetChuckPosition`, `GetChuckXY`) run at once.
   - **#438 (the run)**: the page's form sends what a person types, with the types of the schema; whether a value makes
     sense is the tool's check (for example `MoveChuckRowColumn` with `col` and no `row`: `400 col and row come together:
     give both, or a label`). The texts come from the tool and the agent as they are.
@@ -1100,7 +1101,9 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     in the UI's mock.
   - **Tests**: the rules have their own specs; the components and the dialogs are rendered with `TestBed`
     (`epic-wp-machine-agent-commands.components.spec.ts`, `dialogs/epic-wp-machine-setup-dialogs.spec.ts`; a dialog with
-    `epic-mat-dialog-header` needs `provideTranslateService()`). Angular CDK 21 opens the panel of a `mat-select` as a
+    `epic-mat-dialog-header` needs `provideTranslateService()`). The page's own wiring (what asks first, what the setup
+    dialog gets) has `epic-wp-machine-details-page.component.spec.ts` (the review): the template is left out, the facade
+    and the dialog services are fakes. Angular CDK 21 opens the panel of a `mat-select` as a
     native popover next to the select, not in `.cdk-overlay-container` (which exists only while a dialog is open): a
     script that picks an option looks for `.mat-mdc-select-panel mat-option`.
 
