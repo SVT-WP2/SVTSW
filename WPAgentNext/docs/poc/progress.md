@@ -1151,9 +1151,10 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     `up -d --build svt-wp-agent-next-machine` (name from `WP_AGENT_NEXT_MACHINE`, default `WPMIT`), or `npm start` in
     `WPAgentNext/` with `SVT_WP_AGENT_NEXT_MACHINE_NAME` and `SVT_WP_AGENT_NEXT_TOOL_MOCK=false` when the container
     does not reach the machine. Step 8 of `Dev/README.md` has the values that work on the simulator.
-  - **#438: until #437 is merged** the page has no command forms and no setup dialogs: the setup and the commands go as
-    messages on `svt.wp-agent-next.request` (the Kafka UI of the local stack can send them, with the header
-    `svt_userId`).
+  - **#438: the page or messages.** #437 is merged into the feature branch (this branch was rebased onto it in the
+    review): the page has the setup dialogs and the command forms, so the values of step 8 go through the page. The
+    same steps also go as messages on `svt.wp-agent-next.request` (the Kafka UI of the local stack can send them, with
+    the header `svt_userId`).
   - **#438: the stop gives the machine back.** `docker compose -f docker-compose.swtsw.yml stop <service>` gives the
     agent 45 s; `docker stop` without `-t 45` gives 10 s (enough on the simulator, not for a tool that hangs).
   - **The roll-out on the servers after the merge into `master`** (the owner's): the admin makes the lock folder
@@ -1169,6 +1170,33 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     the real-machine run changes it in the local database.
   - **Tests**: no new spec. The image was checked by hand (the commands and outputs are in the pull request); CI's
     `docker-build` runs `wptool --version` and `describe` in it.
+
+- **#434 review.** No must-fix; the fixes are on the branch of [#456](https://github.com/SVT-WP2/SVTSW/pull/456), with
+  the findings in its "Review" section.
+  - **The build context of the image is an allow-list** for `WPTool/` and `Shared/svt-wp-core/` (`pyproject.toml`,
+    `README.md`, the package folder), and `*.log` and the tool's `config-*` files are left out everywhere: before, a
+    developer's `WPTool/wptool.log` or `WPTool/config-WPMIT.yaml` (which can hold the real address of the prober; both
+    are ignored by git, not by Docker) and a venv went into the context and into the `COPY WPTool/` layer of a local
+    image. Images of CI come from a clean checkout and were not affected. Checked with decoy files.
+  - **`wptool` by hand in the container needs `--no-log-file`**: `/app` is not writable by `svt`, and the tool stops
+    with `config: log: cannot open wptool.log: Permission denied` (exit 2). The agent passes it already.
+  - **The stop takes up to about 40 s**, not 35 s: the consumer leaves (about 5 s), the session closes (at most 3 s),
+    then the tool gets 20 s and 10 s; the tool has ended at the latest about 38 s after the signal, inside the 45 s.
+    The comments of the compose files, the Dockerfile and the docs of this ticket say so now; the "about 35 s" of the
+    last state event in the notes of #435 and `UI/docs/ARCHITECTURE.md` was left as it is.
+  - **A new machine service starts** with the next deploy of the agent or with `Environment :: Apply` (the docs said
+    only "the workflows need no change").
+  - **The implementer's two questions**: the service lists read from the compose files meet "one list per environment,
+    in one place" (each compose file is that place, and a list can never name a service that is off); the host folder
+    for the lock is right (it fails only the agent's container while missing, survives a reboot, and `flock` works
+    across containers on one host folder). Both kept.
+  - **Checked again by the review** on a private stack (own broker, DB `review434_svt_sw_db`, the DB agent and the agents
+    in containers): the image checks; the values of step 8 on `WPSIM` (all `Success`, the `NotchE_ArrowE` project
+    refused with `400`); `docker stop -t 45` with a session open and the tool connected (`AgentRestart`, `The tool
+    ended (exit code 0)`, about 4 s); `pkill -KILL` of the tool (started again after 1 s, no zombie); the lock test
+    with a host folder made with mode `1777` (`LOCKB` `409 ... is used by another wptool`, `Success` after the stop of
+    `LOCKA`); `docker compose` with `create_host_path: false` and a missing folder refuses the container and creates
+    nothing; a named volume takes the `1777` of the image's folder.
 
 - **#437: the commands, the activity and the setup.** Where things are: [UI/docs/ARCHITECTURE.md §11 "The page of a
   machine"](../../../UI/docs/ARCHITECTURE.md#the-page-of-a-machine); in `UI/libs/epic-ui/shared/wp/main/src/`: the
