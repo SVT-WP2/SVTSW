@@ -127,6 +127,36 @@ describe('SvtWpAgentNextInstanceService', () => {
             expect(release).toHaveBeenCalledTimes(1)
         })
 
+        it('counts the 30 s from the last loss: a second loss after a return starts them again', () => {
+            instance.left()
+            vi.advanceTimersByTime(10_000)
+            instance.assigned([0])
+            vi.advanceTimersByTime(10_000)
+            instance.left()
+
+            // 30 s after the first loss: the machine is still kept.
+            vi.advanceTimersByTime(29_999)
+            expect(release).not.toHaveBeenCalled()
+            expect(instance.keepsMachine).toBe(true)
+            vi.advanceTimersByTime(1)
+            expect(release.mock.calls).toEqual([['not active again']])
+        })
+
+        it('does not start the 30 s again while it is still joining (a crash and then the stop event of one consumer)', () => {
+            instance.left()
+            vi.advanceTimersByTime(20_000)
+            instance.left()
+            vi.advanceTimersByTime(10_000)
+            expect(release.mock.calls).toEqual([['not active again']])
+        })
+
+        it('gives nothing up after its shutdown: the timer of the 30 s is cleared', () => {
+            instance.left()
+            instance.onApplicationShutdown()
+            vi.advanceTimersByTime(60_000)
+            expect(release).not.toHaveBeenCalled()
+        })
+
         it('has given nothing up before it was ever active', () => {
             const fresh = new SvtWpAgentNextInstanceService(configService)
             const freshRelease = vi.fn()

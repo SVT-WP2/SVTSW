@@ -752,6 +752,52 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
             expect(harness.tool.commands).toEqual(['Disconnect'])
         })
 
+        it('answers a command that was in the tool when the consumer left, and keeps the connection when it is back within 30 s',
+            async () => {
+                fakeTimers()
+                harness.connect()
+                const running = harness.send({ command: 'MoveChuckWide' })
+                await harness.flush()
+                expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+
+                harness.instance.left()
+                harness.tool.requests[0].reply(toolSuccess({ message: 'Moved' }))
+                expect(data(await running).command).toBe('MoveChuckWide')
+                expect(harness.state.current.lastResult).toMatchObject({ command: 'MoveChuckWide', status: 'Success' })
+
+                vi.advanceTimersByTime(20_000)
+                harness.instance.assigned([0])
+                vi.advanceTimersByTime(60_000)
+                vi.useRealTimers()
+
+                // The end of the command while the machine was kept gave nothing back.
+                expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+                expect(harness.state.current.connection.connected).toBe(true)
+                harness.tool.answer = () => toolSuccess({ message: 'Moved' })
+                expect(data(await harness.send({ command: 'MoveChuckWide' })).command).toBe('MoveChuckWide')
+                expect(harness.tool.commands).toEqual(['MoveChuckWide', 'MoveChuckWide'])
+            })
+
+        it('sends one Disconnect, after the command in flight, when the consumer is not back within 30 s', async () => {
+            fakeTimers()
+            harness.connect()
+            const running = harness.send({ command: 'MoveChuckWide' })
+            await harness.flush()
+
+            harness.instance.left()
+            vi.advanceTimersByTime(29_999)
+            expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+            vi.advanceTimersByTime(1)
+            // The tool process queues it behind the command in flight (one request at a time).
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
+
+            harness.tool.requests[0].reply(toolSuccess({ message: 'Moved' }))
+            expect(data(await running).command).toBe('MoveChuckWide')
+            harness.tool.requests[1].reply(toolSuccess({ message: 'Disconnected from mock:0' }))
+            await harness.flush()
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
+        })
+
         it('sends Disconnect at once when the instance becomes standby while connected, after the command in flight', async () => {
             harness.connect()
             const running = harness.send({ command: 'MoveChuckWide' })
