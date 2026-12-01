@@ -3,12 +3,14 @@ import { Logger } from '@nestjs/common'
 import { EpicUserRole, EpicWpAgentReplyStatus, EpicWpAgentRequirement } from 'svt-ts-types'
 import { EpicKafkaReplyStatus } from 'svt-ts-types/kafka'
 
-import { SVT_WP_AGENT_NEXT_MESSAGE_LEVELS } from '..'
+import { buildSvtWpAgentNextCommandList, readSvtWpAgentNextToolDescribe, SVT_WP_AGENT_NEXT_MESSAGE_LEVELS } from '..'
 import { dbReply, fakeUser } from '../../db/testing'
 import { SvtWpAgentNextRequestError } from '../../dispatch'
 import describe_ from '../../mock/data/wptool-describe.json'
+import { SvtWpAgentNextOldAgentGuard } from '../../old-agent'
+import { SvtWpAgentNextToolProcess } from '../../tool'
 
-import { SvtWpAgentNextCheckInput } from './svt-wp-agent-next-requirements.service'
+import { SvtWpAgentNextCheckInput, SvtWpAgentNextRequirements } from './svt-wp-agent-next-requirements.service'
 import { svtWpAgentNextPipelineCommandList, SvtWpAgentNextPipelineHarness } from './testing'
 
 
@@ -52,21 +54,61 @@ describe('SvtWpAgentNextRequirements', () => {
         harness = new SvtWpAgentNextPipelineHarness(svtWpAgentNextPipelineCommandList(describe_))
     })
 
-    it('enforces user, role, session, toolRunning, idle, machineRecord and connected; the others pass', async () => {
-        expect(harness.requirements.enforced).toEqual([R.User, R.Role, R.Session, R.ToolRunning, R.Idle, R.MachineRecord, R.Connected])
+    describe('every key has a check (#433)', () => {
 
-        await expect(outcome(harness.requirements.check(input(), [R.NoOldAgent, R.WaferLoaded, R.Aligned]))).resolves.toBe('passed')
-    })
+        /** The checks of the agent without the guard of the old WPAgent: what this service registers itself. */
+        function own(): SvtWpAgentNextRequirements {
+            const tool = harness.tool as unknown as SvtWpAgentNextToolProcess
+            return new SvtWpAgentNextRequirements(harness.configService, harness.state, harness.slot, harness.reader, tool, harness.users)
+        }
 
-    it('says once at the start which keys are not enforced yet (noOldAgent is registered by its guard, #431)', () => {
-        const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
-        try {
-            harness.requirements.onApplicationBootstrap()
-            expect(warn).toHaveBeenCalledWith('Not enforced yet (they pass): noOldAgent, waferLoaded, aligned')
-        }
-        finally {
-            warn.mockRestore()
-        }
+        it('registers every key itself but noOldAgent, which the guard of the old WPAgent registers (#431)', () => {
+            expect(own().enforced).toEqual(Object.values(R).filter((key) => key !== R.NoOldAgent))
+            expect(own().missing).toEqual([R.NoOldAgent])
+        })
+
+        it('with the guard, every key of every requires list has a check: the tool commands, the agent commands, the messages', () => {
+            const requirements = own()
+            const heartbeats = {
+                topic: 'missing' as const,
+                listeningSince: null,
+                start: vi.fn(),
+                stop: vi.fn(() => Promise.resolve()),
+                onHeartbeat: () => () => undefined,
+            }
+            new SvtWpAgentNextOldAgentGuard(harness.configService, harness.state, requirements, harness.instance, heartbeats).onModuleInit()
+            const list = buildSvtWpAgentNextCommandList(readSvtWpAgentNextToolDescribe(describe_))
+            const messages = [[R.User, R.Role], [R.User, R.Role, R.Idle], [R.User, R.Role, R.Session, R.Idle]]
+            const keys = new Set([...list.commands.flatMap(({ requires }) => requires), ...messages.flat()])
+
+            expect([...keys].filter((key) => !requirements.enforced.includes(key))).toEqual([])
+            expect(requirements.missing).toEqual([])
+            expect(list.commands.length).toBeGreaterThan(30)
+        })
+
+        it('never passes a key without a check: the request is an error of the agent (500), and the slot is free again', async () => {
+            const requirements = own()
+
+            await expect(requirements.check(input(), [R.Idle, R.NoOldAgent])).rejects.toThrow('The requirement noOldAgent of MoveChuckWide '
+                + 'has no check')
+            expect(harness.slot.held).toBe(false)
+        })
+
+        it('says at the start, as an error, which keys have no check; nothing when every key has one', () => {
+            const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+            try {
+                harness.requirements.onApplicationBootstrap()
+                expect(error).not.toHaveBeenCalled()
+                own().onApplicationBootstrap()
+                expect(error).toHaveBeenCalledWith(
+                    'These requirements have no check, so every request that needs one is refused: noOldAgent',
+                )
+            }
+            finally {
+                error.mockRestore()
+            }
+        })
+
     })
 
     describe('user', () => {

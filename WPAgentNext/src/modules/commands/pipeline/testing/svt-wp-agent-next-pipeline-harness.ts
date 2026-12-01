@@ -1,7 +1,14 @@
 import { ConfigService } from '@nestjs/config'
 import { DiscoveryService } from '@nestjs/core'
 import { ProducerRecord } from 'kafkajs'
-import { EpicUserRole, EpicWpAgentState, EpicWpAgentStateConnection, EpicWpAgentStateFacts } from 'svt-ts-types'
+import {
+    EpicUserRole,
+    EpicWpAgentRequirement,
+    EpicWpAgentState,
+    EpicWpAgentStateConnection,
+    EpicWpAgentStateFacts,
+    EpicWpMachineOperatingData,
+} from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import {
@@ -16,6 +23,7 @@ import { SvtWpAgentNextDbReader } from '../../../db'
 import {
     fakeUser,
     fakeWpAgentSession,
+    fakeWpAgentWaferAlignment,
     fakeWpMachine,
     fakeWpMachineOperatingData,
     SvtWpAgentNextFakeDbClient,
@@ -26,6 +34,7 @@ import { SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../../
 import { SvtWpAgentNextToolProcess } from '../../../tool'
 import { SvtWpAgentNextFakeToolProcess } from '../../../tool/testing'
 import { SvtWpAgentNextUsers } from '../../../users'
+import { SvtWpAgentNextAlignments } from '../svt-wp-agent-next-alignments.service'
 import { SvtWpAgentNextCommandPipeline } from '../svt-wp-agent-next-command-pipeline.service'
 import { SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, SvtWpAgentNextCommandSettings } from '../svt-wp-agent-next-command-settings'
 import { SvtWpAgentNextOperationSlot } from '../svt-wp-agent-next-operation-slot.service'
@@ -73,10 +82,27 @@ export function svtWpAgentNextToolFacts(changes: Partial<EpicWpAgentStateFacts> 
     }
 }
 
+/**
+ * The setup that a harness starts with (#433): the wafer 24 (`West`) with the load 612, the probe card 3 (`West`), and the
+ * alignment of the load 612. In the fake DB and in the state.
+ */
+export const SVT_WP_AGENT_NEXT_HARNESS_SETUP = {
+    waferId: 24,
+    loadId: 612,
+    probeCardId: 3,
+    orientation: 'West',
+} as const
+
 /** What a harness starts with (`SvtWpAgentNextPipelineHarness`). */
 export type SvtWpAgentNextPipelineHarnessOptions = {
     /** The user 12 holds the session 88 of the machine, in the fake DB and in the state (default `true`). */
     session?: boolean
+    /**
+     * The setup of {@link SVT_WP_AGENT_NEXT_HARNESS_SETUP} (a wafer with a load record, a probe card, the alignment of the
+     * load), in the fake DB and in the state (default `true`); else nothing is loaded in the fake DB, and the state has no
+     * setup (never read).
+     */
+    setup?: boolean
     /** The instance is active (default `true`); else the spec makes it so (`instance.assigned([0])`). */
     active?: boolean
 }
@@ -86,8 +112,11 @@ export type SvtWpAgentNextPipelineHarnessOptions = {
  * agent's own, publisher and pipeline, with the fake tool process (`SvtWpAgentNextFakeToolProcess`), the fake client of
  * the DB agent (the record of `WPSIM` at `192.0.2.10:35555`, the user 12, a `Developer`), and a fake producer that keeps
  * every state event. The instance is active, and the user 12 holds the session 88 (#432: the commands that change the
- * machine need it), in the DB and in the state; {@link endSession} ends it. Every reply of {@link send} and every event is
- * checked against the contract ({@link problems}). The read during a session runs when the spec calls {@link second}.
+ * machine need it), in the DB and in the state; {@link endSession} ends it. The wafer 24 is loaded (load 612) and aligned,
+ * with the probe card 3, both `West` (#433: `waferLoaded`, `aligned`, the orientations). Every reply of {@link send} and
+ * every event is checked against the contract ({@link problems}). The read during a session runs when the spec calls
+ * {@link second}. The guard of the old WPAgent (#431) is not part of it: `noOldAgent` passes (its spec registers the
+ * guard).
  */
 export class SvtWpAgentNextPipelineHarness {
 
@@ -104,6 +133,7 @@ export class SvtWpAgentNextPipelineHarness {
     readonly requirements: SvtWpAgentNextRequirements
     readonly ownReads: SvtWpAgentNextOwnReads
     readonly instance: SvtWpAgentNextInstanceService
+    readonly alignments: SvtWpAgentNextAlignments
     readonly publisher: SvtWpAgentNextStatePublisher
     readonly pipeline: SvtWpAgentNextCommandPipeline
     readonly dispatcher: SvtWpAgentNextDispatcher
@@ -153,6 +183,9 @@ export class SvtWpAgentNextPipelineHarness {
         this.reader = new SvtWpAgentNextDbReader(configService, this.db, this.state, this.publisher, this.instance)
         const tool = this.tool as unknown as SvtWpAgentNextToolProcess
         this.requirements = new SvtWpAgentNextRequirements(configService, this.state, this.slot, this.reader, tool, this.users)
+        // The guard of #431 is not built here: every requirement must have a check (#433).
+        this.requirements.register(EpicWpAgentRequirement.NoOldAgent, () => null)
+        this.alignments = new SvtWpAgentNextAlignments(configService, this.state, this.db, this.reader)
         const ticks = { onTick: (listener: () => void) => this.onTick(listener) }
         this.ownReads = new SvtWpAgentNextOwnReads(this.state, this.slot, tool, ticks, this.instance, fullSettings)
         this.ownReads.onModuleInit()
@@ -169,6 +202,7 @@ export class SvtWpAgentNextPipelineHarness {
             this.requirements,
             this.ownReads,
             this.instance,
+            this.alignments,
             tool,
             commands,
             fullSettings,
@@ -184,6 +218,9 @@ export class SvtWpAgentNextPipelineHarness {
             this.instance.assigned([0])
         }
         this.state.update({ tool: { running: true, version: '9.9.9', startedAt: new Date().toISOString(), restarts: 0, lastExit: null } })
+        if (options.setup ?? true) {
+            this.recordSetup()
+        }
         if (options.session ?? true) {
             this.holdSession()
         }
@@ -239,6 +276,46 @@ export class SvtWpAgentNextPipelineHarness {
         this.state.update({ session: null })
     }
 
+    /**
+     * The setup of {@link SVT_WP_AGENT_NEXT_HARNESS_SETUP} in the fake DB, and in the state with the record as a read gives it (the session
+     * stays). `aligned` false: the load has no alignment.
+     */
+    recordSetup(aligned = true): void {
+        const { waferId, loadId, probeCardId, orientation } = SVT_WP_AGENT_NEXT_HARNESS_SETUP
+        const current = this.db.machine(SvtWpAgentNextPipelineHarness.MACHINE) ?? fakeWpMachineOperatingData()
+        const data: EpicWpMachineOperatingData = {
+            ...current,
+            machine: {
+                ...current.machine,
+                loadedWaferId: waferId,
+                loadedWaferOrientation: orientation,
+                installedProbeCardId: probeCardId,
+                installedProbeCardOrientation: orientation,
+            },
+            loadedWaferLoadId: loadId,
+            alignment: aligned ? fakeWpAgentWaferAlignment({ waferLoadId: loadId }) : null,
+        }
+        this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, data)
+        const alignment = data.alignment
+        this.state.update({
+            machine: { id: data.machine.id, address: data.machine.hostName, port: data.machine.connectionPort },
+            setup: {
+                wafer: { id: waferId, orientation, loadId },
+                probeCard: { id: probeCardId, orientation },
+            },
+            alignment: alignment === null
+                ? null
+                : {
+                    loadId: alignment.waferLoadId,
+                    alignedAt: alignment.alignedAt,
+                    projectName: alignment.projectName,
+                    alignmentProject: alignment.alignmentProject,
+                    die: { col: alignment.alignDieCol, row: alignment.alignDieRow },
+                    userId: alignment.alignedByUserId,
+                },
+        })
+    }
+
     /** The state as after a connection to the record's address (what `Initialize` leaves). */
     connect(changes: Partial<EpicWpAgentStateConnection> = {}): void {
         this.state.update({
@@ -254,12 +331,13 @@ export class SvtWpAgentNextPipelineHarness {
         })
     }
 
-    /** The record of the machine in the fake DB (the session stays). */
+    /** The address of the record of the machine in the fake DB (the session and the setup stay). */
     setRecord(hostName: string, connectionPort = 35555): void {
-        this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, fakeWpMachineOperatingData({
-            machine: fakeWpMachine({ hostName, connectionPort }),
-            session: this.db.openSession(SvtWpAgentNextPipelineHarness.MACHINE),
-        }))
+        const current = this.db.machine(SvtWpAgentNextPipelineHarness.MACHINE) ?? fakeWpMachineOperatingData()
+        this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, {
+            ...current,
+            machine: fakeWpMachine({ ...current.machine, hostName, connectionPort }),
+        })
     }
 
     /** Waits until the events of this turn and the next have gone out. */

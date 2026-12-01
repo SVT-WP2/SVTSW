@@ -631,6 +631,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             reply = await this.machine.run(command, toolParams, { onProgress: (progress) => this.progress(requestId, progress) })
         }
         catch (error) {
+            // An AlignWafer that the end of the tool cut short failed too (#433): no FindHome completes it.
+            this.alignmentAfterFailure(command)
             const message = error instanceof SvtWpAgentNextMockToolEnded
                 ? (this.endReason === 'restart' ? TEXT.toolRestarted(command) : TEXT.toolEnded(command))
                 : `Unexpected error while processing ${Kafka.MessageType.ExecuteCommand}`

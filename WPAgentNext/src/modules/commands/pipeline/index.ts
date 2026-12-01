@@ -1,3 +1,4 @@
+export * from './svt-wp-agent-next-alignments.service'
 export * from './svt-wp-agent-next-command-pipeline.module'
 export * from './svt-wp-agent-next-command-pipeline.service'
 export * from './svt-wp-agent-next-command-settings'

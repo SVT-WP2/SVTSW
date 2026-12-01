@@ -18,7 +18,8 @@ import { SvtWpAgentNextTestAgent } from '../utils'
 /**
  * The commands of the agent with the real tool (#430): `python -m wptool serve --mock` with the test commands, in an
  * agent on the broker of `.env.test` (`SVT_WP_AGENT_NEXT_E2E_KAFKA=1`), its dispatcher called directly, the fake client
- * of the DB agent; the user 12 holds a session (#432). The rules of the tool spec of #429: it needs Python 3.12 with the
+ * of the DB agent; the user 12 holds a session (#432), and the wafer 24 (load 612) and the probe card 3 are recorded, both
+ * `West` (#433: the commands of the table of `waferLoaded` need it). The rules of the tool spec of #429: it needs Python 3.12 with the
  * tool (`cd WPTool && python -m pip install -r requirements.txt`), `SVT_WP_AGENT_NEXT_E2E_TOOL_COMMAND` names another
  * program; without the tool it is skipped with a message, and in CI (`CI` set) it fails instead.
  */
@@ -53,6 +54,16 @@ const TOOL_ENV = {
     SVT_WP_AGENT_NEXT_TOOL_TESTING: 'true',
 }
 const PROJECT = 'ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW'
+/** The record of the machine with a wafer (load 612) and a probe card, both West, as the project asks for (#433). */
+const WITH_WAFER = () => fakeWpMachineOperatingData({
+    machine: fakeWpMachine({
+        loadedWaferId: 24,
+        loadedWaferOrientation: 'West',
+        installedProbeCardId: 3,
+        installedProbeCardOrientation: 'West',
+    }),
+    loadedWaferLoadId: 612,
+})
 const NOT_CONNECTED = 'Not connected to the machine: run Initialize first'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -120,7 +131,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
     }
 
     beforeAll(async () => {
-        db.setMachine(machineName, fakeWpMachineOperatingData())
+        db.setMachine(machineName, WITH_WAFER())
         db.setUser(fakeUser())
         agent = await SvtWpAgentNextTestAgent.start(machineName, db, TOOL_ENV)
         agent.state.onChange(() => changes.push(agent.state.snapshot()))
@@ -159,6 +170,8 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
             alignmentProject: PROJECT,
         })
         expectStep('InitProbing')
+        // The alignment is recorded for the load (#433): the move to a die needs it.
+        expect(agent.state.current.alignment).toMatchObject({ loadId: 612, projectName: PROJECT, alignmentProject: PROJECT })
         const progress = changes.slice(from).map(({ operation }) => operation?.progress)
             .filter((step): step is EpicWpAgentStateOperationProgress => !!step)
         expect(progress.map(({ step, of }) => `${step}/${of}`)).toEqual(['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7'])
@@ -342,7 +355,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         }
         finally {
             db.ready = true
-            db.setMachine(machineName, fakeWpMachineOperatingData())
+            db.setMachine(machineName, WITH_WAFER())
         }
         await agent.openSession()
     })

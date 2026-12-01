@@ -489,6 +489,23 @@ describe('SvtWpAgentNextMockAgent', () => {
             expect(h.state.alignment).toBeNull()
         })
 
+        it('records nothing for a FindHome after an AlignWafer that the end of the tool cut short', async () => {
+            await connected(DEVELOPER)
+            await loaded(DEVELOPER)
+            ok(await h.command('OpenProject', DEVELOPER, { projectName: 'ER2_example_align' }))
+            ok(await h.command('AlignWafer', DEVELOPER, { align_die_col: 0, align_die_row: 0 }))
+            ok(await h.command('_Mock', DEVELOPER, { action: 'hangNext', seconds: 5 }))
+            const cut = h.command('AlignWafer', DEVELOPER, { align_die_col: 0, align_die_row: 0 })
+            await until(() => h.state.operation !== null)
+            ok(await h.command('_Mock', DEVELOPER, { action: 'toolCrash' }))
+            refused(await cut, 'Unavailable', /^The tool ended during AlignWafer: /)
+            await until(() => h.state.tool.running)
+            ok(await h.command('Initialize', DEVELOPER))
+            ok(await h.command('OpenProject', DEVELOPER, { projectName: PROJECT_WEST }))
+            ok(await h.command('FindHome', DEVELOPER))
+            expect(h.state.alignment).toBeNull()
+        })
+
         it('warns when SENTIO reported no project for the alignment of AlignWafer', async () => {
             await connected(DEVELOPER)
             await loaded(DEVELOPER)

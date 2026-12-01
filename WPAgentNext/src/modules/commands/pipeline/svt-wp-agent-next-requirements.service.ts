@@ -65,13 +65,15 @@ function failure(status: EpicWpAgentReplyStatus, message: string): SvtWpAgentNex
 
 /**
  * The requirement checks (the plan, "Requirements"): a registry with one check per key. {@link check} runs the checks of
- * a request's `requires` in their order and refuses with the first one that fails. A key without a check passes; the
- * agent says once at its start which keys are not enforced yet.
+ * a request's `requires` in their order and refuses with the first one that fails. Every key of the contract has a check
+ * (#433); a key without one never passes: the request is refused as an error of the agent (500), and the agent says so in
+ * its log at its start.
  *
  * Registered here: `user` (the header `svt_userId` names a user that the DB agent has), `role` (the user is switched on
  * and has the level; #432), `session` (the sender owns the open session of the state; #432), `toolRunning`, `idle` (it
- * takes the operation slot), `machineRecord` (a read of the DB now) and `connected` (#430). #431 registers
- * `noOldAgent`, #433 `waferLoaded` and `aligned` ({@link register}).
+ * takes the operation slot), `machineRecord` (a read of the DB now), `connected` (#430), `waferLoaded` (the setup of the
+ * state has a wafer with a load record) and `aligned` (the state has an alignment of the current load; #433). #431
+ * registers `noOldAgent` ({@link register}).
  */
 @Injectable()
 export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
@@ -98,6 +100,10 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         this.register(EpicWpAgentRequirement.Connected, (_input, state) => state.connection.connected
             ? null
             : failure(EpicWpAgentReplyStatus.Unavailable, TEXT.notConnected))
+        this.register(EpicWpAgentRequirement.WaferLoaded, (_input, state) => this.checkWaferLoaded(state))
+        this.register(EpicWpAgentRequirement.Aligned, (_input, state) => state.alignment === null
+            ? failure(EpicWpAgentReplyStatus.Conflict, TEXT.notAligned)
+            : null)
     }
 
     /** The keys that have a check, in the order of the contract. */
@@ -110,17 +116,26 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         this.checks.set(key, check)
     }
 
-    /** Once at the start, after every module registered its checks: which keys pass because they have none yet. */
+    /** The keys of the contract that have no check: none in the agent (#433). */
+    get missing(): EpicWpAgentRequirement[] {
+        return Object.values(EpicWpAgentRequirement).filter((key) => !this.checks.has(key))
+    }
+
+    /**
+     * Once at the start, after every module registered its checks: a key without a check is an error of the agent (a
+     * request that needs it is refused with 500). It is logged; the agent starts anyway (A15).
+     */
     onApplicationBootstrap(): void {
-        const open = Object.values(EpicWpAgentRequirement).filter((key) => !this.checks.has(key))
-        if (open.length) {
-            this.logger.warn(`Not enforced yet (they pass): ${open.join(', ')}`)
+        const missing = this.missing
+        if (missing.length) {
+            this.logger.error(`These requirements have no check, so every request that needs one is refused: ${missing.join(', ')}`)
         }
     }
 
     /**
      * The checks of `requires`, in their order. The first that fails is thrown (a `SvtWpAgentNextRequestError`); when the
-     * slot was taken by `idle`, it is freed first. Only a check that returns a promise is waited for.
+     * slot was taken by `idle`, it is freed first. Only a check that returns a promise is waited for. A key without a check
+     * throws an `Error` (the dispatcher answers 500): it never passes.
      */
     async check(input: SvtWpAgentNextCheckInput, requires: readonly EpicWpAgentRequirement[]): Promise<SvtWpAgentNextChecked> {
         const found: SvtWpAgentNextChecked = { userId: null, user: null, slot: null, record: null }
@@ -128,7 +143,7 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
             for (const key of requires) {
                 const check = this.checks.get(key)
                 if (!check) {
-                    continue
+                    throw new Error(`The requirement ${key} of ${input.what} has no check`)
                 }
                 const result = check(input, this.state.current, found)
                 const refusal = result instanceof Promise ? await result : result
@@ -247,6 +262,25 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
             return failure(EpicWpAgentReplyStatus.Conflict, TEXT.running(holder.what, holder.since))
         }
         found.slot = this.slot.take(input.what)
+        return null
+    }
+
+    /**
+     * `waferLoaded` (#433, A12): the setup of the state (the last read of the DB, or the agent's own last write) has a
+     * wafer with a load record. Without one an alignment cannot be recorded (#427). `setup` null: the DB was never read
+     * (503).
+     */
+    private checkWaferLoaded(state: Readonly<SvtWpAgentNextStateBody>): SvtWpAgentNextRequestError | null {
+        const setup = state.setup
+        if (setup === null) {
+            return failure(EpicWpAgentReplyStatus.Unavailable, TEXT.setupUnknown(this.machineName))
+        }
+        if (setup.wafer === null) {
+            return failure(EpicWpAgentReplyStatus.Conflict, TEXT.noWafer(this.machineName))
+        }
+        if (setup.wafer.loadId === null) {
+            return failure(EpicWpAgentReplyStatus.Conflict, TEXT.noLoadRecord(this.machineName))
+        }
         return null
     }
 

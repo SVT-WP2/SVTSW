@@ -43,7 +43,7 @@ export class SvtWpAgentNextSessionsHarness extends SvtWpAgentNextPipelineHarness
     readonly sessions: SvtWpAgentNextSessions
 
     constructor(list: SvtWpAgentNextCommandList, options: SvtWpAgentNextSessionsHarnessOptions = {}) {
-        super(list, options.settings, { session: false, active: false })
+        super(list, options.settings, { session: false, setup: false, active: false })
         const { user, expert, admin, otherUser } = SVT_WP_AGENT_NEXT_SESSION_USERS
         this.db.setUser(fakeUser({ id: user, login: 'max.example', name: 'Max Example', role: EpicUserRole.User }))
         this.db.setUser(fakeUser({ id: expert, login: 'eve.example', name: 'Eve Example', role: EpicUserRole.Expert }))

@@ -11,7 +11,7 @@ import {
 } from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
-import { SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT, SvtWpAgentNextAgentCommand } from '..'
+import { SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP, SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT, SvtWpAgentNextAgentCommand } from '..'
 import { SvtWpAgentNextConfig } from '../../../config'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../../dispatch'
 import { SvtWpAgentNextInstanceService, SvtWpAgentNextSeenRequests } from '../../kafka'
@@ -27,6 +27,7 @@ import {
     SvtWpAgentNextToolReply,
 } from '../../tool'
 
+import { SvtWpAgentNextAlignments } from './svt-wp-agent-next-alignments.service'
 import {
     SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS,
     SVT_WP_AGENT_NEXT_COMMAND_SETTINGS,
@@ -66,6 +67,9 @@ const READ_AFTER_CODES: readonly number[] = [409, 500, 503]
 
 /** Accepted and ignored in every request of the tool (D13 of the tool plan), so in the agent's commands too. */
 const IGNORED_PARAMS: readonly string[] = ['user', 'waferAgentName']
+/** The two orientations of `OpenProject` and `InitProbing` that come from the setup of the machine record (A13). */
+const WAFER_ORIENTATION = 'waferOrientation'
+const PROBE_CARD_ORIENTATION = 'probeCardOrientation'
 const TRUE = ['true', '1', 'yes']
 const FALSE = ['false', '0', 'no']
 
@@ -85,12 +89,15 @@ function badRequest(message: string): SvtWpAgentNextRequestError {
  *
  * 1. The data: `command` a text that is not empty, `params` an object, `requestId` of 1 to 64 characters of
  *    `A-Z a-z 0-9 . _ -` (400); a `requestId` taken in the last 10 minutes (409); a name that is not in the command list
- *    (404, never passed to the tool); a tool command while the list of the tool is not known (503).
+ *    (404, never passed to the tool); a tool command while the list of the tool is not known (503); an orientation that
+ *    comes from the machine record, sent by the caller (400; #433).
  * 2. The checks of `requires` ({@link SvtWpAgentNextRequirements}); `idle` takes the slot.
  * 3. The run of a command that holds the slot: `operation`, a wait for a read of the agent's own (at most until it is
- *    30 s old), the request to the tool with its `progress`, the facts of the reply, the slot freed with `operation`
- *    null and `lastResult` in one change, the reply, and after a failure (409, 500, 503) of a command that needs the
- *    connection, one read of the facts that the reply does not wait for.
+ *    30 s old), the request to the tool with its `progress` (with the orientations of the setup for `OpenProject` and
+ *    `InitProbing`, A13), the facts of the reply, the record of an alignment ({@link SvtWpAgentNextAlignments}, A12),
+ *    the slot freed with `operation` null and `lastResult` (with the warnings) in one change, the reply, and after a
+ *    failure (409, 500, 503) of a command that needs the connection, one read of the facts that the reply does not wait
+ *    for.
  * 4. The agent's commands: `Initialize` connects to the address of the record that `machineRecord` read now; `Disconnect`;
  *    `RestartTool` ends the tool and starts it again, without the slot.
  *
@@ -120,6 +127,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         private readonly requirements: SvtWpAgentNextRequirements,
         private readonly ownReads: SvtWpAgentNextOwnReads,
         private readonly instance: SvtWpAgentNextInstanceService,
+        private readonly alignments: SvtWpAgentNextAlignments,
         @Inject(SvtWpAgentNextToolProcess) private readonly tool: SvtWpAgentNextToolPort,
         @Inject(SvtWpAgentNextToolCommands) private readonly commands: SvtWpAgentNextCommandSource,
         @Optional() @Inject(SVT_WP_AGENT_NEXT_COMMAND_SETTINGS) settings?: SvtWpAgentNextCommandSettings,
@@ -144,6 +152,13 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         }
         const requestId = this.takeRequestId(data['requestId'])
         const entry = this.find(name)
+        if (entry.origin === 'tool') {
+            for (const parameter of SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP[entry.name] ?? []) {
+                if (parameter in params) {
+                    throw badRequest(TEXT.fromRecord(parameter))
+                }
+            }
+        }
         const checked = await this.requirements.check(
             { type: Kafka.MessageType.ExecuteCommand, what: entry.name, command: entry, level: entry.level, context },
             entry.requires,
@@ -251,6 +266,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             })
         }
         catch (error) {
+            this.alignments.afterFailure(entry.name)
             if (error instanceof SvtWpAgentNextToolEndedError) {
                 const text = this.restartedStarts.has(start) ? TEXT.toolRestarted(entry.name) : TEXT.toolEnded(entry.name)
                 this.logger.warn(text)
@@ -261,6 +277,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         }
 
         if (reply.status === 'Error') {
+            this.alignments.afterFailure(entry.name)
             const status = svtWpAgentNextStatusOfToolCode(reply.error.code)
             const change: SvtWpAgentNextStateChange = {}
             if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.Initialize) {
@@ -289,15 +306,27 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.Disconnect) {
             change.connection = { ...NOT_CONNECTED, lastError: this.state.current.connection.lastError }
         }
+        const warnings: string[] = []
+        if (entry.origin === 'tool') {
+            warnings.push(...orientationWarnings(entry.name, request.params, data))
+            // The record of an alignment is part of the command (#433): the slot stays held until the DB agent has
+            // answered, so that no SetLoadedWafer comes between an alignment and its record.
+            const outcome = await this.alignments.afterSuccess(entry.name, params, data, checked.userId)
+            warnings.push(...outcome.warnings)
+            if (outcome.alignment) {
+                change.alignment = outcome.alignment
+            }
+        }
         const message = typeof data['message'] === 'string' ? data['message'] : ''
-        this.finish(operation, holder, EpicWpAgentReplyStatus.Success, message, [], change)
-        return { requestId, command: entry.name, result: data, warnings: [] }
+        this.finish(operation, holder, EpicWpAgentReplyStatus.Success, message, warnings, change)
+        return { requestId, command: entry.name, result: data, warnings }
     }
 
     /**
      * What goes to the tool. A tool command goes with its parameters as they came: the tool checks them (its 400 passes
-     * through). The agent's `Initialize` goes as the tool's `Initialize` with the address and the port of the record that
-     * `machineRecord` read now (A3), and `force`; `Disconnect` as the tool's `Disconnect`.
+     * through); `OpenProject` and `InitProbing` get the orientations of the setup of the state (A13; #433). The agent's
+     * `Initialize` goes as the tool's `Initialize` with the address and the port of the record that `machineRecord` read
+     * now (A3), and `force`; `Disconnect` as the tool's `Disconnect`.
      */
     private toolRequestOf(
         entry: EpicWpAgentCommand,
@@ -305,7 +334,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         checked: SvtWpAgentNextChecked,
     ): { command: string; params: Record<string, unknown>; force: boolean } {
         if (entry.origin !== 'agent') {
-            return { command: entry.name, params, force: false }
+            return { command: entry.name, params: this.withOrientations(entry.name, params), force: false }
         }
         const { force } = agentParams(entry.name, params)
         if (entry.name !== SvtWpAgentNextAgentCommand.Initialize) {
@@ -317,6 +346,31 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             throw new Error('Initialize ran without the read of the record (machineRecord)')
         }
         return { command: entry.name, params: { address: record.address.trim(), port: record.port, force }, force }
+    }
+
+    /**
+     * The orientations of the setup (A13): for `OpenProject` and `InitProbing`, `waferOrientation` when the state has a
+     * loaded wafer with an orientation, and `probeCardOrientation` when it has a probe card with one. The tool compares
+     * them with the project name only when it has both. The values are those of the state: during a session nobody else
+     * changes the setup (the guard of the DB agent), and the agent's own writes update the state at once. `setup` null
+     * (the DB was never read): 503.
+     */
+    private withOrientations(command: string, params: Record<string, unknown>): Record<string, unknown> {
+        if (!SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP[command]) {
+            return params
+        }
+        const setup = this.state.current.setup
+        if (setup === null) {
+            throw SvtWpAgentNextRequestError.unavailable(TEXT.setupUnknown(this.machineName))
+        }
+        const sent = { ...params }
+        if (setup.wafer?.orientation) {
+            sent[WAFER_ORIENTATION] = setup.wafer.orientation
+        }
+        if (setup.probeCard?.orientation) {
+            sent[PROBE_CARD_ORIENTATION] = setup.probeCard.orientation
+        }
+        return sent
     }
 
     /**
@@ -501,6 +555,24 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             })
     }
 
+}
+
+/**
+ * `The orientation was not checked: <reason>` (#433): it follows the result, not the request. When the tool reports
+ * `orientationChecked: false` for `OpenProject` or `InitProbing`, the reason is what the agent sent: no wafer
+ * orientation, no probe card orientation, or both (then the project name names none: the tool compares only then).
+ */
+function orientationWarnings(command: string, sent: Record<string, unknown>, data: Record<string, unknown>): string[] {
+    if (!SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP[command] || data['orientationChecked'] !== false) {
+        return []
+    }
+    if (sent[WAFER_ORIENTATION] === undefined) {
+        return [TEXT.notChecked(TEXT.waferOrientationNotRecorded)]
+    }
+    if (sent[PROBE_CARD_ORIENTATION] === undefined) {
+        return [TEXT.notChecked(TEXT.probeCardOrientationNotRecorded)]
+    }
+    return [TEXT.notChecked(TEXT.noOrientationInName)]
 }
 
 /**
