@@ -125,14 +125,19 @@ still auto-creating, and the boot would end.
   HTTP clients only — the types come from `svt-ts-types`. `iv-mnt` and `tcp` (BFF endpoints that are not DB-agent
   operations) and the instruments / measurement / wafer-tests models still keep their types next to their clients.
 
-## Two data-loading patterns — pick the right one
+## Data-loading patterns — pick the right one
 
 1. **`SimpleDataSource` subclass** (`*-grid.data-source.ts`) — page-local list/grid data, no global cache.
    Default choice for a new list page.
 2. **NgRx feature store** (`store/{actions,effects,selectors}` + `provideEpicXxxStore()` registered in
    `app.module.ts`) — for entities read by many pages and worth caching (test setups, test types, wafer types, WP).
+3. **A page-scoped facade with a live stream** (`*.facade.ts`, `@Injectable()` without `providedIn`, in the
+   `providers` of the page) — for one page whose data changes while it is open: one instance per page, signals, its
+   own stream and timers, all ended with the page. The page of a WP machine (`EpicWpMachineAgentFacade`,
+   [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#the-page-of-a-machine)) is the example. Components get the data as
+   inputs from the page; the rules of what is shown are pure functions in a `models` file.
 
-Don't add a NgRx store for a single grid.
+Don't add a NgRx store for a single grid, nor for one live page.
 
 ## Mocking — two independent levels
 

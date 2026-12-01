@@ -291,6 +291,21 @@ Currently registered stores: wafer types, wafer tests, WP, SVT test setups, SVT 
 
 **Pattern C — `BaseEntitiesListCachedFacade`** — a trivial in-memory cache for reference lists.
 
+**Pattern D — a page-scoped facade with a live stream** — for one page whose data changes on its own while it is
+open (the page of a WP machine, [§11](#the-page-of-a-machine)). An `@Injectable()` class **without**
+`providedIn`, listed in the `providers` of the page component: one instance per open page, ended with the page
+(`ngOnDestroy`), and no NgRx store. It holds signals, reads the HTTP routes and the stream itself, and is the only
+thing the page talks to; the components get their data as inputs from the page. The rules of what is shown are pure
+functions in a `models` file, so that each has a test.
+
+```ts
+@Component({ providers: [EpicWpMachineAgentFacade], /* … */ })
+export class EpicWpMachineDetailsPageComponent {
+    protected readonly facade = inject(EpicWpMachineAgentFacade)
+    constructor() { this.facade.start(this.wpMachineId) }
+}
+```
+
 ### Grids
 
 AG Grid is the workhorse. Each list has a `*-grid.models.ts` namespace exposing `ColId`, `RowEntity`,
@@ -569,8 +584,84 @@ not only a limit of the PoC. Opening a stream, or opening it again after it drop
 DB agent once the user's 30 s in the cache are over. Letting the routes of this module work without the DB agent
 would be a change of the guard, a ticket of its own.
 
+### The page of a machine
+
+`/wp-machines/details/:wpMachineId` (ticket [#436](https://github.com/SVT-WP2/SVTSW/issues/436); #437 adds the
+commands and the setup), reached by the arrow "Details" of the card of a machine on `/wp-machines/list`, behind the
+same guard as the list. It shows the live state of the machine as its agent sees it, and its session.
+
+| Piece | Where | What |
+|---|---|---|
+| Page | `apps/epic-measure-ui/src/modules/wp-machines/pages/wp-machine-details/` | thin: provides the facade, reads `:wpMachineId`, wires the components, asks before a take-over |
+| Facade | `EpicWpMachineAgentFacade`, `epic-ui/shared/wp` (`services/`) | Pattern D of [§6](#state-management): the record, the state, the stream, the command list, the session calls, `execute`, the commands of this visit (`activity`) |
+| Rules | `EpicWpMachineAgent`, `EpicWpMachineAgentView` (`models/`) | pure functions: why a command cannot run, the notice of a lost session, the end of a `202`, every text and button of the components |
+| Components | `epic-wp-machine-agent-header`, `-session`, `-state` (`components/`) | standalone, inputs and outputs only; they do not inject the facade |
+| Dialog | `EpicWpMachineTakeOverDialogService` | asks before a take-over, naming the user who holds the machine (as text) |
+| Clients | `EpicWpAgentApiClient` (one method per route), `EpicWpAgentEventsClient` (the stream), `epic-ui/api` (`wp-agent/`) | the machine name URL-encoded |
+| Mock twins | `EpicWpAgentApiClientMock`, `EpicWpAgentEventsClientMock`, `EpicWpAgentMockAgents`, `epic-ui/api/__mock__` | a small agent in memory for "Use Mock Data" |
+
+**The stream on the Angular side.** `EpicWpAgentEventsClient.connect(name)` wraps the browser's `EventSource` (made by
+the token `EPIC_WP_AGENT_EVENT_SOURCE_FACTORY`, so that a spec gives a fake one). It gives each state (the data of an
+event without a type) and a status, `open` or `down`. The `EventSource` and its timer run outside the Angular zone,
+and every value is given inside it: the app is zone-based, and a value outside the zone would not update the page.
+After a short break the browser connects again by itself; when it gives up (its state is closed: a `401`, the `502`
+of a proxy while the BFF is down), the client opens a new `EventSource` after 5 s. **A stream that gives no event for
+30 s counts as dead** (`down`) and is opened again at once: the dev server of `npm run start::ui` keeps the browser's
+request open after the BFF behind it ended, and then no error ever comes. The keep-alive of the BFF has no data, which
+the browser does not dispatch, so while the agent is offline the stream is opened again every 30 s (its first event is
+the state now). Unsubscribing closes it.
+
+**The data of the page.**
+
+- At the start: `GET /api/wp-machines/:id` (an unknown id shows the usual error block), then `GET .../state`, then the
+  stream; the command list (`GET .../commands`) at the same time.
+- While the stream is down, `GET .../state` every 2 s, and the header says "No live stream: the page reads the state
+  every 2 s"; when it is open again, the polling stops. A `401` of any call is the interceptor's (the log-in page):
+  while the stream is down, the next `GET state` shows whether the session of the browser ended.
+- A state older than the one shown (the same run of the agent, a lower `seq` or the same `seq` sent earlier) is
+  dropped, as the BFF does: the page never goes back.
+- The command list is read again when `tool.version` or `tool.startedAt` changes. While it cannot be read, the page
+  says so and tries again with the next new state document.
+- The agent offline (`online: false`, no state for 15 s): a banner "The agent of <name> is not running", and every
+  button that sends something is disabled.
+- The loaded wafer and the probe card of the state are read by id (`GET /api/wafers/:id`, `GET /api/wp-probe-cards/:id`)
+  for their serial number and name. Times are shown as the grids show them (`DD.MM.YY - HH:mm:ss`, local time).
+
+**What the page sends.**
+
+- **Take control** (`POST session`, process `Manual`), **Release** (`DELETE session`), **Take over** (`POST session`
+  with `takeOver: true`, for `Expert` and higher, after the dialog). The new state comes with the stream; the facade
+  does not guess it.
+- **`execute(command, params)`** (Connect, Reconnect, Disconnect and Read now here; the commands panel of #437):
+  when the command needs a session (`session` in its `requires`) and nobody holds the machine, it takes control
+  first; when another user holds it, it stops with "Held by <name>" and never takes over by itself. Then
+  `POST commands` with a new `requestId` (`crypto.randomUUID`, or one made from `crypto.getRandomValues` where
+  `randomUUID` is missing: a page served over plain HTTP from a host name is no secure context). `200`: the result
+  and its warnings. `202`: the entry waits for the `lastResult` of a later state with its `requestId`, and ends as
+  "Result not known: check the state" when a newer state has neither its `operation` nor its `lastResult`. Nothing is
+  retried.
+- **Why a command cannot run** (`EpicWpMachineAgent.whyCommandCannotRun`) is the first reason in the order of the
+  agent's checks: the agent offline, the role below the level, held by another user (`session`), an old WPAgent
+  (`noOldAgent`), then `toolRunning`, `idle`, `connected`, `waferLoaded`, `aligned` of `unmet`. No open session is not
+  a reason; `machineRecord` and a key the page does not know are left to the agent. A disabled button has the reason
+  as its tooltip.
+- A failed call is returned to the caller with the text of the BFF (`toEpicApiErrorMessage`), and shown as a toast.
+- When my session ends without me, the page says so once, comparing the sessions of two states one after the other:
+  "<name> took over the machine", or "The agent restarted: your session ended" (no session, and `agent.startedAt`
+  changed).
+
+**Mock mode.** The mock twins share one small agent per machine name: `CERN WP` starts free and not connected,
+`Prague WP` starts held by "Mock Operator" (a user of no mock log-in), connected, with a wafer and an alignment. Its
+commands: `Initialize`, `Disconnect`, `ShowStatus`, `MoveChuckSeparation`, `MoveChuckWide` and `RunPTPA` (five
+seconds, with a progress); an event every 5 s. It checks the role, the session, a running command and the connection
+with the texts of the agent's mock (`../WPAgentNext/docs/mock.md` is the reference, not this demo).
+
 ### Tests
 
 Unit specs beside the code (a fake `ClientKafka`, a fake kafkajs consumer, fake timers): each route's message, data
 and `svt_userId`, each status, the waits, the `202`, "online", the state service and the stream. The e2e spec
 `apps/epic-measure-api/test-e2e/wp-agent` plays a WP agent on the e2e broker (its README says what is not covered).
+
+The page has Vitest specs only: the facade with fake clients and fake timers, the events client with a fake
+`EventSource`, the pure rules and texts, the components in each state, and the mock twins. A whole state document for
+a spec is `EpicWpAgentMock.newState(change)` of `epic-ui/api/__mock__`.
