@@ -73,6 +73,15 @@ def die_map(wafer):
                     raise ValueError(f"{path}: two test dies for {die['SN_prefix']}: "
                                      f"{tests[die['SN_prefix']]} and {die['label']}")
                 tests[die["SN_prefix"]] = die["label"]
+        labels = {d["label"]: d for d in data["dies"]}
+        for die in data["dies"]:
+            via = die.get("via_die")
+            if via is None:
+                continue
+            ref = labels.get(via)
+            if ref is None or ref is die or ref.get("via_die") or ref["SN_prefix"] != die["SN_prefix"]:
+                raise ValueError(f"{path}: via_die of '{die['label']}' must be another directly reachable "
+                                 f"{die['SN_prefix']} die of the map, got '{via}'")
         _maps[wafer] = {"wafer_type": data.get("wafer_type", wafer),
                         "dies": data["dies"], "by_name": by_name, "test_dies": tests}
     return _maps[wafer]

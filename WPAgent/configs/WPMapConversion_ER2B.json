@@ -1,5 +1,5 @@
 {
-  "_help": "Die map of one wafer type: die labels -> local die coordinates (col, row) of the SENTIO project the die belongs to (SN_prefix: babyMOSAIX dies -> the babyMOSAIX project, MOSAIX dies -> the MOSAIX project). Chosen from the open project by utilities/WPDieMaps.py: project 'ER2_...' -> WPMapConversion_ER2.json, 'ER2B_...' -> WPMapConversion_ER2B.json. A die is found by its label or by one of its aliases; SVT serial numbers are matched without their wafer suffix (e.g. 'babyMOSAIX-1_1_ER2-W1' -> alias 'babyMOSAIX-1_1'). A die with \"test_die\": true is the test die of its project (PTPA, needle-mark offset and topography reference); at most one per SN_prefix.",
+  "_help": "Die map of one wafer type: die labels -> local die coordinates (col, row) of the SENTIO project the die belongs to (SN_prefix: babyMOSAIX dies -> the babyMOSAIX project, MOSAIX dies -> the MOSAIX project). Chosen from the open project by utilities/WPDieMaps.py: project 'ER2_...' -> WPMapConversion_ER2.json, 'ER2B_...' -> WPMapConversion_ER2B.json. A die is found by its label or by one of its aliases; SVT serial numbers are matched without their wafer suffix (e.g. 'babyMOSAIX-1_1_ER2-W1' -> alias 'babyMOSAIX-1_1'). A die with \"test_die\": true is the test die of its project (PTPA, needle-mark offset and topography reference); at most one per SN_prefix. A die with \"via_die\": \"<label>\" cannot be reached directly at the off-axis camera (chuck fence): topography and LEC imaging skip it and its topography correction is the via die's (same SN_prefix).",
   "wafer_type": "ER2B",
   "source": "ITS3TestAgent/run_list_er2b.csv (SVT aliases still to be added)",
   "dies": [
@@ -33,8 +33,8 @@
     {"label": "BAM09", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": -1, "row_local": 10},
     {"label": "BAM10", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": 0, "row_local": 10},
     {"label": "BAM11", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": 1, "row_local": 10},
-    {"label": "BAM12", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": -1, "row_local": 11},
-    {"label": "BAM13", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": 0, "row_local": 11},
+    {"label": "BAM12", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": -1, "row_local": 11, "via_die": "BAM09"},
+    {"label": "BAM13", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": 0, "row_local": 11, "via_die": "BAM10"},
     {"label": "BAMTest", "aliases": [], "asic_type": "BABYMOSAIX", "SN_prefix": "babyMOSAIX", "column_local": -4, "row_local": 1, "test_die": true},
     {"label": "SEGTest", "aliases": [], "asic_type": "MOSAIX", "SN_prefix": "MOSAIX", "column_local": -2, "row_local": 0, "test_die": true}
   ]

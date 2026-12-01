@@ -31,14 +31,17 @@ from actions.WPTestingActions import _ensure_initialized, _go_to_offaxis_side, u
 
 
 @validate_command
-def get_die_list(test_dies_only=False, labels=None, user=None, waferAgentName=None, **kwargs):
+def get_die_list(test_dies_only=False, labels=None, direct_only=False, user=None, waferAgentName=None,
+                 **kwargs):
     """
     Dies of the open project, from the die map of its wafer type (configs/WPMapConversion_<type>.json):
     only the dies of the project's ASIC (babyMOSAIX dies in a babyMOSAIX project, ...).
     test_dies_only: only the project's test die ("test_die": true in the map).
     labels:         only these dies, e.g. ["BAM03", "S3G0"] or "BAM03,S3G0" (the dies of the
                     other project are ignored, so one list serves both projects); a label
-                    that is not in the wafer map is refused. Empty: all. Moves nothing.
+                    that is not in the wafer map is refused. Empty: all.
+    direct_only:    leave out the dies with a "via_die" in the map (not reachable directly
+                    at the off-axis camera): for topography and LEC imaging. Moves nothing.
 
     The reply carries them as "steps" ([{"label", "col", "row"}, ...]), so a sequence can
     loop over them:
@@ -52,9 +55,11 @@ def get_die_list(test_dies_only=False, labels=None, user=None, waferAgentName=No
     g = SvtWPAagentGlobalParameters.getInstance()
     try:
         dies = project_dies(g.projectName)
-        if str(test_dies_only).strip().lower() in ("true", "1", "yes"):
+        if _true(test_dies_only):
             test = project_test_die(g.projectName)
             dies = [d for d in dies if d["label"] == test]
+        if _true(direct_only):
+            dies = [d for d in dies if not d.get("via_die")]
         wanted = _labels(labels)
         if wanted:
             known = {d["label"] for d in die_map(project_wafer_type(g.projectName))["dies"]}
@@ -206,6 +211,9 @@ def compute_topography_correction(die, wafer="", reference=None, max_abs_um=40.0
     agent goes to error state. Both dies must be complete. Moves nothing.
     For the whole wafer: ComputeWaferTopographyCorrections.
 
+    A die with a "via_die" in the map (not reachable at the off-axis camera) gets the
+    correction of its via die ("copied_from").
+
     Args:
         die:        die label, e.g. "BAM03"
         wafer:      wafer name, as for MeasureLECTopographyDie
@@ -216,12 +224,16 @@ def compute_topography_correction(die, wafer="", reference=None, max_abs_um=40.0
     reply = get_reply_type()
     try:
         dies = load_topography(wafer)["dies"]
+        via = _via_die_of(die, dies)                         # map "via_die": use that die's topography
+        source = via or die
         if reference is None or str(reference).strip() == "":
-            reference = _reference_for(dies.get(die), die)
+            reference = _reference_for(dies.get(source), source)
     except (KeyError, ValueError, OSError) as e:
         return ResponseBuilder.error(reply, f"Cannot compute the correction of '{die}': {e}", 400)
 
-    result = evaluate_correction(dies, die, reference, max_abs_um, min_common)
+    result = evaluate_correction(dies, source, reference, max_abs_um, min_common)
+    if via:
+        result = _via_result({**result, "reference": reference}, via)
     if result["status"] in ("missing", "incomplete", "too_few_common"):
         return ResponseBuilder.error(reply, f"Cannot compute the correction of '{die}': {result['reason']}", 400)
 
@@ -254,7 +266,8 @@ def compute_wafer_topography_corrections(wafer="", wafer_type=None, max_abs_um=4
     both chip projects), each against the test die of its own project (map "test_die":
     BAMTest for babyMOSAIX dies, SEGTest for MOSAIX dies on ER2B). Moves nothing.
 
-    The wafer passes only if EVERY die of the map has a valid correction; then each die's
+    Dies with a "via_die" in the map are not measured: they get the correction of their
+    via die ("copied_from"). The wafer passes only if EVERY die of the map has a valid correction; then each die's
     file gets its "topography_correction" (the test dies: 0). Otherwise nothing usable is
     stored: every die's correction is marked invalid, so ApplyTopographyOverdrive refuses
     them all, and:
@@ -278,7 +291,10 @@ def compute_wafer_topography_corrections(wafer="", wafer_type=None, max_abs_um=4
         return ResponseBuilder.error(reply, f"Cannot compute the wafer corrections: {e}", 400)
 
     results = {}
-    for d in map_dies:
+    for d in sorted(map_dies, key=lambda d: bool(d.get("via_die"))):     # via dies after their source
+        if d.get("via_die"):
+            results[d["label"]] = _via_result(results[d["via_die"]], d["via_die"])
+            continue
         label, reference = d["label"], map_test_die(kind, d["SN_prefix"])
         if reference is None:
             results[label] = {"status": "no_test_die", "reference": None, "entry": None,
@@ -293,6 +309,7 @@ def compute_wafer_topography_corrections(wafer="", wafer_type=None, max_abs_um=4
         "wafer": str(wafer), "wafer_type": kind, "ok": not bad, "max_abs_um": float(max_abs_um),
         "n_dies": len(results), "n_failed": len(bad), "user": user,
         "dies": {k: {"status": r["status"], "reference": r["reference"], "reason": r["reason"],
+                     "copied_from": (r["entry"] or {}).get("copied_from"),
                      "dz_um": (r["entry"] or {}).get("dz_um"),
                      "od_correction_um": (r["entry"] or {}).get("od_correction_um") if r["status"] == "ok" else None}
                  for k, r in results.items()},
@@ -333,7 +350,7 @@ def compute_wafer_topography_corrections(wafer="", wafer_type=None, max_abs_um=4
 
 
 @validate_command
-def apply_topography_overdrive(die, wafer="", position="ptpa_ref", user=None, waferAgentName=None, **kwargs):
+def apply_topography_overdrive(die=None, wafer="", position="ptpa_ref", user=None, waferAgentName=None, **kwargs):
     """
     Set the overdrive (overtravel) for one die: nominal + the die's topography correction.
 
@@ -350,7 +367,8 @@ def apply_topography_overdrive(die, wafer="", position="ptpa_ref", user=None, wa
     test die; the overdrive would be negative.
 
     Args:
-        die:      die label, e.g. "BAM03"
+        die:      die label, e.g. "BAM03"; empty: the project's test die, i.e. back to the
+                  nominal overdrive (e.g. before opening another project)
         wafer:    wafer name, as for the topography
         position: saved position holding the nominal overdrive (default "ptpa_ref")
     """
@@ -361,8 +379,9 @@ def apply_topography_overdrive(die, wafer="", position="ptpa_ref", user=None, wa
 
     g = SvtWPAagentGlobalParameters.getInstance()
     try:
-        label_to_coordinates(die, g.projectName)              # a die of the open project
         test = project_test_die(g.projectName)
+        die = die if die and str(die).strip() else test       # empty: back to the nominal
+        label_to_coordinates(die, g.projectName)              # a die of the open project
         pos = load_position(g.projectName, position)
         if pos.get("overtravel_um") is None:
             raise ValueError(f"position '{position}' has no overtravel: save it again with SaveChuckPosition")
@@ -402,6 +421,26 @@ def apply_topography_overdrive(die, wafer="", position="ptpa_ref", user=None, wa
                + (" (test die)" if entry is None else f" (dz {entry['dz_um']:+.2f} vs {test})"))
     print(f"   🎚️  {message}")
     return ResponseBuilder.success(reply, message)
+
+
+def _via_result(source, via):
+    """Result of a via die: its via die's result, marked as copied (failures too)."""
+    entry = {**source["entry"], "copied_from": via} if source.get("entry") else None
+    reason = f"via die '{via}': {source['reason']}" if source.get("reason") else ""
+    return {**source, "entry": entry, "reason": reason}
+
+
+def _via_die_of(die, measured):
+    """The map's via_die of `die` (looked up in the map of a measured die's wafer type), or None."""
+    for record in measured.values():
+        dmap = die_map(record["wafer_type"])
+        if die in dmap["by_name"]:
+            return dmap["by_name"][die].get("via_die")
+    return None
+
+
+def _true(value):
+    return str(value).strip().lower() in ("true", "1", "yes")
 
 
 def _reference_for(record, die):

@@ -351,7 +351,8 @@
     "description": "Dies of the open project from the die map of its wafer type (configs/WPMapConversion_<type>.json), only those of the project's ASIC. Returned as 'steps' [{label, col, row}] so a sequence can loop over them. Moves nothing.",
     "category": "Contacting",
     "data": {"test_dies_only": {"required": false, "type": "bool", "description": "Only the project's test die (map test_die)"},
-             "labels": {"required": false, "type": "list", "description": "Only these die labels (others of the wafer map ignored)"}},
+             "labels": {"required": false, "type": "list", "description": "Only these die labels (others of the wafer map ignored)"},
+             "direct_only": {"required": false, "type": "bool", "description": "Leave out the dies with a via_die (not reachable at the off-axis camera)"}},
     "example": "python main.py send GetDieList",
     "execution_time": "< 1 second"
   },
@@ -388,7 +389,7 @@
   },
 
   "ComputeWaferTopographyCorrections": {
-    "description": "Topography corrections of every die of the wafer map (both chip projects), each against the test die of its project. Passes only if every die has a valid correction (then saved per die, test dies 0); otherwise all corrections are marked invalid: |dz| > max_abs_um -> error state (stop testing the wafer), missing / incomplete dies -> 400. Summary in Contacting/topography/<wafer>/corrections.json.",
+    "description": "Topography corrections of every die of the wafer map (both chip projects), each against the test die of its project; dies with a via_die in the map get their via die's correction. Passes only if every die has a valid correction (then saved per die, test dies 0); otherwise all corrections are marked invalid: |dz| > max_abs_um -> error state (stop testing the wafer), missing / incomplete dies -> 400. Summary in Contacting/topography/<wafer>/corrections.json.",
     "category": "Contacting",
     "data": {
       "wafer":      {"required": true,  "type": "string", "description": "Wafer name, e.g. L3W15"},
@@ -404,7 +405,7 @@
     "description": "Set the overdrive for a die of the open project: nominal (overtravel saved with ptpa_ref on the test die) + its valid topography correction; the test die gets the nominal. Call before MoveChuckContact. No move.",
     "category": "Contacting",
     "data": {
-      "die":      {"required": true,  "type": "string", "description": "Die label, e.g. BAM03"},
+      "die":      {"required": false, "type": "string", "description": "Die label, e.g. BAM03 (empty: the test die, i.e. the nominal overdrive)"},
       "wafer":    {"required": true,  "type": "string", "description": "Wafer name, e.g. L3W15"},
       "position": {"required": false, "type": "string", "description": "Saved position with the nominal overdrive (default ptpa_ref)"}
     },

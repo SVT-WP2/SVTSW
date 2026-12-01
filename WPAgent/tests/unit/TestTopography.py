@@ -266,7 +266,7 @@ def test_lec_topography_er2b_sequence(setup):
     assert r["status"] == "Success", r["error"]["message"]
     assert opened == [BABY, MOSAIX]
     from utilities.WPDieMaps import die_map
-    all_labels = {d["label"] for d in die_map("ER2B")["dies"]}
+    all_labels = {d["label"] for d in die_map("ER2B")["dies"] if not d.get("via_die")}   # BAM12/13: fence
     dies = topo.load_topography(WAFER)["dies"]
     assert set(dies) == all_labels
     assert all(rec["positions"] == [0, 4, 8] and rec["n_points"] == 3 for rec in dies.values())

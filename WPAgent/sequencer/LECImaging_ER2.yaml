@@ -10,6 +10,7 @@
 #   needle-mark analysis of every imaged die (after all images, so a failed
 #   analysis cannot stop the imaging)
 #
+# Dies with a "via_die" in the map (off-axis fence) are skipped.
 # Start: wafer aligned, chuck in separation. The flatfield of the wafer must exist
 # (FlatfieldCalibration, Imaging/<wafer>/CALIBRATION_COLOR/flatfield.npy).
 # Results: <archive_dir>/<wafer>/<die>/  (LEC image + marks JSON / CSV / overlay)
@@ -49,6 +50,7 @@ steps:
       user: $user
       waferAgentName: $waferAgentName
       labels: $dies
+      direct_only: true
 
   - foreach: $baby_dies.steps
     as: d
@@ -80,6 +82,7 @@ steps:
       user: $user
       waferAgentName: $waferAgentName
       labels: $dies
+      direct_only: true
 
   - foreach: $mosaix_dies.steps
     as: d

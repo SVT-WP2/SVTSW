@@ -8,6 +8,7 @@
 #   babyMOSAIX project: open -> find home -> die list -> each die
 #   MOSAIX project:     open -> find home -> die list -> each die
 #
+# Dies with a "via_die" in the map (off-axis fence) are skipped.
 # Start: wafer aligned, chuck in separation (the dies are measured off-axis).
 # Result: Contacting/topography/<wafer>/LEC_topography.json
 # Then: ComputeWaferTopographyCorrections {"wafer": "..."} (every die vs its project's test die)
@@ -44,6 +45,7 @@ steps:
     params:
       user: $user
       waferAgentName: $waferAgentName
+      direct_only: true
 
   - foreach: $baby_dies.steps
     as: d
@@ -75,6 +77,7 @@ steps:
     params:
       user: $user
       waferAgentName: $waferAgentName
+      direct_only: true
 
   - foreach: $mosaix_dies.steps
     as: d

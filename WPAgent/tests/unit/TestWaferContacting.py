@@ -68,7 +68,7 @@ def _measure_wafer(g, skip=()):
     for project, asic in ((BABY, "babyMOSAIX"), (MOSAIX, "MOSAIX")):
         g.projectName = project
         for d in ER2B:
-            if d["SN_prefix"] == asic and d["label"] not in skip:
+            if d["SN_prefix"] == asic and d["label"] not in skip and not d.get("via_die"):
                 r = ta.measure_lec_topography_die(label=d["label"], wafer=WAFER, positions=[0, 4, 8], **U)
                 assert r["status"] == "Success", r["error"]["message"]
     g.projectName = BABY
@@ -169,6 +169,9 @@ def test_apply_overdrive(setup):
     assert ta.apply_topography_overdrive(die="BAM03", wafer=WAFER, **U)["status"] == "Success"
     assert mp.get_overtravel() == pytest.approx(52.5)
     assert ta.apply_topography_overdrive(die="BAMTest", wafer=WAFER, **U)["status"] == "Success"
+    assert mp.get_overtravel() == pytest.approx(50.0)
+    ta.apply_topography_overdrive(die="BAM03", wafer=WAFER, **U)
+    assert ta.apply_topography_overdrive(wafer=WAFER, **U)["status"] == "Success"        # no die: nominal
     assert mp.get_overtravel() == pytest.approx(50.0)
 
 
@@ -290,8 +293,9 @@ def test_lec_imaging_sequence(setup, dies):
     with trusted_sequence("LECImagingER2B"):
         r = run_sequencer_yaml(filepath=path, executor=executor, wafer=WAFER, **extra, **U)
     assert r["status"] == "Success", r["error"]["message"]
-    expected = dies or [d["label"] for d in ER2B if d["SN_prefix"] == "babyMOSAIX"] + \
-        [d["label"] for d in ER2B if d["SN_prefix"] == "MOSAIX"]
+    direct = [d for d in ER2B if not d.get("via_die")]                  # BAM12/13 skipped (fence)
+    expected = dies or [d["label"] for d in direct if d["SN_prefix"] == "babyMOSAIX"] + \
+        [d["label"] for d in direct if d["SN_prefix"] == "MOSAIX"]
     imaged = [d["die"] for c, d in calls if c == "TakeImageLECDie"]
     analysed = [d["folder"] for c, d in calls if c == "AnalyzeNeedleMarks"]
     assert imaged == expected and analysed == expected
@@ -301,3 +305,60 @@ def test_lec_imaging_sequence(setup, dies):
     assert opened == [("OpenProject", "ER2B_babyMOSAIX_Vertical_V0_NotchW_ArrowW"), ("FindHome", None),
                       ("OpenProject", "ER2B_MOSAIX_Vertical_V0_NotchW_ArrowW"), ("FindHome", None)]
     assert all(d["wafer"] == WAFER for c, d in calls if c == "TakeImageLECDie")
+
+
+# --- via dies (BAM12 / BAM13: not reachable at the off-axis camera) -------------------
+
+def test_via_dies_in_the_map():
+    via = {d["label"]: d.get("via_die") for d in ER2B if d.get("via_die")}
+    assert via == {"BAM12": "BAM09", "BAM13": "BAM10"}
+
+
+def test_map_refuses_a_bad_via_die(tmp_path, monkeypatch):
+    import utilities.WPDieMaps as dm
+    bad = {"wafer_type": "XX", "dies": [
+        {"label": "A", "aliases": [], "SN_prefix": "babyMOSAIX", "column_local": 0, "row_local": 0},
+        {"label": "B", "aliases": [], "SN_prefix": "MOSAIX", "column_local": 0, "row_local": 1, "via_die": "A"}]}
+    (tmp_path / "WPMapConversion_XX.json").write_text(json.dumps(bad))
+    monkeypatch.setattr(dm, "CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(dm, "_maps", {})
+    with pytest.raises(ValueError, match="via_die of 'B'"):
+        dm.die_map("XX")
+
+
+def test_die_list_direct_only(setup):
+    g, mp = setup
+    labels = [d["label"] for d in ta.get_die_list(direct_only=True, **U)["steps"]]
+    assert "BAM09" in labels and "BAM12" not in labels and "BAM13" not in labels
+    assert "BAM12" in [d["label"] for d in ta.get_die_list(**U)["steps"]]
+
+
+def test_via_dies_get_their_via_dies_correction(setup):
+    g, mp = setup
+    _set_height(mp, "BAM09", 8546.0)               # 4 um below BAMTest
+    _set_height(mp, "BAM10", 8553.0)               # 3 um above
+    _measure_wafer(g)                              # BAM12 / BAM13 not measured
+    r = ta.compute_wafer_topography_corrections(wafer=WAFER, **U)
+    assert r["status"] == "Success", r["error"]["message"]
+    assert _correction("BAM12")["od_correction_um"] == pytest.approx(4.0)
+    assert _correction("BAM12")["copied_from"] == "BAM09" and _correction("BAM12")["reference"] == "BAMTest"
+    assert _correction("BAM13")["od_correction_um"] == pytest.approx(-3.0)
+    assert json.load(open(topo.corrections_path(WAFER)))["dies"]["BAM13"]["copied_from"] == "BAM10"
+    # the single-die command does the same
+    assert ta.compute_topography_correction(die="BAM12", wafer=WAFER, **U)["status"] == "Success"
+    assert _correction("BAM12")["copied_from"] == "BAM09"
+    # and the overdrive is applied like for any die
+    _ptpa_ref(BABY, 50.0)
+    assert ta.apply_topography_overdrive(die="BAM12", wafer=WAFER, **U)["status"] == "Success"
+    assert mp.get_overtravel() == pytest.approx(54.0)
+
+
+def test_via_die_fails_with_its_via_die(setup):
+    g, mp = setup
+    _measure_wafer(g, skip=("BAM09",))
+    r = ta.compute_wafer_topography_corrections(wafer=WAFER, **U)
+    assert r["error"]["code"] == 400
+    dies = json.load(open(topo.corrections_path(WAFER)))["dies"]
+    assert dies["BAM09"]["status"] == "missing" and dies["BAM12"]["status"] == "missing"
+    assert "via die 'BAM09'" in dies["BAM12"]["reason"]
+    assert dies["BAM13"]["status"] == "ok"
