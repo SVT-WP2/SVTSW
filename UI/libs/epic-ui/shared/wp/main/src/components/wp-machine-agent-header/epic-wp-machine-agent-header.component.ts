@@ -56,6 +56,7 @@ export class EpicWpMachineAgentHeaderComponent {
     readonly offlineBanner = computed(() => View.offlineBannerOf(this.agent(), this.machine().name))
     readonly connection = computed(() => View.connectionOf(this.state()))
     readonly marks = computed(() => View.marksOf(this.state(), this.polling()))
+    readonly commandsNote = computed(() => View.commandsErrorOf(this.commandsError()))
     readonly buttons = computed(() => View.connectionButtonsOf(this.commands(), this.agent(), this.me(), this.commandsLoading()))
     readonly activity = computed(() => View.activityOf(this.lastActivity()))
 

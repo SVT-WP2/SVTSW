@@ -82,10 +82,10 @@
                 {{ addressChanged }}
             </epic-alert>
         }
-        @if (commandsError(); as error) {
+        @if (commandsNote(); as note) {
             <epic-alert severity="neutral" class="d-block mt-3" data-test="commands-error">
                 <epic-icon epicAlertIcon name="epic-info"/>
-                The command list of the agent could not be read ({{ error }}): the page tries again with the next state.
+                {{ note }}
             </epic-alert>
         }
         @if (activity(); as activity) {

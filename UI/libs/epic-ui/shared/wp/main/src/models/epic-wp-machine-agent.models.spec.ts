@@ -61,20 +61,20 @@ describe('EpicWpMachineAgent.whyCommandCannotRun', () => {
         expect(why(command([]), online({ session: OTHERS }), ME)).toBeNull()
     })
 
-    it('4: an old WPAgent runs for this machine', () => {
-        const agent = online({ oldAgent: { active: true, seenAt: T0 } })
-        expect(why(command([Key.NoOldAgent]), agent, ME)).toBe('An old WPAgent runs for this machine')
-        expect(why(command([]), agent, ME)).toBeNull()
-    })
-
-    it('5: the tool is not running', () => {
+    it('4: the tool is not running', () => {
         expect(why(command([Key.ToolRunning]), online({ unmet: unmet(Key.ToolRunning) }), ME)).toBe('The tool is not running')
     })
 
-    it('6: a command is running: its name, or "A command is running" while a session message holds the slot', () => {
+    it('5: a command is running: its name, or "A command is running" while a session message holds the slot', () => {
         const operation = { requestId: 'r1', command: 'RunPTPA', userId: 99, startedAt: T0, progress: null }
         expect(why(command([Key.Idle]), online({ operation, unmet: unmet(Key.Idle) }), ME)).toBe('RunPTPA is running')
         expect(why(command([Key.Idle]), online({ unmet: unmet(Key.Idle) }), ME)).toBe('A command is running')
+    })
+
+    it('6: an old WPAgent runs for this machine', () => {
+        const agent = online({ oldAgent: { active: true, seenAt: T0 } })
+        expect(why(command([Key.NoOldAgent]), agent, ME)).toBe('An old WPAgent runs for this machine')
+        expect(why(command([]), agent, ME)).toBeNull()
     })
 
     it('7: not connected', () => {
@@ -98,12 +98,21 @@ describe('EpicWpMachineAgent.whyCommandCannotRun', () => {
         expect(why(command(ALL, EpicUserRole.Expert), { ...everything, online: false }, ME)).toBe('The agent is not running')
         expect(why(command(ALL, EpicUserRole.Expert), everything, ME)).toBe('Needs the role Expert')
         expect(why(command(ALL), everything, ME)).toBe('Held by Mock Operator')
-        expect(why(command(ALL), online({ ...everything.state, session: null }), ME)).toBe('An old WPAgent runs for this machine')
+        expect(why(command(ALL), online({ ...everything.state, session: null }), ME)).toBe('The tool is not running')
         const toolAndIdle = online({ unmet: unmet(Key.Idle, Key.ToolRunning) })
         expect(why(command([Key.Idle, Key.ToolRunning]), toolAndIdle, ME)).toBe('The tool is not running')
         const connectedAndWafer = online({ unmet: unmet(Key.Connected, Key.WaferLoaded, Key.Aligned) })
         expect(why(command([Key.Aligned, Key.WaferLoaded, Key.Connected]), connectedAndWafer, ME)).toBe('Not connected: press Connect')
         expect(why(command([Key.Aligned, Key.WaferLoaded]), connectedAndWafer, ME)).toBe('No wafer is recorded as loaded')
+    })
+
+    it('checks an old WPAgent after the tool and a running command, before the connection, as the agent does', () => {
+        const oldAgent = { active: true, seenAt: T0 }
+        const operation = { requestId: 'r1', command: 'RunPTPA', userId: 99, startedAt: T0, progress: null }
+        const keys = [Key.Session, Key.ToolRunning, Key.Idle, Key.NoOldAgent, Key.Connected]
+        expect(why(command(keys), online({ oldAgent, unmet: unmet(Key.ToolRunning, Key.Connected) }), ME)).toBe('The tool is not running')
+        expect(why(command(keys), online({ oldAgent, operation, unmet: unmet(Key.Idle, Key.Connected) }), ME)).toBe('RunPTPA is running')
+        expect(why(command(keys), online({ oldAgent, unmet: unmet(Key.Connected) }), ME)).toBe('An old WPAgent runs for this machine')
     })
 
     it('ignores a key that it does not know, machineRecord, and an unmet key that the command does not require', () => {

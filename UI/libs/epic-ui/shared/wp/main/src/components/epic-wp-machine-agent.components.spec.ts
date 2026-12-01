@@ -109,6 +109,13 @@ describe('the components of the page of a WP machine', () => {
             expect(text(fixture, 'last-error')).toContain('The machine at 192.0.2.10:35555 is not reachable')
         })
 
+        it('connected with the last error of a machine that does not answer', () => {
+            const lastError = 'The machine does not answer since 2026-12-01T10:00:30.000Z'
+            const fixture = header({ agent: online({ session: MINE, connection: { ...CONNECTED, lastError } }) })
+            expect(text(fixture, 'connection')).toBe('connected to 192.0.2.10:35555 since 01.12.26 - 10:00:00')
+            expect(text(fixture, 'last-error')).toBe(`epic-info ${lastError}`)
+        })
+
         it('connected and held by me: Reconnect and Disconnect; the changed address', () => {
             const fixture = header({ agent: online({ session: MINE, connection: { ...CONNECTED, addressChanged: true } }) })
             expect(text(fixture, 'connection')).toBe('connected to 192.0.2.10:35555 since 01.12.26 - 10:00:00')
@@ -139,7 +146,8 @@ describe('the components of the page of a WP machine', () => {
             expect(text(fixture, 'mark-dbDown')).toBe('The DB agent does not answer')
             expect(text(fixture, 'mark-oldAgent')).toBe('An old WPAgent runs for this machine')
             expect(text(fixture, 'mark-streamDown')).toBe('No live stream: the page reads the state every 2 s')
-            expect(text(fixture, 'commands-error')).toContain('The WP agent of CERN WP does not answer')
+            expect(text(fixture, 'commands-error')).toBe('epic-info The command list of the agent could not be read '
+                + '(The WP agent of CERN WP does not answer): the page tries again with the next state')
             expect(button(fixture, 'connect')?.disabled).toBe(true)
         })
 

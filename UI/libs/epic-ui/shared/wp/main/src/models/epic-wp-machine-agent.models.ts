@@ -107,9 +107,10 @@ export namespace EpicWpMachineAgent {
 
     /**
      * Why a command of the list cannot run now, or `null`: the first reason that applies, in the order of the agent's
-     * checks, so that the page and the agent agree. No open session is not a reason (the page takes control with the
-     * first command); `Initialize` is not blocked for `machineRecord` (the agent answers); a key of `requires` that the
-     * page does not know is ignored (the agent still checks it).
+     * checks (the contract, "Requirements": `session`, `toolRunning`, `idle`, `machineRecord`, `noOldAgent`,
+     * `connected`, `waferLoaded`, `aligned`), so that the page and the agent agree. No open session is not a reason (the
+     * page takes control with the first command); `Initialize` is not blocked for `machineRecord` (the agent answers); a
+     * key of `requires` that the page does not know is ignored (the agent still checks it).
      */
     export function whyCommandCannotRun(
         command: Pick<EpicWpAgentCommand, 'level' | 'requires'>,
@@ -128,14 +129,14 @@ export namespace EpicWpMachineAgent {
         if (requires(EpicWpAgentRequirement.Session) && state.session && state.session.userId !== me.id) {
             return TEXT.heldBy(holderName(state.session))
         }
-        if (requires(EpicWpAgentRequirement.NoOldAgent) && state.oldAgent.active) {
-            return TEXT.oldAgent
-        }
         if (unmet(EpicWpAgentRequirement.ToolRunning)) {
             return TEXT.toolNotRunning
         }
         if (unmet(EpicWpAgentRequirement.Idle)) {
             return runningText(state)
+        }
+        if (requires(EpicWpAgentRequirement.NoOldAgent) && state.oldAgent.active) {
+            return TEXT.oldAgent
         }
         if (unmet(EpicWpAgentRequirement.Connected)) {
             return TEXT.notConnected

@@ -411,7 +411,8 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
                     this.commandsLoading.set(false)
                 },
                 error: (error: unknown) => {
-                    this.commandsError.set(toEpicApiErrorMessage(error, Agent.TEXT.commandsUnknown))
+                    // The text of the BFF, or the short default: the header puts it inside its own sentence.
+                    this.commandsError.set(toEpicApiErrorMessage(error))
                     this.commandsLoading.set(false)
                 },
             })

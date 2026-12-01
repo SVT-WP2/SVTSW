@@ -86,6 +86,17 @@ describe('EpicWpMachineAgentView: the header', () => {
             .toBe('The address of the machine changed in the DB: connect again to use it')
     })
 
+    it('commandsErrorOf: one sentence with the text of the BFF, or nothing', () => {
+        expect(View.commandsErrorOf(null)).toBeNull()
+        expect(View.commandsErrorOf('The request failed. Try again later.')).toBe('The command list of the agent could not be read '
+            + '(The request failed. Try again later.): the page tries again with the next state')
+    })
+
+    it('connectionOf: connected, with the last error of a machine that does not answer (a read of the agent\'s own)', () => {
+        const lastError = 'The machine does not answer since 2026-12-01T10:00:30.000Z'
+        expect(View.connectionOf(state({ connection: { ...CONNECTED, lastError } }))).toMatchObject({ connected: true, lastError })
+    })
+
     it('connectionOf: not connected, with the last error when there is one', () => {
         expect(View.connectionOf(null)).toEqual({ connected: false, text: 'not connected', lastError: null, addressChanged: null })
         const lost = { ...state().connection, lastError: 'The connection to the machine was lost' }
@@ -116,6 +127,8 @@ describe('EpicWpMachineAgentView: the header', () => {
             { key: 'streamDown', severity: 'neutral', text: 'No live stream: the page reads the state every 2 s' },
         ])
         expect(View.marksOf(state({ tool: { ...fine.tool, running: false, lastExit: null } }))[0].text).toBe('The tool is not running')
+        expect(View.marksOf(state({ ...fine, db: { ok: false, lastError: null, checkedAt: null } })))
+            .toEqual([{ key: 'dbDown', severity: 'warning', text: 'The agent has not read the DB yet' }])
         expect(View.exitText({ code: 1, signal: null, at: T0 })).toBe('exit code 1')
     })
 

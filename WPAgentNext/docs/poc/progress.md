@@ -920,7 +920,30 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     Windows 11: `127.0.0.1:7755` does not answer).
   - **#437: the dev server and the stream**: after a stop of the BFF, the page finds the dead stream within 30 s
     (above). Through the nginx of the image this was not tried by #436.
-  - The real agent fills `session.userName` from #432 on; until then the page says `user <id>`.
+  - The real agent fills `session.userName` (#432); the page says `user <id>` only while the agent cannot read the name.
+  - **#437: the page reads `:wpMachineId` once**, when it is made. Angular keeps the component when only the parameter
+    of the route changes, so a link from the page of one machine to the page of another would keep the first
+    machine's facade. No such link exists; a ticket that adds one starts the facade again for the new id.
+
+- **#436 review.** No must-fix; the fixes are on the branch of [#453](https://github.com/SVT-WP2/SVTSW/pull/453), with
+  the findings in its "Review" section.
+  - **Why a command cannot run follows the agent's order now**: `toolRunning` and `idle` before `noOldAgent` (the
+    contract, "Requirements": `session`, `toolRunning`, `idle`, `machineRecord`, `noOldAgent`, `connected`,
+    `waferLoaded`, `aligned`). The ticket's table had `noOldAgent` before them, so with an old WPAgent active while the
+    tool was down or a command ran, the page gave another reason than the agent.
+  - **`connection.lastError` is shown while connected too**: the agent writes `The machine does not answer since
+    <time>` there while connected (#430); the page showed the last error only while not connected.
+  - Nits: the note of a command list that cannot be read repeated its own sentence when the BFF gave no text (it is
+    `EpicWpMachineAgentView.commandsErrorOf` now, with a spec); `db.ok: false` before the agent's first read
+    (`checkedAt: null`) says "The agent has not read the DB yet", not "The DB agent does not answer".
+  - The deviations of the implementer were judged right: the watch of silence, dropping an older state, the polling
+    after 2 s, the calls that never reject, the end of a `202` with a newer document only, `getRandomValues`, Connect
+    and Reconnect/Disconnect by the connection, the mock's `Prague WP` held by another user, the dialog of its own.
+  - Left: a `202` entry that ended as "result not known" does not take a `lastResult` with its `requestId` that comes
+    later (the ticket: it ends; the state panel shows the last result anyway).
+  - Open for the owner (question 1 of #453): a keep-alive of the BFF with data, which the browser would dispatch, so
+    that the page reopens only a dead stream. Until then the page opens the stream again every 30 s while the agent is
+    offline (one request; the BFF writes the state now as its first event).
 
 ## Facts
 

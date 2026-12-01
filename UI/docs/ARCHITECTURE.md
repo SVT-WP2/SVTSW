@@ -624,6 +624,9 @@ the state now). Unsubscribing closes it.
   says so and tries again with the next new state document.
 - The agent offline (`online: false`, no state for 15 s): a banner "The agent of <name> is not running", and every
   button that sends something is disabled.
+- `connection.lastError` is shown whenever the agent has one: why the connection ended or could not be made while not
+  connected, and `The machine does not answer since <time>` while connected (a read of the agent's own with no reply
+  for 30 s).
 - The loaded wafer and the probe card of the state are read by id (`GET /api/wafers/:id`, `GET /api/wp-probe-cards/:id`)
   for their serial number and name. Times are shown as the grids show them (`DD.MM.YY - HH:mm:ss`, local time).
 
@@ -641,10 +644,10 @@ the state now). Unsubscribing closes it.
   "Result not known: check the state" when a newer state has neither its `operation` nor its `lastResult`. Nothing is
   retried.
 - **Why a command cannot run** (`EpicWpMachineAgent.whyCommandCannotRun`) is the first reason in the order of the
-  agent's checks: the agent offline, the role below the level, held by another user (`session`), an old WPAgent
-  (`noOldAgent`), then `toolRunning`, `idle`, `connected`, `waferLoaded`, `aligned` of `unmet`. No open session is not
-  a reason; `machineRecord` and a key the page does not know are left to the agent. A disabled button has the reason
-  as its tooltip.
+  agent's checks ("Requirements" of the contract): the agent offline, the role below the level, held by another user
+  (`session`), then `toolRunning` and `idle` of `unmet`, an old WPAgent (`noOldAgent`), then `connected`,
+  `waferLoaded`, `aligned` of `unmet`. No open session is not a reason; `machineRecord` and a key the page does not
+  know are left to the agent. A disabled button has the reason as its tooltip.
 - A failed call is returned to the caller with the text of the BFF (`toEpicApiErrorMessage`), and shown as a toast.
 - When my session ends without me, the page says so once, comparing the sessions of two states one after the other:
   "<name> took over the machine", or "The agent restarted: your session ended" (no session, and `agent.startedAt`

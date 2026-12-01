@@ -42,6 +42,9 @@ export namespace EpicWpMachineAgentView {
         toolNotRunning: 'The tool is not running',
         toolEnded: (exit: string, at: string) => ` (it ended: ${exit} at ${at})`,
         dbDown: 'The DB agent does not answer',
+        dbNotRead: 'The agent has not read the DB yet',
+        commandsError: (error: string) =>
+            `The command list of the agent could not be read (${error}): the page tries again with the next state`,
         oldAgent: 'An old WPAgent runs for this machine',
         simulator: 'SIMULATOR',
         streamDown: 'No live stream: the page reads the state every 2 s',
@@ -81,7 +84,10 @@ export namespace EpicWpMachineAgentView {
     export type ConnectionView = {
         connected: boolean
         text: string
-        /** `connection.lastError` while not connected; `null` otherwise. */
+        /**
+         * `connection.lastError` whenever the agent has one: why the connection ended or could not be made, or, while
+         * connected, `The machine does not answer since <time>` (a read of the agent's own with no reply for 30 s).
+         */
         lastError: string | null
         /** The warning when the record has another address than the connection, or `null`. */
         addressChanged: string | null
@@ -165,20 +171,26 @@ export namespace EpicWpMachineAgentView {
         return agent && !agent.online ? TEXT.offlineBanner(machineName) : null
     }
 
+    /**
+     * "connected to <address>:<port> since <time>" or "not connected", with `connection.lastError` whenever there is one
+     * (the agent sets it to `null` from a new connection on, and while connected only for a machine that does not
+     * answer), and the warning of a changed address while connected.
+     */
     export function connectionOf(state: EpicWpAgentState | null): ConnectionView {
         const connection = state?.connection
+        const lastError = connection?.lastError || null
         if (!connection?.connected) {
             return {
                 connected: false,
                 text: TEXT.notConnected,
-                lastError: connection?.lastError ?? null,
+                lastError,
                 addressChanged: null,
             }
         }
         return {
             connected: true,
             text: TEXT.connected(connection.address ?? TEXT.notKnown, connection.port, formatTime(connection.since)),
-            lastError: null,
+            lastError,
             addressChanged: connection.addressChanged ? TEXT.addressChanged : null,
         }
     }
@@ -207,10 +219,11 @@ export namespace EpicWpMachineAgentView {
             })
         }
         if (state && !state.db.ok) {
+            // `ok: false` with no `checkedAt` is the time before the agent's first read, not a DB agent that does not answer.
             marks.push({
                 key: 'dbDown',
                 severity: 'warning',
-                text: TEXT.dbDown + (state.db.lastError ? `: ${state.db.lastError}` : ''),
+                text: state.db.checkedAt === null ? TEXT.dbNotRead : TEXT.dbDown + (state.db.lastError ? `: ${state.db.lastError}` : ''),
             })
         }
         if (state?.oldAgent.active) {
@@ -223,6 +236,11 @@ export namespace EpicWpMachineAgentView {
             marks.push({ key: 'streamDown', severity: 'neutral', text: TEXT.streamDown })
         }
         return marks
+    }
+
+    /** The note of the header while the command list cannot be read, with the text of the BFF; `null` otherwise. */
+    export function commandsErrorOf(error: string | null): string | null {
+        return error ? TEXT.commandsError(error) : null
     }
 
     /**
