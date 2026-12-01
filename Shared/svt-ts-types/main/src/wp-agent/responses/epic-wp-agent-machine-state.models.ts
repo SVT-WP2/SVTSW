@@ -17,7 +17,15 @@ export type EpicWpAgentMachineState = {
 }
 
 /**
- * The type of the keep-alive event of the stream `GET .../events`: one every 15 s, with no data. A state is an event
- * without a type (the `onmessage` of an `EventSource`); its data is the JSON of an {@link EpicWpAgentMachineState}.
+ * The type of the keep-alive event of the stream `GET .../events`: one every 15 s, whose data is the JSON of an
+ * {@link EpicWpAgentEventsPing}. A browser dispatches it (an event with no data it would not), so the page counts it as a
+ * sign of life of the stream. A state is an event without a type (the `onmessage` of an `EventSource`); its data is the
+ * JSON of an {@link EpicWpAgentMachineState}.
  */
 export const EPIC_WP_AGENT_EVENTS_PING = 'ping'
+
+/** The data of a keep-alive event of the stream (`ping`). */
+export type EpicWpAgentEventsPing = {
+    /** When the BFF sent it. */
+    at: EpicDateTimeString
+}

@@ -1,5 +1,6 @@
 import { inject, Injectable, InjectionToken, NgZone } from '@angular/core'
 import { Observable } from 'rxjs'
+import { EPIC_WP_AGENT_EVENTS_PING } from 'svt-ts-types'
 
 import { epicWpAgentMachineUrl, EpicWpAgentEvents } from '../models'
 
@@ -46,6 +47,7 @@ class EpicWpAgentEventsConnection {
                 this.emit({ kind: 'state', machineState })
             }
         }
+        current.addEventListener(EPIC_WP_AGENT_EVENTS_PING, this.onPing)
         current.onerror = () => {
             this.emit({ kind: 'status', status: 'down' })
             if (current.readyState === EpicWpAgentEvents.EVENT_SOURCE_CLOSED && this.source === current && !this.closed) {
@@ -66,6 +68,9 @@ class EpicWpAgentEventsConnection {
         this.stopWatchingSilence()
         this.drop()
     }
+
+    /** The keep-alive of the BFF (`ping`, every 15 s): a sign of life of the stream, and nothing more. */
+    protected readonly onPing = (): void => this.watchSilence()
 
     /** Starts the watch again: no event within `SILENCE_MS`, and the stream is opened again at once. */
     protected watchSilence(): void {
@@ -91,6 +96,7 @@ class EpicWpAgentEventsConnection {
             this.source.onopen = null
             this.source.onmessage = null
             this.source.onerror = null
+            this.source.removeEventListener(EPIC_WP_AGENT_EVENTS_PING, this.onPing)
             this.source.close()
             this.source = null
         }
@@ -111,8 +117,8 @@ class EpicWpAgentEventsConnection {
  *   is opened after 5 s.
  * - A stream that gives no event for 30 s counts as dead (`down`), and a new `EventSource` is opened at once. A proxy can
  *   keep the browser's request open after the BFF behind it ended (the dev server of `npm start` does), and then no
- *   error ever comes. The keep-alive of the BFF has no data, so the browser does not dispatch it: while the agent is
- *   offline, the client opens the stream again every 30 s, and its first event is the state now.
+ *   error ever comes. The keep-alive of the BFF (`ping`, every 15 s, with its time as data) counts as an event: a stream
+ *   that is only quiet (the agent offline) stays open. A ping gives the subscriber nothing.
  * - Unsubscribing closes the `EventSource` and ends the timers.
  */
 @Injectable({ providedIn: 'root' })

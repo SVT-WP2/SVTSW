@@ -20,7 +20,7 @@ export namespace EpicWpAgentEvents {
 
     /**
      * A stream that gave no event for this long counts as dead, and is opened again: twice the keep-alive of the BFF
-     * (15 s), six times the period of the agent's states (5 s).
+     * (a `ping` every 15 s, also while the agent is offline), six times the period of the agent's states (5 s).
      */
     export const SILENCE_MS = 30_000
 
@@ -33,6 +33,9 @@ export namespace EpicWpAgentEvents {
         onopen: ((event: unknown) => void) | null
         onmessage: ((event: { data: unknown }) => void) | null
         onerror: ((event: unknown) => void) | null
+        /** For the events with a type: the keep-alive of the BFF (`ping`). */
+        addEventListener(type: string, listener: (event: { data: unknown }) => void): void
+        removeEventListener(type: string, listener: (event: { data: unknown }) => void): void
         close(): void
     }
 

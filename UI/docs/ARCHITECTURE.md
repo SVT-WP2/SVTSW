@@ -543,10 +543,11 @@ agent's `error.message` as its message (`epicWpAgentReplyError`; `processKafkaRe
 - **Then every state** of the machine, as `{ online: true, receivedAt, state }`.
 - **When 15 s pass with none** after an online one: one `{ online: false, receivedAt, state }` with the last state.
   The next state makes it online again.
-- **Every 15 s a keep-alive**: an event of the type `ping` with no data (`EPIC_WP_AGENT_EVENTS_PING` of
-  `svt-ts-types`), so that a proxy does not end a quiet stream. NestJS can write only event fields, not a comment
-  line. A browser's `EventSource` dispatches no event without data, so a listener of `ping` hears nothing: only the
-  bytes keep the connection.
+- **Every 15 s a keep-alive**: an event of the type `ping` whose data is its time, `{"at":"<ISO time>"}`
+  (`EPIC_WP_AGENT_EVENTS_PING` and `EpicWpAgentEventsPing` of `svt-ts-types`), so that a proxy does not end a quiet
+  stream (NestJS can write only event fields, not a comment line). It has data so that a browser dispatches it (an
+  `EventSource` drops an event without data): the page counts it as a sign of life, and tells a quiet stream (the agent
+  offline) from a dead one (the owner's decision of 2026-12-01, in #437; until then the ping had no data).
 - A state is an event **without a type**, so the `onmessage` of an `EventSource` gets it; its data is the JSON of an
   `EpicWpAgentMachineState`. NestJS gives every event an `id` (1, 2, … per stream); the BFF ignores `Last-Event-ID`:
   after a reconnect the first event is again the state now.
@@ -559,6 +560,7 @@ data: {"online":true,"receivedAt":"2026-12-02T14:02:31.130Z","state":{"wpMachine
 
 event: ping
 id: 2
+data: {"at":"2026-12-02T14:02:45.000Z"}
 
 ```
 
@@ -609,9 +611,9 @@ and every value is given inside it: the app is zone-based, and a value outside t
 After a short break the browser connects again by itself; when it gives up (its state is closed: a `401`, the `502`
 of a proxy while the BFF is down), the client opens a new `EventSource` after 5 s. **A stream that gives no event for
 30 s counts as dead** (`down`) and is opened again at once: the dev server of `npm run start::ui` keeps the browser's
-request open after the BFF behind it ended, and then no error ever comes. The keep-alive of the BFF has no data, which
-the browser does not dispatch, so while the agent is offline the stream is opened again every 30 s (its first event is
-the state now). Unsubscribing closes it.
+request open after the BFF behind it ended, and then no error ever comes. The keep-alive of the BFF (`ping`, every
+15 s) counts as an event: the client listens to it and gives the page nothing for it, so a stream that is only quiet
+while the agent is offline stays open, and only a dead one is opened again. Unsubscribing closes it.
 
 **The data of the page.**
 

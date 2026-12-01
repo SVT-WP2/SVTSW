@@ -395,7 +395,8 @@ and the state panel are as the ticket says. Additions and fixes:
   never noticed, and the stream did not come back when the BFF did (a "Done when" of the ticket). The keep-alive of the
   BFF has no data, so the browser does not dispatch it and the page cannot tell a dead stream from a quiet one: while
   the agent is offline, the page opens the stream again every 30 s (one request; its first event is the state now).
-  The ticket's client had only the 5 s after the browser gave up. A question on the pull request.
+  The ticket's client had only the 5 s after the browser gave up. A question on the pull request. (Changed in #437:
+  the ping has data now, and counts as a sign of life.)
 - **The facade drops a state older than the one it shows** (same `agent.startedAt`, lower `seq`, or the same `seq`
   sent earlier), as the BFF does: a `GET state` that a state of the stream overtook. The ticket did not say.
 - **The polling starts 2 s after the stream was opened and is not open yet**, as well as after a break: the facade
@@ -522,6 +523,12 @@ Additions and fixes:
   `RestartTool` holds no slot, as in the agent.
 - **Found by hand**: the activity panel is sticky beside the long commands panel (the list of the tool has 31 commands),
   and the **Change** buttons sit at the right end of the setup rows, so that the values stay in the column of the facts.
+- **The keep-alive of the stream has data** (the owner's decision of 2026-12-01, question 1 of #453, added by the
+  review of #455): the BFF's `ping` every 15 s is `event: ping` with `data: {"at":"<ISO time>"}`
+  (`EpicWpAgentEventsPing` in `Shared/svt-ts-types`), which a browser dispatches. `EpicWpAgentEventsClient` listens to
+  it and counts it as a sign of life for its 30 s rule, and gives the page nothing for it: a stream that is only quiet
+  while the agent is offline stays open, and only a dead one is opened again. The mock twin needs nothing (it never
+  goes quiet).
 
 ## Notes for later tickets
 
@@ -876,7 +883,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - **#436: the stream** is `new EventSource('/api/wp-agent/machines/<name>/events')` (same origin: the cookie goes with
     it). A state is the `onmessage` event (no type), its data the JSON of `EpicWpAgentMachineState`
     (`{ online, receivedAt, state }`, `state` may be `null`). The `ping` events have no data, so an `EventSource`
-    dispatches nothing for them. The first event is the state that the BFF has now; `online: false` comes once after
+    dispatches nothing for them (until #437: since then a `ping` has its time as data, and the page listens to it). The first event is the state that the BFF has now; `online: false` comes once after
     15 s without a state. An answer that is not a stream (a `401` without a session, the `502` of nginx while the BFF is
     down) ends the `EventSource` (`readyState` `CLOSED`, the browser does not try again): then ask `GET .../state`
     every 2 s (A18), and open the stream again later. After a dropped connection the `EventSource` connects again by
@@ -1034,7 +1041,8 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     later (the ticket: it ends; the state panel shows the last result anyway). (Done in #437.)
   - Open for the owner (question 1 of #453): a keep-alive of the BFF with data, which the browser would dispatch, so
     that the page reopens only a dead stream. Until then the page opens the stream again every 30 s while the agent is
-    offline (one request; the BFF writes the state now as its first event).
+    offline (one request; the BFF writes the state now as its first event). (Decided by the owner on 2026-12-01: yes,
+    done in #437.)
 
 - **#433: the setup and the alignment.** Where things are: [messages.md §8](../messages.md#8-the-setup-and-the-alignment),
   [architecture.md](../architecture.md#the-setup-and-the-alignment), `src/modules/setup/`, `src/modules/handlers/setup/`,
