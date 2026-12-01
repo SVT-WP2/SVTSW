@@ -6,8 +6,9 @@ and [../CLAUDE.md](../CLAUDE.md) (conventions).
 ## 1. System context
 
 `UI/` is one workspace inside the larger `SVTSW` repo. In production the Angular app and the NestJS BFF
-are packaged into a **single container** (nginx serving the SPA + the Node API). The BFF talks to one other
-service, the DB agent, and only over Kafka.
+are packaged into a **single container** (nginx serving the SPA + the Node API). The BFF talks to two other
+services, and only over Kafka: the DB agent, and the agents of the wafer probers (WPAgentNext, a proof of concept,
+[§11](#11-the-wp-agent)).
 
 ```mermaid
 flowchart LR
@@ -21,6 +22,8 @@ flowchart LR
     B -->|"HTTP /api"| A
     B -.->|"WebSocket /ws"| A
     A <-->|"svt.db-agent.request<br/>+ .reply"| K
+    A <-->|"svt.wp-agent-next.request + .reply,<br/>svt.wp-agent-next.state"| K
+    K <--> W["WPAgentNext<br/>one per prober (§11)"]
     K <--> D
     D <--> P
     K <-.-> M
@@ -38,7 +41,8 @@ The C++ agent in `../DbAgent` is frozen and gets no support. Do not build on its
 the same Kafka contract as the DB agent, backed by in-memory arrays.
 
 The other services of the repo (WPAgent, TestAgent) are clients of the same DB agent. The UI has no link to them:
-see [`../Documentation/system-overview.md`](../../Documentation/system-overview.md).
+see [`../Documentation/system-overview.md`](../../Documentation/system-overview.md). The new agent of the probers,
+WPAgentNext, is the one service besides the DB agent that the BFF talks to ([§11](#11-the-wp-agent)).
 
 ## 2. Workspace layout
 
@@ -170,11 +174,16 @@ protected sendMessageAndGetReply<TReply>(message: SvtDbAgentKafkaSvtTests.Messag
 }
 ```
 
-`sendEpicDbAgentRequest()` (`apps/epic-measure-api/src/common/kafka`) is the one way to send: it makes the Kafka
+`sendEpicDbAgentRequest()` (`apps/epic-measure-api/src/common/kafka`) is the one way to send to the DB agent: it makes the Kafka
 record (the message as JSON, and the header `svt_userId` with the user of the HTTP request, [§10](#10-authentication))
-when it is called, and delivers the reply in the context of that request. Each service must also
+when it is called, and delivers the reply in the context of that request. It is `sendEpicKafkaRequest(client, topic,
+message)` with the topic of the DB agent; the WP agent module sends through the general one ([§11](#11-the-wp-agent)).
+Each service must also
 `subscribeToResponseOf(TopicName.Request)` in `onModuleInit()`. Every Kafka client connects at boot
-(`connectEpicMeasureApiKafkaClients`, in `main.ts` and the e2e harness).
+(`connectEpicMeasureApiKafkaClients`, in `main.ts` and the e2e harness), which waits until each client holds a partition
+of its own reply topic (`svt.db-agent.request.reply`, `svt.wp-agent-next.request.reply`). `ensureEpicMeasureApiKafkaTopics`
+creates the topics of both services that the broker has not got, the WP agent's with the agent's settings, so the BFF
+starts on a fresh broker with no agent running.
 
 ### Receiving, in the mock DB agent
 
@@ -212,8 +221,8 @@ others with `401` ([§10](#10-authentication)).
 Controllers use `@UseInterceptors(ClassSerializerInterceptor)` + `@SerializeOptions({ type: XxxDto })` so the
 DTO class controls what goes over the wire.
 
-Registered modules: `Auth`, `Health`, `IvMnt`, `Tcp`, `Wafers`, `Asics`, `Wp`, `Enums`, `Chips`, `ChipBlocks`,
-`Equipment`, `SvtTest`, `Users`.
+Registered modules: `Auth`, `Health`, `IvMnt`, `Tcp`, `Wafers`, `Asics`, `Wp`, `WpAgent` ([§11](#11-the-wp-agent)),
+`Enums`, `Chips`, `ChipBlocks`, `Equipment`, `SvtTest`, `Users`.
 
 ## 6. Angular structure
 
@@ -404,3 +413,164 @@ open to every logged-in user (D13). The login rule (`isEpicUserLogin`, `normaliz
 **Known limit: the lock of a login.** Anybody who knows a login can keep it locked: five wrong attempts a minute
 answer `429` to the real user too. The lock is per login, on purpose (a lock per address would not stop an attacker
 with many addresses); accepted for now.
+
+## 11. The WP agent
+
+The BFF's second Kafka service (ticket [#435](https://github.com/SVT-WP2/SVTSW/issues/435), decision A18 of
+[the plan](../../Documentation/decisions/2026-11-wp-agent-next-poc.md)): the agents of the wafer probers,
+WPAgentNext ([`../WPAgentNext`](../../WPAgentNext/README.md)), one per machine, a proof of concept. The contract is
+[`svt.wp-agent-next.kafka.yaml`](../../Documentation/Kafka/svt.wp-agent-next.kafka.yaml); what the agent does for each
+message is in [`../WPAgentNext/docs/messages.md`](../../WPAgentNext/docs/messages.md). The mock agent
+([`../WPAgentNext/docs/mock.md`](../../WPAgentNext/docs/mock.md), `npm run start:mock`) answers the whole contract
+with a simulated machine: the BFF is built and tried against it.
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|"HTTP /api/wp-agent/machines/:name/…"| A["BFF<br/>module wp-agent"]
+    A -->|"svt.wp-agent-next.request<br/>(svt_userId)"| K(["Kafka"])
+    K -->|".request.reply"| A
+    W["WP agent of the machine<br/>(or its mock)"] <--> K
+    W -->|"svt.wp-agent-next.state<br/>every change, every 5 s"| K
+    K -->|"state events"| A
+    A -.->|"Server-Sent Events<br/>GET …/events"| B
+```
+
+The module is `apps/epic-measure-api/src/modules/wp-agent`:
+
+| Piece | What |
+|---|---|
+| `EpicWpAgentMachinesController` | the routes below; `:wpMachineName` through `EpicWpAgentMachineNamePipe` |
+| `EpicWpAgentService` | what the routes do: the waits, "online", the stream |
+| `EpicWpAgentKafkaService` | the requests: one `ClientKafka`, client and group `epic-ui.wp-agent` (NestJS adds `-client`), replies on `svt.wp-agent-next.request.reply`; every request goes through `sendEpicKafkaRequest` with the rxjs `timeout` |
+| `EpicWpAgentStateService` | the consumer of `svt.wp-agent-next.state` (kafkajs directly) and the last state of each machine |
+| `models/` | the waits (`EpicWpAgentSettings`, token `EpicWpAgentSvc.SETTINGS`), the texts, the status table (`epicWpAgentReplyError`), the check of the machine name |
+| `testing/` | a whole state document, a session, a setup and a reply for the specs (unit and e2e) |
+
+The request and response types are in `../Shared/svt-ts-types/main/src/wp-agent/` (`requests/`, `responses/`,
+`rules/`), the DTO classes in `libs/epic/entities/src/wp-agent/`. The Kafka types (`SvtWpAgentNextKafka` of
+`svt-ts-types/kafka`) are for the BFF only, never for Angular code.
+
+### The routes
+
+All under `/api/wp-agent/machines/:wpMachineName`. `:wpMachineName` is the `name` of the machine's record,
+URL-encoded by the caller (`CERN%20WP`); the BFF trims it and refuses one that is empty then, or longer than 100
+characters (`400`). The agent compares the name without case.
+
+| Route | Sends | Waits | Answers |
+|---|---|---|---|
+| `GET .../state` | `GetState`, only when no state of the machine arrived in the last 15 s | 3 s | `200 { online, receivedAt, state }` (`EpicWpAgentMachineState`); with no state and no reply: `online: false`, and the last state the BFF has, or `null` |
+| `GET .../events` | nothing | | the stream (below) |
+| `GET .../commands` | `GetCommands` | 3 s | `200 { toolVersion, commands }` |
+| `POST .../commands` | `ExecuteCommand` with `{ command, params?, requestId }` | 20 s | `200 { requestId, pending: false, command, result, warnings }`; no reply in 20 s: `202 { requestId, pending: true }`; the agent not online: `503` at once, nothing sent |
+| `POST .../session` | `OpenSession`, or `TakeOverSession` when the body has `takeOver: true` | 10 s | `200 { session }` |
+| `DELETE .../session` | `CloseSession` | 10 s | `200 { session }` (as it was closed) |
+| `PUT .../loaded-wafer` | `SetLoadedWafer` `{ waferId, orientation }` | 10 s | `200 { setup, alignment }` |
+| `PUT .../installed-probe-card` | `SetInstalledProbeCard` `{ probeCardId, orientation }` | 10 s | `200 { setup }` |
+
+- Every route needs a session; none has `@EpicRoles`: the agent checks the role (A9). The guard puts the user into
+  `svt_userId` of each request.
+- The bodies are checked for their shape only (types, `requestId` 1 to 64 characters of `A-Z a-z 0-9 . _ -`, the
+  same rule as the agent); the agent checks the values and answers with its own texts. Every member keeps the value
+  of the JSON (`TransformKeepPlainValue`): `"24"` is no wafer id.
+- `POST commands` takes `requestId` from the body, or makes a UUID, and sends it in `data.requestId`. A command that
+  takes longer than 20 s answers `202` with that `requestId`; its result arrives in `lastResult` of the state with the
+  same `requestId` and its warnings. The body has `pending`, so the API client of the page can tell `200` and `202`
+  apart without the status.
+- No reply in time on the other routes: `503 The WP agent of <name> does not answer`. The wait ends with the rxjs
+  `timeout`: the unsubscription removes the pending request from the `ClientKafka`, and a reply that comes later is
+  dropped. A request for a machine with no running agent gets no reply at all, so every request has a wait.
+- **Online** means: a state of the machine reached the BFF in the last 15 s, a state event or the reply of
+  `GetState` (the agent sends one every 5 s). It means the same on every route.
+
+### The answers of the agent
+
+A reply that is not a `Success` becomes the usual error body of the BFF (`{ statusCode, message, error }`) with the
+agent's `error.message` as its message (`epicWpAgentReplyError`; `processKafkaReplyError` stays the DB agent's):
+
+| Status of the agent | HTTP |
+|---|---|
+| `Success` | 200, with `data` |
+| `BadRequest` | 400 |
+| `Unauthorized` | **403**: "the user of the header is not known to the agent"; the browser's user is logged in, and the interceptor of the UI sends every 401 to the log-in page |
+| `Forbidden` | 403 |
+| `NotFound` | 404 |
+| `Conflict` | 409 |
+| `Locked` | 423 |
+| `Unavailable` | 503 |
+| `UnexpectedError`, anything else, a reply that is no envelope | 500 |
+
+### The state events
+
+`EpicWpAgentStateService` reads `svt.wp-agent-next.state` with a kafkajs consumer:
+
+- **Its group is new at every start of the BFF** (`epic-ui.wp-agent-state.<8 hex>`), with no stored offsets
+  (`autoCommit: false`) and `fromBeginning: false`: after a restart the BFF replays no old states. Every BFF gets
+  every event.
+- It starts in the background: it never delays or fails the start of the app, and the BFF runs with no agent and no
+  events. A start that failed, or a crash that kafkajs does not restart itself, is tried again every 5 s (said once in
+  the log). It leaves its group in `onModuleDestroy`.
+- It keeps the last state of each machine (by the name trimmed, in lower case) with the time it arrived, and gives
+  each one to the streams. The reply of a `GetState` is kept the same way. A state of the same run of the agent
+  (`agent.startedAt`) that is older than the one kept is not kept: a lower `seq` (a reply that an event overtook), or
+  the same `seq` with an earlier `sentAt` (an event that came after the reply of `GetState` made after it: the reply
+  has the `seq` of the last event and `sentAt` of its own moment). So a stream never goes back to an older state.
+- A record that cannot be read (not JSON, not a `WpMachineState` event, no machine name, `seq` or `sentAt`) is logged
+  and dropped.
+- The last state event of an agent instance that stops can come after the stop of its tool, up to about 35 s after the
+  stop began; a standby instance of the same machine may have sent its own events by then, so for up to one period the
+  BFF can show the old instance's last state (#429).
+
+### The stream
+
+`GET /api/wp-agent/machines/:wpMachineName/events` (NestJS `@Sse`), what the page (#436) builds its client on:
+
+- **The first event** is the state the BFF has now, as `GET .../state` answers it but without asking the agent.
+- **Then every state** of the machine, as `{ online: true, receivedAt, state }`.
+- **When 15 s pass with none** after an online one: one `{ online: false, receivedAt, state }` with the last state.
+  The next state makes it online again.
+- **Every 15 s a keep-alive**: an event of the type `ping` with no data (`EPIC_WP_AGENT_EVENTS_PING` of
+  `svt-ts-types`), so that a proxy does not end a quiet stream. NestJS can write only event fields, not a comment
+  line. A browser's `EventSource` dispatches no event without data, so a listener of `ping` hears nothing: only the
+  bytes keep the connection.
+- A state is an event **without a type**, so the `onmessage` of an `EventSource` gets it; its data is the JSON of an
+  `EpicWpAgentMachineState`. NestJS gives every event an `id` (1, 2, … per stream); the BFF ignores `Last-Event-ID`:
+  after a reconnect the first event is again the state now.
+
+On the wire (a state, then a ping):
+
+```
+id: 1
+data: {"online":true,"receivedAt":"2026-12-02T14:02:31.130Z","state":{"wpMachineName":"CERN WP","seq":1042,…}}
+
+event: ping
+id: 2
+
+```
+
+- NestJS sets `Content-Type: text/event-stream`, `Cache-Control: private, no-cache, no-store, must-revalidate,
+  max-age=0, no-transform`, `Connection: keep-alive` and `X-Accel-Buffering: no` itself. The Observable of the route
+  never errors (NestJS would write an event `error` and end the response); it ends when the BFF stops.
+- The session cookie is checked when the stream opens (the global guard): without a valid session the answer is a
+  `401` with a JSON body, which an `EventSource` treats as a failed connection that it does not open again. **A
+  stream that is open when the session ends stays open** until the browser closes it; accepted for the PoC.
+- Closing the stream (the tab, `EventSource.close()`) ends the subscription: no timer and no listener stays.
+- While the stream is down, the page asks for the state every 2 s (A18, #436).
+- **nginx** (`docker/nginx.conf.template`): the events route has a `location` of its own, with no buffering,
+  HTTP/1.1 to the BFF, no `Connection: upgrade` and a read timeout of one hour; the ping every 15 s keeps it alive.
+  The dev proxy of `npm start` (`apps/epic-measure-ui/proxy.conf.json`) passes the events as they come.
+
+### When the DB agent is away
+
+Every route of the BFF passes the log-in guard, which reads the user from the DB agent and keeps it for 30 s
+(§10). So when the DB agent is away, the routes of this module answer for about 30 s more and then `503`
+(`The user database does not answer`), although the WP agent itself would still run commands inside an open
+session. **A stream that is open stays open**, and its states keep coming: the owner's decision of 2026-12-01 (#435),
+not only a limit of the PoC. Opening a stream, or opening it again after it dropped, passes the guard, so it needs the
+DB agent once the user's 30 s in the cache are over. Letting the routes of this module work without the DB agent
+would be a change of the guard, a ticket of its own.
+
+### Tests
+
+Unit specs beside the code (a fake `ClientKafka`, a fake kafkajs consumer, fake timers): each route's message, data
+and `svt_userId`, each status, the waits, the `202`, "online", the state service and the stream. The e2e spec
+`apps/epic-measure-api/test-e2e/wp-agent` plays a WP agent on the e2e broker (its README says what is not covered).
