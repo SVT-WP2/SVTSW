@@ -723,6 +723,28 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     commit and leaves empty folders there. What worked: `npm ci` in the worktree's `UI/`, stage, `git checkout --` the
     staged paths (the working files in CRLF, as the index gives them), then `git -c core.hooksPath=UI/.husky/_ commit`:
     the same hook, on the worktree.
+- **#435 review.** No must-fix and no should-fix; the fixes are on the branch of
+  [#450](https://github.com/SVT-WP2/SVTSW/pull/450), with the findings in its "Review" section.
+  - **A stream never goes back to an older state**: an event with the `seq` of a kept reply of `GetState`, which the
+    agent made after that event (the reply has the `seq` of the last event and `sentAt` of its own moment), is not
+    kept any more (`isOlderEpicWpAgentState`: a lower `seq`, or the same `seq` with an earlier `sentAt`, of the same
+    run). Before, it replaced the reply, and the stream showed the older document until the next event.
+  - **Many streams at once** have a unit case: three streams on two machines, each with the states of its machine and
+    its own pings; the end of one leaves the others, and the last one leaves no timer and no subscription.
+  - The two questions of the pull request were answered by the owner on 2026-12-01 while the review ran (`36d17e24`,
+    above): `responsePatterns` stays, with its case on a real `ClientKafka`; an open stream stays alive while the DB
+    agent is away. The review checked that commit too.
+  - The deviations of the implementer were judged right: the waits as a provider and `TestSetup.init(customize)`; the
+    changed unit spec of the Kafka setup (its old cases keep their meaning); not keeping an overtaken reply of
+    `GetState` (now with the `sentAt` rule above); the BFF checking the shape of a body only; the four texts.
+  - Left: `E2E_KAFKA_TOPICS` of the harness is a second list of the topics of `EPIC_MEASURE_API_KAFKA_TOPICS` (the
+    global setup does not import the app). A consumed topic missing from the harness ends the boot of the suite on the
+    fresh broker of CI; a topic that the BFF only sends to would be created by the broker on the first send, without
+    the agent's settings.
+  - **For the agent's tickets**: the job `ci` of WPAgent Next (it runs for a change of `Shared/`) failed once on
+    `36d17e24`, in `WPAgentNext/test-e2e/kafka/kafka.e2e-spec.ts` before its first case: "This server does not host this
+    topic-partition" while its harness created the topics on the fresh broker of CI. The same code passed on the commit
+    before; nothing of `WPAgentNext/` changed in #450.
 
 ## Facts
 
