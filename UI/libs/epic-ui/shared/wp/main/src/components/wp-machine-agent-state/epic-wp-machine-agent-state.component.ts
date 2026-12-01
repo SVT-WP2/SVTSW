@@ -12,9 +12,10 @@ import View = EpicWpMachineAgentView
 
 
 /**
- * The state panel of the page of one WP machine, read-only: the machine facts of the last copy with its age, the setup
- * (the loaded wafer and the probe card), the alignment, the command in progress and the last result. **Read now** sends
- * `ShowStatus` (the page decides whether it may: `readNowDisabledReason`).
+ * The state panel of the page of one WP machine: the machine facts of the last copy with its age, the setup (the loaded
+ * wafer and the probe card), the alignment, the command in progress and the last result. **Read now** sends
+ * `ShowStatus`, **Change** of the wafer and of the probe card opens the dialog that records them (#437); the page
+ * decides whether they may (`readNowDisabledReason`, `waferChangeDisabledReason`, `probeCardChangeDisabledReason`).
  */
 @Component({
     selector: 'epic-wp-machine-agent-state',
@@ -44,8 +45,14 @@ export class EpicWpMachineAgentStateComponent {
     readonly probeCard = input<EpicWpProbeCard | null>(null)
     /** Why **Read now** (`ShowStatus`) cannot run, or `null`. */
     readonly readNowDisabledReason = input<string | null>(null)
+    /** Why the loaded wafer cannot be recorded now, or `null`. */
+    readonly waferChangeDisabledReason = input<string | null>(null)
+    /** Why the installed probe card cannot be recorded now, or `null`. */
+    readonly probeCardChangeDisabledReason = input<string | null>(null)
 
     readonly readNow = output<void>()
+    readonly changeWafer = output<void>()
+    readonly changeProbeCard = output<void>()
 
     readonly facts = computed(() => this.state()?.facts ?? null)
     readonly factRows = computed(() => View.factRowsOf(this.facts()))
@@ -55,13 +62,27 @@ export class EpicWpMachineAgentStateComponent {
     readonly setupRows = computed(() => {
         const setup = this.state()?.setup ?? null
         return [
-            { label: 'Wafer', value: View.waferOf(setup, this.wafer()) },
-            { label: 'Probe card', value: View.probeCardOf(setup, this.probeCard()) },
-            { label: 'Alignment', value: View.alignmentOf(this.state()?.alignment ?? null) },
-        ]
+            { label: 'Wafer', value: View.waferOf(setup, this.wafer()), change: 'wafer', disabledReason: this.waferChangeDisabledReason() },
+            {
+                label: 'Probe card',
+                value: View.probeCardOf(setup, this.probeCard()),
+                change: 'probeCard',
+                disabledReason: this.probeCardChangeDisabledReason(),
+            },
+            { label: 'Alignment', value: View.alignmentOf(this.state()?.alignment ?? null), change: null, disabledReason: null },
+        ] satisfies { label: string; value: string; change: 'wafer' | 'probeCard' | null; disabledReason: string | null }[]
     })
     readonly operation = computed(() => View.operationOf(this.state()?.operation ?? null))
     readonly lastResult = computed(() => View.lastResultOf(this.state()?.lastResult ?? null))
     readonly noResultText = View.TEXT.noResult
+
+    onChange(change: 'wafer' | 'probeCard' | null): void {
+        if (change === 'wafer') {
+            this.changeWafer.emit()
+        }
+        else if (change === 'probeCard') {
+            this.changeProbeCard.emit()
+        }
+    }
 
 }

@@ -217,9 +217,12 @@ describe('EpicWpMachineAgent: the states one after the other', () => {
         const activity: Agent.Activity = {
             requestId: 'r1',
             command: 'RunPTPA',
+            userId: 4,
+            sentHere: true,
             startedAt: T0,
             outcome: 'pending',
             status: null,
+            code: null,
             message: null,
             warnings: [],
             result: null,
@@ -280,6 +283,80 @@ describe('EpicWpMachineAgent.newRequestId', () => {
         const getRandomValues = (bytes: Uint8Array) => bytes.fill(0xab)
         vi.stubGlobal('crypto', { getRandomValues })
         expect(Agent.newRequestId()).toBe('abababab-abab-4bab-abab-abababababab')
+    })
+
+})
+
+describe('EpicWpMachineAgent.whySetupCannotRun', () => {
+
+    const setup = { wafer: null, probeCard: null }
+
+    it('the wafer: in the order of the checks of the agent (role, session, idle), then the DB', () => {
+        expect(Agent.whySetupCannotRun('wafer', null, ME)).toBe('The agent is not running')
+        expect(Agent.whySetupCannotRun('wafer', { ...online({ setup }), online: false }, ME)).toBe('The agent is not running')
+        expect(Agent.whySetupCannotRun('wafer', online({ setup }), ME)).toBeNull()
+        expect(Agent.whySetupCannotRun('wafer', online({ setup, session: MINE }), ME)).toBeNull()
+        expect(Agent.whySetupCannotRun('wafer', online({ setup, session: OTHERS }), ME)).toBe('Held by Mock Operator')
+        const operation = { requestId: 'r1', command: 'RunPTPA', userId: 99, startedAt: T0, progress: null }
+        expect(Agent.whySetupCannotRun('wafer', online({ setup, operation }), ME)).toBe('RunPTPA is running')
+        expect(Agent.whySetupCannotRun('wafer', online({ setup, unmet: unmet(Key.Idle) }), ME)).toBe('A command is running')
+        expect(Agent.whySetupCannotRun('wafer', online({ setup: null }), ME))
+            .toBe('The setup is not known: the agent has not read the DB yet')
+    })
+
+    it('the probe card needs the role Expert, before the other reasons', () => {
+        expect(Agent.whySetupCannotRun('probeCard', online({ setup, session: OTHERS }), ME)).toBe('Needs the role Expert')
+        expect(Agent.whySetupCannotRun('probeCard', online({ setup }), EXPERT)).toBeNull()
+        expect(Agent.whySetupCannotRun('probeCard', online({ setup }), null)).toBe('Needs the role Expert')
+    })
+
+})
+
+describe('EpicWpMachineAgent: the activity', () => {
+
+    const lastResult = {
+        requestId: 'theirs',
+        command: 'MoveChuckWide',
+        userId: 99,
+        status: EpicWpAgentReplyStatus.Conflict,
+        code: 409,
+        message: 'Refused',
+        warnings: ['w'],
+        finishedAt: T0,
+    }
+
+    it('statusOfCode: the status of the agent for an HTTP status; none for another one', () => {
+        expect(Agent.statusOfCode(409)).toBe(EpicWpAgentReplyStatus.Conflict)
+        expect(Agent.statusOfCode(423)).toBe(EpicWpAgentReplyStatus.Locked)
+        expect(Agent.statusOfCode(503)).toBe(EpicWpAgentReplyStatus.Unavailable)
+        expect(Agent.statusOfCode(0)).toBeNull()
+        expect(Agent.statusOfCode(502)).toBeNull()
+    })
+
+    it('activityOfLastResult: an entry of another user, with its status, code, text and warnings', () => {
+        expect(Agent.activityOfLastResult(lastResult)).toEqual({
+            requestId: 'theirs',
+            command: 'MoveChuckWide',
+            userId: 99,
+            sentHere: false,
+            startedAt: T0,
+            outcome: 'failed',
+            status: EpicWpAgentReplyStatus.Conflict,
+            code: 409,
+            message: 'Refused',
+            warnings: ['w'],
+            result: null,
+            finishedAt: T0,
+        })
+    })
+
+    it('withActivity keeps the newest 100', () => {
+        let list: Agent.Activity[] = []
+        for (let index = 0; index < 101; index++) {
+            list = Agent.withActivity(list, { ...Agent.activityOfLastResult(lastResult), requestId: `r${index}` })
+        }
+        expect(list).toHaveLength(Agent.ACTIVITY_LIMIT)
+        expect(list[0].requestId).toBe('r1')
     })
 
 })

@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http'
 import { TestBed } from '@angular/core/testing'
+import { Store } from '@ngrx/store'
 import {
     EpicWafersApiClient,
     EpicWpAgentApiClient,
@@ -20,9 +21,12 @@ import {
     EpicWpAgentReplyStatus,
     EpicWpAgentRequirement,
     EpicWpAgentState,
+    EpicWpAgentStateLastResult,
     EpicWpAgentStateSession,
     EpicWpMachine,
 } from 'svt-ts-types'
+
+import { EpicWpMachinesActions } from '../store'
 
 import { EpicWpMachineAgentFacade } from './epic-wp-machine-agent.facade'
 
@@ -67,11 +71,14 @@ describe('EpicWpMachineAgentFacade', () => {
         executeCommand: vi.fn(),
         openSession: vi.fn(),
         closeSession: vi.fn(),
+        setLoadedWafer: vi.fn(),
+        setInstalledProbeCard: vi.fn(),
     }
     const eventsClient = { connect: vi.fn() }
     const wafersApi = { fetchOne: vi.fn((id: number) => of({ id, serialNumber: `wafer-${id}` })) }
     const probeCardsApi = { fetchOne: vi.fn((id: number) => of({ id, name: `Probe Card #${id}` })) }
     const notifications = { error: vi.fn(), warning: vi.fn() }
+    const store = { dispatch: vi.fn() }
 
     /** The stream gives a value of the machine. */
     const send = (value: EpicWpAgentMachineState) => events$.next({ kind: 'state', machineState: value })
@@ -117,6 +124,7 @@ describe('EpicWpMachineAgentFacade', () => {
                 { provide: EpicWpProbeCardsApiClient, useValue: probeCardsApi },
                 { provide: EpicAuthService, useValue: { user$, user: ME } },
                 { provide: EpicNotificationService, useValue: notifications },
+                { provide: Store, useValue: store },
             ],
         })
         facade = TestBed.inject(EpicWpMachineAgentFacade)
@@ -398,8 +406,14 @@ describe('EpicWpMachineAgentFacade', () => {
             agentApi.executeCommand.mockReturnValue(throwError(() => httpError(503, 'Not connected to the machine: run Initialize first')))
             const answer = await facade.execute('MoveChuckWide')
             expect(answer).toEqual({ ok: false, message: 'Not connected to the machine: run Initialize first' })
-            expect(facade.lastActivity())
-                .toMatchObject({ outcome: 'failed', message: 'Not connected to the machine: run Initialize first' })
+            expect(facade.lastActivity()).toMatchObject({
+                outcome: 'failed',
+                status: EpicWpAgentReplyStatus.Unavailable,
+                code: 503,
+                message: 'Not connected to the machine: run Initialize first',
+                sentHere: true,
+                userId: ME.id,
+            })
             expect(facade.lastActivity()?.finishedAt).not.toBeNull()
             expect(notifications.error).toHaveBeenCalledWith('Not connected to the machine: run Initialize first', 'CERN WP')
         })
@@ -493,6 +507,156 @@ describe('EpicWpMachineAgentFacade', () => {
                 expect(facade.lastActivity()?.outcome).toBe('unknown')
             })
 
+            it('an entry that ended as "result not known" takes its lastResult when it comes later', async () => {
+                start(online({ session: MINE }))
+                await facade.execute('RunPTPA')
+                const { requestId } = facade.lastActivity()!
+                send(online({ session: MINE }))
+                expect(facade.lastActivity()?.outcome).toBe('unknown')
+
+                const lastResult = {
+                    requestId,
+                    command: 'RunPTPA',
+                    userId: ME.id,
+                    status: EpicWpAgentReplyStatus.Success,
+                    code: 0,
+                    message: 'PTPA done',
+                    warnings: [],
+                    finishedAt: T0,
+                }
+                send(online({ session: MINE, lastResult }))
+                expect(facade.lastActivity())
+                    .toMatchObject({ outcome: 'done', status: EpicWpAgentReplyStatus.Success, message: 'PTPA done' })
+                expect(facade.activity()).toHaveLength(1)
+            })
+
+        })
+
+        it('the row of a command is busy while its request is on its way', async () => {
+            start(online({ session: MINE }))
+            const answer$ = new Subject<ReturnType<typeof done>>()
+            agentApi.executeCommand.mockReturnValue(answer$)
+            const answer = facade.execute('ShowStatus')
+            await vi.advanceTimersByTimeAsync(0)
+            expect([...facade.sending()]).toEqual(['ShowStatus'])
+
+            answer$.next(done(facade.lastActivity()!.requestId))
+            answer$.complete()
+            await answer
+            expect(facade.sending().size).toBe(0)
+        })
+
+    })
+
+    describe('the activity', () => {
+
+        const result = (requestId: string, change: Partial<EpicWpAgentStateLastResult> = {}): EpicWpAgentStateLastResult => ({
+            requestId,
+            command: 'MoveChuckWide',
+            userId: 99,
+            status: EpicWpAgentReplyStatus.Success,
+            code: 0,
+            message: 'Moved the chuck to the probing area',
+            warnings: [],
+            finishedAt: T0,
+            ...change,
+        })
+
+        it('adds the result of another user\'s command once, marked with its user; not the one of the first state', () => {
+            start(online({ lastResult: result('before') }))
+            expect(facade.activity()).toEqual([])
+
+            send(online({ lastResult: result('theirs', { status: EpicWpAgentReplyStatus.Conflict, code: 409, message: 'Refused' }) }))
+            send(online({ lastResult: result('theirs', { status: EpicWpAgentReplyStatus.Conflict, code: 409, message: 'Refused' }) }))
+            expect(facade.activity()).toEqual([expect.objectContaining({
+                requestId: 'theirs',
+                command: 'MoveChuckWide',
+                userId: 99,
+                sentHere: false,
+                outcome: 'failed',
+                status: EpicWpAgentReplyStatus.Conflict,
+                code: 409,
+                message: 'Refused',
+            })])
+            // Not "your last command" of the header.
+            expect(facade.lastActivity()).toBeNull()
+        })
+
+        it('keeps the newest 100 entries', () => {
+            start(online())
+            for (let index = 1; index <= 105; index++) {
+                send(online({ lastResult: result(`r${index}`) }))
+            }
+            expect(facade.activity()).toHaveLength(100)
+            expect(facade.activity()[0].requestId).toBe('r6')
+            expect(facade.activity().at(-1)?.requestId).toBe('r105')
+        })
+
+    })
+
+    describe('the setup', () => {
+
+        const WAFER_SETUP = { wafer: { id: 24, orientation: 'West', loadId: 700 }, probeCard: null }
+
+        beforeEach(() => {
+            agentApi.setLoadedWafer.mockImplementation(() => {
+                calls.push('setLoadedWafer')
+                return of({ setup: WAFER_SETUP, alignment: null })
+            })
+            agentApi.setInstalledProbeCard.mockImplementation(() => {
+                calls.push('setInstalledProbeCard')
+                return of({ setup: { wafer: null, probeCard: { id: 3, orientation: null } } })
+            })
+        })
+
+        it('records a wafer: takes control first, sends the body, and has the list page read the machines again', async () => {
+            start()
+            calls = []
+            expect(await facade.recordSetup('wafer', { id: 24, orientation: 'West' })).toEqual({ ok: true, value: null })
+            expect(calls).toEqual(['openSession', 'setLoadedWafer'])
+            expect(agentApi.setLoadedWafer).toHaveBeenCalledWith('CERN WP', { waferId: 24, orientation: 'West' })
+            expect(store.dispatch).toHaveBeenCalledWith(EpicWpMachinesActions.fetchAllRequestAction({ force: true }))
+        })
+
+        it('records as unloaded and as removed with my session: no control taken', async () => {
+            start(online({ session: MINE }))
+            calls = []
+            await facade.recordSetup('wafer', { id: null, orientation: null })
+            await facade.recordSetup('probeCard', { id: null, orientation: null })
+            expect(calls).toEqual(['setLoadedWafer', 'setInstalledProbeCard'])
+            expect(agentApi.setLoadedWafer).toHaveBeenCalledWith('CERN WP', { waferId: null, orientation: null })
+            expect(agentApi.setInstalledProbeCard).toHaveBeenCalledWith('CERN WP', { probeCardId: null, orientation: null })
+        })
+
+        it('an error of the agent is returned for the dialog, with no toast and no read of the list', async () => {
+            start(online({ session: MINE }))
+            const busy = httpError(409, 'ShowStatus is running since 10:00: wait for it to end')
+            agentApi.setLoadedWafer.mockReturnValue(throwError(() => busy))
+            expect(await facade.recordSetup('wafer', { id: 24, orientation: 'West' }))
+                .toEqual({ ok: false, message: 'ShowStatus is running since 10:00: wait for it to end' })
+            expect(notifications.error).not.toHaveBeenCalled()
+            expect(store.dispatch).not.toHaveBeenCalled()
+        })
+
+        it('with another user\'s session: stops with that reason and sends nothing', async () => {
+            start(online({ session: OTHERS }))
+            calls = []
+            expect(await facade.recordSetup('probeCard', { id: 3, orientation: null }))
+                .toEqual({ ok: false, message: 'Held by Mock Operator' })
+            expect(calls).toEqual([])
+        })
+
+        it('says why it cannot record: the role for the probe card, another user, a command that runs', () => {
+            start()
+            expect(facade.whySetupCannotRun('wafer')).toBeNull()
+            expect(facade.whySetupCannotRun('probeCard')).toBe('Needs the role Expert')
+            user$.next(EXPERT)
+            expect(facade.whySetupCannotRun('probeCard')).toBeNull()
+            send(online({ session: OTHERS }))
+            expect(facade.whySetupCannotRun('wafer')).toBe('Held by Mock Operator')
+            const operation = { requestId: 'x', command: 'RunPTPA', userId: EXPERT.id, startedAt: T0, progress: null }
+            send(online({ operation }))
+            expect(facade.whySetupCannotRun('wafer')).toBe('RunPTPA is running')
         })
 
     })

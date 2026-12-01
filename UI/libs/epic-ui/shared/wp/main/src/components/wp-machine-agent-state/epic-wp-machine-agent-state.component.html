@@ -36,10 +36,30 @@
 
         <div class="epic-font-title-sm mb-2">Setup</div>
         @for (row of setupRows(); track row.label) {
-            <div class="row py-1" [attr.data-test]="'setup-' + $index">
-                <div class="col-5 epic-color-neutral-300 epic-font-body-sm">{{ row.label }}</div>
-                <div class="col-7 epic-font-label">{{ row.value }}</div>
+            <div class="epic-wp-machine-agent__setup-row">
+                <div class="row py-1" [attr.data-test]="'setup-' + $index">
+                    <div class="col-5 epic-color-neutral-300 epic-font-body-sm">{{ row.label }}</div>
+                    <div class="col-7 epic-font-label">{{ row.value }}</div>
+                </div>
+                @if (row.change) {
+                    <span class="epic-wp-machine-agent__setup-action" [matTooltip]="row.disabledReason ?? ''">
+                        <button mat-stroked-button
+                                [attr.data-test]="'change-' + row.change"
+                                [disabled]="!!row.disabledReason"
+                                (click)="onChange(row.change)">
+                            <epic-icon name="edit" matButtonIcon/>
+                            Change
+                        </button>
+                    </span>
+                }
             </div>
+            @if (row.disabledReason) {
+                <div class="row">
+                    <div class="col-7 offset-5 epic-font-body-sm epic-color-neutral-300" [attr.data-test]="'change-reason-' + row.change">
+                        {{ row.disabledReason }}
+                    </div>
+                </div>
+            }
         }
 
         <mat-divider class="my-3"/>

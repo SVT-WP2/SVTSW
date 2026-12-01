@@ -9,16 +9,18 @@ import {
     of,
     ReplaySubject,
     share,
+    take,
     tap,
     throwError,
 } from 'rxjs'
 import {
+    EPIC_WP_AGENT_REPLY_CODE,
     EpicAuthUser,
     EpicUserRole,
     EpicWpAgentCommand,
     EpicWpAgentCommandList,
-    EpicWpAgentExecuteCommandDone,
     EpicWpAgentExecuteCommandRequest,
+    EpicWpAgentExecuteCommandResponse,
     EpicWpAgentMachineState,
     EpicWpAgentOpenSessionRequest,
     EpicWpAgentReplyStatus,
@@ -54,9 +56,11 @@ export type EpicWpAgentMockMachine = {
 /**
  * The small WP agent of one machine in the mock mode, in memory: a state that changes (an event every 5 s, the facts
  * read again every 5 s while a session holds the machine and it is connected), a session that can be taken, released
- * and taken over, `Initialize` and `Disconnect` that flip the connection, a few commands, and `RunPTPA`, which takes
- * five seconds with a progress. It checks what the agent checks, in its order, with the texts of the agent's mock. A
- * command runs to its end even when the page that sent it is left.
+ * and taken over, `Initialize` and `Disconnect` that flip the connection, the setup (a new wafer resets the alignment),
+ * the commands of `EpicWpAgentMock.getCommands()`: `InitProbing` records an alignment, a move to a die needs one,
+ * `RunPTPA` and `InitProbing` take five seconds with a progress, `_Wait` answers `202`. It checks what the agent checks,
+ * in its order, with the texts of the agent's mock, and the parameters as the tool does. A command runs to its end even
+ * when the page that sent it is left.
  */
 export class EpicWpAgentMockAgent {
 
@@ -98,7 +102,13 @@ export class EpicWpAgentMockAgent {
         return { toolVersion: Mock.TOOL_VERSION, commands: Mock.getCommands() }
     }
 
-    execute(user: EpicAuthUser | null, request: EpicWpAgentExecuteCommandRequest): Observable<EpicWpAgentExecuteCommandDone> {
+    /**
+     * `POST commands`: the agent's checks, then the command takes its time (with a progress when it is long) and ends
+     * with a `lastResult`. A refusal of the tool (a wrong parameter, a die that is not on the map, contact outside the
+     * probing area) ends it with the tool's code and text, as the agent passes them on. `_Wait` answers `202` after 2 s
+     * and ends later, as the BFF does after 20 s.
+     */
+    execute(user: EpicAuthUser | null, request: EpicWpAgentExecuteCommandRequest): Observable<EpicWpAgentExecuteCommandResponse> {
         const command = Mock.getCommands().find((item) => item.name === request.command)
         if (!command) {
             return throwError(() => Mock.httpError(HttpStatusCode.NotFound, Mock.TEXT.unknownCommand(request.command)))
@@ -107,43 +117,47 @@ export class EpicWpAgentMockAgent {
         if (refusal) {
             return throwError(() => refusal)
         }
+        const params = request.params ?? {}
         const requestId = request.requestId ?? `mock-${Date.now()}`
         const startedAt = new Date().toISOString()
-        this.update({ operation: { requestId, command: command.name, userId: user!.id, startedAt, progress: null } })
-        const done$ = new ReplaySubject<EpicWpAgentExecuteCommandDone>(1)
+        // `RestartTool` holds no slot and sets no `operation`, as in the agent.
+        const holdsSlot = command.requires.includes(EpicWpAgentRequirement.Idle)
+        if (holdsSlot) {
+            this.update({ operation: { requestId, command: command.name, userId: user!.id, startedAt, progress: null } })
+        }
+        const done$ = new ReplaySubject<EpicWpAgentExecuteCommandResponse>(1)
         const finish = () => {
-            const message = this.apply(command.name, request.params ?? {})
             const finishedAt = new Date().toISOString()
+            const failure = this.toolRefusal(command, params)
+            const outcome = failure ?? { code: 0, message: this.apply(command.name, params, user!.id) }
             this.update({
-                operation: null,
+                ...(holdsSlot ? { operation: null } : {}),
                 lastResult: {
                     requestId,
                     command: command.name,
                     userId: user!.id,
-                    status: EpicWpAgentReplyStatus.Success,
-                    code: 0,
-                    message,
+                    status: failure ? this.statusOf(failure.code) : EpicWpAgentReplyStatus.Success,
+                    code: outcome.code,
+                    message: outcome.message,
                     warnings: [],
                     finishedAt,
                 },
             })
-            done$.next({ requestId, pending: false, command: command.name, result: { message }, warnings: [] })
+            if (failure) {
+                done$.error(Mock.httpError(failure.code, failure.message))
+                return
+            }
+            done$.next({ requestId, pending: false, command: command.name, result: { message: outcome.message }, warnings: [] })
             done$.complete()
         }
+        if (command.name === Mock.PENDING_COMMAND) {
+            const seconds = typeof params['seconds'] === 'number' ? params['seconds'] : 10
+            setTimeout(() => done$.next({ requestId, pending: true }), Mock.PENDING_AFTER_MS)
+            this.runSteps(Math.max(1, Math.round(seconds)), finish)
+            return done$.pipe(take(1))
+        }
         if (command.long) {
-            let step = 0
-            const timer = setInterval(() => {
-                step += 1
-                if (step > Mock.LONG_COMMAND_STEPS) {
-                    clearInterval(timer)
-                    finish()
-                    return
-                }
-                const operation = this.state.operation
-                if (operation) {
-                    this.update({ operation: { ...operation, progress: { step, of: Mock.LONG_COMMAND_STEPS, what: `Step ${step}` } } })
-                }
-            }, Mock.STEP_MS)
+            this.runSteps(Mock.LONG_COMMAND_STEPS, finish)
         }
         else {
             setTimeout(finish, Mock.COMMAND_MS)
@@ -198,6 +212,9 @@ export class EpicWpAgentMockAgent {
     }
 
     setLoadedWafer(user: EpicAuthUser | null, request: EpicWpAgentSetLoadedWaferRequest): Observable<EpicWpAgentSetLoadedWaferResponse> {
+        if (request.waferId !== null && !request.orientation?.trim()) {
+            return throwError(() => Mock.httpError(HttpStatusCode.BadRequest, Mock.TEXT.orientationRequired))
+        }
         const keys = [...USER_KEYS, EpicWpAgentRequirement.Session, EpicWpAgentRequirement.Idle]
         const refusal = this.check(user, 'SetLoadedWafer', EpicUserRole.User, keys)
         if (refusal) {
@@ -254,7 +271,56 @@ export class EpicWpAgentMockAgent {
         if (requires.includes(EpicWpAgentRequirement.Connected) && !state.connection.connected) {
             return Mock.httpError(HttpStatusCode.ServiceUnavailable, Mock.TEXT.notConnected)
         }
+        if (requires.includes(EpicWpAgentRequirement.WaferLoaded) && !state.setup?.wafer?.loadId) {
+            return Mock.httpError(HttpStatusCode.Conflict, Mock.TEXT.noWafer(this.machine.name))
+        }
+        if (requires.includes(EpicWpAgentRequirement.Aligned) && !state.alignment) {
+            return Mock.httpError(HttpStatusCode.Conflict, Mock.TEXT.notAligned)
+        }
         return null
+    }
+
+    /** What the tool refuses after the agent's checks: its parameters, a die that is not on the map, contact outside the probing area. */
+    protected toolRefusal(command: EpicWpAgentCommand, params: Record<string, unknown>): { code: number; message: string } | null {
+        const invalid = Mock.checkParams(command, params)
+        if (invalid) {
+            return { code: HttpStatusCode.BadRequest, message: invalid }
+        }
+        if (command.name === 'MoveChuckRowColumn') {
+            const col = params['col'] as number
+            const row = params['row'] as number
+            const range = Mock.DIE_RANGE
+            if (col < range.colMin || col > range.colMax || row < range.rowMin || row > range.rowMax) {
+                return { code: HttpStatusCode.InternalServerError, message: Mock.TEXT.dieNotOnMap(command.name, col, row) }
+            }
+        }
+        const area = this.state.facts?.currentWorkingArea ?? null
+        if (command.name === 'MoveChuckContact' && area !== 'Probing') {
+            return { code: HttpStatusCode.Conflict, message: Mock.TEXT.contactOutsideProbingArea(area ?? '-') }
+        }
+        return null
+    }
+
+    protected statusOf(code: number): EpicWpAgentReplyStatus {
+        const found = Object.entries(EPIC_WP_AGENT_REPLY_CODE).find(([, value]) => value === code)
+        return (found?.[0] as EpicWpAgentReplyStatus | undefined) ?? EpicWpAgentReplyStatus.UnexpectedError
+    }
+
+    /** `steps` steps of a second, each with a progress, then `done`. */
+    protected runSteps(steps: number, done: () => void): void {
+        let step = 0
+        const timer = setInterval(() => {
+            step += 1
+            if (step > steps) {
+                clearInterval(timer)
+                done()
+                return
+            }
+            const operation = this.state.operation
+            if (operation) {
+                this.update({ operation: { ...operation, progress: { step, of: steps, what: `Step ${step}` } } })
+            }
+        }, Mock.STEP_MS)
     }
 
     protected heldByError(session: EpicWpAgentStateSession): HttpErrorResponse {
@@ -263,9 +329,9 @@ export class EpicWpAgentMockAgent {
     }
 
     /** What a command does to the simulated machine; its text for `lastResult`. */
-    protected apply(command: EpicWpAgentCommand['name'], params: Record<string, unknown>): string {
+    protected apply(command: EpicWpAgentCommand['name'], params: Record<string, unknown>, userId: number): string {
         const now = new Date().toISOString()
-        const { connection, facts } = this.state
+        const { connection, facts, setup } = this.state
         const { address, port } = this.machine
         const read = (change: Partial<EpicWpAgentStateFacts> = {}): void => this.update({
             facts: { ...(facts ?? Mock.initialFacts(now, command)), readAt: now, after: command, ...change },
@@ -299,8 +365,68 @@ export class EpicWpAgentMockAgent {
                 read({ chuckZPositionState: 'In Separation' })
                 return 'Moved the chuck to separation'
             case 'MoveChuckWide':
-                read({ x: 0, y: 0, currentWorkingArea: 'Probing' })
+                read({ x: 0, y: 0, currentWorkingArea: 'Probing', cameraMountPoint: 'Scope' })
                 return 'Moved the chuck to the probing area'
+            case 'MoveChuckContact':
+                read({ chuckZPositionState: 'In Contact' })
+                return 'Moved the chuck to contact'
+            case 'InitProbing': {
+                const col = typeof params['align_die_col'] === 'number' ? params['align_die_col'] : -1
+                const row = typeof params['align_die_row'] === 'number' ? params['align_die_row'] : 1
+                const projectName = String(params['projectName'])
+                read({
+                    chuckZPositionState: 'In Separation',
+                    currentWorkingArea: 'OffAxis',
+                    cameraMountPoint: 'OffAxisCamera',
+                    projectName,
+                    waferMapDiePosition: { colIndex: col, rowIndex: row },
+                })
+                const loadId = setup?.wafer?.loadId
+                if (loadId) {
+                    this.update({
+                        alignment: {
+                            loadId,
+                            alignedAt: now,
+                            projectName,
+                            alignmentProject: String(params['alignmentProject']),
+                            die: { col, row },
+                            userId,
+                        },
+                    })
+                }
+                return `Probing prepared: wafer aligned using die at Col ${col}, Row ${row}`
+            }
+            case 'MoveChuckRowColumn': {
+                const col = params['col'] as number
+                const row = params['row'] as number
+                read({
+                    currentWorkingArea: 'OffAxis',
+                    cameraMountPoint: 'OffAxisCamera',
+                    x: col * 3000,
+                    y: row * 2500,
+                    waferMapDiePosition: { colIndex: col, rowIndex: row },
+                })
+                return `Moved to die col=${col}, row=${row}`
+            }
+            case 'MoveChuckXY':
+                read({ x: Number(params['x']), y: Number(params['y']) })
+                return `Moved the chuck to x=${String(params['x'])}, y=${String(params['y'])} (${String(params['position'])})`
+            case 'MoveChuckZ':
+                read({ z: Number(params['z']), chuckZPositionState: 'In Default' })
+                return `Moved the chuck to z=${String(params['z'])}`
+            case 'SetPTPA':
+                read()
+                return `PTPA ${params['enable'] ? 'on' : 'off'}`
+            case 'Echo':
+                return `Echo: ${JSON.stringify(params)}`
+            case 'RestartTool':
+                this.update({
+                    tool: { ...this.state.tool, startedAt: now, restarts: this.state.tool.restarts + 1 },
+                    connection: { ...connection, connected: false, address: null, port: null, since: null },
+                })
+                return 'The tool was restarted'
+            case Mock.PENDING_COMMAND:
+                return 'Waited'
             default:
                 read()
                 return `${command} done`

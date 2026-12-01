@@ -1,5 +1,7 @@
+import { HttpErrorResponse } from '@angular/common/http'
 import { computed, inject, Injectable, OnDestroy, Signal, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
+import { Store } from '@ngrx/store'
 import {
     EpicWafersApiClient,
     EpicWpAgentApiClient,
@@ -43,7 +45,8 @@ import {
     EpicWpProbeCard,
 } from 'svt-ts-types'
 
-import { EpicWpMachineAgent } from '../models'
+import { EpicWpMachineAgent, EpicWpMachineSetupDialog } from '../models'
+import { EpicWpMachinesActions } from '../store'
 
 import Agent = EpicWpMachineAgent
 
@@ -58,8 +61,11 @@ import Agent = EpicWpMachineAgent
  * - The command list is read when the page opens, and again when the tool was started again (`tool.version` or
  *   `tool.startedAt` changed). While it cannot be read, the page says so and tries again with the next state.
  * - A `401` of any call is the interceptor's (the log-in page); while the stream is down, the next `GET state` shows it.
- * - The session calls and `execute` never guess the state: it arrives through the stream.
- * - A failed call is returned to the caller with the text of the BFF (`CallResult`), and shown as a toast.
+ * - The session calls, `execute` and the setup calls never guess the state: it arrives through the stream.
+ * - A failed call is returned to the caller with the text of the BFF (`CallResult`), and shown as a toast (the setup
+ *   calls: in their dialog).
+ * - `activity` holds the commands of this visit, at most 100: those that this page sent, and the `lastResult` of a
+ *   command that another user or another browser sent.
  */
 @Injectable()
 export class EpicWpMachineAgentFacade implements OnDestroy {
@@ -80,7 +86,7 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     /** The text of the last failed read of the command list; `null` after a read that worked. */
     readonly commandsError = signal<string | null>(null)
     readonly commandsLoading = signal(false)
-    /** The commands of this visit, oldest first. */
+    /** The commands of this visit, oldest first, at most {@link EpicWpMachineAgent.ACTIVITY_LIMIT}. */
     readonly activity = signal<Agent.Activity[]>([])
     /** What the page says once when my session ended without me; `null` when there is nothing to say (or it was dismissed). */
     readonly sessionNotice = signal<string | null>(null)
@@ -100,7 +106,12 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     readonly canTakeOver = computed(() => Agent.canTakeOver(this.me()))
     /** An operation runs (or a session message holds the slot of the agent). */
     readonly busy = computed(() => Agent.isBusy(this.state()))
-    readonly lastActivity = computed<Agent.Activity | null>(() => this.activity().at(-1) ?? null)
+    /** The last command that this page sent (the header shows it). */
+    readonly lastActivity = computed<Agent.Activity | null>(() => this.activity().filter((item) => item.sentHere).at(-1) ?? null)
+    /** The commands whose request of this page is on its way (their rows are busy). */
+    readonly sending = computed(() => new Set(this.activity()
+        .filter((item) => item.sentHere && item.outcome === 'running')
+        .map((item) => item.command)))
 
     // DI
     protected readonly machinesApi = inject(EpicWpMachinesApiClient)
@@ -110,6 +121,7 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     protected readonly probeCardsApi = inject(EpicWpProbeCardsApiClient)
     protected readonly authService = inject(EpicAuthService)
     protected readonly notifications = inject(EpicNotificationService)
+    protected readonly store = inject(Store)
 
     protected readonly destroyed$ = new Subject<void>()
     protected readonly streamStatus$ = new BehaviorSubject<Agent.StreamStatus>('down')
@@ -183,34 +195,35 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
             return this.fail(Agent.TEXT.noMachine)
         }
         const entry = this.commands()?.commands.find((item) => item.name === command)
-        if (entry?.requires.includes(EpicWpAgentRequirement.Session) && !this.heldByMe()) {
-            const session = this.session()
-            if (session) {
-                return this.fail(Agent.TEXT.heldBy(Agent.holderName(session)))
-            }
-            const opened = await this.takeControl()
-            if (opened.ok === false) {
-                return { ok: false, message: opened.message }
-            }
+        const controlled = await this.ensureSession(!!entry?.requires.includes(EpicWpAgentRequirement.Session))
+        if (controlled.ok === false) {
+            this.toastError(controlled.message)
+            return controlled
         }
         const requestId = Agent.newRequestId()
-        this.activity.update((list) => [...list, {
+        this.activity.update((list) => Agent.withActivity(list, {
             requestId,
             command,
+            userId: this.me()?.id ?? null,
+            sentHere: true,
             startedAt: new Date().toISOString(),
             outcome: 'running',
             status: null,
+            code: null,
             message: null,
             warnings: [],
             result: null,
             finishedAt: null,
-        }])
+        }))
         const reply = await this.call(this.agentApi.executeCommand(name, { command, params, requestId }))
         if (reply.ok === false) {
             const message = toEpicApiErrorMessage(reply.error)
+            const code = reply.error instanceof HttpErrorResponse && reply.error.status > 0 ? reply.error.status : null
             this.updateActivity(requestId, (item) => ({
                 ...item,
                 outcome: 'failed',
+                status: code === null ? null : Agent.statusOfCode(code),
+                code,
                 message,
                 finishedAt: new Date().toISOString(),
             }))
@@ -230,6 +243,7 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
                 ...item,
                 outcome: 'done',
                 status: EpicWpAgentReplyStatus.Success,
+                code: 0,
                 message: lastResult?.requestId === requestId ? lastResult.message || null : null,
                 warnings,
                 result,
@@ -242,6 +256,37 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     /** Why a command of the list cannot run now (the header's buttons, "Read now", the commands of #437), or `null`. */
     whyCannotRun(command: string): string | null {
         return Agent.whyNamedCommandCannotRun(command, this.commands()?.commands ?? null, this.agent(), this.me(), this.commandsLoading())
+    }
+
+    /** Why the loaded wafer or the installed probe card cannot be recorded now, or `null`. */
+    whySetupCannotRun(kind: Agent.SetupKind): string | null {
+        return Agent.whySetupCannotRun(kind, this.agent(), this.me())
+    }
+
+    /**
+     * Records the loaded wafer (`PUT .../loaded-wafer`, `SetLoadedWafer`) or the installed probe card
+     * (`PUT .../installed-probe-card`, `SetInstalledProbeCard`); `id: null` records that none is there. It takes
+     * control first when no session is open, as `execute` does. The new setup arrives through the stream; after a
+     * success the store of the list page reads the machines again (it keeps them, and would show the old wafer). A
+     * failure is returned (the dialog shows it), not shown as a toast.
+     */
+    async recordSetup(kind: Agent.SetupKind, request: EpicWpMachineSetupDialog.Request): Promise<Agent.CallResult<null>> {
+        const name = this.machineName
+        if (!name) {
+            return { ok: false, message: Agent.TEXT.noMachine }
+        }
+        const controlled = await this.ensureSession(true)
+        if (controlled.ok === false) {
+            return controlled
+        }
+        const reply = kind === 'wafer'
+            ? await this.call(this.agentApi.setLoadedWafer(name, { waferId: request.id, orientation: request.orientation }))
+            : await this.call(this.agentApi.setInstalledProbeCard(name, { probeCardId: request.id, orientation: request.orientation }))
+        if (reply.ok === false) {
+            return { ok: false, message: toEpicApiErrorMessage(reply.error) }
+        }
+        this.store.dispatch(EpicWpMachinesActions.fetchAllRequestAction({ force: true }))
+        return { ok: true, value: null }
     }
 
     dismissSessionNotice(): void {
@@ -328,7 +373,24 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
             this.loadCommands(name)
         }
         this.resolvePending(state, true)
+        this.addOtherResult(previous, state)
         this.followSetup(state)
+    }
+
+    /**
+     * A `lastResult` that this page did not send (another user's command, or one of another browser) is added to the
+     * activity once, when a later state brings it. The one in the first state of the visit ended before the page was
+     * opened: the state panel shows it.
+     */
+    protected addOtherResult(previous: EpicWpAgentState | null, state: EpicWpAgentState): void {
+        const lastResult = state.lastResult
+        if (!previous || !lastResult || lastResult.requestId === previous.lastResult?.requestId) {
+            return
+        }
+        if (this.activity().some((item) => item.requestId === lastResult.requestId)) {
+            return
+        }
+        this.activity.update((list) => Agent.withActivity(list, Agent.activityOfLastResult(lastResult)))
     }
 
     /**
@@ -338,10 +400,14 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     protected resolvePending(state: EpicWpAgentState | null, isNewState: boolean): void {
         const lastResult = state?.lastResult
         if (lastResult) {
-            // A command that answered `200` gets the message of its `lastResult` (the answer has none).
-            this.updateActivity(lastResult.requestId, (item) => item.outcome === 'done' && item.message === null
-                ? { ...item, message: lastResult.message || null }
-                : item)
+            // A command that answered `200` gets the message of its `lastResult` (the answer has none); one that ended
+            // as "result not known" (its `lastResult` came after a newer state that had neither) gets its result now.
+            this.updateActivity(lastResult.requestId, (item) => {
+                if (item.outcome === 'unknown') {
+                    return Agent.withLastResult(item, lastResult)
+                }
+                return item.outcome === 'done' && item.message === null ? { ...item, message: lastResult.message || null } : item
+            })
         }
         for (const [requestId, since] of this.pendingSince) {
             const found = Agent.pendingOutcomeOf(requestId, state)
@@ -416,6 +482,29 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
                     this.commandsLoading.set(false)
                 },
             })
+    }
+
+    /**
+     * Before a request that needs a session (`needed`): nothing when I hold the machine; "Held by <name>" when another
+     * user does (never a take-over by itself); else take control (`OpenSession`). Shows no toast: the caller does.
+     */
+    protected async ensureSession(needed: boolean): Promise<Agent.CallResult<null>> {
+        if (!needed || this.heldByMe()) {
+            return { ok: true, value: null }
+        }
+        const session = this.session()
+        if (session) {
+            return { ok: false, message: Agent.TEXT.heldBy(Agent.holderName(session)) }
+        }
+        const name = this.machineName
+        if (!name) {
+            return { ok: false, message: Agent.TEXT.noMachine }
+        }
+        const opened = await this.call(this.agentApi.openSession(name, { process: Agent.SESSION_PROCESS }))
+        if (opened.ok === false) {
+            return { ok: false, message: toEpicApiErrorMessage(opened.error) }
+        }
+        return { ok: true, value: null }
     }
 
     protected async sessionCall(
