@@ -1,14 +1,14 @@
 # MoveToPadTarget.yaml
 #
 # Part 2 of pad-target contacting, XY only: bring the needles above the target on
-# the pads measured by NeedleOffsetMeasure_ER2B.yaml. Z is NOT touched: wide /
+# the pads measured by NeedleOffsetMeasure.yaml. Z is NOT touched: wide /
 # contact are left to the caller.
 #
 #   MoveChuckToSavedPosition  closed-loop move to the PTPA position (positions.json, `position_name`)
 #   MoveChuckBySavedOffset    closed-loop relative move by the chuck dx_um / dy_um (offsets.json, `offset_name`)
 #
 # Start: chuck in separation, in the work area the position was saved in (off-axis
-# after NeedleOffsetMeasure_ER2B); when it may run is left to the state machine.
+# after NeedleOffsetMeasure); when it may run is left to the state machine.
 # An offset above max_offset_um puts the agent in error, nothing moves.
 # End: same work area, needles at the target once the chuck goes to probing (the
 # off-axis -> wide move is rigid and keeps the offset).

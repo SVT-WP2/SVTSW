@@ -350,7 +350,8 @@
   "GetDieList": {
     "description": "Dies of the open project from the die map of its wafer type (configs/WPMapConversion_<type>.json), only those of the project's ASIC. Returned as 'steps' [{label, col, row}] so a sequence can loop over them. Moves nothing.",
     "category": "Contacting",
-    "data": {},
+    "data": {"test_dies_only": {"required": false, "type": "bool", "description": "Only the project's test die (map test_die)"},
+             "labels": {"required": false, "type": "list", "description": "Only these die labels (others of the wafer map ignored)"}},
     "example": "python main.py send GetDieList",
     "execution_time": "< 1 second"
   },
@@ -378,12 +379,59 @@
     "data": {
       "die":        {"required": true,  "type": "string", "description": "Die label, e.g. BAM03"},
       "wafer":      {"required": true,  "type": "string", "description": "Wafer name, e.g. L3W15"},
-      "reference":  {"required": false, "type": "string", "description": "Reference die (default BAMTest)"},
+      "reference":  {"required": false, "type": "string", "description": "Reference die (default: the test die of the die's project)"},
       "max_abs_um": {"required": false, "type": "float",  "description": "Largest |dz| accepted (default 40)"},
       "min_common": {"required": false, "type": "int",    "description": "LEC positions both dies must have (default 2)"}
     },
     "example": "python main.py send ComputeTopographyCorrection --data='{\"die\":\"BAM03\",\"wafer\":\"L3W15\"}'",
     "execution_time": "< 1 second"
+  },
+
+  "ComputeWaferTopographyCorrections": {
+    "description": "Topography corrections of every die of the wafer map (both chip projects), each against the test die of its project. Passes only if every die has a valid correction (then saved per die, test dies 0); otherwise all corrections are marked invalid: |dz| > max_abs_um -> error state (stop testing the wafer), missing / incomplete dies -> 400. Summary in Contacting/topography/<wafer>/corrections.json.",
+    "category": "Contacting",
+    "data": {
+      "wafer":      {"required": true,  "type": "string", "description": "Wafer name, e.g. L3W15"},
+      "wafer_type": {"required": false, "type": "string", "description": "Map to use, e.g. ER2B (default: from the open project)"},
+      "max_abs_um": {"required": false, "type": "float",  "description": "Largest |dz| accepted (default 40)"},
+      "min_common": {"required": false, "type": "int",    "description": "LEC positions a die and its test die must both have (default 2)"}
+    },
+    "example": "python main.py send ComputeWaferTopographyCorrections --data='{\"wafer\":\"L3W15\"}'",
+    "execution_time": "< 1 second"
+  },
+
+  "ApplyTopographyOverdrive": {
+    "description": "Set the overdrive for a die of the open project: nominal (overtravel saved with ptpa_ref on the test die) + its valid topography correction; the test die gets the nominal. Call before MoveChuckContact. No move.",
+    "category": "Contacting",
+    "data": {
+      "die":      {"required": true,  "type": "string", "description": "Die label, e.g. BAM03"},
+      "wafer":    {"required": true,  "type": "string", "description": "Wafer name, e.g. L3W15"},
+      "position": {"required": false, "type": "string", "description": "Saved position with the nominal overdrive (default ptpa_ref)"}
+    },
+    "example": "python main.py send ApplyTopographyOverdrive --data='{\"die\":\"BAM03\",\"wafer\":\"L3W15\"}'",
+    "execution_time": "< 1 second"
+  },
+
+  "LECImagingER2": {
+    "description": "Sequence (sequencer/LECImaging_ER2.yaml): LEC image of every die of the ER2 babyMOSAIX and MOSAIX projects (or only `dies`), archived, then the needle-mark analysis of each, e.g. at the end of the test. Needs the wafer flatfield.",
+    "category": "Contacting",
+    "data": {
+      "wafer": {"required": true,  "type": "string", "description": "Wafer name, e.g. L3W15"},
+      "dies":  {"required": false, "type": "list",   "description": "Only these die labels, e.g. [\"BAM03\", \"S3G0\"] (default: every die of the map)"}
+    },
+    "example": "python main.py send LECImagingER2 --data='{\"wafer\":\"L3W15\"}'",
+    "execution_time": "1-2 hours (all dies)"
+  },
+
+  "LECImagingER2B": {
+    "description": "Sequence (sequencer/LECImaging_ER2B.yaml): LEC image of every die of the ER2B babyMOSAIX and MOSAIX projects (or only `dies`), archived, then the needle-mark analysis of each, e.g. at the end of the test. Needs the wafer flatfield.",
+    "category": "Contacting",
+    "data": {
+      "wafer": {"required": true,  "type": "string", "description": "Wafer name, e.g. L3W15"},
+      "dies":  {"required": false, "type": "list",   "description": "Only these die labels, e.g. [\"BAM03\", \"S3G0\"] (default: every die of the map)"}
+    },
+    "example": "python main.py send LECImagingER2B --data='{\"wafer\":\"L3W15\"}'",
+    "execution_time": "1-2 hours (all dies)"
   },
 
   "LECTopographyER2": {
@@ -472,19 +520,16 @@
     "execution_time": "2-5 minutes"
   },
 
-  "NeedleOffsetMeasureER2B": {
-    "description": "Part 1 of pad-target contacting on ER2B: PTPA, save position, contact, LEC image of the die, needle-mark analysis and chuck offset to the pad target.",
+  "NeedleOffsetMeasure": {
+    "description": "Needle offset on the test die of a project (map test_die: BAMTest / SEGTest on ER2B): open project, find home, PTPA, save ptpa_ref (with the nominal overdrive), contact, LEC image, needle-mark analysis and chuck offset pad_target. Run once per chip project; the test die's pads must be untouched.",
     "category": "Contacting",
     "data": {
-      "label":  {"required": false, "type": "string", "description": "Die label (or col+row)"},
-      "col":    {"required": false, "type": "int",    "description": "Die column (with row)"},
-      "row":    {"required": false, "type": "int",    "description": "Die row (with col)"},
-      "die":    {"required": false, "type": "string", "description": "Folder name of the die"},
-      "wafer":  {"required": false, "type": "string", "description": "Wafer folder"},
-      "corner": {"required": false, "type": "string", "description": "Target corner (default bottom_left)"},
-      "inset_um": {"required": false, "type": "float", "description": "Inset from the corner (default 20)"}
+      "project":  {"required": true,  "type": "string", "description": "Chip project, e.g. ER2B_Pad_MOSAIX_Vertical_V0_NotchW_ArrowW"},
+      "wafer":    {"required": true,  "type": "string", "description": "Wafer name / folder, e.g. L3W15"},
+      "corner":   {"required": false, "type": "string", "description": "Target corner (default: configs/WPContactingConfig.json)"},
+      "inset_um": {"required": false, "type": "float",  "description": "Inset from the corner (default: configs/WPContactingConfig.json)"}
     },
-    "example": "python main.py send NeedleOffsetMeasureER2B --data='{\"col\":0,\"row\":0,\"die\":\"C0R0\",\"wafer\":\"Wafer\"}'",
+    "example": "python main.py send NeedleOffsetMeasure --data='{\"project\":\"ER2B_Pad_babyMOSAIX_Vertical_V0_NotchW_ArrowW\",\"wafer\":\"L3W15\"}'",
     "execution_time": "5-10 minutes"
   },
 

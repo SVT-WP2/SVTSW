@@ -3,7 +3,9 @@ WPTopographyActions - in-house LEC topography (Contacting domain).
 
     GetDieList                   dies of the open project, from its die map (for sequences)
     MeasureLECTopographyDie      autofocus on the 9 LEC positions of one die, store the heights
-    ComputeTopographyCorrection  focus-height difference of a die to the reference die
+    ComputeTopographyCorrection        focus-height difference of one die to its project's test die
+    ComputeWaferTopographyCorrections  the same for every die of the wafer map; any failure fails the wafer
+    ApplyTopographyOverdrive           overdrive = nominal (saved with ptpa_ref) + the die's correction
 
 Sequences: sequencer/LECTopography_ER2.yaml / LECTopography_ER2B.yaml measure every
 die of both chip projects of a wafer type. Storage and maths: utilities/WPTopography.py.
@@ -14,10 +16,13 @@ import time
 
 from utilities.WPResponseBuilder import ResponseBuilder
 from utilities.WPValidationDecorator import validate_command, validate_command_with_name, get_reply_type
-from utilities.WPDieMaps import label_to_coordinates, project_dies, wafer_type
+from utilities.WPDieMaps import die_map, label_to_coordinates, project_dies, project_test_die, map_test_die
+from utilities.WPDieMaps import wafer_type as project_wafer_type
+from utilities.WPContacting import load_position
 from utilities.WPImagingConfig import raster_start
-from utilities.WPTopography import (die_measurement, save_die_entry, save_die_topography, summarize,
-                                    topography_correction, topography_path)
+from utilities.WPTopography import (CORRECTION_KEY, evaluate_correction, invalid_entry, load_die_correction,
+                                    load_topography, save_corrections_summary, save_die_entry,
+                                    save_die_topography, summarize, topography_path)
 from stateMachine.WpAgentStateMachineGlobals import agentStateMachine
 
 from globals.WPAagentGlobalParameters import SvtWPAagentGlobalParameters
@@ -26,11 +31,14 @@ from actions.WPTestingActions import _ensure_initialized, _go_to_offaxis_side, u
 
 
 @validate_command
-def get_die_list(user=None, waferAgentName=None, **kwargs):
+def get_die_list(test_dies_only=False, labels=None, user=None, waferAgentName=None, **kwargs):
     """
     Dies of the open project, from the die map of its wafer type (configs/WPMapConversion_<type>.json):
     only the dies of the project's ASIC (babyMOSAIX dies in a babyMOSAIX project, ...).
-    Moves nothing.
+    test_dies_only: only the project's test die ("test_die": true in the map).
+    labels:         only these dies, e.g. ["BAM03", "S3G0"] or "BAM03,S3G0" (the dies of the
+                    other project are ignored, so one list serves both projects); a label
+                    that is not in the wafer map is refused. Empty: all. Moves nothing.
 
     The reply carries them as "steps" ([{"label", "col", "row"}, ...]), so a sequence can
     loop over them:
@@ -44,6 +52,16 @@ def get_die_list(user=None, waferAgentName=None, **kwargs):
     g = SvtWPAagentGlobalParameters.getInstance()
     try:
         dies = project_dies(g.projectName)
+        if str(test_dies_only).strip().lower() in ("true", "1", "yes"):
+            test = project_test_die(g.projectName)
+            dies = [d for d in dies if d["label"] == test]
+        wanted = _labels(labels)
+        if wanted:
+            known = {d["label"] for d in die_map(project_wafer_type(g.projectName))["dies"]}
+            unknown = sorted(set(wanted) - known)
+            if unknown:
+                raise ValueError(f"not in the {project_wafer_type(g.projectName)} map: {', '.join(unknown)}")
+            dies = [d for d in dies if d["label"] in wanted]
     except (ValueError, OSError) as e:
         return ResponseBuilder.error(reply, f"Cannot list the dies: {e}", 400)
 
@@ -137,7 +155,7 @@ def measure_lec_topography_die(label, wafer="", positions=None, n_points=9, row_
     stats = summarize(points, min_points)
     record = {
         "project": g.projectName,
-        "wafer_type": wafer_type(g.projectName),
+        "wafer_type": project_wafer_type(g.projectName),
         "die": {"col": col, "row": row},
         "wafer_id": g.loaded_wafer_id,
         "start_config": start_config,
@@ -170,10 +188,10 @@ def measure_lec_topography_die(label, wafer="", positions=None, n_points=9, row_
 
 
 @validate_command
-def compute_topography_correction(die, wafer="", reference="BAMTest", max_abs_um=40.0, min_common=2,
+def compute_topography_correction(die, wafer="", reference=None, max_abs_um=40.0, min_common=2,
                                   user=None, waferAgentName=None, **kwargs):
     """
-    Topography correction of a die: difference of its LEC focus heights to the
+    Topography correction of one die: difference of its LEC focus heights to the
     reference die's (Contacting/topography/<wafer>/LEC_topography.json), on the LEC
     positions measured on both (the focus varies along the column the same way on
     every die, so only the same positions are compared):
@@ -182,69 +200,215 @@ def compute_topography_correction(die, wafer="", reference="BAMTest", max_abs_um
                            (> 0: die higher, closer to the needles)
         od_correction_um = -dz_um, to add to the nominal overdrive (a lower die needs more)
 
-    |dz_um| > max_abs_um: something is wrong (bad focus, wrong die, tilted wafer):
-    nothing is saved and the agent goes to error state. Otherwise saved as
-    "topography_correction" in the die's own file Contacting/topography/<wafer>/dies/<die>.json.
-    Both dies must be complete (enough autofocus points). Moves nothing.
+    Saved as "topography_correction" in the die's own file
+    Contacting/topography/<wafer>/dies/<die>.json. |dz_um| > max_abs_um: something is
+    wrong (bad focus, wrong die, tilted wafer): the entry is marked invalid and the
+    agent goes to error state. Both dies must be complete. Moves nothing.
+    For the whole wafer: ComputeWaferTopographyCorrections.
 
     Args:
         die:        die label, e.g. "BAM03"
         wafer:      wafer name, as for MeasureLECTopographyDie
-        reference:  reference die (default "BAMTest": PTPA / needle offset die)
+        reference:  reference die; default the test die of the die's project (map "test_die")
         max_abs_um: largest |dz| accepted (default 40)
         min_common: LEC positions that both dies must have (default 2)
     """
     reply = get_reply_type()
     try:
-        meas, ref = die_measurement(wafer, die), die_measurement(wafer, reference)
+        dies = load_topography(wafer)["dies"]
+        if reference is None or str(reference).strip() == "":
+            reference = _reference_for(dies.get(die), die)
     except (KeyError, ValueError, OSError) as e:
         return ResponseBuilder.error(reply, f"Cannot compute the correction of '{die}': {e}", 400)
-    for name, rec in ((die, meas), (reference, ref)):
-        if not rec.get("complete"):
-            return ResponseBuilder.error(
-                reply, f"Die '{name}' has an incomplete topography ({rec.get('n_points', 0)} points): "
-                       f"measure it again", 400)
 
-    corr = topography_correction(meas, ref)
-    if corr["n_common"] < int(min_common):
-        return ResponseBuilder.error(
-            reply, f"'{die}' and '{reference}' share {corr['n_common']} measured LEC positions "
-                   f"(need {int(min_common)}): measure them on the same positions", 400)
-    dz, od = corr["dz_um"], corr["od_correction_um"]
-    limit = float(max_abs_um)
-    if abs(dz) > limit:
-        message = (f"Topography correction of '{die}' vs '{reference}': dz={dz:+.2f} um exceeds "
-                   f"max_abs_um={limit:g}: not saved")
-        agentStateMachine.enter_error_state(message)
-        return ResponseBuilder.error(reply, message, 500)
+    result = evaluate_correction(dies, die, reference, max_abs_um, min_common)
+    if result["status"] in ("missing", "incomplete", "too_few_common"):
+        return ResponseBuilder.error(reply, f"Cannot compute the correction of '{die}': {result['reason']}", 400)
 
-    entry = {
-        "reference": reference,
-        "dz_um": dz,
-        "od_correction_um": od,
-        "positions": corr["positions"],
-        "n_common": corr["n_common"],
-        "sd_diff_um": corr["sd_diff_um"],
-        "die_mean_focus_um": meas["mean_focus_um"],
-        "reference_mean_focus_um": ref["mean_focus_um"],
-        "die_std_focus_um": meas["std_focus_um"],
-        "reference_std_focus_um": ref["std_focus_um"],
-        "die_measured_at": meas.get("measured_at"),
-        "reference_measured_at": ref.get("measured_at"),
-        "max_abs_um": limit,
-        "user": user,
-    }
     try:
-        path = save_die_entry(wafer, die, "topography_correction", entry)
+        if result["status"] == "over_limit":
+            message = f"Topography correction of {result['reason']}: marked invalid"
+            save_die_entry(wafer, die, CORRECTION_KEY, {**invalid_entry(result["reason"], reference),
+                                                        "dz_um": result["entry"]["dz_um"]})
+            agentStateMachine.enter_error_state(message)
+            return ResponseBuilder.error(reply, message, 500)
+        entry = {**result["entry"], "user": user}
+        path = save_die_entry(wafer, die, CORRECTION_KEY, entry)
     except Exception as e:
         import traceback
         traceback.print_exc()
         return ResponseBuilder.error(reply, f"Correction of '{die}' computed but not saved: {e}", 500)
 
-    message = (f"{die} vs {reference}: dz={dz:+.2f} um on LEC positions {corr['positions']} "
-               f"(spread {corr['sd_diff_um']} um), overdrive correction {od:+.2f} um -> {path}")
+    message = (f"{die} vs {reference}: dz={entry['dz_um']:+.2f} um on LEC positions {entry['positions']} "
+               f"(spread {entry['sd_diff_um']} um), overdrive correction {entry['od_correction_um']:+.2f} um "
+               f"-> {path}")
     print(f"   📐 {message}")
     return ResponseBuilder.success(reply, message)
+
+
+@validate_command
+def compute_wafer_topography_corrections(wafer="", wafer_type=None, max_abs_um=40.0, min_common=2,
+                                         user=None, waferAgentName=None, **kwargs):
+    """
+    Topography corrections of every die of the wafer map (configs/WPMapConversion_<type>.json,
+    both chip projects), each against the test die of its own project (map "test_die":
+    BAMTest for babyMOSAIX dies, SEGTest for MOSAIX dies on ER2B). Moves nothing.
+
+    The wafer passes only if EVERY die of the map has a valid correction; then each die's
+    file gets its "topography_correction" (the test dies: 0). Otherwise nothing usable is
+    stored: every die's correction is marked invalid, so ApplyTopographyOverdrive refuses
+    them all, and:
+      * any |dz| > max_abs_um  -> 500 and error state: stop testing this wafer;
+      * dies missing / incomplete / too few common positions -> 400 (measure them again).
+    Every die's status is in Contacting/topography/<wafer>/corrections.json either way.
+
+    Args:
+        wafer:      wafer name, as for MeasureLECTopographyDie
+        wafer_type: map to use (e.g. "ER2B"); default from the open project
+        max_abs_um: largest |dz| accepted (default 40)
+        min_common: LEC positions that a die and its test die must both have (default 2)
+    """
+    reply = get_reply_type()
+    g = SvtWPAagentGlobalParameters.getInstance()
+    try:
+        kind = wafer_type if wafer_type else project_wafer_type(g.projectName)
+        map_dies = die_map(kind)["dies"]
+        measured = load_topography(wafer)["dies"]
+    except (KeyError, ValueError, OSError) as e:
+        return ResponseBuilder.error(reply, f"Cannot compute the wafer corrections: {e}", 400)
+
+    results = {}
+    for d in map_dies:
+        label, reference = d["label"], map_test_die(kind, d["SN_prefix"])
+        if reference is None:
+            results[label] = {"status": "no_test_die", "reference": None, "entry": None,
+                              "reason": f"no test die for {d['SN_prefix']} in the {kind} map"}
+        else:
+            results[label] = {**evaluate_correction(measured, label, reference, max_abs_um, min_common),
+                              "reference": reference}
+
+    bad = {k: r for k, r in results.items() if r["status"] != "ok"}
+    over = [k for k, r in bad.items() if r["status"] == "over_limit"]
+    summary = {
+        "wafer": str(wafer), "wafer_type": kind, "ok": not bad, "max_abs_um": float(max_abs_um),
+        "n_dies": len(results), "n_failed": len(bad), "user": user,
+        "dies": {k: {"status": r["status"], "reference": r["reference"], "reason": r["reason"],
+                     "dz_um": (r["entry"] or {}).get("dz_um"),
+                     "od_correction_um": (r["entry"] or {}).get("od_correction_um") if r["status"] == "ok" else None}
+                 for k, r in results.items()},
+    }
+    try:
+        path = save_corrections_summary(wafer, summary)
+        if bad:
+            why = f"wafer topography failed ({len(bad)} of {len(results)} dies, see {path})"
+            for label, r in results.items():
+                save_die_entry(wafer, label, CORRECTION_KEY,
+                               {**invalid_entry(r["reason"] or why, r["reference"]), "wafer_failed": why})
+        else:
+            for label, r in results.items():
+                save_die_entry(wafer, label, CORRECTION_KEY, {**r["entry"], "user": user})
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return ResponseBuilder.error(reply, f"Wafer corrections computed but not saved: {e}", 500)
+
+    if over:
+        message = (f"Wafer {wafer} topography FAILED: |dz| > {float(max_abs_um):g} um on "
+                   + ", ".join(f"{k} ({results[k]['entry']['dz_um']:+.2f})" for k in over)
+                   + f"; all corrections invalid -> {path}")
+        agentStateMachine.enter_error_state(message)
+        return ResponseBuilder.error(reply, message, 500)
+    if bad:
+        message = (f"Wafer {wafer} topography incomplete: "
+                   + "; ".join(f"{k}: {r['reason']}" for k, r in list(bad.items())[:5])
+                   + (f" (+{len(bad) - 5} more)" if len(bad) > 5 else "")
+                   + f"; all corrections invalid -> {path}")
+        return ResponseBuilder.error(reply, message, 400)
+
+    dz = [r["entry"]["dz_um"] for r in results.values()]
+    message = (f"Wafer {wafer}: {len(results)} dies corrected, dz from {min(dz):+.2f} to {max(dz):+.2f} um "
+               f"(test dies {', '.join(sorted(set(r['reference'] for r in results.values())))}) -> {path}")
+    print(f"   📐 {message}")
+    return ResponseBuilder.success(reply, message)
+
+
+@validate_command
+def apply_topography_overdrive(die, wafer="", position="ptpa_ref", user=None, waferAgentName=None, **kwargs):
+    """
+    Set the overdrive (overtravel) for one die: nominal + the die's topography correction.
+
+        overdrive = nominal + od_correction_um
+
+    nominal = the overtravel saved with position `position` (SaveChuckPosition, on the
+    test die of the open project, e.g. by NeedleOffsetMeasure), so it is never taken from
+    the current setting and corrections cannot add up from die to die. The test die
+    itself gets the nominal. Call it before MoveChuckContact; no move.
+
+    Refused (400, nothing set) when: the die is not a die of the open project; no
+    nominal is saved; the die has no valid correction (not computed, or the wafer
+    computation failed) or one computed against another reference than the project's
+    test die; the overdrive would be negative.
+
+    Args:
+        die:      die label, e.g. "BAM03"
+        wafer:    wafer name, as for the topography
+        position: saved position holding the nominal overdrive (default "ptpa_ref")
+    """
+    reply = get_reply_type()
+    error = _ensure_initialized()
+    if error:
+        return error
+
+    g = SvtWPAagentGlobalParameters.getInstance()
+    try:
+        label_to_coordinates(die, g.projectName)              # a die of the open project
+        test = project_test_die(g.projectName)
+        pos = load_position(g.projectName, position)
+        if pos.get("overtravel_um") is None:
+            raise ValueError(f"position '{position}' has no overtravel: save it again with SaveChuckPosition")
+        nominal = float(pos["overtravel_um"])
+        if die == test:
+            correction, entry = 0.0, None
+        else:
+            entry = load_die_correction(wafer, die)
+            if not entry.get("valid"):
+                raise ValueError(f"the topography correction of '{die}' is invalid: {entry.get('error')}")
+            if entry.get("reference") != test:
+                raise ValueError(f"the correction of '{die}' was computed against '{entry.get('reference')}', "
+                                 f"not against the test die '{test}' of {g.projectName}")
+            correction = float(entry["od_correction_um"])
+    except (KeyError, ValueError, OSError) as e:
+        return ResponseBuilder.error(reply, f"Overdrive of '{die}' not set: {e}", 400)
+
+    overdrive = round(nominal + correction, 2)
+    if overdrive < 0:
+        return ResponseBuilder.error(
+            reply, f"Overdrive of '{die}' not set: nominal {nominal:.2f} + correction {correction:+.2f} "
+                   f"um is negative", 400)
+    try:
+        prober = get_current_prober()
+        prober.enable_overtravel(overtravel=True)
+        prober.set_overtravel(overdrive)
+        g.set_overdrive(overdrive)
+        prober.local_mode()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        agentStateMachine.enter_error_state(str(e))
+        return ResponseBuilder.error(reply, f"Overdrive of '{die}' not set: {e}", 500)
+
+    message = (f"{die}: overdrive {overdrive:.2f} um = nominal {nominal:.2f} (position '{position}') "
+               f"+ topography correction {correction:+.2f} um"
+               + (" (test die)" if entry is None else f" (dz {entry['dz_um']:+.2f} vs {test})"))
+    print(f"   🎚️  {message}")
+    return ResponseBuilder.success(reply, message)
+
+
+def _reference_for(record, die):
+    """Test die of a measured die's project (its record has the project and wafer type)."""
+    if record is None:
+        raise KeyError(f"die '{die}' was not measured: run MeasureLECTopographyDie first")
+    return project_test_die(record["project"])
 
 
 def _positions(positions, n):
@@ -260,3 +424,12 @@ def _positions(positions, n):
     if not selected or selected[0] < 0 or selected[-1] >= n:
         raise ValueError(f"positions {selected} must be within 0..{n - 1}")
     return selected
+
+
+def _labels(labels):
+    """Die labels from a list or a "A,B" string; None / empty = no filter."""
+    if labels is None or labels == "" or labels == []:
+        return []
+    if isinstance(labels, str):
+        labels = labels.replace("[", "").replace("]", "").replace('"', "").split(",")
+    return [str(x).strip() for x in labels if str(x).strip()]

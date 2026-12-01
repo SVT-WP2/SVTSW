@@ -41,7 +41,7 @@ def read_reference(prober, project, reference=None):
 
     reference: name of a position saved by SaveChuckPosition, or None for the current
     chuck position and current die. A saved position must be from the current work
-    area (Zero-reference XY differ between off-axis and probing).
+    area (Zero-reference XY differ between off-axis and probing) and from the loaded wafer.
     Raises KeyError / ValueError with the reason.
     """
     area = str(prober.get_current_working_area()).removesuffix("Camera")
@@ -53,6 +53,10 @@ def read_reference(prober, project, reference=None):
         if pos.get("work_area") and pos["work_area"] != area:
             raise ValueError(f"saved position '{reference}' was taken in {pos['work_area']}, the chuck "
                              f"is in {area}: Zero-reference XY differ between work areas")
+        loaded = SvtWPAagentGlobalParameters.getInstance().loaded_wafer_id
+        if pos.get("wafer_id") is not None and loaded is not None and pos["wafer_id"] != loaded:
+            raise ValueError(f"saved position '{reference}' was taken on wafer {pos['wafer_id']}, wafer "
+                             f"{loaded} is loaded: measure it again on this wafer (NeedleOffsetMeasure)")
         return ((int(die["col"]), int(die["row"])), (float(pos["x_um"]), float(pos["y_um"])),
                 f"saved position '{reference}'")
     x, y = prober.get_chuck_xy()

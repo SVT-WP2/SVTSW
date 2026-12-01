@@ -79,7 +79,11 @@ def test_die_list_per_project(setup):
     assert {"label": "BAMTest", "col": -4, "row": 1} in r["steps"]
     g.projectName = MOSAIX
     labels = [s["label"] for s in ta.get_die_list(**U)["steps"]]
-    assert labels and all(lab[:3] in ("S3G", "S6G") for lab in labels)
+    assert labels and all(lab[:3] in ("S3G", "S6G") or lab == "SEGTest" for lab in labels)
+    assert [d["label"] for d in ta.get_die_list(test_dies_only=True, **U)["steps"]] == ["SEGTest"]
+    g.projectName = BABY
+    assert ta.get_die_list(test_dies_only=True, **U)["steps"] == [{"label": "BAMTest", "col": -4, "row": 1}]
+    g.projectName = MOSAIX
     g.projectName = ""
     assert ta.get_die_list(**U)["error"]["code"] == 400
 
@@ -179,7 +183,8 @@ def test_correction_above_limit_enters_error_state(setup, dz):
     r = ta.compute_topography_correction(die="BAM03", wafer=WAFER, **U)
     assert r["error"]["code"] == 500 and "max_abs_um=40" in r["error"]["message"]
     assert sm.get_state() == S.Error
-    assert not os.path.exists(topo.die_file_path(WAFER, "BAM03"))
+    c = json.load(open(topo.die_file_path(WAFER, "BAM03")))["topography_correction"]
+    assert c["valid"] is False and c["dz_um"] == pytest.approx(dz, abs=0.01)  # no usable value left
 
 
 def test_correction_compares_the_same_positions(setup):

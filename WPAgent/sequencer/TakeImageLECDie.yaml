@@ -2,7 +2,7 @@
 #
 # LEC imaging of ONE die: raster -> stitch -> cleanup -> archive.
 # Same per-die steps as TakeImageLEC.yaml, without opening a project, so it can be
-# run on its own or as a step of another sequence (e.g. NeedleOffsetMeasure_ER2B.yaml).
+# run on its own or as a step of another sequence (e.g. NeedleOffsetMeasure.yaml).
 #
 # Select the die with EITHER label OR col + row, and name its folder with `die`:
 #   images go to Imaging/<wafer>/<die>/, then ArchiveImaging moves Imaging/ to archive_dir

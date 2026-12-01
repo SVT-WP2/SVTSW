@@ -1,5 +1,5 @@
 {
-  "_help": "Die map of one wafer type: die labels -> local die coordinates (col, row) of the SENTIO project the die belongs to (SN_prefix: babyMOSAIX dies -> the babyMOSAIX project, MOSAIX dies -> the MOSAIX project). Chosen from the open project by utilities/WPDieMaps.py: project 'ER2_...' -> WPMapConversion_ER2.json, 'ER2B_...' -> WPMapConversion_ER2B.json. A die is found by its label or by one of its aliases; SVT serial numbers are matched without their wafer suffix (e.g. 'babyMOSAIX-1_1_ER2-W1' -> alias 'babyMOSAIX-1_1').",
+  "_help": "Die map of one wafer type: die labels -> local die coordinates (col, row) of the SENTIO project the die belongs to (SN_prefix: babyMOSAIX dies -> the babyMOSAIX project, MOSAIX dies -> the MOSAIX project). Chosen from the open project by utilities/WPDieMaps.py: project 'ER2_...' -> WPMapConversion_ER2.json, 'ER2B_...' -> WPMapConversion_ER2B.json. A die is found by its label or by one of its aliases; SVT serial numbers are matched without their wafer suffix (e.g. 'babyMOSAIX-1_1_ER2-W1' -> alias 'babyMOSAIX-1_1'). A die with \"test_die\": true is the test die of its project (PTPA, needle-mark offset and topography reference); at most one per SN_prefix.",
   "wafer_type": "ER2",
   "source": "configs/WPMapConversion.json (+ labels, SVT aliases); matches ITS3TestAgent/run_list.csv",
   "dies": [

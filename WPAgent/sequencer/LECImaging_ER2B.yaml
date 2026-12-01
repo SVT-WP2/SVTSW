@@ -1,0 +1,121 @@
+# LECImaging_ER2B.yaml
+#
+# LEC images of a whole ER2B wafer, e.g. at the end of the test, to check where the
+# needles touched every die: for each chip project, every die of the map (or only
+# `dies`) is imaged with TakeImageLECDie and archived; then the needle marks of
+# every image are analysed on the archive (AnalyzeNeedleMarks).
+#
+#   babyMOSAIX project: open -> find home -> die list -> image each die
+#   MOSAIX project:     open -> find home -> die list -> image each die
+#   needle-mark analysis of every imaged die (after all images, so a failed
+#   analysis cannot stop the imaging)
+#
+# Start: wafer aligned, chuck in separation. The flatfield of the wafer must exist
+# (FlatfieldCalibration, Imaging/<wafer>/CALIBRATION_COLOR/flatfield.npy).
+# Results: <archive_dir>/<wafer>/<die>/  (LEC image + marks JSON / CSV / overlay)
+#
+#   --data='{"user":"..","waferAgentName":"..","wafer":"L3W15"}'
+#   --data='{"user":"..","waferAgentName":"..","wafer":"L3W15","dies":["BAM03","S3G0"]}'
+
+params:
+  user:
+  waferAgentName:
+  wafer: "Wafer"
+  dies: []             # empty = every die of the map; otherwise only these labels
+  baby_project: "ER2B_babyMOSAIX_Vertical_V0_NotchW_ArrowW"
+  mosaix_project: "ER2B_MOSAIX_Vertical_V0_NotchW_ArrowW"
+  archive_dir: "/eos/project/a/aliceits3/ITS3-WP3/MOSAIX/prober_imaging"
+  # needle-mark analysis
+  config: "lec"
+  contrast: false
+
+steps:
+
+  # ── babyMOSAIX dies ───────────────────────────────────────────────────────────
+  - command: OpenProject
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+      projectName: $baby_project
+
+  - command: FindHome
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: GetDieList
+    as: baby_dies
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+      labels: $dies
+
+  - foreach: $baby_dies.steps
+    as: d
+    steps:
+      - command: TakeImageLECDie
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          label: $d.label
+          die: $d.label
+          wafer: $wafer
+          archive_dir: $archive_dir
+
+  # ── MOSAIX dies ───────────────────────────────────────────────────────────────
+  - command: OpenProject
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+      projectName: $mosaix_project
+
+  - command: FindHome
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: GetDieList
+    as: mosaix_dies
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+      labels: $dies
+
+  - foreach: $mosaix_dies.steps
+    as: d
+    steps:
+      - command: TakeImageLECDie
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          label: $d.label
+          die: $d.label
+          wafer: $wafer
+          archive_dir: $archive_dir
+
+  # ── needle-mark analysis on the archive ───────────────────────────────────────
+  - foreach: $baby_dies.steps
+    as: d
+    steps:
+      - command: AnalyzeNeedleMarks
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          folder: $d.label
+          wafer: $wafer
+          root: $archive_dir
+          config: $config
+          contrast: $contrast
+
+  - foreach: $mosaix_dies.steps
+    as: d
+    steps:
+      - command: AnalyzeNeedleMarks
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          folder: $d.label
+          wafer: $wafer
+          root: $archive_dir
+          config: $config
+          contrast: $contrast

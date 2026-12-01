@@ -10,7 +10,7 @@
 #
 # Start: wafer aligned, chuck in separation (the dies are measured off-axis).
 # Result: Contacting/topography/<wafer>/LEC_topography.json
-# Then, per die: ComputeTopographyCorrection {"die": "...", "wafer": "..."}
+# Then: ComputeWaferTopographyCorrections {"wafer": "..."} (every die vs its project's test die)
 #
 #   --data='{"user":"..","waferAgentName":"..","wafer":"L3W15"}'
 

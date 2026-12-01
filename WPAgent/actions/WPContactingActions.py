@@ -27,7 +27,8 @@ def save_chuck_position(name="contact", label=None, user=None, waferAgentName=No
     Read the current chuck position and save it in Contacting/<project>/positions.json.
     Moves nothing and does not change the agent state.
 
-    Saved: chuck X/Y (Zero reference, um), contact height, Z state (contact /
+    Saved: chuck X/Y (Zero reference, um), contact height, overtravel (the nominal
+    overdrive used by ApplyTopographyOverdrive), Z state (contact /
     separation), work area (probing / off-axis: Zero-reference X/Y differ between
     them), die col/row/subsite (+ label if given), project, wafer, user.
 
@@ -53,6 +54,7 @@ def save_chuck_position(name="contact", label=None, user=None, waferAgentName=No
         update_current_info(currentProber=prober)    # die col/row, Z state, work area
         x, y = prober.get_chuck_xy()
         contact_height = prober.get_contact_height()
+        overtravel = prober.get_overtravel()
         prober.local_mode()
 
         record = {
@@ -60,6 +62,7 @@ def save_chuck_position(name="contact", label=None, user=None, waferAgentName=No
             "y_um": round(float(y), 2),
             "reference": "Zero",
             "contact_height_um": round(float(contact_height), 2),
+            "overtravel_um": round(float(overtravel), 2),     # nominal overdrive (ApplyTopographyOverdrive)
             "z_state": g.chuck_z_position_state,
             "work_area": g.current_working_area,
             "die": {
@@ -77,7 +80,8 @@ def save_chuck_position(name="contact", label=None, user=None, waferAgentName=No
         return ResponseBuilder.success(
             reply,
             f"Saved position '{name}': x={x:.2f} um, y={y:.2f} um, "
-            f"contact height={contact_height:.2f} um, die col={g.current_die_col} "
+            f"contact height={contact_height:.2f} um, overtravel={overtravel:.2f} um, "
+            f"die col={g.current_die_col} "
             f"row={g.current_die_row}" + (f" ({label})" if label else "") + ", "
             f"{g.current_working_area}, {g.chuck_z_position_state} -> {path}",
         )

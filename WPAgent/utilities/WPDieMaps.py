@@ -66,8 +66,15 @@ def die_map(wafer):
                 if name in by_name:
                     raise ValueError(f"{path}: name '{name}' is used by two dies")
                 by_name[name] = die
+        tests = {}
+        for die in data["dies"]:
+            if die.get("test_die"):
+                if die["SN_prefix"] in tests:
+                    raise ValueError(f"{path}: two test dies for {die['SN_prefix']}: "
+                                     f"{tests[die['SN_prefix']]} and {die['label']}")
+                tests[die["SN_prefix"]] = die["label"]
         _maps[wafer] = {"wafer_type": data.get("wafer_type", wafer),
-                        "dies": data["dies"], "by_name": by_name}
+                        "dies": data["dies"], "by_name": by_name, "test_dies": tests}
     return _maps[wafer]
 
 
@@ -86,6 +93,24 @@ def project_dies(project):
     if asic is None:
         raise ValueError(f"Cannot tell from its name which dies project '{project}' contains")
     return [d for d in dies if d["SN_prefix"] == asic]
+
+
+def project_test_die(project):
+    """Label of the test die of the open project: the die of its ASIC marked "test_die": true
+    in the map (PTPA, needle-mark offset and topography reference). Raises ValueError."""
+    dmap = die_map(wafer_type(project))
+    asic = project_asic(project, dmap["dies"])
+    if asic is None:
+        raise ValueError(f"Cannot tell from its name which dies project '{project}' contains")
+    if asic not in dmap["test_dies"]:
+        raise ValueError(f"No test die for {asic} in the {dmap['wafer_type']} map: "
+                         f"mark one die with \"test_die\": true")
+    return dmap["test_dies"][asic]
+
+
+def map_test_die(wafer, sn_prefix):
+    """Label of the test die of `sn_prefix` dies in the map of wafer type `wafer`, or None."""
+    return die_map(wafer)["test_dies"].get(sn_prefix)
 
 
 def label_to_coordinates(label, project):

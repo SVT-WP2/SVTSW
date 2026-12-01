@@ -87,10 +87,12 @@ SEQUENCE_COMMANDS: set[str] = {
     "TakeImageL0_2-4",
     "BrightnessCorrection",
     "TakeImageLECDie",
-    "NeedleOffsetMeasureER2B",
+    "NeedleOffsetMeasure",
     "MoveToPadTarget",
     "LECTopographyER2",
     "LECTopographyER2B",
+    "LECImagingER2",
+    "LECImagingER2B",
 }
 EXPERT_COMMANDS |= SEQUENCE_COMMANDS
 
