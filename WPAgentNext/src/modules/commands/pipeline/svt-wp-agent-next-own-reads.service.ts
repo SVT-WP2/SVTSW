@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, OnApplicationShutdown, OnModuleInit, Optional } from '@nestjs/common'
 
+import { SvtWpAgentNextInstanceService } from '../../kafka'
 import { SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../../state'
 import { SvtWpAgentNextToolProcess, SvtWpAgentNextToolReply } from '../../tool'
 
@@ -35,8 +36,9 @@ export type SvtWpAgentNextOwnReadWait = { ok: true } | { ok: false; since: strin
  * and `ShowStatus { facts: false }`, the check of the connection (it sends nothing to SENTIO; a dead connection is closed
  * by the tool and shows as `connected: false`). #432 adds the read during a session.
  *
- * - They do not hold the operation slot and do not set `operation`; none starts while the slot is held, nor while
- *   another one waits for its reply.
+ * - They do not hold the operation slot and do not set `operation`; none starts while the slot is held, while another
+ *   one waits for its reply, nor while the instance is not active (it may keep the connection for 30 s after its
+ *   consumer of requests lost the partition, and runs nothing then).
  * - A command waits for one that waits for the tool, at most until it is `ownReadLimitMs` (30 s) old ({@link waitFor}).
  * - One that has no reply after `ownReadLimitMs`: `connection.lastError` is `The machine does not answer since <time>`,
  *   until the reply comes (then the text it replaced is back).
@@ -56,6 +58,7 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
         private readonly slot: SvtWpAgentNextOperationSlot,
         @Inject(SvtWpAgentNextToolProcess) private readonly tool: Pick<SvtWpAgentNextToolProcess, 'running' | 'request'>,
         @Inject(SvtWpAgentNextStatePublisher) private readonly publisher: Pick<SvtWpAgentNextStatePublisher, 'onTick'>,
+        @Inject(SvtWpAgentNextInstanceService) private readonly instance: Pick<SvtWpAgentNextInstanceService, 'isActive'>,
         @Optional() @Inject(SVT_WP_AGENT_NEXT_COMMAND_SETTINGS) settings?: SvtWpAgentNextCommandSettings,
     ) {
         this.settings = settings ?? SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS
@@ -117,7 +120,7 @@ export class SvtWpAgentNextOwnReads implements OnModuleInit, OnApplicationShutdo
     }
 
     private start(kind: SvtWpAgentNextOwnReadKind): boolean {
-        if (this.slot.held || this.pending || !this.tool.running) {
+        if (!this.instance.isActive || this.slot.held || this.pending || !this.tool.running) {
             return false
         }
         const startedAt = Date.now()

@@ -703,25 +703,138 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
 
     })
 
-    describe('standby', () => {
+    describe('standby, the stop, and a restart of the consumer of requests (the owner\'s decision of 2026-12-01)', () => {
 
-        it('sends Disconnect when the instance stops being active while connected, after the command in flight', async () => {
+        const NOT_ACTIVE = 'This agent instance does not serve WPSIM at this moment: send the command again in a few seconds'
+
+        afterEach(() => {
+            vi.useRealTimers()
+        })
+
+        /** The timers of the instance are fake; the turns of the event loop (`flush`) stay real. */
+        function fakeTimers(): void {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        }
+
+        it('keeps the connection when the consumer is back within 30 s: no Disconnect, and commands run again', async () => {
+            fakeTimers()
+            harness.connect()
+
+            harness.instance.left()
+            vi.advanceTimersByTime(29_000)
+            harness.instance.assigned([0])
+            vi.advanceTimersByTime(60_000)
+            vi.useRealTimers()
+
+            expect(harness.tool.requests).toEqual([])
+            expect(harness.state.current.connection.connected).toBe(true)
+            harness.tool.answer = () => toolSuccess({ message: 'Moved' })
+            expect(data(await harness.send({ command: 'MoveChuckWide' })).command).toBe('MoveChuckWide')
+            expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+        })
+
+        it('sends one Disconnect when the consumer is not back within 30 s', async () => {
+            fakeTimers()
+            harness.connect()
+
+            harness.instance.left()
+            vi.advanceTimersByTime(29_999)
+            expect(harness.tool.requests).toEqual([])
+
+            vi.advanceTimersByTime(1)
+            expect(harness.tool.commands).toEqual(['Disconnect'])
+            harness.tool.requests[0].reply(toolSuccess({ message: 'Disconnected from mock:0' }))
+            await harness.flush()
+
+            // Later standby, or later 30 s: nothing more.
+            vi.advanceTimersByTime(60_000)
+            harness.instance.assigned([])
+            expect(harness.tool.commands).toEqual(['Disconnect'])
+        })
+
+        it('answers a command that was in the tool when the consumer left, and keeps the connection when it is back within 30 s',
+            async () => {
+                fakeTimers()
+                harness.connect()
+                const running = harness.send({ command: 'MoveChuckWide' })
+                await harness.flush()
+                expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+
+                harness.instance.left()
+                harness.tool.requests[0].reply(toolSuccess({ message: 'Moved' }))
+                expect(data(await running).command).toBe('MoveChuckWide')
+                expect(harness.state.current.lastResult).toMatchObject({ command: 'MoveChuckWide', status: 'Success' })
+
+                vi.advanceTimersByTime(20_000)
+                harness.instance.assigned([0])
+                vi.advanceTimersByTime(60_000)
+                vi.useRealTimers()
+
+                // The end of the command while the machine was kept gave nothing back.
+                expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+                expect(harness.state.current.connection.connected).toBe(true)
+                harness.tool.answer = () => toolSuccess({ message: 'Moved' })
+                expect(data(await harness.send({ command: 'MoveChuckWide' })).command).toBe('MoveChuckWide')
+                expect(harness.tool.commands).toEqual(['MoveChuckWide', 'MoveChuckWide'])
+            })
+
+        it('sends one Disconnect, after the command in flight, when the consumer is not back within 30 s', async () => {
+            fakeTimers()
             harness.connect()
             const running = harness.send({ command: 'MoveChuckWide' })
             await harness.flush()
 
             harness.instance.left()
+            vi.advanceTimersByTime(29_999)
+            expect(harness.tool.commands).toEqual(['MoveChuckWide'])
+            vi.advanceTimersByTime(1)
+            // The tool process queues it behind the command in flight (one request at a time).
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
+
+            harness.tool.requests[0].reply(toolSuccess({ message: 'Moved' }))
+            expect(data(await running).command).toBe('MoveChuckWide')
+            harness.tool.requests[1].reply(toolSuccess({ message: 'Disconnected from mock:0' }))
+            await harness.flush()
+            expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
+        })
+
+        it('sends Disconnect at once when the instance becomes standby while connected, after the command in flight', async () => {
+            harness.connect()
+            const running = harness.send({ command: 'MoveChuckWide' })
+            await harness.flush()
+
+            harness.instance.assigned([])
 
             // The tool process queues it behind the command in flight (one request at a time).
             expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
             harness.tool.requests[0].reply(toolSuccess({ message: 'Moved' }))
             await running
-            // The end of the command while not active gives the machine back too: not twice.
+            // The end of the command after the machine was given up gives it back too: not twice.
             expect(harness.tool.commands).toEqual(['MoveChuckWide', 'Disconnect'])
             harness.tool.requests[1].reply(toolSuccess({ message: 'Disconnected from mock:0' }))
         })
 
-        it('gives the machine back after an Initialize that was in its checks when the instance stopped being active', async () => {
+        it('sends Disconnect at once when the agent stops (its consumer leaves)', () => {
+            harness.connect()
+            harness.instance.stop()
+            expect(harness.tool.commands).toEqual(['Disconnect'])
+            harness.tool.requests[0].reply(toolSuccess({ message: 'Disconnected from mock:0' }))
+        })
+
+        it('gives the machine back after an Initialize that was in the tool when the instance became standby', async () => {
+            const initializing = harness.send({ command: 'Initialize' })
+            await vi.waitFor(() => expect(harness.tool.commands).toEqual(['Initialize']))
+
+            harness.instance.assigned([])
+            // Not connected yet: nothing to give back now.
+            expect(harness.tool.commands).toEqual(['Initialize'])
+
+            harness.tool.requests[0].reply(toolSuccess({ message: 'Initialized mock:0', machine: { address: 'mock', port: 0 } }))
+            expect(data(await initializing).command).toBe('Initialize')
+            expect(harness.tool.commands).toEqual(['Initialize', 'Disconnect'])
+        })
+
+        it('runs no command while not active: one whose checks end then is refused (503) and never sent', async () => {
             let answer!: () => void
             const gate = new Promise<void>((resolve) => {
                 answer = resolve
@@ -730,28 +843,61 @@ describe('SvtWpAgentNextCommandPipeline (ExecuteCommand)', () => {
                 await gate
                 return dbReply('GetWpMachineOperatingDataReply', EpicKafkaReplyStatus.Success, { entity: fakeWpMachineOperatingData() })
             })
-            harness.tool.answer = (command) => command === 'Initialize'
-                ? toolSuccess({ message: 'Initialized mock:0', machine: { address: 'mock', port: 0 } })
-                : undefined
             const initializing = harness.send({ command: 'Initialize' })
             await harness.flush()
 
             harness.instance.left()
+            answer()
+
+            expect(failure(await initializing)).toEqual({ status: 'Unavailable', code: 503, message: NOT_ACTIVE })
+            expect(harness.tool.requests).toEqual([])
+            expect(harness.slot.held).toBe(false)
+            expect(harness.state.current.operation).toBeNull()
+
+            // RestartTool too: nothing runs.
+            expect(failure(await harness.send({ command: 'RestartTool' })))
+                .toEqual({ status: 'Unavailable', code: 503, message: NOT_ACTIVE })
+            expect(harness.tool.terminated).toBe(0)
+        })
+
+        it('runs no command while not active: one that waited for a read of the agent\'s own is refused when the read ends', async () => {
+            harness.connect()
+            harness.tick()
+            const replying = harness.send({ command: 'MoveChuckWide' })
+            await harness.flush()
+            expect(harness.state.current.operation).toMatchObject({ command: 'MoveChuckWide' })
+
+            harness.instance.left()
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+
+            expect(failure(await replying)).toEqual({ status: 'Unavailable', code: 503, message: NOT_ACTIVE })
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+            expect(harness.state.current.lastResult).toMatchObject({ command: 'MoveChuckWide', code: 503, message: NOT_ACTIVE })
+            expect(harness.slot.held).toBe(false)
+        })
+
+        it('reads nothing of its own while not active: no check of the connection, and it is back once active', async () => {
+            harness.connect()
+            harness.instance.left()
+
+            harness.tick()
             expect(harness.tool.requests).toEqual([])
 
-            answer()
-            expect(data(await initializing).command).toBe('Initialize')
-            expect(harness.tool.commands).toEqual(['Initialize', 'Disconnect'])
+            harness.instance.assigned([0])
+            harness.tick()
+            expect(harness.tool.commands).toEqual(['ShowStatus'])
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Tool', proberConnected: true }))
+            await harness.flush()
         })
 
         it('sends nothing when it was not connected, nor once the stop of the tool began (its stop gives the machine back)', () => {
-            harness.instance.left()
+            harness.instance.assigned([])
             expect(harness.tool.requests).toEqual([])
 
             harness.instance.assigned([0])
             harness.connect()
             harness.tool.stopping = true
-            harness.instance.left()
+            harness.instance.assigned([])
             expect(harness.tool.requests).toEqual([])
         })
 

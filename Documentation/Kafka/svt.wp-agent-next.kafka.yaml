@@ -51,6 +51,13 @@ info:
     takes about 10 s. A standby agent sends no state event. Two agents with one machine name are a mistake of
     configuration.
 
+    An agent whose consumer of requests is no member of its group for a moment, without another agent taking the
+    partition (a crash of the consumer that kafkajs starts again, for example after a restart of the broker), is not
+    active meanwhile: it runs nothing (no command, no read of its own) and sends no state event, but it keeps its
+    connection to the machine. When it is active again within 30 s, it goes on where it was; else it gives the machine
+    back (`Disconnect`), as it does at once when it becomes standby and when it stops (the owner's decision of
+    2026-12-01).
+
     ### Routing
     Every active agent reads every request. An agent acts only on a request whose `data.wpMachineName` names its machine
     (trimmed, compared without case); it ignores every other request and sends no reply for it. A record that cannot be
@@ -144,10 +151,19 @@ info:
       503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another
       status); 409 `The record of <name> has no address` (a `hostName` that is empty after trimming, or a port that is
       not 1 to 65535).
+    - `noOldAgent` (#431): the agent reads the heartbeats of the old WPAgent on `svt.wp-agent.heartbeat` of its own
+      broker, every 2 s from each listener of the old agent. A heartbeat is for this machine when its `wpMachineId` is
+      the id of the machine record, or its `waferAgentName` (trimmed, without case) is the machine name or the machine
+      name followed by `_DEV`. In this order: 409 `An old WPAgent listener runs for <name> (heartbeat <n> s ago): stop it
+      first` (a heartbeat for this machine in the last 10 s); met when the broker has no topic `svt.wp-agent.heartbeat`
+      (the agent never creates it, and looks for it again every 30 s); 503 `The agent cannot tell yet whether an old
+      WPAgent runs: try again in <n> s` while the agent's consumer of heartbeats has been in its group for less than
+      6 s, or is not in it (a start, a crash); else met. An old listener on another broker is not seen.
     - `connected`: 503 `Not connected to the machine: run Initialize first`.
 
-    Until their tickets the keys `role`, `session` (#432), `noOldAgent` (#431), `waferLoaded` and `aligned` (#433) have
-    no check in the real agent and pass; the agent says so in its log at its start. The mock agent checks them all.
+    Until their tickets the keys `role`, `session` (#432), `waferLoaded` and `aligned` (#433) have no check in the real
+    agent and pass; the agent says so in its log at its start. The mock agent checks them all (`noOldAgent` without the
+    503 of its first seconds).
 
     Hints are never enforced by the agent: `separation` on every command with `movesChuck: true` (the tool refuses
     unless the chuck is in separation), `probingArea` on `MoveChuckContact`. The state lists the hints that its copy of
@@ -156,7 +172,8 @@ info:
     ### State events
     The agent publishes its whole state document (`WpAgentState`) on `svt.wp-agent-next.state` after every change, when
     it becomes active, and every `SVT_WP_AGENT_NEXT_STATE_INTERVAL_MS` (5 s), changed or not. All the changes of one turn
-    of its event loop are one event. A change of `db.checkedAt` alone makes no event: the next one carries it. `seq`
+    of its event loop are one event. A change of `db.checkedAt` alone makes no event, nor does a change of
+    `oldAgent.seenAt` alone (a heartbeat of the old WPAgent every 2 s): the next one carries it. `seq`
     grows by one with every event of a run of the agent (a new run starts again at 1); an event that cannot be sent is
     dropped, not queued, so a receiver can see a gap. The BFF counts an agent as offline after 15 s without a state.
 
@@ -313,8 +330,14 @@ paths:
         (`ShowStatus { facts: false }` at every state period while connected and no session is open; it sends nothing to
         SENTIO, and a dead connection shows as `connected: false`). They hold no slot, set no `operation`, and none
         starts while the slot is held. One that has no reply after 30 s sets `connection.lastError`.
-        When an agent stops being the active one while connected, it sends `Disconnect` after the command in flight
-        (also when that command connected only after it, an `Initialize` that was still in its checks).
+
+        While the agent is not active (see "One agent per machine"), it runs nothing: a command whose checks end then, or
+        that waited for a read of the agent's own, is `Unavailable`, `This agent instance does not serve <name> at this
+        moment: send the command again in a few seconds`, and was never sent to the tool; no read of its own goes out.
+        When the agent gives the machine up while connected (it becomes standby, it stops, or it is not active again within
+        30 s), it sends `Disconnect` after the command in flight (also when that command connected only after it, an
+        `Initialize` that was in the tool). A consumer of requests that is back within 30 s keeps the connection (the
+        owner's decision of 2026-12-01).
       requestBody:
         content:
           application/json:
@@ -971,15 +994,22 @@ components:
         oldAgent:
           type: object
           required: [active, seenAt]
-          description: "The old WPAgent for the same machine (from #431; until then `active` false)."
+          description: >-
+            The old WPAgent for the same machine on the same broker (#431): its heartbeats on `svt.wp-agent.heartbeat`.
+            While `active`, `Initialize` and every command that changes the machine are refused (`noOldAgent`, 409).
           properties:
             active:
               type: boolean
-              description: A listener of the old WPAgent for this machine sent a heartbeat in the last 10 s.
+              description: >-
+                A listener of the old WPAgent for this machine sent a heartbeat in the last 10 s. A change of it is a state
+                event.
             seenAt:
               type: string
               format: date-time
               nullable: true
+              description: >-
+                When the agent got the last heartbeat for this machine; `null` while it never got one. A change of it alone
+                makes no event: the next event carries it.
         tool:
           type: object
           required: [running, version, startedAt, restarts, lastExit]

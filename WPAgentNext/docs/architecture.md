@@ -23,6 +23,7 @@ flowchart LR
   TO["modules/tool<br/>tool process + client,<br/>command list"]
   WT["wptool serve<br/>child process"]
   HE["modules/health"]
+  OA["modules/old-agent<br/>heartbeat consumer,<br/>guard (noOldAgent)"]
   LC["app/lifecycle<br/>start and stop"]
 
   CON -- "GROUP_JOIN" --> INS
@@ -43,13 +44,16 @@ flowchart LR
   TO -- "JSON lines" --> WT
   TO -- "update(change)" --> ST
   ST -- "tick" --> TO
-  LC --> TOP & PRO & CON & ST & DB & TO
+  INS -- "active, release" --> OA
+  OA -- "update(change)" --> ST
+  OA -- "register noOldAgent" --> CP
+  LC --> TOP & PRO & CON & ST & DB & TO & OA
 ```
 
 | Module | What it holds |
 |---|---|
 | `config/` | The environment class (`class-validator`) and the typed configuration. A wrong value ends the start. |
-| `modules/kafka/` | `SvtWpAgentNextKafkaTopics` (creates the topics), `SvtWpAgentNextKafkaProducer` (the one producer), `SvtWpAgentNextRequestConsumer` (the consumer of requests, the routing and the checks), the reply writer, `SvtWpAgentNextInstanceService` (active or standby), the partition assigner, the health indicator. |
+| `modules/kafka/` | `SvtWpAgentNextKafkaTopics` (creates the topics), `SvtWpAgentNextKafkaProducer` (the one producer), `SvtWpAgentNextRequestConsumer` (the consumer of requests, the routing and the checks), the reply writer, `SvtWpAgentNextInstanceService` (active or standby, and whether it keeps the machine), the partition assigner, the health indicator. |
 | `modules/dispatch/` | `SvtWpAgentNextDispatcher`: finds the handlers by their decorator and turns every outcome into a reply envelope. Free of Kafka. |
 | `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
@@ -59,6 +63,7 @@ flowchart LR
 | `modules/tool/` | The tool (#429, [below](#the-tool)): `SvtWpAgentNextToolProcess` (starts `wptool serve`, keeps it running, gives it the requests, stops it; the state's `tool` and `connection`), `SvtWpAgentNextToolClient` (one run of the tool and its JSON lines), `runSvtWpAgentNextToolDescribe` and `SvtWpAgentNextToolCommands` (the command list of `GetCommands`), and in `testing/` the path of the fake tool of the specs (`test/fake-tool/fake-tool.mjs`). |
 | `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own and `ExecuteCommand`. |
 | `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
+| `modules/old-agent/` | The guard against the old WPAgent (#431, [below](#the-old-wpagent)): `SvtWpAgentNextHeartbeatConsumer` (the second consumer: the heartbeats on `svt.wp-agent.heartbeat`) and `SvtWpAgentNextOldAgentGuard` (`oldAgent` of the state and the check `noOldAgent`). The mock does not use it. |
 | `modules/mock/` | The mock agent (#441, [mock.md](mock.md)): the second entry point's module, its machine, its memory and its handlers. Not part of the agent's bundle. |
 | `app/` | The app module and `SvtWpAgentNextLifecycle`: the start and the stop, in their order. |
 
@@ -110,11 +115,20 @@ start, a crash, the stop) an instance is **joining**, and acts as standby.
   to the first in sorted order. Within one generation of the group the partition goes to one member only.
 - A broker restart (tried on the e2e broker with two instances of one name): the active one crashed with
   `restart: true` and served again about 20 s later; the other one stayed standby; at no moment did both serve.
-- When an instance becomes active, the listeners of `onActive` run (today: the first read from the DB, and a state
-  event). When an active instance stops being active, the listeners of `onInactive` run: the pipeline of the commands
-  sends `Disconnect` when the tool is connected (#430), after the command in flight, so that the machine is given back;
-  a command that held the slot then and connected after it (an `Initialize` still in its checks) is followed by
-  `Disconnect` at its end.
+- When an instance becomes active, the listeners of `onActive` run (today: the first read from the DB, a state event,
+  and the start of the consumer of heartbeats of #431).
+- **Keeping the machine** (the owner's decision of 2026-12-01). An active instance whose consumer leaves its group
+  without another instance taking the partition (a crash, which kafkajs may start again) is `joining`: it runs nothing
+  (no command, no read of its own), sends no state event and reads nothing from the DB, but `keepsMachine` stays true
+  for 30 s (`SVT_WP_AGENT_NEXT_KEEP_MACHINE_MS`). Active again within that time, it goes on where it was: the
+  connection and the session stay. Else, and at once when it becomes standby or the agent stops (`stop()`, called by
+  the stop of the consumer of requests), it **gives the machine up**: the listeners of `onRelease` run, with why
+  (`standby`, `stop`, `not active again`). The pipeline of the commands then sends `Disconnect` when the tool is
+  connected (#430), after the command in flight, so that the machine is given back; a command that was in the tool then
+  and connected after it (an `Initialize`) is followed by `Disconnect` at its end. The consumer of heartbeats stops.
+  With a second instance of the same name (a mistake of configuration), the consumer that comes back claims no
+  partition (it holds none after its crash), so the partition may go to the other instance: this one is then standby
+  and gives the machine up.
 - A clean stop of the active instance leaves the group at once, and the standby one gets the partition. After a crash
   the broker waits for the session timeout of the consumer, 10 s.
 - After every change of the group the active consumer starts at the end of the topic (the group has no stored
@@ -125,8 +139,10 @@ start, a crash, the stop) an instance is **joining**, and acts as standby.
 kafkajs starts a consumer again by itself when its error can be retried (`consumer.crash` with `restart: true`): the
 agent does nothing. When it does not (`restart: false`), the agent disconnects that consumer, waits 5 s, and builds one
 new consumer with the same group. The events of an old consumer are ignored; there is never more than one. Either way
-the instance is `joining` until the consumer joins again, so it stops being active: when the tool is connected, the
-pipeline of the commands sends `Disconnect` (#430), and a person connects again once the instance serves.
+the instance is `joining` until the consumer joins again: it runs nothing meanwhile, but keeps the machine for 30 s
+([above](#active-and-standby)). When it is active again within that time (a broker restart: about 20 s on the e2e
+broker), nothing was given back and a person goes on; else the pipeline of the commands sends `Disconnect` (#430), and
+a person connects again once the instance serves.
 
 ## The state
 
@@ -138,7 +154,7 @@ read of the DB, the pipeline and the mock never set them by hand: `hints` are th
 connected (`svtWpAgentNextStateHints` of `modules/commands`), `addressChanged` is true while connected and the record
 of the last read has another address (trimmed) or port. `update` compares before and after; a real change tells the
 publisher, which sends one event for all the changes of one turn of the event loop. A change of `db.checkedAt` alone is
-no real change.
+no real change, nor is a change of `oldAgent.seenAt` alone (#431: a heartbeat every 2 s).
 
 `SvtWpAgentNextStatePublisher`:
 
@@ -263,9 +279,9 @@ flowchart LR
   user as the DB agent has it, for the role of #432.
 - **`SvtWpAgentNextOwnReads`**: the requests that the agent sends the tool by itself, `ShowStatus` after a failed
   command and `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open.
-  One at a time; never while the slot is held or the tool does not run. `waitFor()` lets a command wait for one, at most
-  until it is 30 s old; a read without a reply after 30 s puts `The machine does not answer since <time>` into
-  `connection.lastError` until its reply.
+  One at a time; never while the slot is held, the tool does not run, or the instance is not active. `waitFor()` lets
+  a command wait for one, at most until it is 30 s old; a read without a reply after 30 s puts `The machine does not
+  answer since <time>` into `connection.lastError` until its reply.
 - **`SvtWpAgentNextCommandPipeline`**: `execute(data, context)`: the data, the `requestId` (`SvtWpAgentNextSeenRequests`
   of `modules/kafka`, the rule of the correlation ids), the entry of the list, the checks, then the run (`operation`,
   the wait, the request with its `progress`, the facts, `finish`: the slot freed, `operation` null and `lastResult` in
@@ -273,15 +289,41 @@ flowchart LR
   record that `machineRecord` read and keeps it only for that request (A3). `RestartTool` is `terminate()` and
   `start()` of the tool process, without the slot; a command cut by it gets its own text (the pipeline keeps the
   numbers of the starts of the tool that `RestartTool` ended). Once the stop of the agent began (`stopping` of the tool
-  process, set by its `stop()`), it starts nothing. It listens to `onInactive` of the instance, and looks again at the
-  end of every command while the instance is not active: an instance that is not active and is connected sends
-  `Disconnect`, one at a time, and none once the stop of the tool began.
+  process, set by its `stop()`), it starts nothing. While the instance is not active it runs nothing: a command whose
+  checks end then, or that waited for a read of its own, is refused (503) and never sent. It listens to `onRelease` of
+  the instance, and looks again at the end of every command once the instance gave the machine up: one that is
+  connected sends `Disconnect`, one at a time, and none once the stop of the tool began.
 - The times (30 s for a read of its own and for the `ready` after `RestartTool`) are the token
   `SVT_WP_AGENT_NEXT_COMMAND_SETTINGS`; a spec gives shorter ones.
 - **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher and pipeline
   with `SvtWpAgentNextFakeToolProcess` (`modules/tool/testing`: the members of the tool process that the pipeline uses,
   requests that a spec answers, `end()`, `ready()`) and the fake client of the DB agent. `test-e2e/commands/` runs the
   real tool.
+
+## The old WPAgent
+
+Two programs must never drive one machine (A16 of the plan). The tool cannot see the old WPAgent, but the agent reads its
+heartbeats: every listener of the old agent sends `{ timestamp, status, waferAgentName, wpMachineId, proberConnected,
+proberInitialized, appVersion }` on `svt.wp-agent.heartbeat` every 2 s (`WPAgent/services/WPHeartbeat.py`).
+`modules/old-agent/` (#431):
+
+- **`SvtWpAgentNextHeartbeatConsumer`**, the second consumer of the agent: a plain kafkajs consumer whose group is new
+  for each consumer (`svt-wp-agent-next.<machine>.old-agent.<8 hex>`), at the end of the topic (`fromBeginning:
+  false`), never committing (`autoCommit: false`), with its own kafkajs client (`-old-agent`). **It never creates the
+  topic**: kafkajs would create it at `subscribe`, so the consumer has `allowAutoTopicCreation: false`, and before it
+  subscribes it asks an admin client whether the topic is there (`listTopics`). While it is not, it looks again every
+  30 s; while the broker does not answer, every 5 s. A crash follows the rule of the consumer of requests (`restart:
+  true`: nothing; else one new consumer after 5 s, after a new look for the topic). It knows `topic` (`unknown`,
+  `missing`, `present`) and `listeningSince` (the time of its last join, `null` while it is no member of its group).
+- **`SvtWpAgentNextOldAgentGuard`**: a heartbeat is for this machine when its `wpMachineId` is `machine.id` of the
+  state, or its `waferAgentName` (trimmed, without case) is the machine name or the name followed by `_DEV`
+  (`WPAgent/utilities/WPMachineName.py`); a record that cannot be read is skipped. Such a heartbeat sets
+  `oldAgent.seenAt` (when the agent got it) and `oldAgent.active`; a timer of 10 s after the last one sets `active`
+  false. The state service makes no event for a change of `seenAt` alone, so an event comes only when `active`
+  changes. It registers the check `noOldAgent` (it reads the state and the consumer's `topic` and `listeningSince`
+  only; [messages.md](messages.md#6-executecommand)). It starts the consumer in `onActive` and stops it in `onRelease`:
+  the consumer runs while the instance keeps its machine, also during the 30 s of a restart of the consumer of requests.
+- It sees an old listener on the same broker only.
 
 ## Start and stop
 
@@ -290,7 +332,8 @@ flowchart LR
 1. the topics: created when missing; while the broker does not answer, again every 5 s, said in the log;
 2. the producer;
 3. the client of the DB agent, in the background;
-4. the consumer of requests (it joins its group; the first read from the DB comes when it becomes active);
+4. the consumer of requests (it joins its group; the first read from the DB, and the start of the consumer of
+   heartbeats of #431, come when it becomes active);
 5. the timer of the state;
 6. the tool: `wptool serve` (it runs on its own from here, restarts included) and `describe` for the command list. A
    standby instance runs its tool too;
@@ -298,8 +341,9 @@ flowchart LR
 
 The stop (`enableShutdownHooks`, `beforeApplicationShutdown`), in this order:
 
-1. the consumer of requests, so that no new command arrives (the instance is not active after it: when the tool is
-   connected, the pipeline of the commands sends `Disconnect` then, #430, and the tool ends after it in step 3);
+1. the consumer of requests, so that no new command arrives (the instance gives the machine up at once: when the tool
+   is connected, the pipeline of the commands sends `Disconnect` then, #430, and the tool ends after it in step 3);
+   then the consumer of heartbeats of #431 leaves its group;
 2. a run of `describe` that is still going ends, and none starts after it;
 3. the tool ([above](#the-tool)): the waiting requests rejected, `Shutdown` or the end of its input, 20 s, the signals;
 4. the reply of the request that was in flight (`SvtWpAgentNextRequestConsumer.settle`, at most 5 s), and one last state

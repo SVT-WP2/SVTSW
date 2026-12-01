@@ -150,7 +150,7 @@ of the mock is in its bundle (`npm run lint` refuses an import of `modules/mock/
 | `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone (`lastError`: the warning about remote mode when it was connected, which a later end does not replace until a new connection); after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
 | `failNext` | `code` (400, 404, 409, 500 or 503; 500), `message` | The next tool command (also `Initialize` and `Disconnect`) fails with that code and message, after the checks of the tool. |
 | `hangNext` | `seconds` (0 to 3600; 30) | The next tool command waits that long (not times the speed) before it runs: a command that runs, and the `202` path of the BFF (it waits 20 s). |
-| `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s), and `Initialize` and every command that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |
+| `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s: `seenAt` follows, and as in the agent only a change of `active` makes an event), and `Initialize` and every command that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |
 | `dbDown` | `on` (true) | `on`: `db.ok` false; the session and setup messages, `Initialize` and a user that the mock never checked answer `503 The DB agent does not answer: ...`; an alignment is not recorded (a warning); commands inside an open session keep running. `on: false`: back. |
 | `setAddress` | `address`, `port` | Changes the machine record: `connection.addressChanged` turns true while connected; the next `Initialize` uses it. An empty address makes `Initialize` answer `409 The record of <name> has no address`. |
 | `restore` | | Ends `dropConnection`, `oldAgent` and `dbDown`, and clears a pending `failNext` or `hangNext`. |
@@ -172,8 +172,10 @@ For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCom
   checks the session before it writes.
 - A session of the last run: the mock starts with none; nothing is closed with `AgentRestart`.
 - Two instances of one machine name work as the real agent's (active and standby), each with its own memory. An instance
-  that stops being active keeps its simulated connection (the real agent sends `Disconnect`, #430): no other instance
-  shares its machine.
+  that gives its machine up (it becomes standby, or is not active again within 30 s) keeps its simulated connection (the
+  real agent sends `Disconnect`, #430, #431): no other instance shares its machine. A command that reaches the mock is
+  run: the refusal of the real agent while it is not active (`This agent instance does not serve <name> at this moment`)
+  does not happen in the mock, whose requests come only while it is active.
 
 ## Keeping it true to the contract
 

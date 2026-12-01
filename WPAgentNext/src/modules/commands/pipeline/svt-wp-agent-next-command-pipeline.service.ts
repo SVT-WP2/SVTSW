@@ -94,8 +94,10 @@ function badRequest(message: string): SvtWpAgentNextRequestError {
  * 4. The agent's commands: `Initialize` connects to the address of the record that `machineRecord` read now; `Disconnect`;
  *    `RestartTool` ends the tool and starts it again, without the slot.
  *
- * Nothing is retried. When the instance stops being active while connected, it sends `Disconnect` (after the command in
- * flight), so that the machine is given back.
+ * Nothing is retried. While the instance is not active, nothing runs: a command that passed its checks then is refused
+ * (503) and never sent. When the instance gives the machine up while connected (standby, the stop, or not active again
+ * within 30 s of losing the partition), it sends `Disconnect` (after the command in flight), so that the machine is
+ * given back; a consumer of requests that is back within 30 s keeps the connection (the owner's decision of 2026-12-01).
  */
 @Injectable()
 export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
@@ -127,7 +129,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
     }
 
     onModuleInit(): void {
-        this.instance.onInactive(() => this.giveBack())
+        this.instance.onRelease(() => this.giveBack())
     }
 
     /** `ExecuteCommand`: its reply data, or a `SvtWpAgentNextRequestError` with the refusal or the failure. */
@@ -146,6 +148,11 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             { type: Kafka.MessageType.ExecuteCommand, what: entry.name, command: entry, level: entry.level, context },
             entry.requires,
         )
+        if (!this.instance.isActive) {
+            // The instance lost the partition while the checks ran (a read of the DB agent): it runs nothing now.
+            this.slot.free(checked.slot)
+            throw SvtWpAgentNextRequestError.unavailable(TEXT.notActive(this.machineName))
+        }
         if (entry.origin === 'agent' && entry.name === SvtWpAgentNextAgentCommand.RestartTool) {
             try {
                 agentParams(entry.name, params)
@@ -223,6 +230,10 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         const waited = await this.ownReads.waitFor()
         if (!waited.ok) {
             return this.refuse(operation, holder, EpicWpAgentReplyStatus.Unavailable, TEXT.machineDoesNotAnswer(waited.since))
+        }
+        if (!this.instance.isActive) {
+            // The instance lost the partition while the command waited for a read of its own: it was never sent.
+            return this.refuse(operation, holder, EpicWpAgentReplyStatus.Unavailable, TEXT.notActive(this.machineName))
         }
         if (!this.tool.running) {
             // The tool ended while the command waited: it was never sent.
@@ -386,9 +397,9 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
                 finishedAt: new Date().toISOString(),
             },
         })
-        if (!this.instance.isActive) {
-            // The instance stopped being active while this command held the slot: it may have connected (an
-            // Initialize that was still in its checks), so the machine is given back now.
+        if (!this.instance.keepsMachine) {
+            // The instance gave the machine up while this command ran in the tool: it may have connected (an
+            // Initialize), so the machine is given back now.
             this.giveBack()
         }
     }
@@ -465,11 +476,12 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
     // STANDBY
 
     /**
-     * The instance is not the active one (#428: it gets no more requests): when the tool is connected, `Disconnect`, so
-     * that the machine is given back. Called when the instance stops being active, and at the end of every command while
-     * it is not: a command that held the slot at that moment (an `Initialize` still in its checks) may connect after it.
-     * The tool takes one request at a time, so a `Disconnect` goes after the command in flight. Nothing is sent while one
-     * is on its way, nor once the stop of the tool began (its `Shutdown`, or the end of its input, gives the machine back).
+     * The instance gave its machine up (#428: it gets no more requests): when the tool is connected, `Disconnect`, so
+     * that the machine is given back. Called when the instance gives the machine up (it became standby, the agent stops,
+     * or it was not active again within 30 s of losing the partition), and at the end of every command after that: a
+     * command that was in the tool at that moment (an `Initialize`) may connect after it. The tool takes one request at a
+     * time, so a `Disconnect` goes after the command in flight. Nothing is sent while one is on its way, nor once the stop
+     * of the tool began (its `Shutdown`, or the end of its input, gives the machine back).
      */
     private giveBack(): void {
         if (this.givingBack || this.tool.stopping || !this.state.current.connection.connected || !this.tool.running) {

@@ -1,9 +1,31 @@
 import { Logger } from '@nestjs/common'
 
 
-/** The text of an error for a log line. */
+/**
+ * The text of an error for a log line or a reason. A rejection is not always an `Error`: the NestJS client of the DB
+ * agent rejects with the error of a reply (`{ status: 'error', message }`, as a NestJS server sends it), whose `message`
+ * is the text; another object is written as JSON, never as `[object Object]`.
+ */
 export function errorText(error: unknown): string {
-    return error instanceof Error ? error.message : String(error)
+    if (error instanceof Error) {
+        return error.message
+    }
+    if (typeof error === 'object' && error !== null) {
+        const message = (error as { message?: unknown }).message
+        if (typeof message === 'string' && message.trim()) {
+            return message
+        }
+        try {
+            const json = JSON.stringify(error)
+            if (json) {
+                return json
+            }
+        }
+        catch {
+            // A cycle: fall through to String().
+        }
+    }
+    return String(error)
 }
 
 /**

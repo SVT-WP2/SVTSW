@@ -59,6 +59,8 @@ export function ageRefusal(timestampMs: number | null, nowMs: number): string | 
  *   waiting for it. Nothing is thrown out of it; the request's promise ends in a `catch` that logs.
  * - **A crash.** When kafkajs starts the consumer again by itself (`restart: true`), the agent does nothing. Else it
  *   disconnects that consumer, waits 5 s, and builds one new consumer with the same group. There is never more than one.
+ *   Either way the instance is `joining` meanwhile: it keeps the machine for 30 s and runs nothing until it is active
+ *   again (`SvtWpAgentNextInstanceService.keepsMachine`).
  */
 @Injectable()
 export class SvtWpAgentNextRequestConsumer {
@@ -110,7 +112,9 @@ export class SvtWpAgentNextRequestConsumer {
         const consumer = this.consumer
         this.consumer = undefined
         this.generation += 1
-        this.leave()
+        this.held = []
+        // The stop of the agent: the instance gives the machine up at once (not after the 30 s of a crash).
+        this.instance.stop()
         await consumer?.disconnect()
             .catch((error: unknown) => this.logger.debug(`The consumer did not disconnect cleanly: ${errorText(error)}`))
     }

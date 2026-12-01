@@ -221,6 +221,15 @@ describe('SvtWpAgentNextRequirements', () => {
         harness.db.ready = true
 
         const type = 'GetWpMachineOperatingData'
+        // The NestJS client rejects with the error of a reply (a NestJS server's `{ status, message }`): its message.
+        const errorReply = { status: 'error', message: 'Internal server error' }
+        harness.db.answer(type, () => Promise.reject(errorReply as unknown as Error))
+        await expect(check()).resolves.toEqual({
+            status: EpicWpAgentReplyStatus.Unavailable,
+            message: 'The DB agent does not answer: Internal server error',
+        })
+        expect(harness.state.current.db).toMatchObject({ ok: false, lastError: 'Internal server error' })
+
         const twoMachines = 'Wafer probe machine \'WPSIM\' names 2 machines'
         harness.db.answer(type, () => dbReply(`${type}Reply`, EpicKafkaReplyStatus.BadRequest, null, twoMachines))
         await expect(check()).resolves.toEqual({
