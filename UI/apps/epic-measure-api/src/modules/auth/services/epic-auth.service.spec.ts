@@ -12,7 +12,7 @@ import { EpicAuthLoginThrottleService } from './epic-auth-login-throttle.service
 import { EpicAuthSessionService } from './epic-auth-session.service'
 import { EpicAuthUserCacheService } from './epic-auth-user-cache.service'
 import { EpicAuthUsersService } from './epic-auth-users.service'
-import { EpicAuthService } from './epic-auth.service'
+import { EpicAuthService, EpicAuthTooManyAttemptsException } from './epic-auth.service'
 
 
 /** The hash of the dummy check, as the mocked `hashEpicPassword` makes it at the start of the service. */
@@ -52,6 +52,8 @@ describe('EpicAuthService', () => {
     }
     const verify = vi.mocked(verifyEpicPassword)
 
+    const sessionService = new EpicAuthSessionService(config)
+
     let send: ReturnType<typeof vi.fn>
     let throttle: EpicAuthLoginThrottleService
     let userCache: EpicAuthUserCacheService
@@ -63,7 +65,7 @@ describe('EpicAuthService', () => {
         const users = new EpicAuthUsersService({ send, subscribeToResponseOf: vi.fn() } as unknown as ClientKafka)
         throttle = new EpicAuthLoginThrottleService()
         userCache = new EpicAuthUserCacheService(config, users)
-        auth = new EpicAuthService(users, new EpicAuthSessionService(config), userCache, throttle)
+        auth = new EpicAuthService(users, sessionService, userCache, throttle)
     })
 
     /** The types of the messages the service sent, in order. */
@@ -108,7 +110,8 @@ describe('EpicAuthService', () => {
 
         expect(verify).toHaveBeenCalledWith('a-password', JANE.passwordHash)
         expect(user).toEqual({ id: 7, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.Expert })
-        expect(token).toEqual(expect.any(String))
+        // The token holds the id and the stored login of the user, not the text of the request.
+        expect(sessionService.verify(token)).toEqual({ userId: 7, login: 'jane.doe' })
         expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
             value: JSON.stringify(new SvtDbAgentKafkaUsers.GetUserCredentialsMessage({ login: 'jane.doe' })),
         }))
@@ -200,6 +203,34 @@ describe('EpicAuthService', () => {
         expect(verify).toHaveBeenCalledTimes(5)
         expect(verify).not.toHaveBeenCalledWith('the-right-one', expect.anything())
         expect(throttle.lockRemainingMs('jane.doe')).toBeGreaterThan(0)
+    })
+
+    it('answers 429 at once while MAX_RUNNING log-ins of other logins run, without asking the DB agent or checking a hash', async () => {
+        const maxRunning = EpicAuthLoginThrottleService.MAX_RUNNING
+        let replyNow!: () => void
+        const lateReply = new Promise<void>((resolve) => {
+            replyNow = resolve
+        })
+        const reply = () => new SvtDbAgentKafkaUsers.GetUserCredentialsReplyMessage(
+            undefined, EpicKafkaReplyStatus.NotFound, { message: 'No user with this login' })
+        send.mockImplementation(() => from(lateReply).pipe(map(reply)))
+
+        const running = Array.from({ length: maxRunning }, (_, index) => outcome(auth.login({
+            login: `user-${index}`,
+            password: 'a-password',
+        })))
+        await new Promise((resolve) => setImmediate(resolve))
+        expect(send).toHaveBeenCalledTimes(maxRunning)
+
+        const refused = auth.login({ login: 'jane.doe', password: 'a-password' })
+
+        await expect(refused).rejects.toBeInstanceOf(EpicAuthTooManyAttemptsException)
+        await expect(refused).rejects.toMatchObject({ status: 429, retryAfterSeconds: 10 })
+        expect(send).toHaveBeenCalledTimes(maxRunning)
+        expect(JSON.stringify(send.mock.calls)).not.toContain('jane.doe')
+        expect(verify).not.toHaveBeenCalled()
+        replyNow()
+        expect(await Promise.all(running)).toEqual(Array.from({ length: maxRunning }, () => 401))
     })
 
     it('gives the slots of attempts that time out back, counts nothing, and the next log-in works', async () => {

@@ -57,7 +57,7 @@ describe('EpicAuthGuard', () => {
     beforeEach(() => {
         session = {
             readToken: vi.fn((request: EpicAuthRequest) => (request.cookies as Record<string, string>)?.['svt_session']),
-            verify: vi.fn((token: unknown) => (token === 'valid' ? 7 : null)),
+            verify: vi.fn((token: unknown) => (token === 'valid' ? { userId: 7, login: 'jane.doe' } : null)),
         }
         userCache = { getActiveUser: vi.fn(() => Promise.resolve(user(SvtUserRole.User))) }
         guard = new EpicAuthGuard(
@@ -89,6 +89,22 @@ describe('EpicAuthGuard', () => {
 
         await expect(activate({ cookies: { svt_session: 'valid' } }, OpenController)).rejects.toThrow(UnauthorizedException)
         expect(userCache.getActiveUser).toHaveBeenCalledWith(7)
+    })
+
+    it('refuses a valid token whose login is not the login of the user with that id: 401, and keeps no user', async () => {
+        // After a reset of the database, user 7 is another person.
+        userCache.getActiveUser.mockResolvedValue({ ...user(SvtUserRole.Admin), login: 'john.roe' })
+        const request: Partial<EpicAuthRequest> = { cookies: { svt_session: 'valid' } }
+        const handler = (OpenController.prototype as unknown as Record<string, () => void>)['route']
+
+        const userId = await EpicRequestContext.run(async () => {
+            await expect(guard.canActivate(httpContext(request, OpenController, handler))).rejects.toThrow(UnauthorizedException)
+            return EpicRequestContext.getUserId()
+        })
+
+        expect(userCache.getActiveUser).toHaveBeenCalledWith(7)
+        expect(request.user).toBeUndefined()
+        expect(userId).toBeUndefined()
     })
 
     it('puts the user on the request and into the request context', async () => {

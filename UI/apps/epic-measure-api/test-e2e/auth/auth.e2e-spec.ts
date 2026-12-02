@@ -119,6 +119,15 @@ describe('Auth (e2e)', () => {
             expect(responses.map((response) => response.status).sort()).toEqual([401, 401, 401, 401, 401, 429, 429, 429])
         })
 
+        it('lets at most 8 log-ins of different logins sent at the same time run: the rest 429 at once', async () => {
+            const responses = await Promise.all(Array.from({ length: 12 }, (_, index) => (
+                setup.as(null).post('/api/auth/login', { login: `nobody-${index}`, password: 'wrong' }))))
+            const count = (status: number) => responses.filter((response) => response.status === status).length
+
+            expect(count(401)).toBeLessThanOrEqual(8)
+            expect(count(401) + count(429)).toBe(12)
+        })
+
         it('answers 429 to the right password sent while five wrong attempts of the login still run', async () => {
             const jane = await setup.createUser({ login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
 
@@ -192,23 +201,25 @@ describe('Auth (e2e)', () => {
         it('answers 401 for a token signed with another secret, an expired token, a token without a signature, and no token', async () => {
             const now = Math.floor(Date.now() / 1000)
             const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url')
-            const payload = Buffer.from(JSON.stringify({ sub: '1' })).toString('base64url')
+            // Each token has the login of user 1, so that it fails for its own reason only.
+            const login = E2E_ADMIN.login
+            const payload = Buffer.from(JSON.stringify({ sub: '1', login })).toString('base64url')
             const tokens = {
-                otherSecret: new JwtService({ secret: 'another-secret-that-is-long-enough-for-hs256' }).sign({ sub: '1' }),
-                expired: new JwtService({ secret }).sign({ sub: '1', iat: now - 120, exp: now - 60 }),
+                otherSecret: new JwtService({ secret: 'another-secret-that-is-long-enough-for-hs256' }).sign({ sub: '1', login }),
+                expired: new JwtService({ secret }).sign({ sub: '1', login, iat: now - 120, exp: now - 60 }),
                 unsigned: `${header}.${payload}.`,
                 noToken: 'not-a-token',
                 // The algorithm is pinned to HS256: the right secret with another HMAC is no session.
-                hs384: new JwtService({ secret }).sign({ sub: '1' }, { algorithm: 'HS384', expiresIn: 60 }),
-                hs512: new JwtService({ secret }).sign({ sub: '1' }, { algorithm: 'HS512', expiresIn: 60 }),
+                hs384: new JwtService({ secret }).sign({ sub: '1', login }, { algorithm: 'HS384', expiresIn: 60 }),
+                hs512: new JwtService({ secret }).sign({ sub: '1', login }, { algorithm: 'HS512', expiresIn: 60 }),
                 // The subject is the user id as a strict decimal string.
-                subjectLeadingZero: new JwtService({ secret }).sign({ sub: '01' }, { expiresIn: 60 }),
-                subjectSpace: new JwtService({ secret }).sign({ sub: ' 1' }, { expiresIn: 60 }),
-                subjectExponent: new JwtService({ secret }).sign({ sub: '1e0' }, { expiresIn: 60 }),
-                subjectSign: new JwtService({ secret }).sign({ sub: '+1' }, { expiresIn: 60 }),
-                subjectNegative: new JwtService({ secret }).sign({ sub: '-1' }, { expiresIn: 60 }),
-                subjectZero: new JwtService({ secret }).sign({ sub: '0' }, { expiresIn: 60 }),
-                subjectNumber: new JwtService({ secret }).sign({ sub: 1 }, { expiresIn: 60 }),
+                subjectLeadingZero: new JwtService({ secret }).sign({ sub: '01', login }, { expiresIn: 60 }),
+                subjectSpace: new JwtService({ secret }).sign({ sub: ' 1', login }, { expiresIn: 60 }),
+                subjectExponent: new JwtService({ secret }).sign({ sub: '1e0', login }, { expiresIn: 60 }),
+                subjectSign: new JwtService({ secret }).sign({ sub: '+1', login }, { expiresIn: 60 }),
+                subjectNegative: new JwtService({ secret }).sign({ sub: '-1', login }, { expiresIn: 60 }),
+                subjectZero: new JwtService({ secret }).sign({ sub: '0', login }, { expiresIn: 60 }),
+                subjectNumber: new JwtService({ secret }).sign({ sub: 1, login }, { expiresIn: 60 }),
             }
             for (const [name, token] of Object.entries(tokens)) {
                 const response = await setup.as({ user: E2E_ADMIN, cookie: `svt_session=${token}` }).get('/api/auth/me')
@@ -218,14 +229,21 @@ describe('Auth (e2e)', () => {
         })
 
         it('answers 200 for a token signed with the secret: the check is the signature, not a list of sessions', async () => {
-            const token = new JwtService({ secret }).sign({ sub: '1' }, { expiresIn: 60 })
+            const token = new JwtService({ secret }).sign({ sub: '1', login: E2E_ADMIN.login }, { expiresIn: 60 })
 
             expect(await setup.as({ user: E2E_ADMIN, cookie: `svt_session=${token}` }).get('/api/auth/me'))
                 .toEqual({ status: 200, body: E2E_ADMIN })
         })
 
         it('answers 401 for a valid token of a user that does not exist', async () => {
-            const token = new JwtService({ secret }).sign({ sub: '99' }, { expiresIn: 60 })
+            const token = new JwtService({ secret }).sign({ sub: '99', login: E2E_ADMIN.login }, { expiresIn: 60 })
+
+            expect((await setup.as({ user: E2E_ADMIN, cookie: `svt_session=${token}` }).get('/api/auth/me')).status).toBe(401)
+        })
+
+        it('answers 401 for a valid token whose login is not the login of the user with that id', async () => {
+            // As after a reset of the database: user 1 is now another person.
+            const token = new JwtService({ secret }).sign({ sub: '1', login: 'somebody.else' }, { expiresIn: 60 })
 
             expect((await setup.as({ user: E2E_ADMIN, cookie: `svt_session=${token}` }).get('/api/auth/me')).status).toBe(401)
         })

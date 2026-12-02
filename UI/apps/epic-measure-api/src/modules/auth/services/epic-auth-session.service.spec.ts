@@ -52,12 +52,18 @@ describe('EpicAuthSessionService', () => {
 
         const session = new EpicAuthSessionService(config())
 
-        it('answers the user id of a token that it made', () => {
-            expect(session.verify(session.sign(42))).toBe(42)
+        it('answers the user id and the login of a token that it made', () => {
+            expect(session.verify(session.sign({ id: 42, login: 'jane.doe' }))).toEqual({ userId: 42, login: 'jane.doe' })
+        })
+
+        it('answers a token of the right secret that it did not make, when its payload is right', () => {
+            const token = new JwtService({ secret }).sign({ sub: '1', login: 'jane.doe' }, { expiresIn: 60 })
+
+            expect(session.verify(token)).toEqual({ userId: 1, login: 'jane.doe' })
         })
 
         it.each(['HS384', 'HS512'] as const)('refuses a %s token with the right secret: the algorithm is HS256 only', (algorithm) => {
-            const token = new JwtService({ secret }).sign({ sub: '1' }, { algorithm })
+            const token = new JwtService({ secret }).sign({ sub: '1', login: 'jane.doe' }, { algorithm })
 
             expect(session.verify(token)).toBeNull()
         })
@@ -71,7 +77,17 @@ describe('EpicAuthSessionService', () => {
             ['a number above the 32-bit range', '2147483648'],
             ['a number, not a string', 1],
         ])('refuses a subject with %s', (_, sub) => {
-            const token = new JwtService({ secret }).sign({ sub }, { expiresIn: 60 })
+            const token = new JwtService({ secret }).sign({ sub, login: 'jane.doe' }, { expiresIn: 60 })
+
+            expect(session.verify(token)).toBeNull()
+        })
+
+        it.each([
+            ['without a login', {}],
+            ['with an empty login', { login: '' }],
+            ['with a login that is no string', { login: 42 }],
+        ])('refuses a token %s', (_, payload) => {
+            const token = new JwtService({ secret }).sign({ sub: '1', ...payload }, { expiresIn: 60 })
 
             expect(session.verify(token)).toBeNull()
         })

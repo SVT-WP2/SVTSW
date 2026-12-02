@@ -14,9 +14,9 @@ type LoginState = {
 }
 
 /**
- * A log-in attempt that holds a slot of its login. End it with `fail()` (wrong credentials) or `succeed()`, and
- * always `release()` it (`finally`): an attempt that ends otherwise (no reply, an error) gives its slot back and
- * counts nothing. Each method acts once; later calls do nothing.
+ * A log-in attempt that holds a slot of its login, and one of the `MAX_RUNNING` slots over every login. End it with
+ * `fail()` (wrong credentials) or `succeed()`, and always `release()` it (`finally`): an attempt that ends otherwise
+ * (no reply, an error) gives its slots back and counts nothing. Each method acts once; later calls do nothing.
  */
 export type EpicAuthLoginAttempt = {
     fail(): void
@@ -28,18 +28,22 @@ export type EpicAuthLoginAttempt = {
 export type EpicAuthLoginAdmission = { attempt: EpicAuthLoginAttempt } | { retryAfterMs: number }
 
 /**
- * The limit of wrong log-ins, per login (trimmed, in lower case):
+ * The limits of the log-in attempts: of wrong log-ins per login (trimmed, in lower case), and of the attempts that
+ * run at the same time over every login:
  *
  * - An attempt takes a slot before it does any work (`start`, synchronous). The failures of the last
  *   `WINDOW_MS` and the attempts that run now together may not reach `MAX_FAILURES`: beyond that, `429` at once,
  *   without a hash check and without a Kafka request. So no number of guesses sent at the same time gets past it.
+ * - At most `MAX_RUNNING` attempts run at the same time over every login: beyond that, `429` at once too, and no
+ *   state is kept for the login. So a flood of different logins cannot queue hash checks without end.
  * - Every failed log-in counts, whatever the cause (unknown login, wrong password, user switched off), so the `429`
  *   does not tell them apart either. The failure that reaches `MAX_FAILURES` locks the login for `LOCK_MS`.
  * - A successful log-in clears the failures; attempts that still run stay counted.
  * - An attempt without an answer (timeout, error) gives its slot back and counts nothing.
  *
  * The state is in memory: a restart of the BFF clears it. Anybody who knows a login can keep it locked (a known
- * limit, `UI/docs/ARCHITECTURE.md` §10).
+ * limit, `UI/docs/ARCHITECTURE.md` §10). A flood of log-ins can still make every log-in answer `429` while it lasts;
+ * the BFF stays responsive, and a retry succeeds when a slot is free.
  */
 @Injectable()
 export class EpicAuthLoginThrottleService {
@@ -54,8 +58,15 @@ export class EpicAuthLoginThrottleService {
     static readonly BUSY_RETRY_AFTER_MS = EpicAuthSvc.DB_AGENT_TIMEOUT_MS
     /** Bounds the memory: logins are what a caller sends. Above it, the oldest logins are dropped. */
     static readonly MAX_LOGINS = 10_000
+    /**
+     * The attempts that run at the same time over every login. Each one needs a hash check of about 0.2 s on one of
+     * the 4 threads of the libuv pool: 8 hash checks wait about half a second.
+     */
+    static readonly MAX_RUNNING = 8
 
     private readonly logins = new Map<string, LoginState>()
+    /** The attempts that hold a slot now, over every login (also those whose state is no longer in the map). */
+    private running = 0
 
     /** Takes a slot for an attempt of the login, or answers how long to wait. Synchronous: call it before any `await`. */
     start(login: string): EpicAuthLoginAdmission {
@@ -68,7 +79,12 @@ export class EpicAuthLoginThrottleService {
         if (state.failures.length + state.running >= EpicAuthLoginThrottleService.MAX_FAILURES) {
             return { retryAfterMs: EpicAuthLoginThrottleService.BUSY_RETRY_AFTER_MS }
         }
+        // After the checks of the login: a locked login still answers its own lock time. The state is not stored.
+        if (this.running >= EpicAuthLoginThrottleService.MAX_RUNNING) {
+            return { retryAfterMs: EpicAuthLoginThrottleService.BUSY_RETRY_AFTER_MS }
+        }
         state.running++
+        this.running++
         this.keep(key, state, now)
 
         let holdsSlot = true
@@ -78,6 +94,7 @@ export class EpicAuthLoginThrottleService {
             }
             holdsSlot = false
             state.running--
+            this.running--
             return true
         }
         return {
@@ -109,6 +126,7 @@ export class EpicAuthLoginThrottleService {
     }
 
     clearAll(): void {
+        // Not the count of running attempts: an attempt that runs now still gives its slot back later.
         this.logins.clear()
     }
 
@@ -131,7 +149,11 @@ export class EpicAuthLoginThrottleService {
         }
     }
 
-    /** Stores the state as the newest login, then keeps the map within `MAX_LOGINS`. */
+    /**
+     * Stores the state as the newest login, then keeps the map within `MAX_LOGINS`: it drops the idle logins, then
+     * the logins without a running attempt, the oldest first. A login with a running attempt is never dropped: at
+     * most `MAX_RUNNING` logins have one.
+     */
     private keep(key: string, state: LoginState, now: number): void {
         this.logins.delete(key)
         this.logins.set(key, state)
@@ -143,16 +165,13 @@ export class EpicAuthLoginThrottleService {
                 this.logins.delete(oldKey)
             }
         }
-        // The map keeps the order of the last start: the first keys are the oldest. Logins with a running attempt go
-        // last; an attempt whose login was dropped acts on its own state object, which is no longer in the map.
-        for (const onlyIdle of [true, false]) {
-            for (const [oldKey, oldState] of this.logins) {
-                if (this.logins.size <= EpicAuthLoginThrottleService.MAX_LOGINS) {
-                    return
-                }
-                if (oldKey !== key && (!onlyIdle || oldState.running === 0)) {
-                    this.logins.delete(oldKey)
-                }
+        // The map keeps the order of the last start: the first keys are the oldest.
+        for (const [oldKey, oldState] of this.logins) {
+            if (this.logins.size <= EpicAuthLoginThrottleService.MAX_LOGINS) {
+                return
+            }
+            if (oldState.running === 0) {
+                this.logins.delete(oldKey)
             }
         }
     }

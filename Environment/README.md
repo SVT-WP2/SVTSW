@@ -358,8 +358,8 @@ openssl rand -base64 48
 Compose reads the whole file, so **no service of the stack starts while `SVT_UI_AUTH_SECRET` is missing**, the DB
 agent included. Add it to the `.env` of dev and of prod before the first deploy of a version that contains it.
 
-**The secrets of dev and prod must differ.** A token says only "user 42": with one secret, a session of dev would be
-a valid session of the user with the same id in prod.
+**The secrets of dev and prod must differ.** A token says only "user 42, login jane.doe": with one secret, a session
+of dev would be a valid session in prod of the user with the same id and login.
 
 ### The first Admin
 

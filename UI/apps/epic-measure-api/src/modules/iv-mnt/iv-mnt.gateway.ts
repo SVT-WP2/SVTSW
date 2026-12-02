@@ -31,9 +31,14 @@ export class IvMntGateway implements OnGatewayConnection, OnGatewayDisconnect {
      * `EpicAuthGuard` checks it. A socket without a valid session of an active user is closed.
      */
     async handleConnection(client: WebSocket, request?: IncomingMessage): Promise<void> {
-        const userId = this.session.verify(this.session.readTokenFromCookieHeader(request?.headers.cookie))
-        const user = userId === null ? null : await this.userCache.getActiveUser(userId).catch(() => null)
-        if (!user) {
+        const session = this.session.verify(this.session.readTokenFromCookieHeader(request?.headers.cookie))
+        const user = session ? await this.userCache.getActiveUser(session.userId).catch(() => null) : null
+        if (!session || !user) {
+            client.close(EpicAuthSvc.WS_CLOSE_UNAUTHORIZED, 'Unauthorized')
+            return
+        }
+        // The token of another person: after a reset of the database, the same id can belong to another user.
+        if (user.login !== session.login) {
             client.close(EpicAuthSvc.WS_CLOSE_UNAUTHORIZED, 'Unauthorized')
             return
         }

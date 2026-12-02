@@ -14,7 +14,8 @@ import { EpicAuthSessionService, EpicAuthUserCacheService } from '../services'
  *
  * 1. a public route passes;
  * 2. the cookie `svt_session` must hold a valid token (signature, expiry): else `401`;
- * 3. the user of the token must exist and be active (read through `EpicAuthUserCacheService`): else `401`;
+ * 3. the user of the token must exist, be active (read through `EpicAuthUserCacheService`) and have the login of the
+ *    token, so that a token stays with its person after a reset of the database: else `401`;
  * 4. the user goes onto the request (`request.user`) and into the request context, so every Kafka request of this
  *    HTTP request carries `svt_userId`;
  * 5. a route marked `@EpicRoles(minimum)` needs that role or a higher one: else `403`.
@@ -42,12 +43,16 @@ export class EpicAuthGuard implements CanActivate {
         }
 
         const request = context.switchToHttp().getRequest<EpicAuthRequest>()
-        const userId = this.session.verify(this.session.readToken(request))
-        if (userId === null) {
+        const session = this.session.verify(this.session.readToken(request))
+        if (!session) {
             throw new UnauthorizedException()
         }
-        const user = await this.userCache.getActiveUser(userId)
+        const user = await this.userCache.getActiveUser(session.userId)
         if (!user) {
+            throw new UnauthorizedException()
+        }
+        // The token of another person: after a reset of the database, the same id can belong to another user.
+        if (user.login !== session.login) {
             throw new UnauthorizedException()
         }
         request.user = user

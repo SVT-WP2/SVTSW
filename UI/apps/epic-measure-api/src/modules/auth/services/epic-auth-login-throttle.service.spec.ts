@@ -169,6 +169,81 @@ describe('EpicAuthLoginThrottleService', () => {
 
     })
 
+    describe('the attempts that run at the same time over every login', () => {
+
+        const MAX_RUNNING = EpicAuthLoginThrottleService.MAX_RUNNING
+        const busy = { retryAfterMs: EpicAuthLoginThrottleService.BUSY_RETRY_AFTER_MS }
+        const logins = () => (throttle as unknown as { logins: Map<string, unknown> }).logins
+
+        /** One running attempt for each of `count` different logins. */
+        const startMany = (count: number) => Array.from({ length: count }, (_, index) => start(`login-${index}`))
+
+        /** Every slot is free: MAX_RUNNING new attempts run, and the next one gets 429. */
+        function expectEverySlotFree(): void {
+            const running = Array.from({ length: MAX_RUNNING }, (_, index) => start(`free-${index}`))
+            expect(throttle.start('one.more')).toEqual(busy)
+            running.forEach((attempt) => attempt.release())
+        }
+
+        it('lets MAX_RUNNING attempts of different logins run; the next login gets 429 at once, and no state is kept for it', () => {
+            const running = startMany(MAX_RUNNING)
+
+            expect(throttle.start('jane.doe')).toEqual(busy)
+            expect(logins().has('jane.doe')).toBe(false)
+            expect(logins().size).toBe(MAX_RUNNING)
+            running.forEach((attempt) => attempt.release())
+            expectEverySlotFree()
+        })
+
+        it.each([
+            ['fail()', (attempt: EpicAuthLoginAttempt) => attempt.fail()],
+            ['succeed()', (attempt: EpicAuthLoginAttempt) => attempt.succeed()],
+            ['release() alone', (attempt: EpicAuthLoginAttempt) => attempt.release()],
+        ])('gives the slot back at %s, once: a second call changes nothing', (_, end) => {
+            const [first, ...others] = startMany(MAX_RUNNING)
+
+            end(first)
+            const next = start('jane.doe')
+            expect(throttle.start('john.roe')).toEqual(busy)
+
+            end(first)
+            first.release()
+            expect(throttle.start('john.roe')).toEqual(busy)
+
+            next.release()
+            others.forEach((attempt) => attempt.release())
+            expectEverySlotFree()
+        })
+
+        it('keeps the slot of an attempt in flight over clearAll, and takes it back once at its end', () => {
+            const inFlight = start('jane.doe')
+            const others = startMany(MAX_RUNNING - 1)
+
+            throttle.clearAll()
+            expect(throttle.start('john.roe')).toEqual(busy)
+
+            inFlight.fail()
+            inFlight.release()
+            inFlight.release()
+            const next = start('john.roe')
+            expect(throttle.start('mary.major')).toEqual(busy)
+
+            next.release()
+            others.forEach((attempt) => attempt.release())
+            expectEverySlotFree()
+        })
+
+        it('answers the lock time of a locked login, not the busy time, when every slot is taken', () => {
+            fail('jane.doe', EpicAuthLoginThrottleService.MAX_FAILURES)
+            vi.advanceTimersByTime(1_000)
+            const running = startMany(MAX_RUNNING)
+
+            expect(throttle.start('jane.doe')).toEqual({ retryAfterMs: 59_000 })
+            running.forEach((attempt) => attempt.release())
+        })
+
+    })
+
     describe('the memory bound', () => {
 
         it('keeps at most MAX_LOGINS logins, and drops the oldest first', () => {
@@ -181,22 +256,21 @@ describe('EpicAuthLoginThrottleService', () => {
             expect((throttle as unknown as { logins: Map<string, unknown> }).logins.size).toBe(EpicAuthLoginThrottleService.MAX_LOGINS)
         })
 
-        it('drops a login with a running attempt last, and that attempt still ends without an error or a negative count', () => {
+        it('keeps a login with a running attempt when the map goes over MAX_LOGINS: it drops the others, the oldest first', () => {
             const running = start('jane.doe')
             for (let index = 0; index <= EpicAuthLoginThrottleService.MAX_LOGINS; index++) {
-                start(`login-${index}`)
+                fail(`login-${index}`, 1)
             }
             const logins = (throttle as unknown as { logins: Map<string, { running: number }> }).logins
-            expect(logins.size).toBe(EpicAuthLoginThrottleService.MAX_LOGINS)
-            expect(logins.has('jane.doe')).toBe(false)
 
-            expect(() => {
-                running.fail()
-                running.release()
-            }).not.toThrow()
-            const again = start('jane.doe')
+            // MAX_LOGINS + 2 logins in all: the two oldest without a running attempt are gone.
+            expect(logins.size).toBe(EpicAuthLoginThrottleService.MAX_LOGINS)
             expect(logins.get('jane.doe')?.running).toBe(1)
-            again.release()
+            expect(logins.has('login-0')).toBe(false)
+            expect(logins.has('login-1')).toBe(false)
+            expect(logins.has('login-2')).toBe(true)
+            expect(logins.has(`login-${EpicAuthLoginThrottleService.MAX_LOGINS}`)).toBe(true)
+            running.release()
         })
 
         it('lets an attempt end after clearAll without an error', () => {

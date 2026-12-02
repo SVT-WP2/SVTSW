@@ -56,9 +56,10 @@ export class EpicAuthService {
 
     /**
      * The user and a new session token. `401` with one text for an unknown login, a wrong password and a user that
-     * is switched off. `429` while the login is locked, or while its failures and its running attempts reach the
-     * limit: then without a hash check and without asking the DB agent. `503` when the DB agent does not answer
-     * within `EpicAuthSvc.DB_AGENT_TIMEOUT_MS` (not counted as a failed log-in, and the count stays).
+     * is switched off. `429` while the login is locked, while its failures and its running attempts reach the
+     * limit, or while `MAX_RUNNING` attempts run over every login: then without a hash check and without asking the
+     * DB agent. `503` when the DB agent does not answer within `EpicAuthSvc.DB_AGENT_TIMEOUT_MS` (not counted as a
+     * failed log-in, and the count stays).
      */
     async login(request: SvtAuthLoginRequest): Promise<{ user: SvtAuthUser; token: string }> {
         const login = normalizeSvtUserLogin(request.login)
@@ -82,7 +83,7 @@ export class EpicAuthService {
             attempt.succeed()
             const { passwordHash, ...user } = credentials
             this.userCache.remember(user, readMark)
-            return { user: toEpicAuthUser(user), token: this.session.sign(user.id) }
+            return { user: toEpicAuthUser(user), token: this.session.sign(user) }
         }
         finally {
             // Every other end (no reply, an error) gives the slot back and counts nothing.

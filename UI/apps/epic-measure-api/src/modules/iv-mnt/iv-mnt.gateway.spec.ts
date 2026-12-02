@@ -50,7 +50,17 @@ describe('IvMntGateway', () => {
         userCache.getActiveUser.mockResolvedValue(null)
         const { client, close } = socket()
 
-        await gateway.handleConnection(client, upgrade(`a=b; svt_session=${session.sign(3)}`))
+        await gateway.handleConnection(client, upgrade(`a=b; svt_session=${session.sign({ id: 3, login: 'jane.doe' })}`))
+
+        expect(userCache.getActiveUser).toHaveBeenCalledWith(3)
+        expect(close).toHaveBeenCalledWith(4401, 'Unauthorized')
+    })
+
+    it('closes a socket whose token login is not the login of the user with that id', async () => {
+        userCache.getActiveUser.mockResolvedValue({ id: 3, login: 'john.roe', name: 'John Roe', role: SvtUserRole.Admin })
+        const { client, close } = socket()
+
+        await gateway.handleConnection(client, upgrade(`svt_session=${session.sign({ id: 3, login: 'jane.doe' })}`))
 
         expect(userCache.getActiveUser).toHaveBeenCalledWith(3)
         expect(close).toHaveBeenCalledWith(4401, 'Unauthorized')
@@ -60,7 +70,7 @@ describe('IvMntGateway', () => {
         userCache.getActiveUser.mockResolvedValue({ id: 3, login: 'jane.doe', name: 'Jane Doe', role: SvtUserRole.User })
         const { client, close } = socket()
 
-        await gateway.handleConnection(client, upgrade(`svt_session=${session.sign(3)}`))
+        await gateway.handleConnection(client, upgrade(`svt_session=${session.sign({ id: 3, login: 'jane.doe' })}`))
 
         expect(close).not.toHaveBeenCalled()
     })
