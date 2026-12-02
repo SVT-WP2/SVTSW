@@ -18,7 +18,7 @@ export class EpicAuthApiClient {
     // DI
     protected readonly httpClient = inject(HttpClient)
 
-    /** `401` for an unknown combination of login and password, `429` while the login is locked. */
+    /** `401` for an unknown combination of login and password, `429` while the login is locked or too many attempts run. */
     login(request: SvtAuthLoginRequest): Observable<SvtAuthUser> {
         return this.httpClient.post<SvtAuthUser>(`${this.baseUrl}/login`, request)
     }
@@ -34,7 +34,7 @@ export class EpicAuthApiClient {
 
     /**
      * Changes the password of the logged-in user. `400` for a wrong current password (it counts as a failed log-in),
-     * `429` while the login is locked. The session stays valid.
+     * `429` while the login is locked or too many attempts run. The session stays valid.
      */
     changeOwnPassword(request: SvtAuthPasswordChangeRequest): Observable<void> {
         return this.httpClient.post<void>(`${this.baseUrl}/password`, request)

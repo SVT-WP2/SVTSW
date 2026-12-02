@@ -119,13 +119,13 @@ describe('Auth (e2e)', () => {
             expect(responses.map((response) => response.status).sort()).toEqual([401, 401, 401, 401, 401, 429, 429, 429])
         })
 
-        it('lets at most 8 log-ins of different logins sent at the same time run: the rest 429 at once', async () => {
+        it('lets 8 log-ins of different logins sent at the same time run: eight 401, the rest 429 at once', async () => {
             const responses = await Promise.all(Array.from({ length: 12 }, (_, index) => (
                 setup.as(null).post('/api/auth/login', { login: `nobody-${index}`, password: 'wrong' }))))
-            const count = (status: number) => responses.filter((response) => response.status === status).length
 
-            expect(count(401)).toBeLessThanOrEqual(8)
-            expect(count(401) + count(429)).toBe(12)
+            // Exactly 8, not "at most 8": fewer answers 401 would mean that slots were lost.
+            expect(responses.map((response) => response.status).sort())
+                .toEqual([401, 401, 401, 401, 401, 401, 401, 401, 429, 429, 429, 429])
         })
 
         it('answers 429 to the right password sent while five wrong attempts of the login still run', async () => {

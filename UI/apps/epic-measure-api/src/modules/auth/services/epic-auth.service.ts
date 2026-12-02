@@ -20,7 +20,7 @@ import { EpicAuthUserCacheService } from './epic-auth-user-cache.service'
 import { EpicAuthUsersService } from './epic-auth-users.service'
 
 
-/** The `429` of a locked login; `retryAfterSeconds` goes into the `Retry-After` header. */
+/** The `429` of a locked login or of too many attempts that run now; `retryAfterSeconds` goes into the `Retry-After` header. */
 export class EpicAuthTooManyAttemptsException extends HttpException {
 
     constructor(readonly retryAfterSeconds: number) {
