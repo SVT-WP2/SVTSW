@@ -244,7 +244,7 @@ def test_summarize():
 # --- sequence ------------------------------------------------------------------
 
 def test_lec_topography_er2b_sequence(setup):
-    """Both projects, every die of each: OpenProject / FindHome stubbed, the rest through the router."""
+    """Both projects, every die of each: project switch and FindHome stubbed, the rest through the router."""
     import WPCmdMap
     from utilities.WPSequenceContext import trusted_sequence
     from actions.WPSequencerActionsYAML import run_sequencer_yaml
@@ -256,7 +256,7 @@ def test_lec_topography_er2b_sequence(setup):
             g.projectName = data["projectName"]
             opened.append(g.projectName)
             return {"status": "Success"}
-        if command == "FindHome":
+        if command in ("FindHome", "MoveChuckSeparation", "MoveChuckOffAxis"):
             return {"status": "Success"}
         return WPCmdMap._exec_in_sequence(command, data)
 

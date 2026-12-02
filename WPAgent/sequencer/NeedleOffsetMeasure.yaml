@@ -41,6 +41,17 @@ params:
 
 steps:
 
+  # FindHome needs the off-axis camera: separation, then off-axis, before opening the project
+  - command: MoveChuckSeparation
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: MoveChuckOffAxis
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
   - command: OpenProject
     params:
       user: $user

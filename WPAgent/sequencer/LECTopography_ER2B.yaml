@@ -29,6 +29,17 @@ params:
 steps:
 
   # ── babyMOSAIX dies ───────────────────────────────────────────────────────────
+  # FindHome needs the off-axis camera: separation, then off-axis, before opening the project
+  - command: MoveChuckSeparation
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: MoveChuckOffAxis
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
   - command: OpenProject
     params:
       user: $user
@@ -61,6 +72,17 @@ steps:
           min_points: $min_points
 
   # ── MOSAIX dies ───────────────────────────────────────────────────────────────
+  # FindHome needs the off-axis camera: separation, then off-axis, before opening the project
+  - command: MoveChuckSeparation
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: MoveChuckOffAxis
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
   - command: OpenProject
     params:
       user: $user

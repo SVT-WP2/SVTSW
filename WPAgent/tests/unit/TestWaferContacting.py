@@ -246,7 +246,8 @@ def test_needle_offset_measure_uses_the_projects_test_die(setup):
     with trusted_sequence("NeedleOffsetMeasure"):
         r = run_sequencer_yaml(filepath=path, executor=executor, project=MOSAIX, wafer=WAFER, **U)
     assert r["status"] == "Success", r["error"]["message"]
-    assert [c for c, _ in calls] == ["OpenProject", "FindHome", "GetDieList", "MoveChuckRowColumn", "RunPTPA",
+    assert [c for c, _ in calls] == ["MoveChuckSeparation", "MoveChuckOffAxis", "OpenProject", "FindHome",
+                                     "GetDieList", "MoveChuckRowColumn", "RunPTPA",
                                      "SaveChuckPosition", "MoveChuckWide", "MoveChuckContact",
                                      "MoveChuckSeparation", "MoveChuckOffAxis", "TakeImageLECDie",
                                      "AnalyzeNeedleMarks", "ComputePadTargetOffset"]
@@ -301,6 +302,9 @@ def test_lec_imaging_sequence(setup, dies):
     assert imaged == expected and analysed == expected
     names = [c for c, _ in calls]
     assert names.index("AnalyzeNeedleMarks") > max(i for i, c in enumerate(names) if c == "TakeImageLECDie")
+    for i, c in enumerate(names):                    # FindHome always after separation + off-axis
+        if c == "OpenProject":
+            assert names[i - 2:i] == ["MoveChuckSeparation", "MoveChuckOffAxis"] and names[i + 1] == "FindHome"
     opened = [(c, d.get("projectName")) for c, d in calls if c in ("OpenProject", "FindHome")]
     assert opened == [("OpenProject", "ER2B_babyMOSAIX_Vertical_V0_NotchW_ArrowW"), ("FindHome", None),
                       ("OpenProject", "ER2B_MOSAIX_Vertical_V0_NotchW_ArrowW"), ("FindHome", None)]
