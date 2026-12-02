@@ -12,6 +12,7 @@ import actions.WPImagingActions as imaging_actions
 import actions.WPContactingActions as contacting_actions
 import actions.WPDieGridActions as die_grid_actions
 import actions.WPTopographyActions as topography_actions
+import actions.WPContactReviewActions as contact_review_actions
 
 from drivers.WPFactory import ProberNotConnectedError
 from services.WPProberConnectionWatch import is_prober_connected
@@ -143,6 +144,9 @@ COMMAND_ROUTER = {
     "ComputeTopographyCorrection": topography_actions.compute_topography_correction,
     "ComputeWaferTopographyCorrections": topography_actions.compute_wafer_topography_corrections,
     "ApplyTopographyOverdrive": topography_actions.apply_topography_overdrive,
+
+    # Wafer-level review of the contacts from the archived LEC images (files only)
+    "ReviewWaferContacts": contact_review_actions.review_wafer_contacts,
 
     # FSM State management commands (bypass state check)
     "ResetAgent": project_actions.reset_agent,

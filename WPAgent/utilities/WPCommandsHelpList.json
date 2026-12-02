@@ -401,6 +401,21 @@
     "execution_time": "< 1 second"
   },
 
+  "ReviewWaferContacts": {
+    "description": "Wafer-level review of the needle contacts from the archived LEC images (<root>/<wafer>/<die>/*_LEC.tif): needle-mark analysis of every die (skipped when <image>_marks.json is already there), then where the marks are in their pads (distances from the pad edges) and how much they spread, per die, per pad size and for the wafer. Writes <root>/<wafer>/CONTACT_REVIEW/: contacts_per_mark.csv, contacts_per_die.csv (+ WAFER rows), summary.json, lec_sketch.png, pad_<type>.png, overlay_mean.png, overlay_min.png. Moves nothing.",
+    "category": "Contacting",
+    "data": {
+      "wafer":      {"required": true,  "type": "string", "description": "Wafer name as in the image archive, e.g. L3W13_S4"},
+      "wafer_type": {"required": false, "type": "string", "description": "Map to use, e.g. ER2B (default: from the open project)"},
+      "dies":       {"required": false, "type": "list",   "description": "Only these die labels (default: every die of the map)"},
+      "root":       {"required": false, "type": "string", "description": "Image archive (default: the EOS prober_imaging folder)"},
+      "reanalyze":  {"required": false, "type": "bool",   "description": "Analyse every image again (default false)"},
+      "overlays":   {"required": false, "type": "bool",   "description": "Also write the image overlays (default true)"}
+    },
+    "example": "python main.py send ReviewWaferContacts --data='{\"wafer\":\"L3W13_S4\",\"wafer_type\":\"ER2B\"}'",
+    "execution_time": "~1 min per die to analyse, seconds when reused"
+  },
+
   "ApplyTopographyOverdrive": {
     "description": "Set the overdrive for a die of the open project: nominal (overtravel saved with ptpa_ref on the test die) + its valid topography correction; the test die gets the nominal. Call before MoveChuckContact. No move.",
     "category": "Contacting",
