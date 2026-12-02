@@ -1020,6 +1020,8 @@ class ITS3Runner:
 
         total = sum(1 for c in chips if c["test"])
         done = 0
+        tested = []                      # dies that reached their test commands (final LEC imaging)
+        self._flatfield()
 
         log.info("=" * 60)
         log.info("SEQUENCE  (%d chips to test, wafer=%s)", total, self.wafer)
@@ -1099,9 +1101,71 @@ class ITS3Runner:
             # restore the standard firmware if a step switched to link_test
             if not self._program_fpga("test_system"):
                 log.error("Failed to restore test_system firmware after %s", chip_name)
+            tested.append(chip["die"])
 
         pbar.close()
         log.info("Done. %d/%d chips processed.", done, total)
+        self._final_lec_imaging(tested)
+
+    def _flatfield(self) -> None:
+        """Config "flatfield" (default false): before the chips, brightness correction of the
+        wafer (WPAgent FlatfieldCalibration in the open project), used by every LEC image of the
+        wafer (final LEC imaging). Same step as the test-die procedure, but a failure does not
+        stop the testing: it is logged and the images are stitched without correction."""
+        if not self.cfg.get("flatfield", False):
+            return
+        log.info("=" * 60)
+        log.info("BRIGHTNESS CORRECTION (flatfield) of wafer %s", self.wafer)
+        log.info("=" * 60)
+        if self.dry_run:
+            log.info("  -> WPAgent  FlatfieldCalibration  {'wafer': '%s'} (DUMMY)", self.wafer)
+            return
+        wp = self._wp_agent()
+        timeout = float(self.cfg.get("flatfield_timeout_s", 1800))
+        for cmd, params, t in (("MoveChuckSeparation", None, 600.0),
+                               ("FlatfieldCalibration", {"wafer": self.wafer}, timeout)):
+            resp = wp.send(cmd, params, timeout=t)
+            if str(resp.get("status", "")).lower() not in ("success", "ok"):
+                log.error("Flatfield: %s failed: %s (testing goes on, LEC images without flatfield)",
+                          cmd, (resp.get("error") or {}).get("message") or resp)
+                if (resp.get("data") or {}).get("WPAG_State") == "Error":
+                    log.warning("WPAgent is in its Error state: ResetAgent + UserLogIn to continue")
+                    wp.send("ResetAgent")
+                    wp.send("UserLogIn")
+                return
+        log.info("Flatfield done: %s", (resp.get("error") or {}).get("message", ""))
+
+    def _final_lec_imaging(self, dies: list[str]) -> None:
+        """Config "final_lec_imaging" (default false): after all the chips, LEC image of the
+        tested dies (WPAgent LECImaging<type>: both projects, FindHome, LEC raster, stitch with
+        the wafer's flatfield if measured, needle-mark analysis, copy to EOS). Via dies
+        (e.g. BAM12 / BAM13) are left out by WPAgent. A failure is logged; the cleanup follows."""
+        if not self.cfg.get("final_lec_imaging", False) or not dies:
+            return
+        wafer_type = self.cfg.get("wp_project_bam", "").split("_", 1)[0]
+        timeout = float(self.cfg.get("final_lec_imaging_timeout_s", 14400))
+        params = {"wafer": self.wafer, "dies": dies}
+        for key, cfg_key in (("baby_project", "wp_project_bam"), ("mosaix_project", "wp_project_seg")):
+            if self.cfg.get(cfg_key):
+                params[key] = self.cfg[cfg_key]
+        log.info("=" * 60)
+        log.info("FINAL LEC IMAGING of the %d tested dies (LECImaging%s)", len(dies), wafer_type)
+        log.info("=" * 60)
+        if self.dry_run:
+            log.info("  -> WPAgent  LECImaging%s  %s (DUMMY)", wafer_type, params)
+            return
+        wp = self._wp_agent()
+        for cmd, t in (("MoveChuckSeparation", 600.0), ("MoveChuckOffAxis", 60.0),
+                       (f"LECImaging{wafer_type}", timeout)):
+            resp = wp.send(cmd, params if cmd.startswith("LECImaging") else None, timeout=t)
+            if str(resp.get("status", "")).lower() not in ("success", "ok"):
+                log.error("Final LEC imaging: %s failed: %s", cmd, (resp.get("error") or {}).get("message") or resp)
+                if (resp.get("data") or {}).get("WPAG_State") == "Error":
+                    log.warning("WPAgent is in its Error state: ResetAgent + UserLogIn before the cleanup")
+                    wp.send("ResetAgent")
+                    wp.send("UserLogIn")
+                return
+        log.info("Final LEC imaging done: %s", (resp.get("error") or {}).get("message", ""))
 
     # ------------------------------------------------------------------
 

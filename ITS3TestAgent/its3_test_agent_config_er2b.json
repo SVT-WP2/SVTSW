@@ -21,6 +21,11 @@
   "reset_on_ptpa_failure": true,
   "re_enable_ptpa": false,
 
+  "flatfield": true,
+  "flatfield_timeout_s": 1800,
+  "final_lec_imaging": true,
+  "final_lec_imaging_timeout_s": 14400,
+
   "log_cmd_output": true,
   "show_cmd_output": true,
 

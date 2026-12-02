@@ -85,6 +85,21 @@ flatfield / topography), `testdie_final_imaging` (default true), `testdie_timeou
 (contact only). The wafer name of the command line is also the name of the
 WPAgent topography / imaging folders.
 
+### Flatfield and final LEC imaging (default procedure)
+
+With `"flatfield": true` (default false), the default PTPA procedure starts, before the first
+chip, with the brightness correction of the wafer (WPAgent `FlatfieldCalibration`, as in the
+test-die procedure), used by the final LEC imaging. A failure is logged and the testing goes on
+(images then stitched without flatfield). `flatfield_timeout_s` (default 1800).
+
+
+With `"final_lec_imaging": true` in the config (default false), the default PTPA procedure
+also images the LECs of the tested dies at the end, after all the contacting and before the
+cleanup: separation, off-axis, then WPAgent `LECImaging<type>` (type = prefix of
+`wp_project_bam`; via dies such as BAM12 / BAM13 are left out by WPAgent). The stitch uses the
+wafer's flatfield if one was measured. `final_lec_imaging_timeout_s` (default 14400). A
+failure is logged and the cleanup runs as usual.
+
 ## Config template variables
 
 These placeholders in command strings get replaced automatically:

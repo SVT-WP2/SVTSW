@@ -18,9 +18,10 @@ Contacting domain); this module only orders them:
                                             (failure: the project's chips are skipped)
     4. every chip of the project (TEST=yes):
          MoveChuckRowColumn precise from ptpa_ref   same point inside the die as on the test die
-         [die_overrides: via_die position + precise_offset_um, as in the default procedure]
          MoveChuckBySavedOffset pad_target          needles onto the target on the pads
          MoveChuckWide
+         [die_overrides: via_die position above, then precise_offset_um here in the probing
+          area, as in the default procedure (BAM12 / BAM13 are outside the off-axis area)]
          ApplyTopographyOverdrive                   nominal overdrive + the die's correction
          MoveChuckContact
          -> set_daq and the Sequence commands, exactly as in the default procedure
@@ -188,16 +189,18 @@ class TestDieRunner(ITS3Runner):
         if not self._send_wp("MoveChuckRowColumn", {"col": col, "row": row, "precise": True, "reference": "ptpa_ref"},
                              timeout=self._timeout("move")):
             return False
-        offset = override.get("precise_offset_um")
-        if offset is not None:
-            log.info("%s: reached via %s, precise offset %s um", die, via or wp_coord, offset)
-            if not self._send_wp("MoveChuckXYPrecise", {"x": float(offset[0]), "y": float(offset[1]),
-                                 "position": "Relative"}, timeout=self._timeout("move")):
-                return False
         if not self._send_wp("MoveChuckBySavedOffset", {"name": "pad_target"}, timeout=self._timeout("move")):
             return False
         if not self._send_wp("MoveChuckWide"):
             return False
+        # via-die offset in the probing area, after wide (as in the default procedure): at the
+        # off-axis camera these dies are outside the chuck's working area
+        offset = override.get("precise_offset_um")
+        if offset is not None:
+            log.info("%s: reached via %s, precise offset %s um (probing area)", die, via or wp_coord, offset)
+            if not self._send_wp("MoveChuckXYPrecise", {"x": float(offset[0]), "y": float(offset[1]),
+                                                        "position": "Relative"}, timeout=self._timeout("move")):
+                return False
         if not self._send_wp("ApplyTopographyOverdrive", {"die": die, "wafer": self.wafer}):
             return False
         return self._send_wp("MoveChuckContact")
