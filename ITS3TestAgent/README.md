@@ -69,7 +69,7 @@ initialization, WPAgent:
    computes each die's overdrive correction (`ComputeWaferTopographyCorrections`); a die off
    by more than 40 um fails the wafer and nothing is tested;
 2. per chip project, in the order of the run list: PTPA, contact, LEC image and needle-mark
-   offset on the project's test die (`NeedleOffsetMeasure`, BAMTest / SEGTest on ER2B); if it
+   offset on the project's test die (`NeedleOffsetMeasure`, BAM00 / S3G0 on ER2B); if it
    fails, that project's chips are skipped;
 3. per chip: precise move from the test die (`MoveChuckRowColumn` precise, `die_overrides`
    honoured), pad-target offset, wide, topography-corrected overdrive, contact; then

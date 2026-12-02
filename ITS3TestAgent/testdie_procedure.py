@@ -12,7 +12,7 @@ Contacting domain); this module only orders them:
     2. ComputeWaferTopographyCorrections    overdrive correction of every die; a die off by
                                             more than 40 um fails the wafer -> stop
   Per chip project (in the order of the run list), e.g. MOSAIX then babyMOSAIX
-    3. NeedleOffsetMeasure {project}        on the project's test die (BAMTest / SEGTest):
+    3. NeedleOffsetMeasure {project}        on the project's test die (BAM00 / S3G0 on ER2B):
                                             PTPA, reference position ptpa_ref, contact,
                                             LEC image, needle marks, XY offset pad_target
                                             (failure: the project's chips are skipped)
@@ -24,7 +24,9 @@ Contacting domain); this module only orders them:
          ApplyTopographyOverdrive                   nominal overdrive + the die's correction
          MoveChuckContact
          -> set_daq and the Sequence commands, exactly as in the default procedure
-       then back to the project's nominal overdrive (ApplyTopographyOverdrive without a die)
+       then off-axis and back to the project's nominal overdrive (ApplyTopographyOverdrive
+       without a die). A failure that puts WPAgent in its Error state is followed by
+       ResetAgent + UserLogIn, so the other project and the final imaging still run.
   At the end (config "testdie_final_imaging", default true)
     5. LECImaging<type> on the tested dies  LEC image + needle-mark analysis of each
 
@@ -90,6 +92,7 @@ class TestDieRunner(ITS3Runner):
             log.info("  -> WPAgent  %s  %s (DUMMY)", command, params or "")
             return True
         resp = self._wp_agent().send(command, params, timeout=timeout)
+        self._last_reply = resp
         if not _ok(resp):
             log.error("%s failed: %s", command, _why(resp))
             return False
@@ -97,6 +100,20 @@ class TestDieRunner(ITS3Runner):
         if msg:
             log.info("     %s", msg)
         return True
+
+    def _recover_if_error(self) -> None:
+        """After a failed command: if WPAgent went to its Error state (every later command
+        would be refused), ResetAgent + UserLogIn so the procedure can go on."""
+        resp = getattr(self, "_last_reply", None) or {}
+        if self.dry_run or (resp.get("data") or {}).get("WPAG_State") != "Error":
+            return
+        log.warning("WPAgent is in its Error state: ResetAgent + UserLogIn to continue")
+        self._send_wp("ResetAgent")
+        self._send_wp("UserLogIn")
+
+    def _park_off_axis(self) -> bool:
+        """Separation, then the off-axis area (FindHome and the LEC camera need it)."""
+        return self._send_wp("MoveChuckSeparation", timeout=600.0) and self._send_wp("MoveChuckOffAxis")
 
     # ------------------------------------------------------------------
     def _prepare_wafer(self) -> bool:
@@ -141,10 +158,12 @@ class TestDieRunner(ITS3Runner):
         if not project:
             log.error("wp_project_%s not set", chip_type.lower())
             return False
-        if not self._send_wp("MoveChuckSeparation", timeout=600.0):
+        if not self._park_off_axis():
+            self._recover_if_error()
             return False
         if not self._send_wp("NeedleOffsetMeasure", {"project": project, "wafer": self.wafer},
                              timeout=self._timeout("needle_offset")):
+            self._recover_if_error()
             return False
         self._current_project_type = chip_type
         return True
@@ -255,14 +274,16 @@ class TestDieRunner(ITS3Runner):
                 log.info("-" * 60)
                 if not self._move_to_die(chip, wp_by_die):
                     log.error("Failed to move to die %s, skipping chip", chip_name)
+                    self._recover_if_error()
                     pbar.update(1)
                     continue
                 self._run_chip_tests(chip, chip_name, seq_templates, link_test_triggers)
                 tested.append(chip["die"])
                 pbar.update(1)
-            # leave the project with its nominal overdrive (the test die's)
-            if self._send_wp("MoveChuckSeparation", timeout=600.0):
+            # leave the project off-axis, with its nominal overdrive (the test die's)
+            if self._park_off_axis():
                 self._send_wp("ApplyTopographyOverdrive", {"wafer": self.wafer})
+            self._recover_if_error()
         pbar.close()
         log.info("Done. %d/%d chips tested.", len(tested), len(test_chips))
 
@@ -271,7 +292,7 @@ class TestDieRunner(ITS3Runner):
             log.info("FINAL LEC IMAGING of the %d tested dies", len(tested))
             log.info("=" * 60)
             projects = self._projects()
-            if self._send_wp("MoveChuckSeparation", timeout=600.0):
+            if self._park_off_axis():
                 self._send_wp(f"LECImaging{self._wafer_type()}",
                               {"wafer": self.wafer, "dies": tested, "baby_project": projects["BAM"],
                                "mosaix_project": projects["SEG"]},
