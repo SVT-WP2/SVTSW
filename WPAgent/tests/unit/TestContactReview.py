@@ -31,7 +31,8 @@ def _report(image, marks):
         pads.append({"index": i, "verdict": "SINGLE_MARK", "at_edge": False, "box_px": box,
                      "center_px": [x + w / 2, y + h / 2], "size_um": design, "design_um": design,
                      "n_marks": 1, "marks": [{"at_edge": False, "cx_px": cx, "cy_px": cy,
-                                              "dx_um": cx - (x + w / 2), "dy_um": cy - (y + h / 2)}]})
+                                              "dx_um": cx - (x + w / 2), "dy_um": cy - (y + h / 2),
+                                              "w_um": 11.0, "h_um": 13.0}]})
     return {"image": str(image), "image_size_px": [180, 230], "scale": {"um_per_px": UM}, "pads": pads}
 
 
@@ -78,7 +79,7 @@ def test_wafer_review_outputs(archive):
     assert float(w["mean_from_left_um"]) == 40.0 and abs(float(w["std_from_left_um"]) - 8.16) < 0.01
     assert float(rows[("WAFER", "144x91")]["mean_from_bottom_um"]) == 41.0      # pad 1: 10 + 91 - 60
     marks = list(csv.DictReader(open(out / "contacts_per_mark.csv")))
-    assert len(marks) == 6 and marks[0]["asic"] == "babyMOSAIX"
+    assert len(marks) == 6 and marks[0]["asic"] == "babyMOSAIX" and marks[0]["w_um"] == "11.0"
 
 
 def test_existing_report_is_reused_new_image_is_analysed(archive):
@@ -100,6 +101,14 @@ def test_missing_images_are_listed(archive):
     summary = json.loads((archive / WAFER / "CONTACT_REVIEW" / "summary.json").read_text())
     assert list(summary["missing"]) == ["BAM05"]
     assert not (archive / WAFER / "CONTACT_REVIEW" / "overlay_min.png").exists()
+
+
+def test_via_dies_are_skipped(archive):
+    r = _review(archive, overlays=False)                 # whole map: BAM12 / BAM13 are via dies
+    assert r["status"] == "Success", r
+    summary = json.loads((archive / WAFER / "CONTACT_REVIEW" / "summary.json").read_text())
+    assert "BAM12" not in summary["missing"] and "BAM13" not in summary["missing"]
+    assert "BAM12" not in r["error"]["message"]
 
 
 def test_refused(archive):

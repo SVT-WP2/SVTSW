@@ -402,7 +402,7 @@
   },
 
   "ReviewWaferContacts": {
-    "description": "Wafer-level review of the needle contacts from the archived LEC images (<root>/<wafer>/<die>/*_LEC.tif): needle-mark analysis of every die (skipped when <image>_marks.json is already there), then where the marks are in their pads (distances from the pad edges) and how much they spread, per die, per pad size and for the wafer. Writes <root>/<wafer>/CONTACT_REVIEW/: contacts_per_mark.csv, contacts_per_die.csv (+ WAFER rows), summary.json, lec_sketch.png, pad_<type>.png, overlay_mean.png, overlay_min.png. Moves nothing.",
+    "description": "Wafer-level review of the needle contacts from the archived LEC images (<root>/<wafer>/<die>/*_LEC.tif): needle-mark analysis of every die of the map except the via dies, which are not LEC-imaged (skipped when <image>_marks.json is already there), then where the marks are in their pads (distances from the pad edges) and how much they spread, per die, per pad size and for the wafer. Writes <root>/<wafer>/CONTACT_REVIEW/: contacts_per_mark.csv, contacts_per_die.csv (+ WAFER rows), summary.json, lec_sketch.png, pad_<type>.png, overlay_mean.png, overlay_min.png. Moves nothing.",
     "category": "Contacting",
     "data": {
       "wafer":      {"required": true,  "type": "string", "description": "Wafer name as in the image archive, e.g. L3W13_S4"},

@@ -24,7 +24,8 @@ import cv2
 import numpy as np
 
 MARK_FIELDS = ["die", "asic", "pad", "pad_type", "n_marks", "mark",
-               "from_left_um", "from_bottom_um", "from_right_um", "from_top_um", "dx_um", "dy_um", "at_edge"]
+               "from_left_um", "from_bottom_um", "from_right_um", "from_top_um", "dx_um", "dy_um",
+               "w_um", "h_um", "at_edge"]
 DIE_FIELDS = ["die", "asic", "pad_type", "image", "n_pads", "n_no_mark", "n_multi_mark", "n_marks", "n_at_edge",
               "mean_from_left_um", "std_from_left_um", "mean_from_bottom_um", "std_from_bottom_um",
               "min_from_left_um", "min_from_bottom_um", "min_from_right_um", "min_from_top_um"]
@@ -55,7 +56,8 @@ def review_die(report, die, asic):
         if not pad["marks"]:
             rows.append(base)
         for i, m in enumerate(pad["marks"], 1):
-            row = dict(base, mark=i, at_edge=bool(m.get("at_edge")), dx_um=m.get("dx_um"), dy_um=m.get("dy_um"))
+            row = dict(base, mark=i, at_edge=bool(m.get("at_edge")), dx_um=m.get("dx_um"), dy_um=m.get("dy_um"),
+                       w_um=m.get("w_um"), h_um=m.get("h_um"))
             row.update({k: round(v, 2) for k, v in mark_frame(pad, m, um).items()})
             rows.append(row)
     return rows
@@ -123,7 +125,8 @@ def _legend(img, colors, x, y, step=18):
 
 def draw_lec_sketch(path, ref_report, rows, colors, scale_px_per_um=1.0):
     """The LEC pad column of the reference die (pads as measured, in um), with every
-    mark of every die (a dot per die colour)."""
+    mark of every die in its die colour: its outline (ellipse of the measured w x h) and
+    a small dot at its centre."""
     um = ref_report["scale"]["um_per_px"]
     pads = ref_report["pads"]
     left = min(p["box_px"][0] for p in pads)
@@ -147,10 +150,13 @@ def draw_lec_sketch(path, ref_report, rows, colors, scale_px_per_um=1.0):
         if r["pad"] not in geo or not r["mark"]:
             continue
         x0, y1 = geo[r["pad"]]
-        px, py = x0 + r["from_left_um"] * scale_px_per_um, y1 - r["from_bottom_um"] * scale_px_per_um
-        cv2.circle(img, (int(px), int(py)), max(2, int(2 * scale_px_per_um)), colors[r["die"]], -1, cv2.LINE_AA)
+        c = (int(x0 + r["from_left_um"] * scale_px_per_um), int(y1 - r["from_bottom_um"] * scale_px_per_um))
+        if r.get("w_um") and r.get("h_um"):
+            axes = (max(1, round(r["w_um"] / 2 * scale_px_per_um)), max(1, round(r["h_um"] / 2 * scale_px_per_um)))
+            cv2.ellipse(img, c, axes, 0, 0, 360, colors[r["die"]], 1, cv2.LINE_AA)
+        cv2.circle(img, c, max(1, round(scale_px_per_um / 1.5)), colors[r["die"]], -1)
     _legend(img, colors, width - legend_w + 10, margin)
-    _text(img, "LEC pad column (reference die), needle marks of every die", (6, 20), 0.45)
+    _text(img, "Needle marks of every die, outline = measured size", (6, 20), 0.45)
     cv2.imwrite(path, img)
     return path
 

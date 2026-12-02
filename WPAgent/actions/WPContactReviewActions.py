@@ -28,7 +28,8 @@ def review_wafer_contacts(wafer="", wafer_type=None, root=EOS_ARCHIVE, dies=None
     """
     Review the needle contacts of a whole wafer from its archived LEC images.
 
-    For every die of the wafer map (or only `dies`) with an image in <root>/<wafer>/<die>/:
+    For every die of the wafer map (or only `dies`) with an image in <root>/<wafer>/<die>/
+    (dies with a "via_die" in the map are skipped: LEC imaging leaves them out):
       * needle-mark analysis of the newest *_LEC.tif, unless its report
         <image>_marks.json is already there (or reanalyze);
       * every mark: distances from the pad edges and from the pad centre;
@@ -68,8 +69,8 @@ def review_wafer_contacts(wafer="", wafer_type=None, root=EOS_ARCHIVE, dies=None
     rows, per_die, missing, crops, reports = [], [], {}, [], {}
     try:
         for d in map_dies:
-            if wanted and d["label"] not in wanted:
-                continue
+            if (wanted and d["label"] not in wanted) or d.get("via_die"):
+                continue                    # via dies are never LEC-imaged (see GetDieList direct_only)
             try:
                 report, image = _die_report(root, wafer, d["label"], config, reanalyze)
             except NeedleMarkError as e:
