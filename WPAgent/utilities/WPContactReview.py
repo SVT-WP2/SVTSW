@@ -166,10 +166,10 @@ def draw_pad_type(path, ptype, rows, colors, scale_px_per_um=6.0):
     their mean position (cross) and spread (1 std ellipse)."""
     w_um, h_um = (float(v) for v in ptype.split("x"))
     rows = [r for r in rows if r["pad_type"] == ptype and r["mark"]]
-    margin, legend_w, info_h = 50, 120, 70
+    margin, legend_w = 50, 120
     s = scale_px_per_um
     pw, ph = int(w_um * s), int(h_um * s)
-    img = np.full((ph + 2 * margin + info_h, pw + 2 * margin + legend_w, 3), 255, np.uint8)
+    img = np.full((ph + 2 * margin, pw + 2 * margin + legend_w, 3), 255, np.uint8)
     x0, y1 = margin, margin + ph                                        # pad left / bottom
     cv2.rectangle(img, (x0, y1 - ph), (x0 + pw, y1), (205, 205, 205), -1)
     cv2.rectangle(img, (x0, y1 - ph), (x0 + pw, y1), (110, 110, 110), 2)
@@ -181,16 +181,11 @@ def draw_pad_type(path, ptype, rows, colors, scale_px_per_um=6.0):
                    colors[r["die"]], -1, cv2.LINE_AA)
     if pts:
         st = stats(rows)
-        mx, my, sx, sy = (st["mean_from_left_um"], st["mean_from_bottom_um"],
-                          st["std_from_left_um"], st["std_from_bottom_um"])
-        cx, cy = int(x0 + mx * s), int(y1 - my * s)
+        cx = int(x0 + st["mean_from_left_um"] * s)
+        cy = int(y1 - st["mean_from_bottom_um"] * s)
         cv2.drawMarker(img, (cx, cy), (0, 0, 0), cv2.MARKER_CROSS, 18, 2)
-        cv2.ellipse(img, (cx, cy), (max(1, int(sx * s)), max(1, int(sy * s))), 0, 0, 360, (0, 0, 0), 1, cv2.LINE_AA)
-        _text(img, f"pad {ptype} um: {len(pts)} marks, mean {mx:.1f} um from left, {my:.1f} um from bottom, "
-                   f"std {sx:.1f} / {sy:.1f} um", (10, ph + 2 * margin + 15), 0.45)
-        _text(img, f"closest to the edges: left {st['min_from_left_um']}, bottom {st['min_from_bottom_um']}, "
-                   f"right {st['min_from_right_um']}, top {st['min_from_top_um']} um", (10, ph + 2 * margin + 35), 0.45)
-        _text(img, "black + = mean, ellipse = 1 std, grey + = pad centre", (10, ph + 2 * margin + 55), 0.45)
+        cv2.ellipse(img, (cx, cy), (max(1, int(st["std_from_left_um"] * s)), max(1, int(st["std_from_bottom_um"] * s))),
+                    0, 0, 360, (0, 0, 0), 1, cv2.LINE_AA)
     _legend(img, colors, pw + 2 * margin + 10, margin)
     cv2.imwrite(path, img)
     return path
@@ -209,9 +204,10 @@ def crop_column(bgr, report, margin_px=30):
     return bgr[y0:y1, x0:x1].copy(), (p1[0] - x0, p1[1] + p1[3] - y0)
 
 
-def draw_overlays(path_mean, path_min, crops):
+def draw_overlay(path, crops):
     """Overlay of the LEC pad columns of every die (crop_column), aligned on pad 1's left /
-    bottom edges: the mean of all images, and the darkest pixel of all images."""
+    bottom edges, at full image resolution: per pixel the darkest value of all images, so
+    every mark of every die stays visible. The format follows the file name (.tif)."""
     crops = [c for c in crops if c is not None]
     if not crops:
         return None
@@ -219,15 +215,10 @@ def draw_overlays(path_mean, path_min, crops):
     ay = max(a[1] for _, a in crops)
     w = max(ax - a[0] + c.shape[1] for c, a in crops)
     h = max(ay - a[1] + c.shape[0] for c, a in crops)
-    acc = np.zeros((h, w, 3), np.float32)
-    cnt = np.zeros((h, w, 1), np.float32)
     low = np.full((h, w, 3), 255, np.uint8)
     for c, a in crops:
         ox, oy = ax - a[0], ay - a[1]
-        acc[oy:oy + c.shape[0], ox:ox + c.shape[1]] += c
-        cnt[oy:oy + c.shape[0], ox:ox + c.shape[1]] += 1
         region = low[oy:oy + c.shape[0], ox:ox + c.shape[1]]
         np.minimum(region, c, out=region)
-    cv2.imwrite(path_mean, (acc / np.maximum(cnt, 1)).astype(np.uint8))
-    cv2.imwrite(path_min, low)
-    return path_mean, path_min
+    cv2.imwrite(path, low)
+    return path

@@ -69,7 +69,7 @@ def test_wafer_review_outputs(archive):
     assert r["status"] == "Success", r
     out = archive / WAFER / "CONTACT_REVIEW"
     for f in ["contacts_per_mark.csv", "contacts_per_die.csv", "summary.json", "lec_sketch.png",
-              "pad_144x91.png", "pad_94x91.png", "overlay_mean.png", "overlay_min.png"]:
+              "pad_144x91.png", "pad_94x91.png", "overlay_min.tif"]:
         assert (out / f).is_file(), f
     rows = {(row["die"], row["pad_type"]): row for row in csv.DictReader(open(out / "contacts_per_die.csv"))}
     assert set(rows) == {("BAM00", "all"), ("BAM01", "all"), ("BAM02", "all"),
@@ -100,7 +100,7 @@ def test_missing_images_are_listed(archive):
     assert r["status"] == "Success", r
     summary = json.loads((archive / WAFER / "CONTACT_REVIEW" / "summary.json").read_text())
     assert list(summary["missing"]) == ["BAM05"]
-    assert not (archive / WAFER / "CONTACT_REVIEW" / "overlay_min.png").exists()
+    assert not (archive / WAFER / "CONTACT_REVIEW" / "overlay_min.tif").exists()
 
 
 def test_via_dies_are_skipped(archive):

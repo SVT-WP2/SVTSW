@@ -23,7 +23,8 @@ EOS_ARCHIVE = "/eos/project/a/aliceits3/ITS3-WP3/MOSAIX/prober_imaging"
 
 @validate_command
 def review_wafer_contacts(wafer="", wafer_type=None, root=EOS_ARCHIVE, dies=None, config="lec", reanalyze=False,
-                          out_folder="CONTACT_REVIEW", overlays=True, sketch_um_per_px=1.0, pad_px_per_um=6.0,
+                          out_folder="CONTACT_REVIEW", overlays=True, overlay_margin_px=30, sketch_um_per_px=1.0,
+                          pad_px_per_um=6.0,
                           user=None, waferAgentName=None, **kwargs):
     """
     Review the needle contacts of a whole wafer from its archived LEC images.
@@ -38,8 +39,8 @@ def review_wafer_contacts(wafer="", wafer_type=None, root=EOS_ARCHIVE, dies=None
       contacts_per_mark.csv, contacts_per_die.csv (+ WAFER rows), summary.json,
       lec_sketch.png       the LEC pad column with every mark of every die
       pad_<type>.png       one pad per size type with all its marks, mean and spread
-      overlay_mean.png / overlay_min.png   the LEC pad columns of every die on top of each
-                           other (mean image / darkest pixel), aligned on pad 1
+      overlay_min.tif      the LEC pad columns of every die on top of each other (darkest
+                           pixel), aligned on pad 1, full resolution
     Moves nothing.
 
     Args:
@@ -49,7 +50,8 @@ def review_wafer_contacts(wafer="", wafer_type=None, root=EOS_ARCHIVE, dies=None
         dies:       only these die labels (default: every die of the map)
         config:     needle_mark config for the analysis
         reanalyze:  analyse every image again
-        overlays:   also write the image overlays (reads every full image)
+        overlays:   also write the image overlay (reads every full image)
+        overlay_margin_px: image kept around the pad column in the overlays (full resolution)
     """
     reply = get_reply_type()
     g = SvtWPAagentGlobalParameters.getInstance()
@@ -82,7 +84,7 @@ def review_wafer_contacts(wafer="", wafer_type=None, root=EOS_ARCHIVE, dies=None
             per_die.append({"die": d["label"], "asic": d["SN_prefix"], "pad_type": "all", "image": str(image),
                             **cr.stats(die_rows)})
             if cr_true(overlays):
-                crops.append(cr.crop_column(load_image(image).bgr, report))
+                crops.append(cr.crop_column(load_image(image).bgr, report, int(overlay_margin_px)))
             st = per_die[-1]
             print(f"   ✅ {d['label']}: {st['n_marks']} marks on {st['n_pads']} pads ({st['n_no_mark']} without), "
                   f"mean from left {st['mean_from_left_um']} / bottom {st['mean_from_bottom_um']} um")
@@ -147,8 +149,8 @@ def _write_outputs(out, wafer, kind, root, rows, per_die, missing, ref_report, c
         files[f"pad_{ptype}"] = f"pad_{ptype}.png"
         cr.draw_pad_type(os.path.join(out, f"pad_{ptype}.png"), ptype, rows, colors, pad_px_per_um)
     if crops:
-        cr.draw_overlays(os.path.join(out, "overlay_mean.png"), os.path.join(out, "overlay_min.png"), crops)
-        files.update({"overlay_mean": "overlay_mean.png", "overlay_min": "overlay_min.png"})
+        cr.draw_overlay(os.path.join(out, "overlay_min.tif"), crops)
+        files["overlay_min"] = "overlay_min.tif"
     cr.write_json(os.path.join(out, "summary.json"), {
         "wafer": str(wafer), "wafer_type": kind, "root": str(root), "wafer_stats": wafer_rows,
         "dies": per_die, "missing": missing, "files": files, "user": user})
