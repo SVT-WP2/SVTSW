@@ -13,11 +13,17 @@ as the LEC imaging) and stores, per wafer, in the agent's working directory:
     record: project, wafer type, die col/row, points [{index, x_um, y_um, focus_um,
             chuck_z_um}], failed points, and the statistics of summarize().
 
-ComputeTopographyCorrection compares a die with the reference die and stores the
-result in the die's own file:
+ComputeTopographyCorrection (one die) / ComputeWaferTopographyCorrections (every die
+of the map) compare a die with the test die of its project and store the result in
+the die's own file; ApplyTopographyOverdrive uses it only if "valid" is true:
 
     Contacting/topography/<wafer>/dies/<label>.json
-        {"label": ..., "wafer": ..., "topography_correction": {...}}
+        {"label": ..., "wafer": ..., "topography_correction": {"valid": true, "dz_um": ...,
+                                                                "od_correction_um": ..., ...}}
+    Contacting/topography/<wafer>/corrections.json      (wafer summary, every die's status)
+
+A failed wafer computation marks every die's correction invalid, so no value of an
+earlier computation can be applied by mistake.
 
 Sign: a higher focus height means a higher wafer surface, closer to the needles.
     dz_um            = focus(die) - focus(reference), averaged over the LEC positions
@@ -38,6 +44,8 @@ from utilities.WPContacting import CONTACTING_DIR, _write_json
 
 TOPOGRAPHY_DIR = "topography"
 TOPOGRAPHY_FILE = "LEC_topography.json"
+CORRECTIONS_FILE = "corrections.json"
+CORRECTION_KEY = "topography_correction"
 
 
 # --- storage -------------------------------------------------------------------
@@ -88,6 +96,31 @@ def die_measurement(wafer, label):
     return data["dies"][label]
 
 
+def corrections_path(wafer):
+    """Contacting/topography/<wafer>/corrections.json"""
+    return os.path.join(topography_folder(wafer), CORRECTIONS_FILE)
+
+
+def save_corrections_summary(wafer, summary):
+    """Write the wafer summary of ComputeWaferTopographyCorrections. Returns the path."""
+    path = corrections_path(wafer)
+    _write_json(path, {**summary, "computed_at": datetime.now().isoformat(timespec="seconds")})
+    return path
+
+
+def load_die_correction(wafer, label):
+    """The topography_correction entry of a die; KeyError if there is none."""
+    path = die_file_path(wafer, label)
+    if not os.path.exists(path):
+        raise KeyError(f"no topography correction for die '{label}' on wafer '{wafer}' ({path}): "
+                       f"run ComputeWaferTopographyCorrections first")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if CORRECTION_KEY not in data:
+        raise KeyError(f"no topography correction for die '{label}' on wafer '{wafer}' ({path})")
+    return data[CORRECTION_KEY]
+
+
 def save_die_entry(wafer, label, key, entry):
     """Set `key` in the die's own file (other entries are kept). Returns the path."""
     path = die_file_path(wafer, label)
@@ -131,6 +164,56 @@ def summarize(points, min_points):
             slope = sum((a - my) * (b - mz) for a, b in zip(y, z)) / syy   # um per um
             result["slope_um_per_mm"] = round(slope * 1000.0, 3)
     return result
+
+
+def evaluate_correction(dies, die, reference, max_abs_um, min_common):
+    """Correction of `die` against `reference` from the measured dies ({label: record}).
+
+    Returns {"status": ..., "reason": ..., "entry": {...} or None}:
+      ok              entry = the correction to store ("valid": true)
+      missing         a die was not measured
+      incomplete      a die has too few autofocus points
+      too_few_common  fewer than min_common LEC positions measured on both
+      over_limit      |dz| > max_abs_um (entry carries dz for the report)
+    """
+    for name in (die, reference):
+        if name not in dies:
+            return {"status": "missing", "reason": f"'{name}' was not measured", "entry": None}
+        if not dies[name].get("complete"):
+            return {"status": "incomplete", "entry": None,
+                    "reason": f"'{name}' has an incomplete topography ({dies[name].get('n_points', 0)} points)"}
+    meas, ref = dies[die], dies[reference]
+    corr = topography_correction(meas, ref)
+    if corr["n_common"] < int(min_common):
+        return {"status": "too_few_common", "entry": None,
+                "reason": f"'{die}' and '{reference}' share {corr['n_common']} measured LEC positions "
+                          f"(need {int(min_common)})"}
+    entry = {
+        "valid": True,
+        "reference": reference,
+        "dz_um": corr["dz_um"],
+        "od_correction_um": corr["od_correction_um"],
+        "positions": corr["positions"],
+        "n_common": corr["n_common"],
+        "sd_diff_um": corr["sd_diff_um"],
+        "die_mean_focus_um": meas["mean_focus_um"],
+        "reference_mean_focus_um": ref["mean_focus_um"],
+        "die_std_focus_um": meas["std_focus_um"],
+        "reference_std_focus_um": ref["std_focus_um"],
+        "die_measured_at": meas.get("measured_at"),
+        "reference_measured_at": ref.get("measured_at"),
+        "max_abs_um": float(max_abs_um),
+    }
+    if abs(corr["dz_um"]) > float(max_abs_um):
+        return {"status": "over_limit", "entry": entry,
+                "reason": f"'{die}' vs '{reference}': dz={corr['dz_um']:+.2f} um exceeds "
+                          f"max_abs_um={float(max_abs_um):g}"}
+    return {"status": "ok", "reason": "", "entry": entry}
+
+
+def invalid_entry(reason, reference=None):
+    """A correction entry that ApplyTopographyOverdrive refuses ("valid": false)."""
+    return {"valid": False, "reference": reference, "error": reason}
 
 
 def topography_correction(die_record, ref_record):

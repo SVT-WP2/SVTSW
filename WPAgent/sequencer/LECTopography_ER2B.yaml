@@ -8,9 +8,10 @@
 #   babyMOSAIX project: open -> find home -> die list -> each die
 #   MOSAIX project:     open -> find home -> die list -> each die
 #
+# Dies with a "via_die" in the map (off-axis fence) are skipped.
 # Start: wafer aligned, chuck in separation (the dies are measured off-axis).
 # Result: Contacting/topography/<wafer>/LEC_topography.json
-# Then, per die: ComputeTopographyCorrection {"die": "...", "wafer": "..."}
+# Then: ComputeWaferTopographyCorrections {"wafer": "..."} (every die vs its project's test die)
 #
 #   --data='{"user":"..","waferAgentName":"..","wafer":"L3W15"}'
 
@@ -28,6 +29,17 @@ params:
 steps:
 
   # ── babyMOSAIX dies ───────────────────────────────────────────────────────────
+  # FindHome needs the off-axis camera: separation, then off-axis, before opening the project
+  - command: MoveChuckSeparation
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: MoveChuckOffAxis
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
   - command: OpenProject
     params:
       user: $user
@@ -44,6 +56,7 @@ steps:
     params:
       user: $user
       waferAgentName: $waferAgentName
+      direct_only: true
 
   - foreach: $baby_dies.steps
     as: d
@@ -59,6 +72,17 @@ steps:
           min_points: $min_points
 
   # ── MOSAIX dies ───────────────────────────────────────────────────────────────
+  # FindHome needs the off-axis camera: separation, then off-axis, before opening the project
+  - command: MoveChuckSeparation
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: MoveChuckOffAxis
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
   - command: OpenProject
     params:
       user: $user
@@ -75,6 +99,7 @@ steps:
     params:
       user: $user
       waferAgentName: $waferAgentName
+      direct_only: true
 
   - foreach: $mosaix_dies.steps
     as: d

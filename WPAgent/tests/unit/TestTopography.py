@@ -74,12 +74,16 @@ def test_die_list_per_project(setup):
     g, mp = setup
     r = ta.get_die_list(**U)
     labels = [s["label"] for s in r["steps"]]
-    assert r["status"] == "Success" and "BAMTest" in labels and "BAM00" in labels
+    assert r["status"] == "Success" and "BAM02" in labels and "BAM00" in labels
     assert not any(lab.startswith("S3G") or lab.startswith("S6G") for lab in labels)
-    assert {"label": "BAMTest", "col": -4, "row": 1} in r["steps"]
+    assert {"label": "BAM02", "col": -3, "row": 1} in r["steps"]
     g.projectName = MOSAIX
     labels = [s["label"] for s in ta.get_die_list(**U)["steps"]]
     assert labels and all(lab[:3] in ("S3G", "S6G") for lab in labels)
+    assert [d["label"] for d in ta.get_die_list(test_dies_only=True, **U)["steps"]] == ["S3G0"]
+    g.projectName = BABY
+    assert ta.get_die_list(test_dies_only=True, **U)["steps"] == [{"label": "BAM00", "col": -1, "row": 0}]
+    g.projectName = MOSAIX
     g.projectName = ""
     assert ta.get_die_list(**U)["error"]["code"] == 400
 
@@ -88,19 +92,19 @@ def test_die_list_per_project(setup):
 
 def test_measure_die_positions_and_statistics(setup):
     g, mp = setup
-    mp.die_height[(-4, 1)] = 15310.0
+    mp.die_height[(-3, 1)] = 15310.0
     mp.tilt = 0.001                                # 1 um per mm along Y
-    r = _measure("BAMTest")
+    r = _measure("BAM02")
     assert r["status"] == "Success", r["error"]["message"]
-    rec = topo.die_measurement(WAFER, "BAMTest")
+    rec = topo.die_measurement(WAFER, "BAM02")
     sx, sy = raster_start("LEC")
-    x0, y0 = 100000.0 - 4 * 30000.0, -400000.0 + 25000.0
+    x0, y0 = 100000.0 - 3 * 30000.0, -400000.0 + 25000.0
     assert [(p["x_um"], p["y_um"]) for p in rec["points"]] == [(x0 + sx, y0 + sy - i * 2476) for i in range(9)]
     assert rec["n_points"] == 9 and rec["complete"]
     assert rec["slope_um_per_mm"] == pytest.approx(1.0, abs=1e-3)
     expected = [15310.0 + 0.001 * (sy - i * 2476) for i in range(9)]
     assert rec["mean_focus_um"] == pytest.approx(sum(expected) / 9, abs=0.01)
-    assert rec["die"] == {"col": -4, "row": 1} and rec["project"] == BABY and rec["wafer_type"] == "ER2B"
+    assert rec["die"] == {"col": -3, "row": 1} and rec["project"] == BABY and rec["wafer_type"] == "ER2B"
     assert all("chuck_z_um" in p for p in rec["points"])
     assert mp.get_chuck_xy() == (x0, y0)           # back at the die position
     assert os.path.exists(os.path.join("Contacting", "topography", WAFER, "LEC_topography.json"))
@@ -109,50 +113,50 @@ def test_measure_die_positions_and_statistics(setup):
 def test_failed_autofocus_is_recorded_and_skipped(setup):
     g, mp = setup
     mp.fail_at = {2, 5}
-    r = _measure("BAMTest")
+    r = _measure("BAM02")
     assert r["status"] == "Success"
-    rec = topo.die_measurement(WAFER, "BAMTest")
+    rec = topo.die_measurement(WAFER, "BAM02")
     assert rec["n_points"] == 7 and rec["complete"]
     assert [f["index"] for f in rec["failed"]] == [2, 5]
     mp.calls, mp.fail_at = 0, set(range(5))
-    r = _measure("BAMTest")
+    r = _measure("BAM02")
     assert r["status"] == "Success" and "INCOMPLETE" in r["error"]["message"]
-    assert not topo.die_measurement(WAFER, "BAMTest")["complete"]
+    assert not topo.die_measurement(WAFER, "BAM02")["complete"]
     assert len(topo.load_topography(WAFER)["history"]) == 2
 
 
 def test_measure_refusals_and_move_failure(setup):
     g, mp = setup
     assert _measure("S3G0")["error"]["code"] == 400                     # MOSAIX die, baby project open
-    assert ta.measure_lec_topography_die(label="BAMTest", wafer="", **U)["error"]["code"] == 400
+    assert ta.measure_lec_topography_die(label="BAM02", wafer="", **U)["error"]["code"] == 400
     sm.force_state(S.Aligned)
     with patch.object(mp, "go_to_die", side_effect=RuntimeError("fence")):
-        r = _measure("BAMTest")
+        r = _measure("BAM02")
     assert r["error"]["code"] == 500 and sm.get_state() == S.Error
     assert topo.load_topography(WAFER)["dies"] == {}
 
 
 def test_measure_selected_positions(setup):
     g, mp = setup
-    r = _measure("BAMTest", positions=[8, 0, 4, 4])            # sorted, duplicates dropped
+    r = _measure("BAM02", positions=[8, 0, 4, 4])            # sorted, duplicates dropped
     assert r["status"] == "Success", r["error"]["message"]
-    rec = topo.die_measurement(WAFER, "BAMTest")
+    rec = topo.die_measurement(WAFER, "BAM02")
     sx, sy = raster_start("LEC")
     y0 = -400000.0 + 25000.0
     assert [p["index"] for p in rec["points"]] == [0, 4, 8] and rec["positions"] == [0, 4, 8]
     assert [p["y_um"] for p in rec["points"]] == [y0 + sy - i * 2476 for i in (0, 4, 8)]
     assert rec["min_points"] == 2 and rec["complete"]
-    assert _measure("BAMTest", positions="0,4,8")["status"] == "Success"      # command-line form
+    assert _measure("BAM02", positions="0,4,8")["status"] == "Success"      # command-line form
     for bad in ([9], [-1], ["a"]):
-        assert _measure("BAMTest", positions=bad)["error"]["code"] == 400
+        assert _measure("BAM02", positions=bad)["error"]["code"] == 400
 
 
 # --- ComputeTopographyCorrection -------------------------------------------------
 
 def _two_dies(mp, ref_height, die_height):
-    mp.die_height[(-4, 1)] = ref_height              # BAMTest
+    mp.die_height[(-1, 0)] = ref_height              # BAM00, the test die
     mp.die_height[(-2, 1)] = die_height              # BAM03
-    assert _measure("BAMTest")["status"] == "Success"
+    assert _measure("BAM00")["status"] == "Success"
     assert _measure("BAM03")["status"] == "Success"
 
 
@@ -168,7 +172,7 @@ def test_correction_sign_and_storage(setup):
     data = json.load(open(path))
     c = data["topography_correction"]
     assert c["dz_um"] == pytest.approx(8.5) and c["od_correction_um"] == pytest.approx(-8.5)
-    assert c["reference"] == "BAMTest" and data["other"] == {"keep": 1}
+    assert c["reference"] == "BAM00" and data["other"] == {"keep": 1}
 
 
 @pytest.mark.parametrize("dz", [40.5, -41.0])
@@ -179,16 +183,17 @@ def test_correction_above_limit_enters_error_state(setup, dz):
     r = ta.compute_topography_correction(die="BAM03", wafer=WAFER, **U)
     assert r["error"]["code"] == 500 and "max_abs_um=40" in r["error"]["message"]
     assert sm.get_state() == S.Error
-    assert not os.path.exists(topo.die_file_path(WAFER, "BAM03"))
+    c = json.load(open(topo.die_file_path(WAFER, "BAM03")))["topography_correction"]
+    assert c["valid"] is False and c["dz_um"] == pytest.approx(dz, abs=0.01)  # no usable value left
 
 
 def test_correction_compares_the_same_positions(setup):
     """Reference on all 9 positions, die on 3: only those 3 positions are compared."""
     g, mp = setup
     mp.tilt = 0.001                                  # same shape along the column on every die
-    mp.die_height[(-4, 1)] = 15300.0
+    mp.die_height[(-1, 0)] = 15300.0
     mp.die_height[(-2, 1)] = 15303.0
-    assert _measure("BAMTest")["status"] == "Success"
+    assert _measure("BAM00")["status"] == "Success"
     assert _measure("BAM03", positions=[0, 1, 2])["status"] == "Success"
     r = ta.compute_topography_correction(die="BAM03", wafer=WAFER, **U)
     assert r["status"] == "Success", r["error"]["message"]
@@ -197,10 +202,10 @@ def test_correction_compares_the_same_positions(setup):
     assert c["dz_um"] == pytest.approx(3.0, abs=0.01) and c["sd_diff_um"] == pytest.approx(0.0, abs=0.01)
     # a plain difference of means would mix the tilt in
     assert abs(topo.die_measurement(WAFER, "BAM03")["mean_focus_um"]
-               - topo.die_measurement(WAFER, "BAMTest")["mean_focus_um"] - 3.0) > 0.1
+               - topo.die_measurement(WAFER, "BAM00")["mean_focus_um"] - 3.0) > 0.1
     # no positions in common
     assert _measure("BAM03", positions=[1, 2])["status"] == "Success"
-    assert _measure("BAMTest", positions=[5, 6])["status"] == "Success"
+    assert _measure("BAM00", positions=[5, 6])["status"] == "Success"
     r = ta.compute_topography_correction(die="BAM03", wafer=WAFER, **U)
     assert r["error"]["code"] == 400 and "share 0" in r["error"]["message"]
 
@@ -239,7 +244,7 @@ def test_summarize():
 # --- sequence ------------------------------------------------------------------
 
 def test_lec_topography_er2b_sequence(setup):
-    """Both projects, every die of each: OpenProject / FindHome stubbed, the rest through the router."""
+    """Both projects, every die of each: project switch and FindHome stubbed, the rest through the router."""
     import WPCmdMap
     from utilities.WPSequenceContext import trusted_sequence
     from actions.WPSequencerActionsYAML import run_sequencer_yaml
@@ -251,7 +256,7 @@ def test_lec_topography_er2b_sequence(setup):
             g.projectName = data["projectName"]
             opened.append(g.projectName)
             return {"status": "Success"}
-        if command == "FindHome":
+        if command in ("FindHome", "MoveChuckSeparation", "MoveChuckOffAxis"):
             return {"status": "Success"}
         return WPCmdMap._exec_in_sequence(command, data)
 
@@ -261,7 +266,7 @@ def test_lec_topography_er2b_sequence(setup):
     assert r["status"] == "Success", r["error"]["message"]
     assert opened == [BABY, MOSAIX]
     from utilities.WPDieMaps import die_map
-    all_labels = {d["label"] for d in die_map("ER2B")["dies"]}
+    all_labels = {d["label"] for d in die_map("ER2B")["dies"] if not d.get("via_die")}   # BAM12/13: fence
     dies = topo.load_topography(WAFER)["dies"]
     assert set(dies) == all_labels
     assert all(rec["positions"] == [0, 4, 8] and rec["n_points"] == 3 for rec in dies.values())

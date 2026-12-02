@@ -173,7 +173,7 @@ def test_precise_same_die_goes_back_to_reference(setup):
     g, mp = setup
     _save_bamtest(mp)
     mp._chuck_xy = {"x": 0.0, "y": 0.0}
-    r = ta.move_chuck_die(label="BAMTest", precise=True, reference="BAMTest", **U)
+    r = ta.move_chuck_die(col=-4, row=1, precise=True, reference="BAMTest", **U)   # the saved die itself
     assert r["status"] == "Success", r["error"]["message"]
     bx, by = mp.die_xy(-4, 1)
     assert mp.get_chuck_xy() == pytest.approx((bx + 123.4, by - 56.7), abs=0.5)

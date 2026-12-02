@@ -350,6 +350,16 @@ class SentioProberImpl(AbstractProber):
         )
         return contact
 
+    def get_overtravel(self):
+        """Overtravel (overdrive) gap of the wafer chuck site in um, from
+        get_chuck_site_heights Wafer (contact, separation, overtravel gap, hover gap)."""
+        from sentio_prober_control.Sentio.Enumerations import ChuckSite
+
+        contact, separation, overtravel_gap, hover_gap = self.prober.get_chuck_site_height(
+            ChuckSite.Wafer
+        )
+        return float(overtravel_gap)
+
     def set_contact_height(self, height):
         """
         Set ONLY the contact height for the wafer chuck site.

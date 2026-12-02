@@ -340,6 +340,10 @@ class MockProberImpl:
         self._overtravel_gap = overtravelGap
         return f"0,{overtravelGap}"
 
+    def get_overtravel(self):
+        """Overtravel gap in um, like SentioProberImpl.get_overtravel()."""
+        return float(self._overtravel_gap)
+
     def enable_overtravel(self, overtravel: bool):
         self._overtravel_enabled = overtravel
         return f"0,{overtravel}"

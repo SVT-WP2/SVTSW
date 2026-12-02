@@ -1,0 +1,148 @@
+# NeedleOffsetMeasure.yaml
+#
+# Needle offset on the TEST DIE of a project (map "test_die": BAM00 for the ER2B
+# babyMOSAIX project, S3G0 for the ER2B MOSAIX project): measure where the needles
+# land and compute the chuck offset to the wanted spot on the pads. Any wafer type /
+# project: run it once per chip project. Starts from Aligned.
+#
+#   open project -> find home -> test die -> PTPA -> save the position (off-axis, after
+#   PTPA, with the nominal overdrive) -> wide -> contact -> separation -> off-axis
+#   -> LEC imaging of the test die + archive (TakeImageLECDie)
+#   -> needle-mark analysis on the archive (AnalyzeNeedleMarks)
+#   -> offset to the target (ComputePadTargetOffset)
+#
+# Results: Contacting/<project>/positions.json  (`position_name`: reference of the precise
+#                                                die moves, nominal overdrive)
+#          Contacting/<project>/offsets.json    (`offset_name`, incl. offset_to_center_x/y)
+#          <archive_dir>/<wafer>/<test die>/    (LEC image + marks JSON / CSV / overlay)
+#
+# The test die's pads must be untouched before (one mark per pad is required).
+#   --data='{"user":"..","waferAgentName":"..","project":"ER2B_Pad_MOSAIX_Vertical_V0_NotchW_ArrowW","wafer":"L3W15"}'
+
+params:
+  user:
+  waferAgentName:
+  project: ""          # required: the chip project (its test die comes from the map)
+  wafer: "Wafer"
+  # where TakeImageLECDie archives, and where the analysis reads from
+  archive_dir: "/eos/project/a/aliceits3/ITS3-WP3/MOSAIX/prober_imaging"
+  # needle-mark analysis
+  config: "lec"
+  contrast: false
+  # offset criteria: empty = configs/WPContactingConfig.json; set to override for this run
+  corner:
+  inset_um:
+  max_aspect:
+  min_valid_fraction:
+  max_spread_um:
+  # names in Contacting/<project>/
+  position_name: "ptpa_ref"
+  offset_name: "pad_target"
+
+steps:
+
+  # FindHome needs the off-axis camera: separation, then off-axis, before opening the project
+  - command: MoveChuckSeparation
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: MoveChuckOffAxis
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  - command: OpenProject
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+      projectName: $project
+
+  - command: FindHome
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+
+  # the project's test die, from the map (one item)
+  - command: GetDieList
+    as: test
+    params:
+      user: $user
+      waferAgentName: $waferAgentName
+      test_dies_only: true
+
+  - foreach: $test.steps
+    as: d
+    steps:
+
+      - command: MoveChuckRowColumn
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          label: $d.label
+
+      - command: RunPTPA
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+
+      # reference of the precise die moves and nominal overdrive: off-axis, right after PTPA
+      - command: SaveChuckPosition
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          name: $position_name
+          label: $d.label
+
+      - command: MoveChuckWide
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+
+      - command: MoveChuckContact
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+
+      - command: MoveChuckSeparation
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+
+      - command: MoveChuckOffAxis
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+
+      - command: TakeImageLECDie
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          label: $d.label
+          die: $d.label
+          wafer: $wafer
+          archive_dir: $archive_dir
+
+      - command: AnalyzeNeedleMarks
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          folder: $d.label
+          wafer: $wafer
+          root: $archive_dir
+          config: $config
+          contrast: $contrast
+
+      - command: ComputePadTargetOffset
+        params:
+          user: $user
+          waferAgentName: $waferAgentName
+          folder: $d.label
+          wafer: $wafer
+          root: $archive_dir
+          corner: $corner
+          inset_um: $inset_um
+          max_aspect: $max_aspect
+          min_valid_fraction: $min_valid_fraction
+          max_spread_um: $max_spread_um
+          name: $offset_name

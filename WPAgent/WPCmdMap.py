@@ -12,6 +12,7 @@ import actions.WPImagingActions as imaging_actions
 import actions.WPContactingActions as contacting_actions
 import actions.WPDieGridActions as die_grid_actions
 import actions.WPTopographyActions as topography_actions
+import actions.WPContactReviewActions as contact_review_actions
 
 from drivers.WPFactory import ProberNotConnectedError
 from services.WPProberConnectionWatch import is_prober_connected
@@ -118,11 +119,14 @@ COMMAND_ROUTER = {
     "TakeImageL0_1-3":    _yaml_command("TakeImageL0_1-3", "sequencer/TakeImageL0_1-3.yaml"),
     "TakeImageL0_2-4":    _yaml_command("TakeImageL0_2-4", "sequencer/TakeImageL0_2-4.yaml"),
     "BrightnessCorrection":    _yaml_command("BrightnessCorrection", "sequencer/BrightnessCorrection.yaml"),
+    "FlatfieldCalibration":    _yaml_command("FlatfieldCalibration", "sequencer/FlatfieldCalibration.yaml"),
     "TakeImageLECDie":    _yaml_command("TakeImageLECDie", "sequencer/TakeImageLECDie.yaml"),
-    "NeedleOffsetMeasureER2B":    _yaml_command("NeedleOffsetMeasureER2B", "sequencer/NeedleOffsetMeasure_ER2B.yaml"),
+    "NeedleOffsetMeasure":    _yaml_command("NeedleOffsetMeasure", "sequencer/NeedleOffsetMeasure.yaml"),
     "MoveToPadTarget":    _yaml_command("MoveToPadTarget", "sequencer/MoveToPadTarget.yaml"),
     "LECTopographyER2":    _yaml_command("LECTopographyER2", "sequencer/LECTopography_ER2.yaml"),
     "LECTopographyER2B":    _yaml_command("LECTopographyER2B", "sequencer/LECTopography_ER2B.yaml"),
+    "LECImagingER2":    _yaml_command("LECImagingER2", "sequencer/LECImaging_ER2.yaml"),
+    "LECImagingER2B":    _yaml_command("LECImagingER2B", "sequencer/LECImaging_ER2B.yaml"),
 
     # Contacting
     "SaveChuckPosition": contacting_actions.save_chuck_position,
@@ -138,6 +142,11 @@ COMMAND_ROUTER = {
     "GetDieList": topography_actions.get_die_list,
     "MeasureLECTopographyDie": topography_actions.measure_lec_topography_die,
     "ComputeTopographyCorrection": topography_actions.compute_topography_correction,
+    "ComputeWaferTopographyCorrections": topography_actions.compute_wafer_topography_corrections,
+    "ApplyTopographyOverdrive": topography_actions.apply_topography_overdrive,
+
+    # Wafer-level review of the contacts from the archived LEC images (files only)
+    "ReviewWaferContacts": contact_review_actions.review_wafer_contacts,
 
     # FSM State management commands (bypass state check)
     "ResetAgent": project_actions.reset_agent,
