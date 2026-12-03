@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
+import { DiscoveryModule } from '@nestjs/core'
 
 import { EpicAsicsModule } from '../modules/asics'
+import { EpicAuthModule } from '../modules/auth'
 import { EpicChipBlocksModule } from '../modules/chip-blocks'
 import { EpicChipsModule } from '../modules/chips'
 import { EpicEnumsModule } from '../modules/enums'
@@ -10,6 +12,7 @@ import { HealthModule } from '../modules/health'
 import { IvMntModule } from '../modules/iv-mnt'
 import { EpicSvtTestModule } from '../modules/svt-test'
 import { EpicTcpModule } from '../modules/tcp'
+import { EpicUsersModule } from '../modules/users'
 import { EpicWafersModule } from '../modules/wafers'
 import { EpicWpModule } from '../modules/wp'
 
@@ -20,6 +23,9 @@ import { EpicWpModule } from '../modules/wp'
             isGlobal: true,
             envFilePath: `.env.${process.env.NODE_ENV}`,
         }),
+        // connectEpicMeasureApiKafkaClients finds the Kafka clients through it.
+        DiscoveryModule,
+        EpicAuthModule,
         HealthModule,
         IvMntModule,
         EpicTcpModule,
@@ -31,6 +37,7 @@ import { EpicWpModule } from '../modules/wp'
         EpicChipBlocksModule,
         EpicEquipmentsModule,
         EpicSvtTestModule,
+        EpicUsersModule,
     ],
     controllers: [],
     providers: [],

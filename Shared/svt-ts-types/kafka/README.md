@@ -29,9 +29,10 @@ src/
 
 The messages carry the `svt-ts-types` types directly while the Kafka shape equals the HTTP shape
 (`PageReplyMessageData<EpicAsic>`, `create: EpicAsicCreateRequest`). `db-agent/models` holds a type only where the
-two differ: `EpicSvtTestEntity` (no `status` — the BFF derives it), the `*LocationUpdate` types (extra `username`),
-the WP machine updates (extra `wpMachineId`), the Kafka-only `EpicSvtTestStartUpdate` / `EpicSvtTestFinishUpdate`
-and the `EpicGetAll<X>QueryFilter` filters.
+two differ: `EpicSvtTestEntity` (no `status` — the BFF derives it), the WP machine updates (extra `wpMachineId`), the
+Kafka-only `EpicSvtTestStartUpdate` / `EpicSvtTestFinishUpdate` and the `EpicGetAll<X>QueryFilter` filters. The `data`
+of `Update<Entity>LocationMessage` is the HTTP body plus the entity id, typed in its message file: it has no user,
+because the user travels in the header `svt_userId`.
 
 What needs RxJS or NestJS around the contract — `mapEpicKafkaMessageData()`, `processKafkaReplyError()`, the
 decorated DTOs — stays in `UI/libs/epic/entities`.

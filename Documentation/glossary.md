@@ -35,7 +35,7 @@ the DB agent (`GetAll<…>`, `Create<…>`) and, after the slash, the type of
 |---|---|---|---|---|
 | **General location** | Where an object is: an institute or a room. | location | enum `wpGeneralLocation` | field `generalLocation` |
 | **Location history** | The list of the moves of a wafer, a chip or an equipment. | location records | `WaferLocation`, `ChipLocation`, `EquipmentLocation` | `Get<…>LocationHistory` / `EpicWaferLocationHistoryRecord`, `EpicChipLocationHistoryRecord`, `EpicEquipmentLocationHistoryRecord` |
-| **Move** | A change of the general location, with a date, a user name and a note. | relocation, location update | one history row | `Update<…>Location` |
+| **Move** | A change of the general location, with a date, the user who made it and a note. | relocation, location update | one history row | `Update<…>Location` |
 
 ## Wafer probing
 
@@ -73,6 +73,17 @@ the DB agent (`GetAll<…>`, `Create<…>`) and, after the slash, the type of
 | **Test status** | The status that the UI shows: Pending, Completed, Failed, Cancelled. The BFF derives it from the result status alone; the database does not store it. Nothing gives "Running" yet. | status | none | HTTP only / `EpicSvtTestStatus` |
 | **Path to the result** | Where the result data of a test is. | | `SvtTestList.pathToResult` | field `pathToResult` |
 | **TestAgent** | The software that runs the tests on a setup. A service of this repository. | test agent | | |
+
+## Users
+
+| Term | Meaning | Also called | Database | Wire / TypeScript |
+|---|---|---|---|---|
+| **User** | A person who works with the system, with a login, a name, a role and a password hash. Never deleted: switched off. | account | `SvtUser` | `User` / `SvtUser` |
+| **Login** | The name a user types at log-in. Unique, in lower case. | user name | `SvtUser.login` | field `login` |
+| **Role** | The level of a user: `User` < `Expert` < `Developer` < `Admin`. A role has every right of the roles below it. | level | enum `userRole` | field `role` / `SvtUserRole` |
+| **Admin** | The highest role. An Admin manages the users. The installation always keeps one active Admin. | | value `Admin` of `userRole` | `SvtUserRole.Admin` |
+| **Password hash** | What the system keeps of a password: an opaque string that the BFF makes. Only the reply of `GetUserCredentials` carries it. | hash | `SvtUser.passwordHash` | field `passwordHash` / `SvtUserCredentials` (Kafka only) |
+| **Switched off** | A user that cannot log in. Its row stays. | inactive | `SvtUser.isActive` = `false` | field `isActive` |
 
 ## System
 

@@ -17,6 +17,7 @@ import {
 } from 'svt-ts-types'
 import { EpicSvtTestEntity, SvtDbAgentKafka, SvtDbAgentKafkaSvtTests } from 'svt-ts-types/kafka'
 
+import { sendEpicDbAgentRequest } from '../../../common'
 import { EpicSvtTestSvc } from '../models'
 
 
@@ -95,15 +96,18 @@ export class EpicSvtTestsService implements OnModuleInit {
      * BFF — this is the seam where, later, the live processing state of other services gets folded in.
      */
     protected resolveEntity(entity: EpicSvtTestEntity): EpicSvtTest {
+        // the creator came after every older key (#397): it stays after the synthetic status, the last key before it
+        const { createdByUserId, createdByUserName, ...test } = entity
         return {
-            ...entity,
+            ...test,
             status: resolveEpicSvtTestStatus(entity.testResultStatus),
+            createdByUserId,
+            createdByUserName,
         }
     }
 
     protected sendMessageAndGetReply<TReplyMessage>(message: SvtDbAgentKafkaSvtTests.Message): Observable<TReplyMessage> {
-        return this.kafkaClient
-            .send<TReplyMessage>(SvtDbAgentKafka.TopicName.Request, JSON.stringify(message))
+        return sendEpicDbAgentRequest<TReplyMessage>(this.kafkaClient, message)
     }
 
 }

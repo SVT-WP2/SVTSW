@@ -1,5 +1,6 @@
 import { IsDateString, IsInt, IsOptional, IsString } from 'class-validator'
-import { EpicEquipmentCreateRequest, EpicEquipmentLocationHistoryRecord } from 'svt-ts-types'
+import { EpicEquipmentCreateRequest } from 'svt-ts-types'
+import { SvtDbAgentKafkaEquipment } from 'svt-ts-types/kafka'
 
 
 /**
@@ -24,12 +25,12 @@ export class SvtDbAgentNextEquipmentCreateDto implements EpicEquipmentCreateRequ
 }
 
 /**
- * `UpdateEquipmentLocation` payload: the history record itself. As for wafers, the contract DTO in
- * `epic/entities` is a reply shape without validators on `note` and `username`, so the request is validated
- * with this one: `date` and `username` may be `null` or absent (the database stamps the day), `note` may be
- * absent.
+ * `UpdateEquipmentLocation` payload: the move. The contract DTO in `epic/entities` is a reply shape without
+ * validators on `note`, so the request is validated with this one: `date` may be `null` or absent (the database
+ * stamps the day), `note` may be absent. The request has no user: the agent takes it from the header `svt_userId`,
+ * and an unknown key such as `username` or `userId` is refused.
  */
-export class SvtDbAgentNextEquipmentLocationRecordDto implements EpicEquipmentLocationHistoryRecord {
+export class SvtDbAgentNextEquipmentLocationRecordDto implements SvtDbAgentKafkaEquipment.UpdateEquipmentLocationMessageData {
 
     @IsInt()
     equipmentId!: number
@@ -44,9 +45,5 @@ export class SvtDbAgentNextEquipmentLocationRecordDto implements EpicEquipmentLo
     @IsOptional()
     @IsString()
     note!: string
-
-    @IsOptional()
-    @IsString()
-    username!: string | null
 
 }

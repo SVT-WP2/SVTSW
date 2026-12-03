@@ -157,15 +157,22 @@ export class Epic<Domain>sService implements OnModuleInit {
     }
 
     protected sendMessageAndGetReply<T>(message: SvtDbAgentKafka<Domain>s.Message): Observable<T> {
-        return this.kafkaClient.send<T>(SvtDbAgentKafka.TopicName.Request, JSON.stringify(message))
+        return sendEpicDbAgentRequest<T>(this.kafkaClient, message)
     }
 
 }
 ```
 
+Send through `sendEpicDbAgentRequest()` (`apps/epic-measure-api/src/common`), never `kafkaClient.send` directly. It
+adds the header `svt_userId` of the user of the request context in which it is called (no header without a
+user), and it delivers the reply in that context: a request sent while reacting to a reply (a `switchMap`)
+carries the user of the HTTP request that started the chain.
+
 Use `mapSvtDbAgentEntityReplyData()` instead for single-entity replies.
 
-Controller — thin, and every handler wrapped in `processKafkaReplyError`:
+Controller — thin, and every handler wrapped in `processKafkaReplyError`. Its routes need a session by default (the
+global `EpicAuthGuard`); mark a route `@EpicPublic()` only when it must answer without one, and add
+`@EpicRoles(SvtUserRole.X)` for a route of some roles only:
 
 ```ts
 @Controller('/<domain>s')
@@ -227,6 +234,38 @@ pages/index.ts
 
 Register lazily in `src/app/app.routes.ts` and add the sidebar entry in
 `src/app/models/app-sidebar-nav.models.ts`.
+
+A page, a tab or a part of a page for some roles only (the role is a minimum: User < Expert < Developer < Admin):
+
+```ts
+// a route
+{ path: 'users', component: EpicAdminUsersPageComponent, canActivate: [AppRoleGuard.canActivate(SvtUserRole.Admin)] }
+
+// a list of tabs or menu entries: an entry with `minimumRole` is for that role and above
+const TABS: (EpicNavTabs.NavTabInfo & EpicAuthRoles.Restricted)[] = [
+    { routerLink: './general', label: 'General' },
+    { routerLink: './users', label: 'Users', minimumRole: SvtUserRole.Admin },
+]
+readonly navTabs = computed(() => EpicAuthRoles.filterByRole(TABS, this.user()))
+
+// in code
+readonly canEdit = toSignal(inject(EpicAuthService).hasRole$('Expert'), { initialValue: false })
+```
+
+```html
+<!-- in a template (import EpicAuthHasRolePipe): true for that role and above -->
+@if ('Admin' | epicHasRole) {
+    <section>…</section>
+}
+@if ('Expert' | epicHasRole) {
+    <button>Edit</button>
+} @else {
+    <span>Read only</span>
+}
+<button [disabled]="!('Expert' | epicHasRole)">Edit</button>
+```
+
+They follow the logged-in user and only hide: the BFF refuses what a role may not use (`@EpicRoles`, `403`).
 
 ### Checklist
 

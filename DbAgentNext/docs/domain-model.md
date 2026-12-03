@@ -19,7 +19,8 @@ handler). A rule that only the agent enforces does not hold for a row that is wr
 
 ## 1. The model
 
-The model has three areas. An entity of the model is one table, except where §2 says so.
+The model has three areas of the laboratory, and the users of the installation (§4.5). An entity of the model is
+one table, except where §2 says so.
 
 ```mermaid
 classDiagram
@@ -42,6 +43,7 @@ classDiagram
     class SvtTestTypeConfig
     class SvtTestTemplate
     class SvtTest
+    class User
 
     WaferType "1" --> "1" WaferTypeMap
     WaferType "1" --> "*" Wafer
@@ -62,7 +64,11 @@ classDiagram
     SvtTest ..> Asic : device under test
     SvtTest ..> Chip : device under test
     SvtTest ..> ChipBlock : device under test
+    SvtTest "*" --> "0..1" User : created by
 ```
+
+The history rows of a location, a load and an install also point to the `User` of the request (§4.5). They are not
+entities of their own, so the diagram does not show them.
 
 ## 2. Entities
 
@@ -87,6 +93,7 @@ not change after creation. No message deletes an entity.
 | Test type configuration | `SvtTestTypeConfig` | `name`, in its test type | `CreateSvtTestType` (the first), `CreateSvtTestTypeConfig` | |
 | Test template | `SvtTestTemplate` | DUT type + test type configuration | `CreateSvtTestTemplate` | `UpdateSvtTestTemplate` (`isEnabled`) |
 | Test | `SvtTestList`, `SvtTestListToEntityName`, `SvtTestListToEntityId` | none | `CreateSvtTest` | `UpdateSvtTestStart`, `UpdateSvtTestFinish` |
+| User | `SvtUser` | `login`, in lower case | `CreateUser`; the first Admin is entered in the database | `UpdateUser` (`name`, `role`, `isActive`), `UpdateUserPassword` |
 
 Two more sets of rows are configuration data without a message: which block types a family type has
 (`AsicFamilyTypeBlockList`), and the values of the enum types ([database-schema.md §6](database-schema.md#6-enum-types)).
@@ -113,6 +120,8 @@ Two more sets of rows are configuration data without a message: which block type
 | Template → type configuration | exactly one | foreign key, `NOT NULL`; the pair (DUT type, configuration) is unique | The configuration must exist. |
 | Test → type configuration, setup configuration | exactly one of each | foreign keys, `NOT NULL` | Both must exist. |
 | Test → device under test | exactly one | nothing: the link rows have no foreign key to the device | It writes one kind row and one id row, and it checks that the device exists. **Open.** |
+| Location, load or install row → user | at most one | foreign key, nullable | The user of the header `svt_userId` must exist (the dispatcher checks it before the handler). |
+| Test → the user who created it | at most one | foreign key, nullable | The same. |
 
 Where the agent checks that a parent exists, the reply for a missing parent is a clear error and no row is written.
 The exact status and text of each check are in [messages.md](messages.md).
@@ -140,12 +149,14 @@ The exact status and text of each check are in [messages.md](messages.md).
 
 Wafers, chips and equipment have a current location (`generalLocation`) and a location history.
 
-- The create message writes the first history row, with the note `Location at creation` and without a user name.
+- The create message writes the first history row, with the note `Location at creation`, without a `username`, and
+  with the user of the request (§4.5).
 - A move (`Update<Entity>Location`) adds one history row and sets the current location to the location of that row.
   The two writes are one transaction.
 - The history is only added to. The agent reads it in the order in which the rows were written.
 - A history row has a day (`date`), not a time.
-- The user name is free text from the client. **Open.**
+- A move records the user of the request (§4.5). A move has no free text `username` (#392): the agent refuses it.
+  The column keeps the names of older rows.
 - A wafer probe machine and a test setup have a location and no history. A probe card has a location from its own
   enum type and no history.
 
@@ -167,6 +178,8 @@ stateDiagram-v2
   adds one `Loaded` row for the new wafer; it adds no `Unloaded` row for the wafer before it. An explicit unload
   adds one `Unloaded` row.
 - **An install of a probe card adds one row to the install history.** The orientation of the card is optional.
+- **A load row, an unload row and an install row record the user of the request** (§4.5). The agent writes no
+  `username` there.
 - **A removal of the probe card clears the state of the machine and adds no history row.** The history table
   cannot hold a row without a probe card. **Open.**
 - `UpdateWaferProbeMachine` changes the address, the software and the location of a machine. It cannot change the
@@ -204,6 +217,38 @@ stateDiagram-v2
   its log when one is out of order. **Open.**
 - **The result status** is a value of the enum `testResultStatus`, or `null` for a test without a result.
 - **The times are UTC.** `createdAt` comes from the database.
+- **A test records the user who created it** (§4.5): the user of `CreateSvtTest`. The start and the finish record no
+  user yet: the test agents that send them do not send the header (#391).
+
+### 4.5 Users
+
+A user of the installation is one row of `SvtUser`. Other services point to a user by its `id`, never by a name
+([the decision record](../../Documentation/decisions/2026-11-users-and-roles.md)).
+
+- **The roles are levels.** A user has one role of the enum `userRole`: `User` < `Expert` < `Developer` < `Admin`.
+  A role has every right of the roles below it. The code depends on the four values, so a change of them is a
+  schema change. `isSvtUserRoleAtLeast` of `svt-ts-types` compares two roles.
+- **The login is unique and follows one rule:** 3 to 50 characters of `a-z`, `0-9`, `.`, `_` and `-`. The agent
+  trims the login of a request and makes it lower case, so `Anna.Rossi` and `anna.rossi` are one login. The
+  database enforces both the unique login and, with a check constraint, the rule, also for a row entered by hand.
+  The login does not change after creation.
+- **A user is never deleted.** It is switched off (`isActive` false) and its row stays, because other rows will
+  point to it. A user that is switched off cannot log in; the BFF checks that.
+- **The installation keeps one active Admin.** The agent refuses a change that would switch off the last active
+  Admin, or give it another role. It checks and writes in one transaction, and the changes of users run one at a
+  time, so two changes at the same time cannot remove the last two Admins. Only the agent enforces the rule: a row
+  changed directly in the database can break it.
+- **The first Admin is entered by hand.** The migration creates no user, and no account with a known password
+  exists. Its login must follow the rule of the login: the database refuses another.
+- **The password hash is opaque.** The BFF makes it; the agent stores it and never reads it. Only the reply of
+  `GetUserCredentials` holds it, and the agent never writes it to its log.
+- **The agent does not check who sends a user message.** The rule that only an Admin manages the users belongs to
+  the BFF.
+- **A history row and a test record the user of the request.** The user is the one of the header `svt_userId`: a
+  location row (`userId`), a load, unload or install row (`userId`), and a test (`createdByUserId`). A request
+  without the header writes no user (`NULL`), and so do the rows from before this rule. No request names the user in
+  its body. A reply names the user by its id and its `name`, also when the user was switched off later: the rows
+  stay the work of that user.
 
 ## 5. Values that the agent derives
 
@@ -218,6 +263,8 @@ A reply has fields that are not columns of the table of the entity. The agent co
 | `dutTypes` of a test type | The rows of `SvtTestTypeDUTTypeList`. |
 | `testTypeId` of a test template | The test type of its test type configuration. |
 | `dutEntityName` and `dutId` of a test | The two link rows of the test, or `null`. |
+| `userName` of a history record | The `name` of the user of the row, or `null`. |
+| `createdByUserName` of a test | The `name` of the user who created the test, or `null`. |
 
 ## 6. Rules for all entities
 
@@ -232,7 +279,9 @@ A reply has fields that are not columns of the table of the entity. The agent co
 
 ## 7. What the model does not hold
 
-Users and permissions. The content of a test result: the model has only the path to it. The outcome of wafer
+Rights per page or per message: the model has the four roles only (§4.5). Which user created or changed an entity:
+only the history rows and the tests record a user (§4.5). The content of a test result: the model has only the path
+to it. The outcome of wafer
 probing. The list of equipment of a test setup: the table `SvtTestSetupEquipList` exists, and nothing reads or
 writes it. Modules. An audit trail other than the location, load and install histories.
 
@@ -248,7 +297,7 @@ A decision on one of these points changes the model, and then it changes this pa
 | The enum type `blockType` | Its name on the wire is `chipBlockType`. The rename in the database is planned ([02 §2](02-database-migration.md#2-what-migration-1-adds)). |
 | The removal of a probe card | It leaves no history row. A status column on `ProbeCardInstalledInMachine` is proposed. |
 | The meaning of the orientations | One enum type serves the wafer and the probe card. What each orientation describes is not written down. |
-| The user name in a history row | Free text. No service knows the users. |
+| The free text `username` of a history row | A move cannot send it any more (#392), so the agent writes no value there. The column stays for the names of older rows. Its removal from the schema is not decided. |
 | `UpdateSvtTestType` | It replaces the list of DUT types. The owners of the clients did not confirm this meaning. |
 | Several devices for one test | The link tables permit it. The agent writes one. |
 | The order of start and finish of a test | Not enforced. Who enforces it is not decided. |

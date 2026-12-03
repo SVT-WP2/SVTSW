@@ -166,12 +166,15 @@ The outer envelope is always unwrapped first with `mapEpicKafkaMessageData()`. E
 
 ```ts
 protected sendMessageAndGetReply<TReply>(message: SvtDbAgentKafkaSvtTests.Message): Observable<TReply> {
-    return this.kafkaClient.send<TReply>(SvtDbAgentKafka.TopicName.Request, JSON.stringify(message))
+    return sendEpicDbAgentRequest<TReply>(this.kafkaClient, message)
 }
 ```
 
-Note the manual `JSON.stringify`. Each service must also `subscribeToResponseOf(TopicName.Request)` in
-`onModuleInit()`.
+`sendEpicDbAgentRequest()` (`apps/epic-measure-api/src/common/kafka`) is the one way to send: it makes the Kafka
+record (the message as JSON, and the header `svt_userId` with the user of the HTTP request, [§10](#10-authentication))
+when it is called, and delivers the reply in the context of that request. Each service must also
+`subscribeToResponseOf(TopicName.Request)` in `onModuleInit()`. Every Kafka client connects at boot
+(`connectEpicMeasureApiKafkaClients`, in `main.ts` and the e2e harness).
 
 ### Receiving, in the mock DB agent
 
@@ -198,15 +201,19 @@ epic-<x>.module.ts   registers ClientsModule.registerAsync (Kafka) + providers
 index.ts
 ```
 
-Bootstrap (`main.ts`) sets: global prefix `api`, extended query parser, a whitelisting/transforming
-`ValidationPipe`, 50 MB body limit, `WsAdapter` for WebSockets, Swagger at `/api/swagger`, and connects the
-Kafka microservice with consumer group `epic-ui`.
+Bootstrap (`main.ts`, with `configureEpicMeasureApiApp()` that the e2e harness shares) sets: global prefix `api`,
+extended query parser, a whitelisting/transforming `ValidationPipe`, JSON bodies only (`415` otherwise,
+[§10](#10-authentication)), 50 MB body limit, `cookie-parser`, the request context ([§10](#10-authentication)), `WsAdapter` for WebSockets, Swagger at `/api/swagger`, and connects the Kafka
+microservice with consumer group `epic-ui`.
+
+**Every route needs a session** unless it is marked `@EpicPublic()`: the global guard `EpicAuthGuard` refuses the
+others with `401` ([§10](#10-authentication)).
 
 Controllers use `@UseInterceptors(ClassSerializerInterceptor)` + `@SerializeOptions({ type: XxxDto })` so the
 DTO class controls what goes over the wire.
 
-Registered modules: `Health`, `IvMnt`, `Tcp`, `Wafers`, `Asics`, `Wp`, `Enums`, `Chips`, `ChipBlocks`, `Equipment`,
-`SvtTest`.
+Registered modules: `Auth`, `Health`, `IvMnt`, `Tcp`, `Wafers`, `Asics`, `Wp`, `Enums`, `Chips`, `ChipBlocks`,
+`Equipment`, `SvtTest`, `Users`.
 
 ## 6. Angular structure
 
@@ -216,8 +223,12 @@ Registered modules: `Health`, `IvMnt`, `Tcp`, `Wafers`, `Asics`, `Wp`, `Enums`, 
 
 - `app.routes.ts` — a login route plus an authed `AppLayoutPageComponent` with **lazy-loaded** children.
   Dev-only routes are appended when `!environment.production`.
-- `app.module.ts` — providers for router, HTTP, i18n, Material defaults, ECharts, icons, the root NgRx store,
-  every `provideEpicXxxStore()`, and conditionally `provideMockData()`.
+- `guards/` — `AppAuthGuard` (a session, else `/auth/login`), `AppNotAuthOnlyGuard` (the log-in page), and
+  `AppRoleGuard.canActivate(minimum, redirectTo = '/admin')` for a route of some roles only: a lower role goes to
+  `redirectTo`. `/admin/users` uses it with `SvtUserRole.Admin`. It only hides; the BFF refuses (`403`). The parts of a
+  page for some roles only use the role helpers of `epic-ui/common/auth` (§10).
+- `app.module.ts` — providers for router, HTTP (with `epicAuthInterceptor`), i18n, Material defaults, ECharts,
+  icons, the root NgRx store, every `provideEpicXxxStore()`, and conditionally `provideMockData()`.
 - `app.mock.providers.ts` — the `EpicXxxApiClient → EpicXxxApiClientMock` swap table.
 - `models/app-sidebar-nav.models.ts` — the sidebar menu.
 
@@ -292,7 +303,7 @@ Defined in `tsconfig.base.json`. Always import through these.
 | `epic-ui/api`, `epic-ui/api/__mock__` | HTTP clients (+ mocks) |
 | `epic-ui/common`, `.../auth`, `.../ag-grid`, `.../components`, `.../layout` | design system |
 | `epic-ui/utils`, `.../colors`, `.../material` | base classes and helpers |
-| `epic-ui/shared/<domain>` | feature libs — `wafers`, `wafer-tests`, `wafer-types`, `asics`, `asic-tests`, `chips`, `chip-blocks`, `wp`, `equipment`, `equipment-types`, `iv-mnt`, `kafka`, `tcp`, `location` |
+| `epic-ui/shared/<domain>` | feature libs — `wafers`, `wafer-tests`, `wafer-types`, `asics`, `asic-tests`, `chips`, `chip-blocks`, `wp`, `equipment`, `equipment-types`, `iv-mnt`, `kafka`, `tcp`, `location`, `users` |
 | `epic-ui/shared/svt-tests` | SVT test **setups** |
 | `epic-ui/shared/svt-test/test-types` | SVT test types |
 | `epic-ui/shared/svt-test/test-templates` | SVT test templates |
@@ -318,11 +329,13 @@ Defined in `tsconfig.base.json`. Always import through these.
 | `svt-ui` container, local | `../Dev/docker-compose.swtsw.yml` | UI 7575, `KAFKA_BROKER=kafka:9084` |
 | `svt-ui` container, dev server | `../Environment/Dev/docker-compose-svtsw-dev.yml` | UI 8090, `KAFKA_BROKER=kafka:9094` |
 | `svt-ui` container, prod server | `../Environment/Prod/docker-compose-svtsw-prod.yml` | UI 80, `KAFKA_BROKER=kafka:9094` |
+| Session secret | `.env.development`, `.env.test` (development values); the server `.env` | `SVT_UI_AUTH_SECRET`, [§10](#10-authentication) |
 
 This folder has no compose file. The local stack is in `../Dev` and the server stacks are in `../Environment`.
 
 `.env.{development,production,test}` are committed for both Nest apps — they hold ports and broker
-addresses. `.env.test` of the API also holds the settings of the e2e database.
+addresses. `.env.test` of the API also holds the settings of the e2e database. `.env.development` and `.env.test`
+of the API hold a session secret marked `DEVELOPMENT-ONLY-`, which protects nothing; `.env.production` has none.
 
 Which DB agent a server runs is in `../Environment/README.md`: the dev server and the prod server run
 `svt-db-agent-next`.
@@ -346,3 +359,56 @@ each request and each of them sends a reply.
 - Husky + lint-staged run on commit; `npm run pre-pull-request` is the gate before a PR.
 
 CI/CD, release flow and the deploy workflows are documented in [../README.md](../README.md).
+
+## 10. Authentication
+
+The users and their roles are a table of the DB agent (`SvtUser`). The BFF logs people in against it; the browser
+never sees a password hash, and keeps no user. Decisions: `../Documentation/decisions/2026-11-users-and-roles.md`.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as BFF
+    participant D as DB agent
+
+    B->>A: POST /api/auth/login (login, password)
+    A->>D: GetUserCredentials (login), no svt_userId
+    D-->>A: the user and the password hash
+    A->>A: verifyEpicPassword
+    A-->>B: the user + cookie svt_session (HttpOnly)
+    B->>A: GET /api/wafers (cookie)
+    A->>A: EpicAuthGuard: token → user 42 (cache 30 s)
+    A->>D: GetAllWafers, header svt_userId = 42
+```
+
+| Piece | Where | What |
+|---|---|---|
+| Routes | `apps/epic-measure-api/src/modules/auth/controllers` | `POST /api/auth/login` (public: `200` + cookie, `401` with one text for every cause, `429` after 5 failed log-ins of a login within 5 minutes, for 60 s), `POST /api/auth/logout` (public, `204`, clears the cookie), `GET /api/auth/me`, `POST /api/auth/password` (the own password: `204`; the current password is checked like a log-in of the user's login, under the same limit, and a wrong one is `400` and a counted failure; the session stays valid). Each attempt takes a slot of its login before any work: the failures of the last 5 minutes and the attempts that run now may not reach 5 together, beyond that `429` at once (no hash check, no Kafka request, `Retry-After: 10`). A failed attempt becomes a counted failure, a success clears the failures, an attempt without an answer gives its slot back (`EpicAuthLoginThrottleService`). At most 8 attempts run at the same time over every login (`MAX_RUNNING`): beyond that, `429` at once too (`Retry-After: 10`), so a flood of different logins cannot queue hash checks. |
+| Password hash | `libs/epic/core/src/auth` | `hashEpicPassword` / `verifyEpicPassword`: scrypt, `scrypt$N$r$p$<salt>$<key>`. Only the BFF hashes and checks; a plain password is not logged, not sent, not returned. `npm run auth:hash-password` prints the hash for the first Admin (`../Environment/README.md`). The hash itself travels on Kafka (the reply of `GetUserCredentials`, the requests `CreateUser` and `UpdateUserPassword`) and stays in the topics until the broker deletes old records: access to the broker and to Kafka UI stays limited to the team. |
+| Forged requests | `src/common/http/epic-json-body-only.middleware.ts` | The cookie is `SameSite=Strict`, and a `POST`, `PUT`, `PATCH` or `DELETE` with a body that is not `application/json` gets `415` before any parser, guard or Kafka request. A page of the same site (another port of the host counts: dev and prod share one) cannot post a plain HTML form with the Admin's cookie (ticket 396). |
+| Session | `EpicAuthSessionService` | A JWT (HS256 only, `{ sub: "<user id>", login: "<login>" }`, the id as a strict decimal string, the login not empty) in the cookie `SVT_UI_AUTH_COOKIE_NAME` (`svt_session`; `svt_session_dev` on the dev server, which shares its host with prod): `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` when `SVT_UI_AUTH_COOKIE_SECURE=true`. Lifetime `SVT_UI_AUTH_SESSION_HOURS` (12). Key `SVT_UI_AUTH_SECRET` (32 characters at least, spaces around it not counted; one per environment; the BFF does not start without it, and refuses a `DEVELOPMENT-ONLY-` value when `NODE_ENV=production`). No session store: a token stays valid until it expires, also after a log-out. |
+| Guard | `EpicAuthGuard` (`APP_GUARD`) | Every HTTP route needs a valid session of an active user whose login is the login of the token (after a reset of the database, the same id can belong to another person) unless it is marked `@EpicPublic()` (the log-in, the log-out, `/api/health`). The user is read with `GetAllUsers` through a cache of `SVT_UI_AUTH_USER_CACHE_SECONDS` (30 s): a user switched off by hand in the database loses access within that time, and after a reset of the database while the BFF runs a token of the old user of an id can pass for that time; a change on the users page drops the user from the cache, so it counts from the user's next request (a log-in that read the user before the change does not put it back: `EpicAuthUserCacheService.mark`). `@EpicRoles(SvtUserRole.X)` needs that role or a higher one (`403`); only the user management uses it. `@EpicCurrentUser()` is the user of the request. Swagger (`/api/swagger`, `-json`, `-yaml`) is outside the controllers and stays open. |
+| No reply | `EpicAuthUsersService` | The requests of the log-in, the guard and the own password time out after 10 s (`EpicAuthSvc.DB_AGENT_TIMEOUT_MS`): `503` with a plain text. A timeout is not a failed log-in (the count stays), and a guard read that timed out is not kept in the cache. The other services have no timeout, the user management included. |
+| User management | `apps/epic-measure-api/src/modules/users` | `GET /api/users` (`200`, every user in ascending order of id), `POST /api/users` (`201`), `PATCH /api/users/:id` (`200`: name, role, `isActive`), `POST /api/users/:id/password` (`201`, without the current password). An Admin only (`@EpicRoles(SvtUserRole.Admin)` on the controller): another role `403`. The BFF trims the login and puts it in lower case, checks the password (8 to 128 characters, `SVT_USER_PASSWORD_*_LENGTH` of `svt-ts-types`) and sends only its hash; the DB agent checks the login rule, refuses a login that exists and keeps one active Admin (`400` with its text). After a change of a user, the user is dropped from the guard's cache: a new role or a switch-off counts from the user's next request. No route returns a hash or deletes a user. The request log of the topic (`EpicWafersController.handleDbRequest`) prints a `passwordHash` as `[redacted]` (`redactEpicKafkaSecrets`). |
+| WebSocket | `modules/iv-mnt/iv-mnt.gateway.ts` | No HTTP guard: `handleConnection` checks the same cookie and closes the socket (code 4401) without a valid session. |
+| Request context | `apps/epic-measure-api/src/common/request-context` | `AsyncLocalStorage`: `epicRequestContextMiddleware` opens one per request, the guard writes the user id. |
+| Header | `sendEpicDbAgentRequest()` | Every Kafka request of a logged-in user carries `svt_userId`; without a user (the log-in, the guard's own read) the record has no header at all. The record is made when the service method is called, and the reply is delivered in the context of the request: a request sent while reacting to a reply (`switchMap`) carries the user of the request that started the chain. The DB agent stores this user on the history rows of a move, a load or an install and on a created test, and the replies name it (`userId` / `userName`, `createdByUserId` / `createdByUserName`). The mock DB agent reads the header only for those rows, and checks nothing. |
+| SPA | `libs/epic-ui/common/auth`, `libs/epic-ui/api/main/src/auth` | `EpicAuthService` keeps the user in memory only: `login` calls the BFF, `authorize` asks `GET /api/auth/me` once, `logout` calls the BFF and reloads (when the BFF does not answer, the user stays logged in and the page shows an error). `epicAuthInterceptor`: a `401` of another `/api` request clears the user and goes to `/auth/login`. The users of the code, the hash in the browser and the `localStorage` key `epic.user` are gone. The user menu has "Change password" (`EpicAuthPasswordChangeDialogService`). The users page is `/admin/users` (`epic-ui/shared/users`), behind `AppRoleGuard` and the tab "Users" (`minimumRole: Admin` in `EPIC_ADMIN_NAV_TABS`), both for an Admin only; the own row cannot be switched off and its role cannot be changed. |
+| Role helpers | `libs/epic-ui/common/auth` | What the SPA shows by role, always for a minimum role, following the logged-in user: the pipe `epicHasRole` (`EpicAuthHasRolePipe`) in a template, `@if ('Admin' | epicHasRole) { … } @else { … }` or a binding such as `[disabled]="!('Expert' | epicHasRole)"` (impure: it reads the user as a signal, so the template follows a log-in, a log-out or a new own role, also with `OnPush`); `EpicAuthRoles.filterByRole(items, user)` for a list of tabs or menu entries, whose restricted items carry `minimumRole`; `EpicAuthService.hasRole(minimum)` / `hasRole$(minimum)` and `EpicAuthRoles.hasRole(user, minimum)` in code. A role is the enum or its text (`'Admin'`). `AppRoleGuard` uses the same check. They only hide: the BFF refuses (`@EpicRoles`, `403`). |
+| Mock mode | `EpicAuthApiClientMock`, `EpicUsersApiClientMock` | The users `admin`, `developer`, `expert`, `user`; any password that is not empty, also as the current password of "Change password". The mock user is kept in `localStorage` (`epic.mockAuth.login`) so that a reload keeps it. The users page starts with the same four users, on a list in memory, with the duplicate-login and the last-Admin answers of the BFF. |
+| Mock DB agent | `apps/epic-db-agent` | The five user messages on a list in memory: the same four logins, each with the password equal to the login (`admin` / `admin`). Laptop only. |
+
+Roles: `User` < `Expert` < `Developer` < `Admin` (`isSvtUserRoleAtLeast` of `svt-ts-types`; in the SPA through the
+role helpers above). The only role rule is the user management (ticket 396): `/api/users` and the page
+`/admin/users` for an Admin; the other pages stay open to every logged-in user (D13). The login rule (`isSvtUserLogin`, `normalizeSvtUserLogin`) is in
+`svt-ts-types` too: a log-in with a login that breaks it is an unknown login, without a Kafka request.
+
+**Known limit: the lock of a login.** Anybody who knows a login can keep it locked: five wrong attempts a minute
+answer `429` to the real user too. The lock is per login, on purpose (a lock per address would not stop an attacker
+with many addresses); accepted for now.
+
+**Known limit: the 8 attempts over every login.** A flood of log-ins with different logins (some tens of requests a
+second) keeps the 8 slots taken: a real user then gets `429` too, at the log-in and at `POST /api/auth/password`. The
+BFF stays responsive, and a retry succeeds when a slot is free. A slot is also held while the BFF waits for the DB
+agent (10 s at most): when the agent does not answer, a ninth attempt at the same time gets `429`, not `503`.
+Accepted for now, as the lock is (no limit per address).

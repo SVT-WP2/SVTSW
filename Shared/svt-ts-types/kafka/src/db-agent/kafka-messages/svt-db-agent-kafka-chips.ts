@@ -1,4 +1,11 @@
-import { EpicApiPager, EpicChip, EpicChipCreateManyRequest, EpicChipCreateRequest, EpicChipLocationHistoryRecord } from 'svt-ts-types'
+import {
+    EpicApiPager,
+    EpicChip,
+    EpicChipCreateManyRequest,
+    EpicChipCreateRequest,
+    EpicChipLocationHistoryRecord,
+    EpicChipLocationUpdateRequest,
+} from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
 import { EpicGetAllChipsQueryFilter } from '../models'
@@ -85,7 +92,15 @@ export namespace SvtDbAgentKafkaChips {
 
     // LOCATION
 
-    export class UpdateChipLocationMessage extends EpicKafkaMessageClass<EpicChipLocationHistoryRecord> {
+    /**
+     * `data` of `UpdateChipLocation`: the HTTP body plus the chip id. It has no user: the DB agent takes
+     * the user from the header `svt_userId`.
+     */
+    export type UpdateChipLocationMessageData = EpicChipLocationUpdateRequest & {
+        chipId: number
+    }
+
+    export class UpdateChipLocationMessage extends EpicKafkaMessageClass<UpdateChipLocationMessageData> {
 
         readonly type = MessageType.UpdateChipLocation
 

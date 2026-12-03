@@ -49,6 +49,7 @@ The agent builds one reply for every request, also when the request fails. The r
 The causes of `BadRequest`:
 
 - The envelope is malformed, or no handler serves the type (§1.3).
+- The header `svt_userId` is not valid, or names no user (§1.5).
 - `data` fails validation (§2.1), or a filter is not valid (§2.2).
 - A value is not a value of its enum (§2.7).
 - A row that the payload refers to does not exist. Example: the wafer type of a new wafer.
@@ -83,6 +84,70 @@ to answers `BadRequest`.
   trace to the log. The reply never contains SQL or a stack trace.
 - The agent logs a unique-constraint violation and a `22P02` error as warnings.
 
+### 1.5 The user of a request
+
+A request record can carry the header `svt_userId`: the user that the request is for, as the `id` of a row of
+`SvtUser` in a decimal string (`42`). The header is optional. The conventions are in
+[SvtKafkaConventions.md](../../Documentation/Kafka/SvtKafkaConventions.md#the-user-of-a-request).
+
+The agent checks a request in this order:
+
+1. The envelope and the type (§1.3). A malformed request or an unknown type is answered as in §1.3, whatever the
+   header holds.
+2. The header, when the record has it:
+
+   | Case | `status` | `error.message` |
+   |---|---|---|
+   | The value is not a decimal string of a positive integer: a sign, a space, a leading zero, a point, more than 10 digits, a number above 2147483647, an empty value, a null value, a value that the header has twice (`1,1`). | `BadRequest` | `Header svt_userId must be a positive integer` |
+   | No row of `SvtUser` has this id. | `BadRequest` | `Unknown user: <id>` |
+
+3. The handler. It gets the user id, or no user when the record has no header. The handlers that write a history
+   row or a test store it on that row (§1.6); the others do not use it.
+
+- **A header that is there must hold a valid value.** Only a record without the header is a request without a
+  user. A null value is refused like an empty one: a client library that sends a null value for "no user" (as
+  `confluent-kafka` does for `None`) must leave the header out instead.
+- NestJS decodes the headers before the agent sees them, and turns text that starts with `[` or `{` and is valid
+  JSON into an array or an object. Such a value is refused: `[1]` is not the user 1.
+- The reply type of a header failure is `<Type>Reply`, as for every failure of a known type. The handler does not
+  run, and nothing is written.
+- **A user who is switched off is accepted.** A user who was switched off after starting a long measurement is still
+  the right owner of the rows that the measurement writes. Switching a user off stops the log-in and the UI, not the
+  work that is already running.
+- The agent checks no role: the services on Kafka trust each other.
+- The header is read from the Kafka record only. A key `svt_userId` in the body has no meaning.
+- A reply does not repeat the header.
+- The log line of each request names the user: `user=42`, `user=-` without the header, `user=invalid` for a value
+  that is no positive integer. An id of no user is logged as it is (`user=999`).
+
+### 1.6 The rows that record the user
+
+The user of the header is stored on the rows that say who did something. A request without the header stores no
+user there (`NULL`), and so do the rows that were written before migration 6.
+
+| Message | Row | Column |
+|---|---|---|
+| `CreateWafer` | the first `WaferLocation` row | `userId` |
+| `UpdateWaferLocation` | the new `WaferLocation` row | `userId` |
+| `CreateChip`, `CreateManyChips` | the first `ChipLocation` row of each chip | `userId` |
+| `UpdateChipLocation` | the new `ChipLocation` row | `userId` |
+| `CreateEquipment` | the first `EquipmentLocation` row | `userId` |
+| `UpdateEquipmentLocation` | the new `EquipmentLocation` row | `userId` |
+| `UpdateWpMachineLoadedWafer` | the new `WaferLoadedInMachine` row (`Loaded` or `Unloaded`) | `userId` |
+| `UpdateWpMachineInstalledProbeCard` | the new `ProbeCardInstalledInMachine` row of an install | `userId` |
+| `CreateSvtTest` | the `SvtTestList` row | `createdByUserId` |
+
+- The user comes from the header only. No message has a `userId` in its `data`: in the five messages whose `data` is
+  validated as a whole (§2.1), the key is refused as an unknown key.
+- The three `Update<Entity>Location` messages have no free text `username` either: the agent refuses it as an
+  unknown key. The column `username` keeps the names of older rows, and a history record still gives it.
+- A reply names the user of a row with its id and its `name` (`SvtUser.name`): `userId` and `userName` in a history
+  record (§2.8), `createdByUserId` and `createdByUserName` in a test (§3.16). Both are `null` for a row without a user.
+  A user who is switched off later still gives its name.
+- The agent reads the names with the list: at most one more query for a history or a page of tests, never one query
+  for each row.
+- `UpdateSvtTestStart` and `UpdateSvtTestFinish` record no user: no service sends them with the header yet (#391).
+
 ## 2. Rules for all messages
 
 ### 2.1 Validation of `data`
@@ -99,7 +164,8 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
 - For an optional field, `null` means the same as an absent key.
 - The agent rejects a key that the class does not declare.
 - The reply lists every violation of the object: `<path>: <violation>; <violation>`. The path is for example
-  `data.create`. Each violation names its field. The violation texts come from the validation library.
+  `data.create`. Each violation names its field. The violation texts come from the validation library, except the
+  length checks of the user messages (§3.18).
 - When the value is not a JSON object, the text is `<path> must be an object`. A missing `data.create` gives
   `data.create must be an object`.
 
@@ -112,7 +178,9 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
 | `optionalRecord` | `data` and `data.filter` of the `GetAll…` messages; absent and `null` mean `{}` | `<path> must be an object` |
 | `requireInteger` | `data.id`, `data.waferTypeId`, `data.waferId`, `data.chipId`, `data.equipmentId` | `<path> must be an integer` |
 | `optionalInteger` | filters with one id (`waferId`, `chipId`, `setupId`, `testTypeId`, `dutId`) | `<path> must be an integer` |
+| `requireString` | `data.login` of `GetUserCredentials`, `data.passwordHash` of `UpdateUserPassword` | `<path> must be a string` |
 | `optionalString` | filters with one string (`quality`, `generalLocation`, `serialNumber`) | `<path> must be a string` |
+| `optionalBoolean` | the filter `isActive` of `GetAllUsers` | `<path> must be a boolean` |
 | `optionalIntegerList` | filters with a list of ids | `<path> must be a list of integers` |
 | `optionalStringList` | filters with a list of enum values, `enumNames` | `<path> must be a list of strings` |
 | `optionalStringOrNullList` | the filter `testResultStatuses` | `<path> must be a list of strings or nulls` |
@@ -149,7 +217,7 @@ A list message takes its filter in `data.filter`. The filter is optional.
 
 ### 2.3 Paging
 
-The 16 list messages `GetAll…` (all but `GetAllEnums`) take an optional `data.pager = { limit, offset }`.
+The 17 list messages `GetAll…` (all but `GetAllEnums`) take an optional `data.pager = { limit, offset }`.
 
 - `limit` and `offset` are optional integers of 0 or more. The agent has no upper limit. It rejects another key
   in the pager.
@@ -193,7 +261,7 @@ order of `id`. The exceptions:
 | Kind | Fields | On the wire |
 |---|---|---|
 | Calendar date (`date` column) | `thinningDate`, `dicingDate`, `productionDate`, `date` of a history row, `createdAt` of a configuration, `arriveDate` | A string `YYYY-MM-DD`. |
-| Timestamp | `createdAt`, `startedAt`, `finishedAt` of a test | An ISO 8601 string in UTC with milliseconds: `2026-03-01T10:15:30.000Z`. |
+| Timestamp | `createdAt`, `startedAt`, `finishedAt` of a test; `createdAt` of a user | An ISO 8601 string in UTC with milliseconds: `2026-03-01T10:15:30.000Z`. |
 | JSON document | `waferMap`, `local2GlobalMap`, `specification` | A string that holds the JSON text. |
 | Configuration body | `configBody` | A string that holds JSON or JSON5 text (comments, trailing commas, unquoted keys, single-quoted strings). |
 | Enum value | all enum-typed fields | A string. |
@@ -225,6 +293,7 @@ order of `id`. The exceptions:
 | `dutType`, `dutTypes` | `dutType` |
 | `dutEntityName` | `dutEntityName` |
 | `testResultStatus` | `testResultStatus` |
+| `role` (users) | `userRole` |
 
 ### 2.8 The location pattern (wafers, chips, equipment)
 
@@ -234,19 +303,21 @@ column `generalLocation` of the entity. The history is one table per entity: `Wa
 
 **Create.** The create message inserts the entity with its `generalLocation` and the first history row. This row
 has the location of the request and the note `Location at creation`. Its `date` is the current date of the
-database. Its `username` has no value.
+database. Its `username` has no value. Its `userId` is the user of the request (§1.6).
 
-**`Update<Entity>Location`.** `data` is the history record: `{ <entity>Id, generalLocation, date, username, note }`.
+**`Update<Entity>Location`.** `data` is the move: `{ <entity>Id, generalLocation, date, note }`. It has no user:
+the user is the one of the header (§1.6).
 
-1. Validation of `data` (§2.1). `<entity>Id` (integer) and `generalLocation` (string) are required. `date`,
-   `username` and `note` are optional.
+1. Validation of `data` (§2.1). `<entity>Id` (integer) and `generalLocation` (string) are required. `date` and
+   `note` are optional. A `userId` or a `username` is an unknown key: `BadRequest`.
 2. Enum check of `generalLocation` (`wpGeneralLocation`).
 3. The entity exists. If not: `NotFound`, `<Entity> <id> not found` (`Wafer 5 not found`, `Chip 5 not found`,
    `Equipment 5 not found`).
 
 - The agent inserts one history row and sets `generalLocation` of the entity to the location of that row.
 - When `date` is absent or `null`, the database sets the current date.
-- When `username` or `note` is absent or `null`, the row has no value in that column.
+- When `note` is absent or `null`, the row has no value in that column. The agent does not write `username`.
+- The row records the user of the request in `userId` (§1.6). Without the header, `userId` has no value.
 - The reply is `{ entity }` with the new `generalLocation`.
 
 **Which row is the current location.** The current location is the row that the agent wrote last. It is not the
@@ -260,7 +331,8 @@ row with the latest `date`. A record with an old `date` still becomes the curren
 - The reply is `{ items, totalCount }` with every history row of the entity. The message has no filter and no
   pager.
 - The oldest row is first: the order is the ascending `id` of the history rows, which is the order of the inserts.
-- An item is `{ <entity>Id, generalLocation, date, note, username }`.
+- An item is `{ <entity>Id, generalLocation, date, note, username, userId, userName }`. `userId` is the user of the
+  row and `userName` its name, both `null` for a row without a user (§1.6).
 
 Wafer probe machines and test setups also have a `generalLocation`, but no history.
 
@@ -449,7 +521,8 @@ location history. The TypeScript contract names three types with `WpMachine` (`G
 | Load while another wafer is loaded | One `Loaded` row for the new wafer. No `Unloaded` row for the wafer before. | Both columns get the new values. |
 | Unload | The wafer that was loaded, no orientation, `status` `Unloaded`. | Both columns lose their value. |
 
-- `date` of the history row is the current date of the database. `username` has no value.
+- `date` of the history row is the current date of the database. `username` has no value. `userId` is the user of
+  the request (§1.6).
 - The agent does not compare the new wafer with the loaded wafer. A load of the wafer that is already loaded
   writes one more `Loaded` row.
 - On an unload the agent ignores `loadedWaferOrientation`.
@@ -457,7 +530,8 @@ location history. The TypeScript contract names three types with `WpMachine` (`G
 **Install and uninstall.** An `installedProbeCardId` installs that probe card. `null` or an absent key uninstalls
 the current probe card.
 
-- Install: the history row has the probe card, the orientation, the current date and no `username`. The agent
+- Install: the history row has the probe card, the orientation, the current date, the user of the request in
+  `userId` (§1.6) and no `username`. The agent
   sets `installedProbeCardId` and `installedProbeCardOrientation` of the machine. The orientation is optional.
 - Uninstall: the agent removes the value of the two machine columns. It writes no history row.
 - An uninstall with no probe card installed answers `Success`.
@@ -610,7 +684,7 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
 | Message | What it does | Checks, in order | Writes |
 |---|---|---|---|
 | `GetAllSvtTests` | Lists the tests. The newest test is first. | Standard list, in descending order of `id`. Filter keys: the table below. | Nothing. |
-| `CreateSvtTest` | Creates a test. | 1. Validation of `data.create`: `dutEntityName` (string), `dutId`, `testTypeConfigId` and `testSetupConfigId` (numbers) are required.<br>2. Enum check of `dutEntityName`.<br>3. The DUT exists: a row with the id `dutId` in `Asic`, `Chip` or `ChipBlock`. If not: `BadRequest`, `<dutEntityName> <dutId> does not exist` (`Chip 7 does not exist`).<br>4. The test type configuration exists. If not: `BadRequest`, `Test type config <id> does not exist`.<br>5. The test setup configuration exists. If not: `BadRequest`, `Test setup config <id> does not exist`. | One `SvtTestList` row, one `SvtTestListToEntityName` row, one `SvtTestListToEntityId` row. |
+| `CreateSvtTest` | Creates a test. | 1. Validation of `data.create`: `dutEntityName` (string), `dutId`, `testTypeConfigId` and `testSetupConfigId` (numbers) are required.<br>2. Enum check of `dutEntityName`.<br>3. The DUT exists: a row with the id `dutId` in `Asic`, `Chip` or `ChipBlock`. If not: `BadRequest`, `<dutEntityName> <dutId> does not exist` (`Chip 7 does not exist`).<br>4. The test type configuration exists. If not: `BadRequest`, `Test type config <id> does not exist`.<br>5. The test setup configuration exists. If not: `BadRequest`, `Test setup config <id> does not exist`. | One `SvtTestList` row (with the user of the request in `createdByUserId`, §1.6), one `SvtTestListToEntityName` row, one `SvtTestListToEntityId` row. |
 | `UpdateSvtTestStart` | Records the start of a test. | 1. Id check.<br>2. Validation of `data.update`: `startedAt` is a required ISO 8601 string. No other key is allowed.<br>3. The test exists. If not: `NotFound`, `Test <id> not found`. | `startedAt` of the `SvtTestList` row. |
 | `UpdateSvtTestFinish` | Records the end of a test and its result. | 1. Id check.<br>2. Validation of `data.update`: `finishedAt` (ISO 8601 string), `pathToResult` (string) and `testResultStatus` are required. `testResultStatus` is `SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR` or `CANCELLED`. No other key is allowed.<br>3. Enum check of `testResultStatus` against the database enum.<br>4. The test exists. If not: `NotFound`, `Test <id> not found`. | `finishedAt`, `pathToResult` and `testResultStatus` of the `SvtTestList` row. |
 
@@ -627,7 +701,9 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
 
 - A test with no value in a timestamp never matches a bound on that timestamp.
 - Item: the fields `id`, `dutEntityName`, `dutId`, `testTypeConfigId`, `testSetupConfigId`, `createdAt`,
-  `startedAt`, `finishedAt`, `pathToResult` and `testResultStatus`.
+  `startedAt`, `finishedAt`, `pathToResult`, `testResultStatus`, `createdByUserId` and `createdByUserName`.
+- `createdByUserId` is the user of the `CreateSvtTest` request and `createdByUserName` its name (§1.6). Both are `null`
+  for a test without one. The two update messages do not change them.
 - `dutEntityName` and `dutId` are not columns of `SvtTestList`. They come from the rows of
   `SvtTestListToEntityName` and `SvtTestListToEntityId`. Each is `null` when its row is missing.
 - The database sets `createdAt` to the current time. `startedAt`, `finishedAt`, `pathToResult` and
@@ -658,9 +734,55 @@ The domain has no table of its own and no write message.
 - The agent reads the catalogue of the database for each request. A value that was added to an enum type is in
   the next reply.
 
+### 3.18 Users
+
+Table: `SvtUser`. A user has a login, a name, a role of the enum `userRole`, a password hash and the flag
+`isActive`. No message deletes a user: an Admin switches it off. The agent does not check who sends these messages;
+the BFF allows the user management to an Admin only.
+
+| Message | What it does | Checks, in order | Writes |
+|---|---|---|---|
+| `GetAllUsers` | Lists the users. | Standard list. Filter keys: `ids` (list of integers), `roles` (list of strings), `isActive` (boolean). | Nothing. |
+| `GetUserCredentials` | Returns one user with its password hash. The BFF sends it at log-in. | 1. `data` is an object. If not: `BadRequest`, `data must be an object`.<br>2. `data.login` is a string. If not: `BadRequest`, `data.login must be a string`.<br>3. A user has the login. The agent trims `data.login` and compares it in lower case. If not: `NotFound`, `No user with this login`. | Nothing. |
+| `CreateUser` | Creates an active user. | 1. Validation of `data.create` (below).<br>2. Enum check of `role`.<br>3. The insert. A login that exists already: `BadRequest`, the unique-constraint text of §1.4. | One `SvtUser` row, with `isActive` true. |
+| `UpdateUser` | Changes the name, the role or the state of a user. | 1. Id check.<br>2. Validation of `data.update`: `name` (as in `CreateUser`), `role` (a value of `userRole`) and `isActive` (boolean) are optional. No other key is allowed, so `login` is rejected.<br>3. Enum check of `role`, when it has a value.<br>4. The user exists. If not: `NotFound`, `No user with id <id>`.<br>5. The last-Admin rule (below). If it is broken: `BadRequest`, `The installation must keep one active Admin`. | The changed columns of the `SvtUser` row. |
+| `UpdateUserPassword` | Sets the password hash of a user. | 1. Id check.<br>2. `data.passwordHash` is a string. If not: `BadRequest`, `data.passwordHash must be a string`.<br>3. It has 1 to 255 characters. If not: `BadRequest`, `data.passwordHash must be 1 to 255 characters long`.<br>4. The user exists. If not: `NotFound`, `No user with id <id>`. | `passwordHash` of the `SvtUser` row. |
+
+The validation of `data.create` of `CreateUser`. A key that the table does not name is rejected.
+
+| Key | Rule | Stored as |
+|---|---|---|
+| `login` | A string. After trimming: 3 to 50 characters. After lower-casing: only `a-z`, `0-9`, `.`, `_` and `-`. | Trimmed, in lower case. |
+| `name` | A string of 1 to 100 characters after trimming. | Trimmed. |
+| `role` | `User`, `Expert`, `Developer` or `Admin`. | As sent. |
+| `passwordHash` | A string of 1 to 255 characters. | As sent. |
+
+- Item: `{ id, login, name, role, isActive, createdAt }`. No reply but that of `GetUserCredentials` holds
+  `passwordHash`; `GetUserCredentials` replies `{ entity: { id, login, name, role, isActive, createdAt, passwordHash } }`.
+- A length is a number of characters as the `varchar` column counts them (Unicode code points). A text that is too
+  short or too long answers `<key> must be <min> to <max> characters long`, in `data.create: …` or
+  `data.update: …`. This text is the agent's own, not one of the validation library.
+- A login that exists already, in any case, answers the unique-constraint text of §1.4, because the stored login is
+  in lower case. The insert does not fail: the agent inserts with `ON CONFLICT DO NOTHING` and reads "no row
+  written" as the duplicate. Of two creates of one login at the same time, one writes the user. An `id` that a row
+  entered by hand has taken answers the same text ([database-schema.md §5a.1](database-schema.md#5a1-svtuser)).
+- `GetUserCredentials` returns a user with `isActive` false like any other. The caller decides.
+- The database sets `createdAt` to the current time.
+- `UpdateUser` writes the keys that have a value. An absent key or `null` keeps the value. An empty `data.update`
+  answers `Success` and changes nothing.
+- No message changes `login`.
+- **The last-Admin rule.** `UpdateUser` refuses a change when the user is an active Admin, the change switches it off
+  or gives it another role, and no other active Admin exists. The check and the write are in one transaction, which
+  first takes one lock for all updates of users: the updates of users run one at a time. Of two changes at the same
+  time that each remove one of the last two Admins, one is refused.
+- The agent never writes a `passwordHash` to its log. The transactions of `CreateUser` and `UpdateUserPassword` log
+  no query, also when the debug log is on.
+- The hash is in the text of the SQL statement that the agent sends. A database server that logs statements logs
+  it ([05 §7](05-implementation-notes.md#7-notes-per-domain), Users).
+
 ## 4. Index
 
-The agent registers 50 message types. Every other type answers `Unknown request type` (§1.3). There is no message
+The agent registers 55 message types. Every other type answers `Unknown request type` (§1.3). There is no message
 for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEquipmentListForTestSetup`.
 
 | Message type (wire name) | Reply type | Handlers file | Section |
@@ -715,3 +837,8 @@ for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEq
 | `UpdateSvtTestStart` | `UpdateSvtTestStartReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `UpdateSvtTestFinish` | `UpdateSvtTestFinishReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `GetAllEnums` | `GetAllEnumsReply` | `src/modules/handlers/enums/svt-db-agent-next-enums.handlers.ts` | [3.17](#317-enums) |
+| `GetAllUsers` | `GetAllUsersReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
+| `GetUserCredentials` | `GetUserCredentialsReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
+| `CreateUser` | `CreateUserReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
+| `UpdateUser` | `UpdateUserReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
+| `UpdateUserPassword` | `UpdateUserPasswordReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |

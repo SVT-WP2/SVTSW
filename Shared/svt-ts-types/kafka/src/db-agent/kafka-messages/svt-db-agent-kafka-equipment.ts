@@ -1,4 +1,9 @@
-import { EpicEquipment, EpicEquipmentCreateRequest, EpicEquipmentLocationHistoryRecord } from 'svt-ts-types'
+import {
+    EpicEquipment,
+    EpicEquipmentCreateRequest,
+    EpicEquipmentLocationHistoryRecord,
+    EpicEquipmentLocationUpdateRequest,
+} from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
 
@@ -65,7 +70,15 @@ export namespace SvtDbAgentKafkaEquipment {
 
     // LOCATION
 
-    export class UpdateEquipmentLocationMessage extends EpicKafkaMessageClass<EpicEquipmentLocationHistoryRecord> {
+    /**
+     * `data` of `UpdateEquipmentLocation`: the HTTP body plus the equipment id. It has no user: the DB agent takes
+     * the user from the header `svt_userId`.
+     */
+    export type UpdateEquipmentLocationMessageData = EpicEquipmentLocationUpdateRequest & {
+        equipmentId: number
+    }
+
+    export class UpdateEquipmentLocationMessage extends EpicKafkaMessageClass<UpdateEquipmentLocationMessageData> {
 
         readonly type = MessageType.UpdateEquipmentLocation
 

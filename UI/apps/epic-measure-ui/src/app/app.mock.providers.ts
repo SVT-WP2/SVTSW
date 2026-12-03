@@ -2,6 +2,7 @@ import { Provider } from '@angular/core'
 import {
     EpicAsicsApiClient,
     EpicAsicTestTypesApiClient,
+    EpicAuthApiClient,
     EpicChipBlocksApiClient,
     EpicChipsApiClient,
     EpicEnumsApiClient,
@@ -13,6 +14,7 @@ import {
     EpicSvtTestTemplatesApiClient,
     EpicSvtTestTypeConfigsApiClient,
     EpicSvtTestTypesApiClient,
+    EpicUsersApiClient,
     EpicWafersApiClient,
     EpicWaferTestsApiClient,
     EpicWaferTypesApiClient,
@@ -22,6 +24,7 @@ import {
 } from 'epic-ui/api'
 import {
     EpicAsicsApiClientMock,
+    EpicAuthApiClientMock,
     EpicChipBlocksApiClientMock,
     EpicChipsApiClientMock,
     EpicEnumsApiClientMock,
@@ -33,6 +36,7 @@ import {
     EpicSvtTestTemplatesApiClientMock,
     EpicSvtTestTypeConfigsApiClientMock,
     EpicSvtTestTypesApiClientMock,
+    EpicUsersApiClientMock,
     EpicWafersApiClientMock,
     EpicWaferTypesApiClientMock,
     EpicWpMachinesApiClientMock,
@@ -45,6 +49,10 @@ import { EpicWaferTestsApiClientMock } from 'epic-ui/shared/wafer-tests/__mock__
 
 export function provideMockData(): Provider[] {
     return [
+        {
+            provide: EpicAuthApiClient,
+            useClass: EpicAuthApiClientMock,
+        },
         {
             provide: EpicWafersApiClient,
             useClass: EpicWafersApiClientMock,
@@ -120,6 +128,10 @@ export function provideMockData(): Provider[] {
         {
             provide: EpicSvtTestsApiClient,
             useClass: EpicSvtTestsApiClientMock,
+        },
+        {
+            provide: EpicUsersApiClient,
+            useClass: EpicUsersApiClientMock,
         },
     ]
 }

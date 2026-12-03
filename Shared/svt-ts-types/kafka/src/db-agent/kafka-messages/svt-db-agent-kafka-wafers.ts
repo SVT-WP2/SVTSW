@@ -1,4 +1,10 @@
-import { EpicWafer, EpicWaferCreateRequest, EpicWaferLocationHistoryRecord, EpicWaferUpdateRequest } from 'svt-ts-types'
+import {
+    EpicWafer,
+    EpicWaferCreateRequest,
+    EpicWaferLocationHistoryRecord,
+    EpicWaferLocationUpdateRequest,
+    EpicWaferUpdateRequest,
+} from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
 
@@ -87,7 +93,15 @@ export namespace SvtDbAgentKafkaWafers {
 
     // LOCATION
 
-    export class UpdateWaferLocationMessage extends EpicKafkaMessageClass<EpicWaferLocationHistoryRecord> {
+    /**
+     * `data` of `UpdateWaferLocation`: the HTTP body plus the wafer id. It has no user: the DB agent takes
+     * the user from the header `svt_userId`.
+     */
+    export type UpdateWaferLocationMessageData = EpicWaferLocationUpdateRequest & {
+        waferId: number
+    }
+
+    export class UpdateWaferLocationMessage extends EpicKafkaMessageClass<UpdateWaferLocationMessageData> {
 
         readonly type = MessageType.UpdateWaferLocation
 

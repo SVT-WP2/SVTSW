@@ -56,6 +56,10 @@ npm run pre-pull-request   # lint + test — run this before opening a PR
 npm run e2e::api           # BFF e2e: HTTP → Kafka → DbAgentNext → Postgres (apps/epic-measure-api/test-e2e/README.md)
 ```
 
+```bash
+npm run auth:hash-password # the password hash of a user, for the first Admin (../Environment/README.md)
+```
+
 Lint/test individually: `npm run lint`, `npm run lint:fix`, `npm test`. `npm run lint:shared` lints and
 strictly type-checks `../Shared/svt-ts-types` (part of `npm run lint`).
 
@@ -105,10 +109,18 @@ still auto-creating, and the boot would end.
   envelope, the `SvtDbAgentKafka<X>` namespaces and the wire types. Same rule as `svt-ts-types` — no decorators,
   no framework imports — but it is its own entry point, not exported by the `svt-ts-types` barrel, and Angular code
   must not import it (the root `eslint.config.mjs` rejects it). The messages carry the `svt-ts-types` types
-  directly; a separate wire type (`EpicSvtTestEntity`, the `*LocationUpdate` types) exists only where the Kafka
-  shape differs from the HTTP one.
+  directly; a separate wire type (`EpicSvtTestEntity`) exists only where the Kafka shape differs from the HTTP
+  one.
 - `libs/epic/*` is Node-only, shared between `epic-measure-api` and `epic-db-agent`: the decorated DTO classes and
   the RxJS / NestJS helpers around the Kafka contract (`mapEpicKafkaMessageData()`, `processKafkaReplyError()`).
+- **Every BFF route needs a session unless it is marked `@EpicPublic()`** (the global `EpicAuthGuard`). A route
+  for some roles only takes `@EpicRoles(SvtUserRole.X)`. The SPA keeps no user, password or hash: the session is
+  an `HttpOnly` cookie ([docs/ARCHITECTURE.md §10](docs/ARCHITECTURE.md#10-authentication)).
+- **A part of the SPA for some roles only** goes through the helpers of `epic-ui/common/auth`, never a role compared
+  by hand: the pipe `epicHasRole` in a template (`@if ('Expert' | epicHasRole) { … }`, no structural directive),
+  `EpicAuthRoles.filterByRole` with `minimumRole` for a list of tabs or menu entries, `EpicAuthService.hasRole` /
+  `hasRole$` in code, `AppRoleGuard` for a route. A role is a minimum (User < Expert < Developer < Admin). They only
+  hide: the BFF refuses what a role may not use.
 - Angular components are **standalone** (`imports: [...]`), except a few legacy `NgModule` feature modules.
 - Angular UI code must never import from `libs/epic/*`. For the DB-agent-backed domains `epic-ui/api` holds the
   HTTP clients only — the types come from `svt-ts-types`. `iv-mnt` and `tcp` (BFF endpoints that are not DB-agent
@@ -139,10 +151,15 @@ Run only one of the two on a broker: each of them answers every request.
 - `.env.development` / `.env.production` / `.env.test` **are committed** for `epic-measure-api` and
   `epic-db-agent`. Don't put secrets there. `nx serve` loads the project's
   `.env.<configuration>` itself; the `envFilePath` in `app.module.ts` is for containers.
+  The one exception is `SVT_UI_AUTH_SECRET` of the API (the key of the sessions): `.env.development` and `.env.test`
+  hold a value marked `DEVELOPMENT-ONLY-`, which protects nothing and which the BFF refuses when `NODE_ENV` is
+  `production`. `.env.production` has none: a server sets its own (`../Environment/README.md`). Without the
+  variable the BFF does not start.
 - New SCSS in a lib needs its `styles/` dir added to `stylePreprocessorOptions.includePaths` in
   `apps/epic-measure-ui/project.json`; new lib `assets/` needs an entry in the same file's `assets` array.
-- Kafka payloads are `JSON.stringify`'d by hand before `.send()` — the reply comes back needing
-  `mapEpicKafkaMessageData()` to unwrap.
+- A Kafka request is sent with `sendEpicDbAgentRequest(this.kafkaClient, message)` (the JSON and the header
+  `svt_userId` of the logged-in user, the reply delivered in the context of the request), never with a bare
+  `kafkaClient.send`: the reply comes back needing `mapEpicKafkaMessageData()` to unwrap.
 - **After pulling a branch that bumps Angular or Nx, wipe the build caches before you build:**
   `npx nx reset && rm -rf .angular/cache`. A cache written by the previous major makes `@angular/build`'s
   lmdb store blow up with `Error: Not enough space` (lmdb code 12) — that's the cache, not your disk.
