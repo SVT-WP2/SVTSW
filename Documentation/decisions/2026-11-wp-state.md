@@ -1,5 +1,7 @@
 # 2026-11: the state of the wafer prober, and who keeps it
 
+> The proof of concept of the new WP agent builds on this record and settles some of its working names and open points: [2026-11-wp-agent-next-poc](2026-11-wp-agent-next-poc.md) (#425).
+
 **Decided 2026-11-28.** Which part of the wafer prober's state lives where, who writes it, and how the data flows
 between the UI, the Supervisor, the new WP agent, the DB, the stateless WP tool and SENTIO. The WP tool is built first
 ([2026-11-wp-tool-phase-1](2026-11-wp-tool-phase-1.md)); the new WP agent comes after it, with a new Kafka interface and

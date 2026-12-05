@@ -13,6 +13,8 @@ import type {
     EpicSvtTestTypesListQuery,
     SvtUserUpdateRequest,
     EpicWaferUpdateRequest,
+    EpicWpAgentExecuteCommandRequest,
+    EpicWpAgentOpenSessionRequest,
     EpicWpMachineUpdateInstalledProbeCardRequest,
 } from 'svt-ts-types'
 
@@ -31,6 +33,7 @@ import type {
 import type { EpicUserUpdateRequestDto } from '../users'
 import type { EpicWaferUpdateRequestDto } from '../wafers'
 import type { EpicWpMachineUpdateInstalledProbeCardDto } from '../wp'
+import type { EpicWpAgentExecuteCommandRequestDto, EpicWpAgentOpenSessionRequestDto } from '../wp-agent'
 
 
 type EpicKeysOnlyIn<TA, TB> = Exclude<keyof TA, keyof TB>
@@ -72,4 +75,6 @@ export type EpicApiContractChecks = EpicAllTrue<[
     EpicSameKeys<EpicUserUpdateRequestDto, SvtUserUpdateRequest>,
     EpicSameKeys<EpicWaferUpdateRequestDto, EpicWaferUpdateRequest>,
     EpicSameKeys<EpicWpMachineUpdateInstalledProbeCardDto, EpicWpMachineUpdateInstalledProbeCardRequest>,
+    EpicSameKeys<EpicWpAgentExecuteCommandRequestDto, EpicWpAgentExecuteCommandRequest>,
+    EpicSameKeys<EpicWpAgentOpenSessionRequestDto, EpicWpAgentOpenSessionRequest>,
 ]>
