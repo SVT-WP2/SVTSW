@@ -1,10 +1,43 @@
-cd "$(dirname "$0")/.." && npm run lint-staged
+# The pre-commit hook of the whole repository: each app's lint-staged runs in that app's folder, with its own
+# ESLint config and node_modules. How it is set up, and what a git worktree needs, is in UI/README.md ("Git hook").
 
-# DbAgentNext/ is a separate app with its own ESLint config and node_modules: its staged files are linted there.
-if git diff --cached --name-only --diff-filter=ACMR -- ../DbAgentNext | grep -q '\.ts$'; then
-    if [ ! -d ../DbAgentNext/node_modules ]; then
-        echo "DbAgentNext: staged .ts files but no DbAgentNext/node_modules; run npm ci in DbAgentNext/ first." >&2
+# Git starts a hook at the top of the work tree that is being committed. That may be another checkout than the
+# one this file is in: a worktree whose core.hooksPath points at the main checkout's UI/.husky/_. So the checkout
+# is taken from git, never from the path of this file.
+top=$(git rev-parse --show-toplevel)
+
+# Run the hook of the checkout being committed, so that a branch commits with its own version of it. The
+# variable stops a second hand-over if "-ef" cannot compare the two paths.
+own="$top/UI/.husky/pre-commit"
+if [ ! "$0" -ef "$own" ] && [ -z "${SVTSW_PRE_COMMIT_HANDED_OVER-}" ]; then
+    if [ ! -f "$own" ]; then
+        echo "pre-commit: $top has no UI/.husky/pre-commit; nothing to run." >&2
+        exit 0
+    fi
+    SVTSW_PRE_COMMIT_HANDED_OVER=1
+    export SVTSW_PRE_COMMIT_HANDED_OVER
+    exec sh -e "$own" "$@"
+fi
+
+# lint_app <folder> <pattern> <path>...: runs the lint-staged of <folder> when a staged file under one of the
+# <path>s (from the top of the checkout) matches <pattern>. The patterns follow the folders' .lintstagedrc.
+# Git is asked with -C "$top": inside a hook of a worktree git exports GIT_DIR, and with GIT_DIR set git takes
+# the current folder as the top of the work tree, so a path such as ../DbAgentNext from UI/ is "outside repository".
+lint_app() {
+    dir=$1
+    pattern=$2
+    shift 2
+    staged=$(git -C "$top" diff --cached --name-only --diff-filter=ACMR -- "$@")
+    printf '%s\n' "$staged" | grep -qE "$pattern" || return 0
+    if [ ! -d "$top/$dir/node_modules" ]; then
+        echo "pre-commit: staged files of $dir/ but no $dir/node_modules in $top; run npm ci in $dir/ first." >&2
         exit 1
     fi
-    (cd ../DbAgentNext && npm run lint-staged)
-fi
+    echo "pre-commit: lint-staged of $dir/"
+    (cd "$top/$dir" && npm run lint-staged)
+}
+
+# UI/.lintstagedrc also lints ../Shared/**/*.ts.
+lint_app UI '\.(ts|scss)$' UI Shared
+lint_app DbAgentNext '\.ts$' DbAgentNext
+lint_app WPAgentNext '\.ts$' WPAgentNext

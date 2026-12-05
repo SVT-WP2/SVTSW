@@ -30,7 +30,9 @@ export class EpicWpProjectAdminUpdateDialogComponent extends BaseFormDialogCompo
 
     readonly dialogData = inject<Dialog.Data>(MAT_DIALOG_DATA)
 
-    readonly isUpdate = !!this.dialogData.formData && !this.dialogData.isClone
+    readonly mode = Dialog.getFormMode(this.dialogData)
+
+    readonly FormMode = EpicWpProjectAdminUpdateForm.FormMode
 
     formGroup: FormGroup<EpicWpProjectAdminUpdateForm.FormGroupControls>
 

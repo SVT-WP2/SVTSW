@@ -1,4 +1,4 @@
-import { EpicWpProject, EpicWpProjectCreateRequest } from 'svt-ts-types'
+import { EpicWpProject, EpicWpProjectCreateRequest, EpicWpProjectUpdateRequest } from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
 
@@ -10,6 +10,8 @@ export namespace SvtDbAgentKafkaWpProjects {
         GetAllWpProjectsReply = 'GetAllWaferProbeProjectsReply',
         CreateWpProject = 'CreateWaferProbeProject',
         CreateWpProjectReply = 'CreateWaferProbeProjectReply',
+        UpdateWpProject = 'UpdateWaferProbeProject',
+        UpdateWpProjectReply = 'UpdateWaferProbeProjectReply',
     }
 
     // GET ALL
@@ -59,13 +61,39 @@ export namespace SvtDbAgentKafkaWpProjects {
 
     }
 
+    // UPDATE
+
+    /** `data` of `UpdateWaferProbeProject`: the project and its new values; `wpMachineId` and `waferTypeId` cannot change. */
+    export type UpdateWpProjectMessageData = {
+        id: number
+        update: EpicWpProjectUpdateRequest
+    }
+
+    export class UpdateWpProjectMessage extends EpicKafkaMessageClass<UpdateWpProjectMessageData> {
+
+        readonly type = MessageType.UpdateWpProject
+
+    }
+
+    export type UpdateWpProjectReplyMessageData = {
+        entity: EpicWpProject
+    }
+
+    export class UpdateWpProjectReplyMessage extends EpicKafkaReplyMessageClass<UpdateWpProjectReplyMessageData> {
+
+        readonly type = MessageType.UpdateWpProjectReply
+
+    }
+
     export type RequestMessage =
         | GetAllWpProjectsMessage
         | CreateWpProjectMessage
+        | UpdateWpProjectMessage
 
     export type ReplyMessage =
         | GetAllWpProjectsReplyMessage
         | CreateWpProjectReplyMessage
+        | UpdateWpProjectReplyMessage
 
     export type Message =
         | RequestMessage

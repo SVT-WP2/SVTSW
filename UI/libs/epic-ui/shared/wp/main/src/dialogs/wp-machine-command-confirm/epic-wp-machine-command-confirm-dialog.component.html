@@ -1,0 +1,19 @@
+<epic-mat-dialog-header>
+    Run {{ dialogData.command }} on {{ dialogData.machineName }}
+</epic-mat-dialog-header>
+
+<mat-dialog-content>
+    <p data-test="confirm-summary"><strong>{{ dialogData.command }}</strong>: {{ dialogData.summary }}</p>
+    @for (reason of dialogData.reasons; track $index) {
+        <p class="mb-2" data-test="confirm-reason">{{ reason }}</p>
+    }
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+    <button [mat-dialog-close]="false" mat-stroked-button data-test="confirm-cancel">
+        Cancel
+    </button>
+    <button [mat-dialog-close]="true" color="warn" mat-flat-button data-test="confirm-run">
+        Run {{ dialogData.command }}
+    </button>
+</mat-dialog-actions>

@@ -70,4 +70,24 @@ export class EpicWpProjectsEffects {
             ),
     )
 
+    protected readonly updateRequest$ = createEffect(() =>
+        this.actions$
+            .pipe(
+                ofType(StoreAction.updateRequestAction),
+                mergeMap(({ id, update }) => {
+                    return this.epicWpProjectsApiClient.update(id, update)
+                        .pipe(
+                            mapResponse({
+                                next: (entity) => (
+                                    StoreAction.updateSuccessAction({ entity })
+                                ),
+                                error: (error: HttpErrorResponse) => (
+                                    StoreAction.updateErrorAction({ error })
+                                ),
+                            }),
+                        )
+                }),
+            ),
+    )
+
 }

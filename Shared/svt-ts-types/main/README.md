@@ -37,6 +37,18 @@ src/
 File naming follows the workspace rule `epic-<domain>-<thing>.models.ts`; every folder has an `index.ts`
 barrel.
 
+`wp-agent/` is the HTTP domain of the WP agent (WPAgentNext), whose routes are not backed by the DB agent but by the
+agent of each machine (`/api/wp-agent/machines/:wpMachineName`, #435). It holds the shapes of the agent that the UI shows
+and that Angular code may import (it may not import `svt-ts-types/kafka`): the state document (`EpicWpAgentState` and
+its parts, named `EpicWpAgentState<Part>` so that they are not mixed up with the DB rows `EpicWpAgentSession` and
+`EpicWpAgentWaferAlignment` of `wp/`), the command entry (`EpicWpAgentCommand`), the requirement and hint keys, and the
+nine reply statuses with their codes (`EpicWpAgentReplyStatus`, `EPIC_WP_AGENT_REPLY_CODE`); and the types of the routes:
+the bodies in `requests/`, the answers in `responses/` (`EpicWpAgentMachineState`, the data of the stream too, with
+`EPIC_WP_AGENT_EVENTS_PING`), and in `rules/` the length of a machine name, the rule of a `requestId`, and the table of
+the functions of #462 (`EpicWpAgentFunction`, `EPIC_WP_AGENT_FUNCTIONS`: level, keys, `requires`, hints, the open
+project), the one place for the agent, its mock and the page. The
+authority is `Documentation/Kafka/svt.wp-agent-next.kafka.yaml`; a route exists only for a message of that contract.
+
 ## Adding a domain
 
 1. Create `src/<domain>/{requests,responses}` with the types + barrels and export the domain from `src/index.ts`.

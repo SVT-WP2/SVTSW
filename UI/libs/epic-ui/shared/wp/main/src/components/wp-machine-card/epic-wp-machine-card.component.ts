@@ -3,6 +3,8 @@ import { FormsModule } from '@angular/forms'
 import { MatCard, MatCardContent } from '@angular/material/card'
 import { MatFormField, MatHint, MatLabel, MatPrefix } from '@angular/material/form-field'
 import { MatOption, MatSelect } from '@angular/material/select'
+import { MatTooltip } from '@angular/material/tooltip'
+import { RouterLink } from '@angular/router'
 import { EpicIconComponent, EpicButtonModule } from 'epic-ui/common/components'
 import { BaseComponent } from 'epic-ui/utils'
 import { EpicWpMachine, EpicWpMachineUpdateLoadedWaferRequest } from 'svt-ts-types'
@@ -24,6 +26,8 @@ import { EpicWpMachine, EpicWpMachineUpdateLoadedWaferRequest } from 'svt-ts-typ
         MatLabel,
         MatPrefix,
         MatHint,
+        MatTooltip,
+        RouterLink,
     ],
     host: {
         class: 'd-block',
@@ -43,6 +47,11 @@ export class EpicWpMachineCardComponent extends BaseComponent implements OnChang
     pendingWaferId: number | undefined
     /** An orientation picked while no wafer is loaded: used by the next load. */
     pendingOrientation: string | undefined
+
+    /** The page of the machine: its live state and its session (`/wp-machines/details/:wpMachineId`). */
+    get detailsLink(): (string | number)[] {
+        return ['/wp-machines/details', this.entity.id]
+    }
 
     get selectedWaferId(): number | null {
         return this.pendingWaferId ?? this.entity.loadedWaferId

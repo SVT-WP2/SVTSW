@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http'
 import { inject, Injectable } from '@angular/core'
 import { map, Observable } from 'rxjs'
-import { EpicWpProject, EpicWpProjectCreateRequest } from 'svt-ts-types'
+import { EpicWpProject, EpicWpProjectCreateRequest, EpicWpProjectUpdateRequest } from 'svt-ts-types'
 
 import { EpicApi } from '../../common'
 
@@ -36,6 +36,11 @@ export class EpicWpProjectsApiClient {
 
     create(payload: EpicWpProjectCreateRequest): Observable<EpicWpProject> {
         return this.httpClient.post<EpicWpProject>(this.baseUrl, { ...payload })
+    }
+
+    /** `PUT /wp-projects/:id` (an `Expert` and above): every value but the machine and the wafer type. */
+    update(entityId: number, payload: EpicWpProjectUpdateRequest): Observable<EpicWpProject> {
+        return this.httpClient.put<EpicWpProject>(`${this.baseUrl}/${entityId}`, { ...payload })
     }
 
 }

@@ -63,5 +63,18 @@ export namespace EpicWpProjectsStore {
             ...state,
             updateProcessing: ProcessingStore.eventProcessingFinish(state.updateProcessing, error),
         })),
+        on(EpicWpProjectsActions.updateRequestAction, (state) => ({
+            ...state,
+            updateProcessing: ProcessingStore.eventProcessingStart(state.updateProcessing),
+        })),
+        on(EpicWpProjectsActions.updateSuccessAction, (state, { entity }) => ({
+            ...state,
+            entities: adapter.upsertOne(entity, state.entities),
+            updateProcessing: ProcessingStore.eventProcessingFinish(state.updateProcessing),
+        })),
+        on(EpicWpProjectsActions.updateErrorAction, (state, { error }) => ({
+            ...state,
+            updateProcessing: ProcessingStore.eventProcessingFinish(state.updateProcessing, error),
+        })),
     )
 }

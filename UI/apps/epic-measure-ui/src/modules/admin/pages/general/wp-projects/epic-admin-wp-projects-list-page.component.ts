@@ -2,6 +2,7 @@
 import { MatTooltip } from '@angular/material/tooltip'
 import { Router } from '@angular/router'
 import { Store } from '@ngrx/store'
+import { EpicAuthHasRolePipe } from 'epic-ui/common/auth'
 import {
     EpicIconComponent,
     EpicButtonModule,
@@ -35,6 +36,7 @@ import StoreSelectors = EpicWpProjectsSelectors
         EpicContentErrorModule,
         EpicWpProjectsListComponent,
         EpicContentErrorMessagePipe,
+        EpicAuthHasRolePipe,
     ],
 })
 export class EpicAdminWpProjectsListPageComponent extends BaseComponent {
@@ -69,6 +71,11 @@ export class EpicAdminWpProjectsListPageComponent extends BaseComponent {
 
     onRowClone(rowData: EpicWpProject): void {
         this.epicWpProjectAdminUpdateDialogService.openDialog(rowData.id, { isClone: true })
+    }
+
+    /** An `Expert` and above (the Edit action is shown to them only; the BFF refuses the others). */
+    onRowEdit(rowData: EpicWpProject): void {
+        this.epicWpProjectAdminUpdateDialogService.openDialog(rowData.id, { isEdit: true })
     }
 
     onCreate(): void {
