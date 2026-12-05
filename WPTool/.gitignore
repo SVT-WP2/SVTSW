@@ -1,0 +1,17 @@
+wptool.log
+*.log
+.pytest_cache/
+*.egg-info/
+.venv/
+# A config of the tool may hold the real address of a prober, and the repository is public: no config-*.yaml
+# (nor .yml, .json) of WPTool/ is committed, in any folder, written config- or Config-. Copy
+# examples/config-WPMIT.example.yaml to examples/config-WPMIT.yaml and put the real address there.
+[cC]onfig-*.yaml
+[cC]onfig-*.yml
+[cC]onfig-*.json
+# The committed examples (only the example address 192.0.2.10).
+!/examples/config-mock.yaml
+!/examples/config-WPMIT.example.yaml
+!/e2e/config-e2e.example.yaml
+# The records of the end-to-end runs: the tool's log, the config of the run and the raw output name the real address.
+/e2e/records/

@@ -1,0 +1,4 @@
+# The config for the simulator (--mock): only the log. With --mock the machine is the simulator, so the config needs
+# no machine; every other value is in the flow files (D10).
+#   wptool run flows/ER2-BAM-PTPA.yaml --config config-mock.yaml --mock
+log: wptool.log

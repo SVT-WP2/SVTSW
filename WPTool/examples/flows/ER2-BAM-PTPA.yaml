@@ -1,0 +1,48 @@
+# Flow ER2-BAM, PTPA: the ER2 babyMOSAIX (BAM) project; it aligns on itself.
+# Source: #404, WPAgent/docs/WPAgentCommandsAndFlows.md on the branch 404-wp-documantation (the plan,
+# Documentation/decisions/2026-11-wp-tool-phase-1.md, "Production flows").
+#
+# Run it from WPTool/examples:
+#   wptool run flows/ER2-BAM-PTPA.yaml --config config-mock.yaml --mock     (on the simulator)
+#   wptool run flows/ER2-BAM-PTPA.yaml --config config-WPMIT.yaml           (on the prober: a copy of config-WPMIT.example.yaml)
+# One computer drives one machine (D20): stop every WPAgent listener of the prober first (the service and any DEV
+# listener). The run stops at the first step that fails; every step is checked before step 1.
+#
+# The file has no loops (D6): two dies are written out. #404 says "Next die: repeat from step 5"
+# (here step 5 is MoveChuckRowColumn); the plan reads it as a loop from MoveChuckRowColumn, to be confirmed with
+# the author of #404.
+# Every command carries its values (D10): the tool remembers no project, no die and no height.
+
+- Initialize
+# The chuck may be anywhere after the last run: separation first, or the separation check refuses the first move
+# (the run on WPMIT records what SENTIO reports after MoveChuckHome).
+- MoveChuckSeparation
+# set the orientations that are mounted; West/West fits these projects
+- OpenProject projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West
+# The project to align with: WPAgent/configs/WPInitProbingConfig.json (the BAM and the MOSAIX projects alike).
+- InitProbing projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW alignmentProject=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West
+
+# Die 1: BAM05 (a label of the map of the project's wafer type; projectName must be the open project).
+- MoveChuckRowColumn label=BAM05 projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW
+# Optional in #404; in the file, so that it is tested.
+- SetPTPA enable=true
+- RunPTPA
+- MoveChuckWide
+- MoveChuckContact
+# the tests of the die run here
+- MoveChuckSeparation
+
+# Die 2: BAM12 (a label of the map of the project's wafer type; projectName must be the open project).
+- MoveChuckRowColumn label=BAM12 projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW
+# Optional in #404; in the file, so that it is tested.
+- SetPTPA enable=true
+- RunPTPA
+- MoveChuckWide
+- MoveChuckContact
+# the tests of the die run here
+- MoveChuckSeparation
+
+# The end: off-axis, home (where the next run starts), and the machine given back.
+- MoveChuckOffAxis
+- MoveChuckHome
+- Disconnect
