@@ -1,0 +1,148 @@
+name: 'WPAgent Next :: Manual'
+
+# Manual-only operations for svt-wp-agent-next, run from the Actions UI
+# (Run workflow → pick a job). Extracted from wp-agent-next.yml so that workflow
+# stays automatic-only (push / PR / tag), mirroring db-agent-next-manual.yml.
+#
+# A deploy deploys every svt-wp-agent-next-* service of the environment's
+# compose file that is not commented out (Environment/<Env>/docker-compose-
+# svtsw-<env>.yml): that file is the one list of each environment. A deploy
+# stops each agent: its session is closed and the tool gives the machine back;
+# a person takes control and connects again
+# (WPAgentNext/docs/runtime-and-deployment.md).
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Manual job to run'
+        required: true
+        default: 'deploy-dev--manual'
+        type: choice
+        options:
+          - docker-registry-create--manual
+          - deploy-dev--manual
+          # TEMPORARY: hidden while prod has no svt-wp-agent-next-* service (the
+          # block of WPMIT is commented out in docker-compose-svtsw-prod.yml) and
+          # before the first release of the agent (WPAgent Next :: Release).
+          # - deploy-prod--manual
+      image_tag:
+        description: 'Image tag. Required for deploy-prod--manual (the release version, e.g. 1.2.3). Optional for deploy-dev--manual (defaults to short SHA). Ignored by docker-registry-create--manual (always builds short SHA).'
+        required: false
+        type: string
+
+concurrency:
+  # Serialize manual ops (one at a time) so concurrent deploys can't clobber
+  # each other; never cancel an in-progress deploy.
+  group: wp-agent-next-manual
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: svt-wp2/svt-wp-agent-next
+
+defaults:
+  run:
+    working-directory: WPAgentNext
+
+jobs:
+  # Publish an image of the chosen ref (the branch or tag of "Use workflow
+  # from"), tagged with its short commit id.
+  docker-registry-create--manual:
+    if: inputs.job == 'docker-registry-create--manual'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        run: echo "tag=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: WPAgentNext/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha,scope=wp-agent-next
+          cache-to: type=gha,mode=max,scope=wp-agent-next
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.tag }}
+
+  # Deploys pin the image version in /opt/docker/svtsw/<env>/versions.env and
+  # recreate ONLY the service being deployed inside the svt-svtsw--<env>
+  # compose project (see Environment/README.md), one service after the other.
+  deploy-dev--manual:
+    if: inputs.job == 'deploy-dev--manual'
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-wp-agent-next-* services to dev
+        # Override the workflow-level `defaults.run.working-directory: WPAgentNext`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="${INPUT_TAG:-${GITHUB_SHA::8}}"
+          # The services that are on: the uncommented svt-wp-agent-next-* keys of the compose file.
+          SERVICES="$(sed -n 's/^  \(svt-wp-agent-next-[a-z0-9-]*\):[[:space:]]*$/\1/p' Environment/Dev/docker-compose-svtsw-dev.yml)"
+          if [ -z "${SERVICES}" ]; then
+            echo "No svt-wp-agent-next-* service is on in docker-compose-svtsw-dev.yml: nothing to deploy."
+            exit 0
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh dev "${service}" "${IMAGE_TAG}"
+          done
+
+  # Manual production deploy. Run from the Actions UI once a release image exists
+  # for a `svt-wp-agent-next-*` tag and prod has a service. Requires `image_tag`
+  # input (the release version, e.g. 1.2.3) and the `environment: prod` approval
+  # gate (configure Required reviewers in repo Settings -> Environments -> prod).
+  # Its option is hidden above while prod has no service.
+  deploy-prod--manual:
+    if: inputs.job == 'deploy-prod--manual'
+    runs-on: self-hosted
+    environment: prod
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-wp-agent-next-* services to prod
+        # Override the workflow-level `defaults.run.working-directory: WPAgentNext`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${INPUT_TAG}" ]]; then
+            echo "ERROR: image_tag input is required for deploy-prod--manual" >&2
+            exit 1
+          fi
+          # The services that are on: the uncommented svt-wp-agent-next-* keys of the compose file.
+          SERVICES="$(sed -n 's/^  \(svt-wp-agent-next-[a-z0-9-]*\):[[:space:]]*$/\1/p' Environment/Prod/docker-compose-svtsw-prod.yml)"
+          if [ -z "${SERVICES}" ]; then
+            echo "ERROR: no svt-wp-agent-next-* service is on in docker-compose-svtsw-prod.yml: nothing to deploy." >&2
+            exit 1
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh prod "${service}" "${INPUT_TAG}"
+          done

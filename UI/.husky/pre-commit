@@ -8,3 +8,12 @@ if git diff --cached --name-only --diff-filter=ACMR -- ../DbAgentNext | grep -q 
     fi
     (cd ../DbAgentNext && npm run lint-staged)
 fi
+
+# WPAgentNext/ is a separate app with its own ESLint config and node_modules: its staged files are linted there.
+if git diff --cached --name-only --diff-filter=ACMR -- ../WPAgentNext | grep -q '\.ts$'; then
+    if [ ! -d ../WPAgentNext/node_modules ]; then
+        echo "WPAgentNext: staged .ts files but no WPAgentNext/node_modules; run npm ci in WPAgentNext/ first." >&2
+        exit 1
+    fi
+    (cd ../WPAgentNext && npm run lint-staged)
+fi

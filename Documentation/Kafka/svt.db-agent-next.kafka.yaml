@@ -44,11 +44,16 @@ info:
       id of no user is a `BadRequest` with `Unknown user: <id>`. A user who is switched off (`isActive: false`) is
       accepted. A malformed request or an unknown type is answered as without the header. The agent checks no role,
       and a reply does not repeat the header. A key `svt_userId` in the body has no meaning. The rows that record a
-      user store this id: the history rows of a location, a load or an install (`userId`) and a test
-      (`createdByUserId`); without the header they store `NULL`. No request carries a `userId` in `data`.
+      user store this id: the history rows of a location, a load or an install (`userId`), a test
+      (`createdByUserId`), a session of the WP agent (`userId`, the owner, and `closedByUserId`) and an alignment
+      (`alignedByUserId`); without the header they store `NULL`. `OpenWpAgentSession` needs the header. No request
+      carries a `userId` in `data`.
     - All the rows that a request writes are written in one database transaction: a request that fails
       half-way leaves nothing behind (the C++ committed every statement on its own, X-1). The checks that
-      come before the write (a value of an enum, a row that must exist) run before that transaction.
+      come before the write (a value of an enum, a row that must exist) run before that transaction. The writes of a
+      WP machine's session, setup and alignment (tag *WP Agent*) take a lock of the machine at the start of their
+      transaction and check the open session and the current load inside it: the guard of the open session is the
+      last check of `UpdateWpMachineLoadedWafer`, `UpdateWpMachineInstalledProbeCard` and `AddWpAgentWaferAlignment`.
 
     ### Lists, filters and paging
     - `data.filter` may only hold the keys declared for the message; an unknown key is a `BadRequest`
@@ -66,8 +71,9 @@ info:
 
     ### Values on the wire
     - Dates (`thinningDate`, `dicingDate`, `productionDate`, `arriveDate`, history `date`, config `createdAt`)
-      are calendar dates `YYYY-MM-DD`. The test timestamps (`createdAt`, `startedAt`, `finishedAt` of
-      `SvtTestDto`) are ISO 8601 date-times in UTC, e.g. `2026-11-09T19:23:22.626Z` (R-6).
+      are calendar dates `YYYY-MM-DD`. The timestamps (`createdAt`, `startedAt`, `finishedAt` of
+      `SvtTestDto`, `createdAt` of `UserDto`, `openedAt` and `closedAt` of `WpAgentSessionDto`, `alignedAt` of
+      `WpAgentWaferAlignmentDto`) are ISO 8601 date-times in UTC, e.g. `2026-11-09T19:23:22.626Z` (R-6).
     - JSON fields (`waferMap`, `configBody`, `specification`, `local2GlobalMap`) travel as strings and are
       returned byte for byte; an object or array sent instead is a `BadRequest` (the C++ dropped it, R-7).
       `configBody` may be JSON or JSON5 (comments, trailing commas, unquoted keys, single-quoted strings); the
@@ -726,6 +732,7 @@ paths:
       description: >-
         Returns updated WaferProbeMachine in the reply message.
         Loading needs an existing wafer and `loadedWaferOrientation` (a value of `waferMapOrientation`); unloading (`loadedWaferId: null`) while nothing is loaded is a `BadRequest`. A swap records one `Loaded` row for the new wafer in `WaferLoadedInMachine`, as the C++ did: a load implies the unload of the previous wafer (Q13; X-8 withdrawn). `NotFound` for an unknown machine. The `Loaded` or `Unloaded` row records the user of the header `svt_userId` in `userId` (`NULL` without the header).
+        The last check is the guard of the open session (see `AddWpAgentWaferAlignment`): while a session of the WP agent holds the machine, `sessionId` must be its id; without an open session, `sessionId` must be absent or `null`. A request without `sessionId` works as before while no session is open.
       requestBody:
         content:
           application/json:
@@ -759,6 +766,7 @@ paths:
       description: >-
         Returns updated WaferProbeMachine in the reply message.
         Installing needs an existing probe card; the orientation is optional. `installedProbeCardId: null` uninstalls the card and clears both columns (D-13; the C++ failed on it). `NotFound` for an unknown machine. The row of an install in `ProbeCardInstalledInMachine` records the user of the header `svt_userId` in `userId` (`NULL` without the header).
+        The last check is the guard of the open session (see `AddWpAgentWaferAlignment`): while a session of the WP agent holds the machine, `sessionId` must be its id; without an open session, `sessionId` must be absent or `null`. A request without `sessionId` works as before while no session is open.
       requestBody:
         content:
           application/json:
@@ -1870,6 +1878,165 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReplyMessage"
+  # WP AGENT
+  /svt.db-agent.request/GetWpMachineOperatingData:
+    post:
+      tags:
+        - WP Agent
+      summary: Read a wafer probe machine with its current load, its open session and its alignment
+      description: >-
+        What the WP agent (WPAgentNext) keeps of its machine in the DB, read in one read-only transaction at
+        `REPEATABLE READ`, so the four parts belong together. The machine is found by `name`, compared without case,
+        after trimming `wpMachineName`. `NotFound` with `Wafer probe machine '<name>' not found`; a name that more than
+        one machine has, in different cases, is a `BadRequest` with `Wafer probe machine '<name>' names <n> machines
+        (<names>): give each machine a name that differs in more than case`.
+        The current load: none when `loadedWaferId` of the machine is `null`; else the row of `WaferLoadedInMachine`
+        of the machine with the highest `id`, when it is a `Loaded` row of that wafer; else none (a wafer recorded
+        before the load history existed). The alignment: the newest alignment of the current load. A new load leaves
+        the alignment behind.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/GetWpMachineOperatingDataMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/GetWpMachineOperatingDataReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/OpenWpAgentSession:
+    post:
+      tags:
+        - WP Agent
+      summary: Open a session that holds a wafer probe machine
+      description: >-
+        Returns the new, open session. Needs the header `svt_userId`: that user is the owner; without it, a
+        `BadRequest` with `OpenWpAgentSession needs the header svt_userId`. `NotFound` for an unknown machine. A
+        machine has at most one open session: while one is open, the request is a `BadRequest` with `Wafer probe
+        machine <id> is held by session <n>`, unless `takeOver` is `true`. A take-over closes the open session
+        (`closedAt` now, `closeReason` `TakenOver`, `closedByUserId` the user of the request) and opens the new one, in
+        one transaction, also when the old owner is the same user. Two opens at the same time are put in order: the
+        second one gets the `BadRequest` above. The DB agent checks no role: the WP agent decides who may take over.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/OpenWpAgentSessionMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/OpenWpAgentSessionReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/CloseWpAgentSession:
+    post:
+      tags:
+        - WP Agent
+      summary: Close the open session of a wafer probe machine
+      description: >-
+        Returns the closed session. `NotFound` for an unknown machine. The session must be the open session of the
+        machine; any other (unknown, closed, of another machine) is a `BadRequest` with `Session <n> is not the open
+        session of wafer probe machine <id>`. `closedByUserId` is the user of the header `svt_userId`, or `null` for a
+        request without it (the WP agent's own close after a restart).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/CloseWpAgentSessionMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/CloseWpAgentSessionReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/AddWpAgentWaferAlignment:
+    post:
+      tags:
+        - WP Agent
+      summary: Record a successful alignment of the loaded wafer
+      description: >-
+        Returns the new alignment. It belongs to the current load of the machine (see `GetWpMachineOperatingData`)
+        and records the user of the header `svt_userId` in `alignedByUserId` (`null` without the header). `NotFound`
+        for an unknown machine. A machine without a current load is a `BadRequest` with `Wafer probe machine <id> has
+        no loaded wafer with a load record: record the wafer again`.
+
+        The guard of the open session is the last check of this message, `UpdateWpMachineLoadedWafer` and
+        `UpdateWpMachineInstalledProbeCard`. Without an open session and without `sessionId`: the write passes, as
+        before. Without an open session and with a `sessionId`: `BadRequest`, `Session <n> is not the open session of
+        wafer probe machine <id>`. With an open session and without `sessionId`: `BadRequest`, `Wafer probe machine
+        <id> is held by session <n>: the change must carry its sessionId`. With an open session and another
+        `sessionId`: `BadRequest`, `Session <n> is not the open session of wafer probe machine <id>`. With an open
+        session and its `sessionId`: the write passes. Here `sessionId` is required, so only the second, the fourth
+        and the fifth case can happen. The writes of one machine (open, close, the two setup writes, this one) run one
+        at a time.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/AddWpAgentWaferAlignmentMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/AddWpAgentWaferAlignmentReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
   # ENUMS
   /svt.db-agent.request/GetAllEnums:
     post:
@@ -2094,6 +2261,10 @@ components:
               items:
                 type: string
             userRole:
+              type: array
+              items:
+                type: string
+            wpAgentSessionCloseReason:
               type: array
               items:
                 type: string
@@ -4128,6 +4299,12 @@ components:
           type: string
           nullable: true
           description: A value of the `waferMapOrientation` enum; required when loading, ignored when unloading.
+        sessionId:
+          type: number
+          nullable: true
+          description: >-
+            The open session of the WP agent that holds the machine (the guard of the open session). Absent or `null`
+            while no session is open; required while one is.
     WpMachineInstalledProbeCardUpdateDto:
       type: object
       required:
@@ -4143,6 +4320,12 @@ components:
           type: string
           nullable: true
           description: A value of the `waferMapOrientation` enum; optional, ignored when uninstalling.
+        sessionId:
+          type: number
+          nullable: true
+          description: >-
+            The open session of the WP agent that holds the machine (the guard of the open session). Absent or `null`
+            while no session is open; required while one is.
     WaferProbeProjectDto:
       type: object
       required:
@@ -4934,6 +5117,257 @@ components:
         - Developer
         - Admin
 
+    # WP AGENT :: MESSAGES
+    GetWpMachineOperatingDataMessage:
+      properties:
+        type:
+          type: string
+          default: "GetWpMachineOperatingData"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+              description: 1 to 50 characters after trimming; compared without case.
+    GetWpMachineOperatingDataReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "GetWpMachineOperatingDataReply"
+        data:
+          type: object
+          properties:
+            entity:
+              $ref: "#/components/schemas/WpMachineOperatingDataDto"
+    OpenWpAgentSessionMessage:
+      properties:
+        type:
+          type: string
+          default: "OpenWpAgentSession"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineId
+            - process
+          properties:
+            wpMachineId:
+              type: number
+            process:
+              type: string
+              description: What the owner runs, for example `Manual`. 1 to 50 characters after trimming; stored trimmed.
+            takeOver:
+              type: boolean
+              nullable: true
+              description: >-
+                `true`: close the open session of the machine (`TakenOver`) and open this one. Absent, `null` or `false`:
+                an open session refuses the request.
+    OpenWpAgentSessionReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "OpenWpAgentSessionReply"
+        data:
+          type: object
+          properties:
+            entity:
+              $ref: "#/components/schemas/WpAgentSessionDto"
+    CloseWpAgentSessionMessage:
+      properties:
+        type:
+          type: string
+          default: "CloseWpAgentSession"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineId
+            - sessionId
+            - reason
+          properties:
+            wpMachineId:
+              type: number
+            sessionId:
+              type: number
+              description: The open session of the machine.
+            reason:
+              type: string
+              description: "`TakenOver` is written by a take-over only."
+              enum:
+                - Closed
+                - AgentRestart
+    CloseWpAgentSessionReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "CloseWpAgentSessionReply"
+        data:
+          type: object
+          properties:
+            entity:
+              $ref: "#/components/schemas/WpAgentSessionDto"
+    AddWpAgentWaferAlignmentMessage:
+      properties:
+        type:
+          type: string
+          default: "AddWpAgentWaferAlignment"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineId
+            - sessionId
+            - projectName
+            - alignmentProject
+            - alignDieCol
+            - alignDieRow
+          properties:
+            wpMachineId:
+              type: number
+            sessionId:
+              type: number
+              description: The open session of the machine (the guard of the open session).
+            projectName:
+              type: string
+              minLength: 1
+              maxLength: 255
+              description: The project that was opened for the work.
+            alignmentProject:
+              type: string
+              minLength: 1
+              maxLength: 255
+              description: The project that the wafer was aligned with.
+            alignDieCol:
+              type: integer
+              format: int32
+            alignDieRow:
+              type: integer
+              format: int32
+    AddWpAgentWaferAlignmentReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "AddWpAgentWaferAlignmentReply"
+        data:
+          type: object
+          properties:
+            entity:
+              $ref: "#/components/schemas/WpAgentWaferAlignmentDto"
+    # WP AGENT :: DTO
+    WpAgentSessionDto:
+      description: A session of the WP agent that holds a wafer probe machine. It is open while `closedAt` is `null`.
+      required:
+        - id
+        - wpMachineId
+        - userId
+        - process
+        - openedAt
+        - closedAt
+        - closeReason
+        - closedByUserId
+      properties:
+        id:
+          type: number
+          description: The session id, the `sessionId` of the guarded writes.
+        wpMachineId:
+          type: number
+        userId:
+          type: number
+          description: The owner, the user who opened the session.
+        process:
+          type: string
+          description: What the owner runs, for example `Manual`.
+        openedAt:
+          type: string
+          description: ISO 8601 date-time in UTC, stamped by the database.
+        closedAt:
+          type: string
+          nullable: true
+          description: ISO 8601 date-time in UTC, stamped by the database; `null` while open.
+        closeReason:
+          allOf:
+            - $ref: "#/components/schemas/WpAgentSessionCloseReason"
+          nullable: true
+          description: "`null` while open."
+        closedByUserId:
+          type: number
+          nullable: true
+          description: >-
+            The user of the request that closed the session or took it over; `null` while open, and for a close
+            without the header.
+    WpAgentWaferAlignmentDto:
+      description: A successful alignment of the wafer of one load. A new load of the machine leaves it behind.
+      required:
+        - id
+        - wpMachineId
+        - waferLoadId
+        - projectName
+        - alignmentProject
+        - alignDieCol
+        - alignDieRow
+        - alignedAt
+        - alignedByUserId
+      properties:
+        id:
+          type: number
+        wpMachineId:
+          type: number
+        waferLoadId:
+          type: number
+          description: The load (`WaferLoadedInMachine.id`) that the alignment was made for.
+        projectName:
+          type: string
+        alignmentProject:
+          type: string
+        alignDieCol:
+          type: number
+        alignDieRow:
+          type: number
+        alignedAt:
+          type: string
+          description: ISO 8601 date-time in UTC, stamped by the database.
+        alignedByUserId:
+          type: number
+          nullable: true
+          description: The user of the request; `null` for a request without the header.
+    WpMachineOperatingDataDto:
+      description: What the WP agent keeps of a wafer probe machine in the DB, read together.
+      required:
+        - machine
+        - loadedWaferLoadId
+        - session
+        - alignment
+      properties:
+        machine:
+          $ref: "#/components/schemas/WaferProbeMachineDto"
+        loadedWaferLoadId:
+          type: number
+          nullable: true
+          description: The current load of the machine (`WaferLoadedInMachine.id`), or `null`.
+        session:
+          allOf:
+            - $ref: "#/components/schemas/WpAgentSessionDto"
+          nullable: true
+          description: The open session of the machine, or `null`.
+        alignment:
+          allOf:
+            - $ref: "#/components/schemas/WpAgentWaferAlignmentDto"
+          nullable: true
+          description: The newest alignment of the current load, or `null`.
+    # WP AGENT :: CLOSE REASON (the PostgreSQL enum `wpAgentSessionCloseReason`)
+    WpAgentSessionCloseReason:
+      type: string
+      description: >-
+        Why a session was closed: `Closed` by a close, `TakenOver` by a take-over, `AgentRestart` by the WP agent at
+        its next start.
+      enum:
+        - Closed
+        - TakenOver
+        - AgentRestart
+
     # ENUM :: DTO
     SvtEnumName:
       type: string
@@ -4963,3 +5397,4 @@ components:
         - wpVendor
         - testResultStatus
         - userRole
+        - wpAgentSessionCloseReason

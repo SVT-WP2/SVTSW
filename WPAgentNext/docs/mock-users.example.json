@@ -1,0 +1,6 @@
+{
+    "1": { "name": "Mock Admin", "role": "Admin", "isActive": true },
+    "2": { "name": "Mock Developer", "role": "Developer", "isActive": true },
+    "3": { "name": "Mock Expert", "role": "Expert", "isActive": true },
+    "4": { "name": "Mock User", "role": "User", "isActive": true }
+}
