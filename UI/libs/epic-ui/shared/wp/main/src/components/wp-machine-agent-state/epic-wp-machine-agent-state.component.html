@@ -1,0 +1,92 @@
+<mat-card appearance="outlined" class="h-100">
+    <mat-card-content>
+        <div class="d-flex justify-content-between align-items-center gap-3 mb-2">
+            <h2 class="m-0">Machine</h2>
+            <span [matTooltip]="readNowDisabledReason() ?? ''">
+                <button mat-stroked-button
+                        data-test="read-now"
+                        [disabled]="!!readNowDisabledReason()"
+                        (click)="readNow.emit()">
+                    <epic-icon name="epic-refresh" matButtonIcon/>
+                    Read now
+                </button>
+            </span>
+        </div>
+
+        <div class="epic-font-body-sm epic-color-neutral-300 mb-2" data-test="facts-age">{{ factsAge() }}</div>
+        @for (row of factRows(); track row.label) {
+            <div class="row py-1" data-test="fact">
+                <div class="col-5 epic-color-neutral-300 epic-font-body-sm">{{ row.label }}</div>
+                <div class="col-7 epic-font-label">{{ row.value }}</div>
+            </div>
+        }
+        @if (factErrors().length) {
+            <epic-alert severity="warning" class="d-block mt-2" data-test="fact-errors">
+                <epic-icon epicAlertIcon name="epic-info"/>
+                @for (error of factErrors(); track $index) {
+                    <div>{{ error }}</div>
+                }
+            </epic-alert>
+        }
+        @if (lastCopyNote(); as note) {
+            <div class="epic-font-body-sm epic-color-neutral-300 mt-2" data-test="last-copy-note">{{ note }}</div>
+        }
+
+        <mat-divider class="my-3"/>
+
+        <div class="epic-font-title-sm mb-2">Setup</div>
+        @for (row of setupRows(); track row.label) {
+            <div class="epic-wp-machine-agent__setup-row">
+                <div class="row py-1" [attr.data-test]="'setup-' + $index">
+                    <div class="col-5 epic-color-neutral-300 epic-font-body-sm">{{ row.label }}</div>
+                    <div class="col-7 epic-font-label">{{ row.value }}</div>
+                </div>
+                @if (row.change) {
+                    <span class="epic-wp-machine-agent__setup-action" [matTooltip]="row.disabledReason ?? ''">
+                        <button mat-stroked-button
+                                [attr.data-test]="'change-' + row.change"
+                                [disabled]="!!row.disabledReason"
+                                (click)="onChange(row.change)">
+                            <epic-icon name="edit" matButtonIcon/>
+                            Change
+                        </button>
+                    </span>
+                }
+            </div>
+            @if (row.disabledReason) {
+                <div class="row">
+                    <div class="col-7 offset-5 epic-font-body-sm epic-color-neutral-300" [attr.data-test]="'change-reason-' + row.change">
+                        {{ row.disabledReason }}
+                    </div>
+                </div>
+            }
+        }
+
+        <mat-divider class="my-3"/>
+
+        <div class="epic-font-title-sm mb-2">Commands</div>
+        <div class="row py-1">
+            <div class="col-5 epic-color-neutral-300 epic-font-body-sm">In progress</div>
+            <div class="col-7 epic-font-label" data-test="operation">
+                {{ operation().text }}
+                @if (operation().progress; as progress) {
+                    <div class="epic-font-body-sm epic-color-neutral-300" data-test="progress">{{ progress }}</div>
+                }
+            </div>
+        </div>
+        <div class="row py-1">
+            <div class="col-5 epic-color-neutral-300 epic-font-body-sm">Last result</div>
+            <div class="col-7 epic-font-label" data-test="last-result">
+                @if (lastResult(); as lastResult) {
+                    {{ lastResult.text }}
+                    @if (lastResult.message) {
+                        <div class="epic-font-body-sm">{{ lastResult.message }}</div>
+                    }
+                    <div class="epic-font-body-sm epic-color-neutral-300">{{ lastResult.time }}</div>
+                } @else {
+                    {{ noResultText }}
+                }
+            </div>
+        </div>
+    </mat-card-content>
+</mat-card>

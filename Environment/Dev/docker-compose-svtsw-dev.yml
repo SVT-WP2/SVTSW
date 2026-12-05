@@ -128,6 +128,94 @@ services:
   #       max-size: "50m"
   #       max-file: "5"
 
+  # WPAgentNext: the new agent of a WP machine (WPAgentNext/, the plan #425), side by side with
+  # WPAgent above. One service per machine, svt-wp-agent-next-<machine in lower case>, all of the
+  # image svt-wp-agent-next, which holds the agent and the WP tool that it runs as a child process.
+  # SVT_WP_AGENT_NEXT_MACHINE_NAME is WaferProbeMachine.name in the DB: the agent reads the address
+  # of the machine from the DB agent at every connect and keeps it nowhere, so a changed record
+  # needs no restart. A started agent never connects by itself: it connects when a person sends
+  # Initialize (the page of the machine in the UI). With SVT_WP_AGENT_NEXT_TOOL_MOCK=true the tool
+  # runs on its simulator and drives no machine.
+  # Add a machine: create its WaferProbeMachine record in the DB of this environment; copy a block,
+  # change the service, the container, the version variable (twice) and the machine name; add the
+  # version line to versions.env.example. The deploy jobs of wp-agent-next.yml and
+  # wp-agent-next-manual.yml deploy every svt-wp-agent-next-* service that is not commented out here.
+  # One agent per real machine: one service per machine name on a broker, and one agent service of
+  # a real machine on this host, in dev or in prod, never in both (two brokers: the agents do not
+  # see each other). The lock folder of the tool, mounted into every agent service of both
+  # environments, makes a second agent of the same machine refuse Initialize; an admin makes it
+  # once (Environment/README.md, "WPAgentNext"; WPAgentNext/docs/runtime-and-deployment.md).
+
+  # The simulator: drives no machine; lets people try the page of the UI on the dev server. Needs a
+  # WaferProbeMachine record named WPSIM in the dev DB (any host name and port; Environment/README.md).
+  svt-wp-agent-next-wpsim:
+    image: ghcr.io/svt-wp2/svt-wp-agent-next:${SVT_WP_AGENT_NEXT_WPSIM_VERSION:?missing - set it in versions.env}
+    container_name: svt.wp-agent-next-wpsim--dev
+    restart: unless-stopped
+    # On a stop the agent closes its session and lets the tool give the machine back: up to about 40 s
+    # (WPAgentNext/docs/runtime-and-deployment.md).
+    stop_grace_period: 45s
+    networks:
+      - svt-network--dev
+    volumes:
+      # The lock folder of the tool, shared by every agent container of the host (dev and prod).
+      - type: bind
+        source: /opt/docker/svtsw/wptool-lock
+        target: /tmp/wptool
+        bind:
+          create_host_path: false
+    environment:
+      SVT_WP_AGENT_NEXT_MACHINE_NAME: WPSIM
+      SVT_WP_AGENT_NEXT_TOOL_MOCK: "true"
+      SVT_WP_AGENT_NEXT_KAFKA_BROKER: "${SVT_KAFKA_HOST:-kafka}:${SVT_KAFKA_PORT:-9094}"
+      # PRODUCTION | STANDARD | VERBOSE | DEBUG, mapped onto Nest log levels.
+      SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY: "${SVT_WP_AGENT_NEXT_LOG_VERBOSITY:-STANDARD}"
+      # The agent reports its own version; keep it in lockstep with the image tag.
+      APP_VERSION: "${SVT_WP_AGENT_NEXT_WPSIM_VERSION}"
+      NODE_ENV: production
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # The real machine WPMIT. OFF until all of these are true: the run of #438 (the PoC) is done; the
+  # people who own the machine agree; no other agent service of WPMIT is on in the other environment
+  # (docker-compose-svtsw-prod.yml), and the old WPAgent of WPMIT (the block above, the system
+  # service on the machine's side) is stopped. While the block is in the file, a reboot of the
+  # server or `Environment :: Apply` starts the service, also without a deploy.
+  # To enable: uncomment the block and the SVT_WP_AGENT_NEXT_WPMIT_VERSION line in
+  # versions.env.example. The WPMIT record must then hold the full host name of the machine: the new
+  # agent uses hostName as it is (Environment/README.md, "Switching WPMIT from the old agent").
+  # svt-wp-agent-next-wpmit:
+  #   image: ghcr.io/svt-wp2/svt-wp-agent-next:${SVT_WP_AGENT_NEXT_WPMIT_VERSION:?missing - set it in versions.env}
+  #   container_name: svt.wp-agent-next-wpmit--dev
+  #   restart: unless-stopped
+  #   # On a stop the agent closes its session and lets the tool give the machine back: up to about 40 s
+  #   # (WPAgentNext/docs/runtime-and-deployment.md).
+  #   stop_grace_period: 45s
+  #   networks:
+  #     - svt-network--dev
+  #   volumes:
+  #     # The lock folder of the tool, shared by every agent container of the host (dev and prod).
+  #     - type: bind
+  #       source: /opt/docker/svtsw/wptool-lock
+  #       target: /tmp/wptool
+  #       bind:
+  #         create_host_path: false
+  #   environment:
+  #     SVT_WP_AGENT_NEXT_MACHINE_NAME: WPMIT
+  #     SVT_WP_AGENT_NEXT_TOOL_MOCK: "false"
+  #     SVT_WP_AGENT_NEXT_KAFKA_BROKER: "${SVT_KAFKA_HOST:-kafka}:${SVT_KAFKA_PORT:-9094}"
+  #     SVT_WP_AGENT_NEXT_LOGGER_TERM_VERBOSITY: "${SVT_WP_AGENT_NEXT_LOG_VERBOSITY:-STANDARD}"
+  #     APP_VERSION: "${SVT_WP_AGENT_NEXT_WPMIT_VERSION}"
+  #     NODE_ENV: production
+  #   logging:
+  #     driver: "json-file"
+  #     options:
+  #       max-size: "50m"
+  #       max-file: "5"
+
 # The network is created and owned by the Kafka stack
 # (docker-compose-kafka-dev.yml) - start that stack first.
 networks:

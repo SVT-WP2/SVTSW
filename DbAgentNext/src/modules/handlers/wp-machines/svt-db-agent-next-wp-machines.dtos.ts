@@ -67,9 +67,9 @@ export class SvtDbAgentNextWpMachineUpdateDto implements EpicWpMachineUpdateRequ
 
 /**
  * `UpdateWpMachineLoadedWafer` payload (`WpMachineLoadedWaferUpdateDto` of the Kafka contract): the machine,
- * the wafer to load or `null` to unload, and the orientation it is loaded with. The key may be absent on the wire;
- * the handler then answers that a load needs it (decided 2026-11-16, `docs/01-behaviour-decisions.md` §6.5). The DTO
- * of `epic/entities` lacks the machine id.
+ * the wafer to load or `null` to unload, the orientation it is loaded with, and the session the write belongs to. The
+ * key `loadedWaferOrientation` may be absent on the wire; the handler then answers that a load needs it (decided
+ * 2026-11-16, `docs/01-behaviour-decisions.md` §6.5). The DTO of `epic/entities` lacks the machine id.
  */
 export class SvtDbAgentNextWpMachineLoadedWaferDto implements EpicWpMachineUpdateLoadedWafer {
 
@@ -84,11 +84,17 @@ export class SvtDbAgentNextWpMachineLoadedWaferDto implements EpicWpMachineUpdat
     @IsString()
     loadedWaferOrientation!: string | null
 
+    /** The open session of the machine, for the guard of the open session (`docs/messages.md` §3.19). */
+    @IsOptional()
+    @IsInt()
+    sessionId?: number | null
+
 }
 
 /**
  * `UpdateWpMachineInstalledProbeCard` payload (`WpMachineInstalledProbeCardUpdateDto` of the Kafka contract):
- * the machine, the probe card to install or `null` to uninstall, and its orientation (optional).
+ * the machine, the probe card to install or `null` to uninstall, its orientation (optional), and the session the
+ * write belongs to.
  */
 export class SvtDbAgentNextWpMachineInstalledProbeCardDto implements EpicWpMachineUpdateInstalledProbeCard {
 
@@ -102,5 +108,10 @@ export class SvtDbAgentNextWpMachineInstalledProbeCardDto implements EpicWpMachi
     @IsOptional()
     @IsString()
     installedProbeCardOrientation?: string | null
+
+    /** The open session of the machine, for the guard of the open session (`docs/messages.md` §3.19). */
+    @IsOptional()
+    @IsInt()
+    sessionId?: number | null
 
 }
