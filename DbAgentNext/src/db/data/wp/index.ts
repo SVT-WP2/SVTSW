@@ -1,3 +1,6 @@
+export * from './svt-db-wp-agent-session.entity'
+export * from './svt-db-wp-agent-wafer-alignment.entity'
+export * from './svt-db-wp-agent.repository'
 export * from './svt-db-wp-machine.entity'
 export * from './svt-db-wp-machines.repository'
 export * from './svt-db-wp-probe-card-family-type.entity'

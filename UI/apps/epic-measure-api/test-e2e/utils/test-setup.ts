@@ -3,13 +3,14 @@ import { AddressInfo } from 'node:net'
 
 import { ClientKafka } from '@nestjs/microservices'
 import { NestExpressApplication } from '@nestjs/platform-express'
-import { Test } from '@nestjs/testing'
+import { Test, TestingModuleBuilder } from '@nestjs/testing'
 import { hashEpicPassword } from 'epic/core'
 import { Pool, QueryResultRow } from 'pg'
 import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 
 import { AppModule, configureEpicMeasureApiApp, connectEpicMeasureApiKafkaClients } from '../../src/app'
 import { EpicAuthLoginThrottleService, EpicAuthSvc, EpicAuthUserCacheService } from '../../src/modules/auth'
+import { EpicWpAgentStateService } from '../../src/modules/wp-agent'
 
 import { loadEpicApiE2eConfig } from './e2e-config'
 import { toPgConfig, truncateE2eDatabase } from './e2e-database'
@@ -82,10 +83,14 @@ export class TestSetup {
 
     // ── Lifecycle ───────────────────────────────────────────────
 
-    async init(): Promise<void> {
+    /**
+     * Boots the BFF. `customize` changes the module before it is compiled, as a spec needs it: shorter waits of the WP
+     * agent module (`overrideProvider(EpicWpAgentSvc.SETTINGS)`).
+     */
+    async init(customize: (builder: TestingModuleBuilder) => TestingModuleBuilder = (builder) => builder): Promise<void> {
         const config = loadEpicApiE2eConfig()
 
-        const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile()
+        const moduleFixture = await customize(Test.createTestingModule({ imports: [AppModule] })).compile()
         this.app = moduleFixture.createNestApplication<NestExpressApplication>({ logger: ['error', 'warn'] })
         configureEpicMeasureApiApp(this.app)
         await this.app.init()
@@ -104,8 +109,12 @@ export class TestSetup {
 
     async close(): Promise<void> {
         // NestJS closes the clients one after another, and each consumer waits for its in-flight fetch (up to 5 s):
-        // closed together first, the second close by app.close() is a no-op.
-        await Promise.all(this.kafkaClients.map((client) => client.close()))
+        // closed together first, with the consumer of the WP agent's state events; the second close by app.close() is
+        // a no-op.
+        await Promise.all([
+            ...this.kafkaClients.map((client) => client.close()),
+            this.app?.get(EpicWpAgentStateService).onModuleDestroy(),
+        ])
         await this.app?.close()
         await this.pool?.end()
     }
@@ -188,6 +197,16 @@ export class TestSetup {
     async loginAs(role: SvtUserRole): Promise<E2eSession> {
         const user = await this.createUser({ login: `e2e-role-${role.toLowerCase()}`, name: `E2E ${role}`, role })
         return this.login(user.login, user.password)
+    }
+
+    /** A provider of the running BFF, to look into it (the state service of the WP agent module). */
+    provider<T>(token: string | (abstract new (...args: any[]) => T)): T {
+        return this.app.get<T>(token)
+    }
+
+    /** The address of the running BFF (`http://127.0.0.1:<port>`), for a request that `fetch` cannot make (a stream). */
+    get url(): string {
+        return this.baseUrl
     }
 
     /** Every HTTP route the application serves, as `METHOD /path` (`GET /api/wafers/:waferId`), sorted. */

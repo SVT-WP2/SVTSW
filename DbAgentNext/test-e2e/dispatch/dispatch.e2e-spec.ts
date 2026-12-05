@@ -65,6 +65,10 @@ describe('Request dispatch (e2e)', () => {
             'CreateUser',
             'UpdateUser',
             'UpdateUserPassword',
+            'GetWpMachineOperatingData',
+            'OpenWpAgentSession',
+            'CloseWpAgentSession',
+            'AddWpAgentWaferAlignment',
         ]))
     })
 
