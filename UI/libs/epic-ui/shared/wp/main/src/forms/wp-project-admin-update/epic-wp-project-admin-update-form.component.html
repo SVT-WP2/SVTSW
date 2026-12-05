@@ -81,7 +81,13 @@
                 <mat-form-field class="w-100">
                     <mat-label>Alignment Die</mat-label>
                     <input [formControlName]="FormField.alignmentDie" matInput>
-                    <mat-error>Required Field</mat-error>
+                    <mat-hint>{{ Hints.alignmentDie }}</mat-hint>
+                    @if (formGroup.controls[FormField.alignmentDie].hasError('required')) {
+                        <mat-error>Required Field</mat-error>
+                    }
+                    @else if (formGroup.controls[FormField.alignmentDie].hasError('pattern')) {
+                        <mat-error>Not a die: {{ Hints.alignmentDie }}</mat-error>
+                    }
                 </mat-form-field>
             </div>
             <div class="col-md-12">
@@ -89,6 +95,14 @@
                     <mat-label>Home Die</mat-label>
                     <input [formControlName]="FormField.homeDie" matInput>
                     <mat-error>Required Field</mat-error>
+                </mat-form-field>
+            </div>
+            <div class="col-md-12">
+                <mat-form-field class="w-100">
+                    <mat-label>Alignment Project (optional)</mat-label>
+                    <input [formControlName]="FormField.alignmentProjectName" matInput>
+                    <mat-hint>{{ Hints.alignmentProjectName }}</mat-hint>
+                    <mat-error>At most {{ ALIGNMENT_PROJECT_NAME_MAX_LENGTH }} characters</mat-error>
                 </mat-form-field>
             </div>
         </div>

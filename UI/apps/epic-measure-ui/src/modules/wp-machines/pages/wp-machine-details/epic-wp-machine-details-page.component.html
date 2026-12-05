@@ -1,0 +1,79 @@
+<epic-layout-light-header-title>
+    <div class="d-flex align-items-center">
+        <epic-breadcrumbs [size]="'large'" [breadcrumbs]="breadcrumbs()"/>
+    </div>
+</epic-layout-light-header-title>
+
+@if (facade.machineProcessing().processing) {
+    <epic-loader [fillAllSection]="true"/>
+} @else if (facade.machineProcessing().processingError) {
+    <epic-content-error>
+        {{ facade.machineProcessing().processingError | epicContentErrorMessage }}
+    </epic-content-error>
+} @else if (facade.machine(); as machine) {
+    <div class="e2e-container h-100 d-flex w-100">
+        <div class="e2e-container__body p-3 overflow-auto">
+            <epic-wp-machine-agent-header class="mb-3"
+                                          [machine]="machine"
+                                          [agent]="facade.agent()"
+                                          [me]="facade.me()"
+                                          [commandsError]="facade.commandsError()"
+                                          [polling]="facade.polling()"
+                                          [lastActivity]="facade.lastActivity()"
+                                          [sending]="facade.sendingFunctions()"
+                                          (connect)="onConnect()"
+                                          (reconnect)="onReconnect()"
+                                          (disconnect)="onDisconnect()"/>
+
+            <div class="row g-3">
+                <div class="col-12 col-xl-4">
+                    <epic-wp-machine-agent-session class="h-100"
+                                                   [agent]="facade.agent()"
+                                                   [me]="facade.me()"
+                                                   [notice]="facade.sessionNotice()"
+                                                   (takeControl)="onTakeControl()"
+                                                   (release)="onRelease()"
+                                                   (takeOver)="onTakeOver()"
+                                                   (dismissNotice)="onDismissNotice()"/>
+                </div>
+                <div class="col-12 col-xl-8">
+                    <epic-wp-machine-agent-state class="h-100"
+                                                 [state]="facade.state()"
+                                                 [now]="facade.now()"
+                                                 [wafer]="facade.wafer()"
+                                                 [probeCard]="facade.probeCard()"
+                                                 [showReadNow]="'Expert' | epicHasRole"
+                                                 [readNowDisabledReason]="readNowDisabledReason()"
+                                                 [waferChangeDisabledReason]="waferChangeDisabledReason()"
+                                                 [probeCardChangeDisabledReason]="probeCardChangeDisabledReason()"
+                                                 (readNow)="onReadNow()"
+                                                 (changeWafer)="onChangeSetup('wafer')"
+                                                 (changeProbeCard)="onChangeSetup('probeCard')"/>
+                </div>
+                <div class="col-12 col-xl-7">
+                    <epic-wp-machine-agent-functions class="mb-3"
+                                                     [agent]="facade.agent()"
+                                                     [me]="facade.me()"
+                                                     [sending]="facade.sendingFunctions()"
+                                                     (run)="onRunFunction($event)"/>
+                    <!-- A raw command needs at least Expert (#464): a User gets no commands panel. -->
+                    @if ('Expert' | epicHasRole) {
+                        <epic-wp-machine-agent-commands [commands]="facade.commands()?.commands ?? null"
+                                                        [commandsLoading]="facade.commandsLoading()"
+                                                        [commandsError]="facade.commandsError()"
+                                                        [agent]="facade.agent()"
+                                                        [me]="facade.me()"
+                                                        [sending]="facade.sending()"
+                                                        (run)="onRun($event)"/>
+                    }
+                </div>
+                <div class="col-12 col-xl-5">
+                    <epic-wp-machine-agent-activity class="epic-wp-machine-agent__sticky"
+                                                    [activity]="facade.activity()"
+                                                    [state]="facade.state()"
+                                                    [me]="facade.me()"/>
+                </div>
+            </div>
+        </div>
+    </div>
+}

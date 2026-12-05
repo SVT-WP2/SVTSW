@@ -35,6 +35,7 @@ describe('Request dispatch (e2e)', () => {
             'GetAllProbeCards',
             'GetAllWaferProbeProjects',
             'CreateWaferProbeProject',
+            'UpdateWaferProbeProject',
             'GetAllEquipmentTypes',
             'CreateEquipmentType',
             'GetAllEquipment',
@@ -65,6 +66,10 @@ describe('Request dispatch (e2e)', () => {
             'CreateUser',
             'UpdateUser',
             'UpdateUserPassword',
+            'GetWpMachineOperatingData',
+            'OpenWpAgentSession',
+            'CloseWpAgentSession',
+            'AddWpAgentWaferAlignment',
         ]))
     })
 

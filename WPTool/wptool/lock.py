@@ -9,6 +9,12 @@ another computer (D20).
   `localhost` and the address of one machine are one lock (the review of #423). A name that does not resolve is kept
   as it is written. In it, every character other than a letter, a digit, `.` and `-` becomes `_` (an IPv6 address has
   `:`), and letters are made small (host names have no case, and the files of Windows have none either).
+- `WPTOOL_LOCK_DIR` names another folder, with its full path, on any system: for a computer where the tools do not
+  see one folder by themselves. A server whose agents run in containers is one: every container has its own
+  `/tmp/wptool`, so the containers mount one folder of the host there, and a tool that is started on the host itself
+  names that folder with the variable. The tool never makes a folder that the variable names, and refuses one that
+  is not there, is not a full path, or is a link (500): a wrong value would otherwise give a new, empty folder, where
+  the tool locks alone. An empty value counts as not set.
 - The folder and the file must be what they seem (the review of #423): in a folder that every user may write, another
   user could put a link in the place of a lock file, and the tool would write its process id into a file of the user
   who runs it and cut that file short. So a folder that is a symbolic link or a junction is refused, the file is
@@ -73,6 +79,22 @@ LINKED_FOLDER_TEXT = (
     "Failed to connect: the folder of the lock files {folder} is a link to another folder, so the tool writes nothing "
     "into it. An administrator can delete the link; the next Initialize makes the folder"
 )
+# The variable that names the folder of the lock files, for a computer where the tools do not see one folder by
+# themselves (see the module).
+LOCK_DIR_VARIABLE = "WPTOOL_LOCK_DIR"
+NAMED_FOLDER_NOT_FULL_TEXT = (
+    "Failed to connect: WPTOOL_LOCK_DIR names the folder of the lock files as {folder}, which is not a full path. "
+    "Give the full path, the same for every tool of this computer that uses the machine"
+)
+NAMED_FOLDER_LINKED_TEXT = (
+    "Failed to connect: the folder of the lock files {folder}, named by WPTOOL_LOCK_DIR, is a link to another folder, "
+    "so the tool writes nothing into it. Name the folder itself"
+)
+NAMED_FOLDER_MISSING_TEXT = (
+    "Failed to connect: the folder of the lock files {folder}, named by WPTOOL_LOCK_DIR, is not there, and the tool "
+    "does not make a folder that is named for it. An administrator makes it once, open to every user of this computer "
+    "(on Linux with the mode 1777)"
+)
 
 # socket.getaddrinfo, through a name that the tests can replace.
 _getaddrinfo = socket.getaddrinfo
@@ -82,10 +104,30 @@ def grant_users_command(folder: Path) -> list[str]:
     return ["icacls", str(folder), "/grant", USERS_MODIFY]
 
 
-def lock_dir() -> Path:
-    """The folder of the lock files, shared by all users of the computer."""
+def _test_lock_dir() -> Path | None:
+    """The folder of the tests (WPTOOL_TEST_LOCK_DIR, read only with WPTOOL_TESTING=1), or None."""
     if os.environ.get("WPTOOL_TESTING") == "1" and os.environ.get("WPTOOL_TEST_LOCK_DIR"):
         return Path(os.environ["WPTOOL_TEST_LOCK_DIR"])
+    return None
+
+
+def named_lock_dir() -> Path | None:
+    """The folder that WPTOOL_LOCK_DIR names, or None: not set, empty, or the folder of the tests takes its place."""
+    if _test_lock_dir() is not None:
+        return None
+    value = os.environ.get(LOCK_DIR_VARIABLE)
+    return Path(value) if value else None
+
+
+def lock_dir() -> Path:
+    """The folder of the lock files, shared by all users of the computer: the one that WPTOOL_LOCK_DIR names, else the
+    one of the system."""
+    test = _test_lock_dir()
+    if test is not None:
+        return test
+    named = named_lock_dir()
+    if named is not None:
+        return named
     if WINDOWS:
         return Path(os.environ.get("ProgramData") or r"C:\ProgramData") / "wptool"
     return Path("/tmp/wptool")
@@ -152,7 +194,10 @@ class MachineLock:
         key = machine_key(address, port)
         path = folder / lock_name(key, port)
         try:
-            _make_folder(folder)
+            if named_lock_dir() is not None:
+                _check_named_folder(folder)
+            else:
+                _make_folder(folder)
         except OSError as e:
             raise failed(f"Failed to connect: cannot make the folder of the lock files {folder}: {e.strerror or e}") from None
         try:
@@ -250,6 +295,21 @@ def _make_folder(folder: Path) -> None:
             os.chmod(folder, 0o1777)
         except OSError as e:
             log.warning("Cannot open the folder %s to every user: %s", folder, e)
+
+
+def _check_named_folder(folder: Path) -> None:
+    """The folder that WPTOOL_LOCK_DIR names: a full path, there already, and no link. The tool never makes it: with a
+    wrong value it would make a new, empty folder and lock there alone, and every other tool of the computer would
+    find the machine free. Raises `ToolError` 500 before anything is written."""
+    if not folder.is_absolute():
+        log.warning("%s names the folder of the lock files as %s, not a full path: refused", LOCK_DIR_VARIABLE, folder)
+        raise failed(NAMED_FOLDER_NOT_FULL_TEXT.format(folder=folder))
+    if os.path.islink(folder) or os.path.isjunction(folder):
+        log.warning("The folder of the lock files %s (%s) is a link: refused", folder, LOCK_DIR_VARIABLE)
+        raise failed(NAMED_FOLDER_LINKED_TEXT.format(folder=folder))
+    if not folder.is_dir():
+        log.warning("The folder of the lock files %s (%s) is not there: refused", folder, LOCK_DIR_VARIABLE)
+        raise failed(NAMED_FOLDER_MISSING_TEXT.format(folder=folder))
 
 
 # subprocess.run, through a name that the tests can replace.

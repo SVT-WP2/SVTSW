@@ -5,7 +5,8 @@
  * GENERATED on 2026-11-08 from `Dev/db-example/2026-11-08-backup_prod.dump` (`pg_restore --schema-only`), plus the
  * two dev-only types migration 1 adds (`dutEntityName`, `testResultStatus`) and the `CANCELLED` value migration 2
  * adds to `testResultStatus`. Prod and dev agree on every other value. Checked again on 2026-11-26 against the
- * catalogue of a database built by migrations 0 to 5: the same values, plus the type `userRole` of migration 5.
+ * catalogue of a database built by migrations 0 to 5: the same values, plus the type `userRole` of migration 5. On
+ * 2026-11-30 the type `wpAgentSessionCloseReason` of migration 7 was added, from the catalogue of a migrated database.
  * Regenerate rather than edit: see `docs/02-database-migration.md` §4 (a regeneration must run after the migrations).
  *
  * These are the values the entities declare for `@Enum({ nativeEnumName })`; at runtime `GetAllEnums` reads the
@@ -30,6 +31,7 @@ export type SvtDbEnumName =
     | 'waferInMachineStatus'
     | 'waferMapOrientation'
     | 'waferTech'
+    | 'wpAgentSessionCloseReason'
     | 'wpConnectionType'
     | 'wpGeneralLocation'
     | 'wpSwType'
@@ -74,6 +76,7 @@ export const SVT_DB_ENUM_VALUES: Record<SvtDbEnumName, string[]> = {
     waferInMachineStatus: ['Loaded', 'Unloaded'],
     waferMapOrientation: ['North', 'South', 'East', 'West'],
     waferTech: ['TPSCo65', 'Xfab110'],
+    wpAgentSessionCloseReason: ['Closed', 'TakenOver', 'AgentRestart'],
     wpConnectionType: ['TCPIP', 'GPIB', 'RS232', 'USB', 'Ethernet', 'Modbus', 'LAN'],
     wpGeneralLocation: [
         'CERN', 'CERN_186_R_E10', 'Prague', 'LosAlamos', 'BNL', 'RAL', 'Darsburry', 'Brunel', 'Birmingham',

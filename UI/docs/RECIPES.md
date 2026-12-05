@@ -508,3 +508,44 @@ An API call that never resolves almost always means the Kafka round trip didn't 
 the broker is up; `epic-db-agent` (or the DB agent) is running; the service calls `subscribeToResponseOf` in `onModuleInit`;
 the db-agent controller has a `case` for that `MessageType`; the `@Payload()` union includes the new
 `Message` type.
+
+## Recipe 7 — A route that talks to the WP agent
+
+The WP agent (WPAgentNext, one per wafer prober) is the BFF's second Kafka service; its module is
+`apps/epic-measure-api/src/modules/wp-agent` ([ARCHITECTURE.md §11](ARCHITECTURE.md#11-the-wp-agent)). Every message
+of the agent has a route already; a new route comes with a new message of the contract.
+
+1. **The contract first.** The message is in `../Documentation/Kafka/svt.wp-agent-next.kafka.yaml` and in
+   `SvtWpAgentNextKafka` of `../Shared/svt-ts-types/kafka/src/wp-agent-next/` (the agent's ticket adds both, and the
+   mock agent's answer). The BFF follows the contract; it never adds a message of its own.
+2. **The HTTP types** in `../Shared/svt-ts-types/main/src/wp-agent/`: the body in `requests/`
+   (`EpicWpAgent<Thing>Request`), the answer in `responses/`, in the shapes of the state (`EpicWpAgentState<Part>`).
+3. **The DTO** in `libs/epic/entities/src/wp-agent/dtos/`, `implements` the type, every member with
+   `TransformKeepPlainValue()`. A type with optional members is also paired in
+   `libs/epic/entities/src/contract/epic-api-contract-checks.models.ts`. The BFF checks the shape; the agent checks
+   the values.
+4. **The service method** in `EpicWpAgentService`: send with a wait, and give back the keys of the answer, not the
+   whole reply:
+
+   ```ts
+   async setSomething(wpMachineName: string, body: EpicWpAgentSetSomethingRequest): Promise<EpicWpAgentSetSomethingResponse> {
+       const reply = await this.send<SvtWpAgentNextKafka.SetSomethingReplyMessageData>(
+           new SvtWpAgentNextKafka.SetSomethingMessage({ wpMachineName, something: body.something }),
+           this.settings.changeWaitMs,
+       )
+       return { something: reply.something }
+   }
+   ```
+
+   `send` (through `EpicWpAgentKafkaService.request`, which uses `sendEpicKafkaRequest` and the rxjs `timeout`)
+   turns a status of the agent into its HTTP error and no reply into `503`. Never send without a wait: a machine with
+   no running agent never replies.
+5. **The route** in `EpicWpAgentMachinesController`, with `@Param('wpMachineName', EpicWpAgentMachineNamePipe)`, no
+   `@EpicRoles` (the agent checks the role), `@HttpCode(HttpStatus.OK)` on a `POST`.
+6. **Tests**: the message, its data and `svt_userId` in `epic-wp-agent.service.spec.ts` (`FakeWpAgentClient`); the
+   route in `test-e2e/wp-agent/wp-agent.e2e-spec.ts` (the fake agent answers it in `success`) and in
+   `test-e2e/routes/routes.e2e-spec.ts`.
+7. **Docs**: the table of routes in ARCHITECTURE.md §11.
+
+Try it against the mock agent: `npm run start:mock` in `../WPAgentNext` with the machine name of a record
+([mock.md](../../WPAgentNext/docs/mock.md)), next to `npm run start::db-agent` and `npm run start::api`.

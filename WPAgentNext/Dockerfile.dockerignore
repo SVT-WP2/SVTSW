@@ -1,0 +1,37 @@
+# Ignore file of WPAgentNext/Dockerfile (BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile).
+# The build context is the repository root: send WPAgentNext/ and Shared/svt-ts-types/, and of the two Python packages
+# only what `pip install` reads (pyproject.toml, README.md, the package folder), and of all of them only what the build
+# of the agent and the install of the tool read.
+*
+!WPAgentNext
+!Shared/svt-ts-types
+# The tool and the shared package: an allow-list, so that what a developer keeps in these folders (a venv, the tool's
+# log wptool.log, a config of the tool, the records of the e2e runs, which can name the real address of a prober) never
+# reaches the context, nor a layer of the image. pyproject.toml names README.md: the install fails without it.
+!Shared/svt-wp-core/pyproject.toml
+!Shared/svt-wp-core/README.md
+!Shared/svt-wp-core/svt_wp_core
+!WPTool/pyproject.toml
+!WPTool/README.md
+!WPTool/wptool
+
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/*.egg-info
+**/.env*
+**/*.log
+# A config of the tool may hold the real address of a prober (WPTool/.gitignore).
+WPTool/**/[cC]onfig-*.yaml
+WPTool/**/[cC]onfig-*.yml
+WPTool/**/[cC]onfig-*.json
+
+WPAgentNext/dist
+WPAgentNext/coverage
+WPAgentNext/docs
+WPAgentNext/test
+WPAgentNext/test-e2e
+WPAgentNext/**/*.spec.ts
+WPAgentNext/**/*.md
+Shared/svt-ts-types/**/*.md

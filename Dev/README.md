@@ -16,7 +16,7 @@ all on a shared Docker network.
 | --- | --- | --- |
 | `docker-compose.kafka-local.yml` | Kafka broker + Kafka UI. **Creates the shared `svt-network--local` network** that everything else attaches to. | **Yes - start it first.** |
 | `docker-compose.postgres.yml` | A Postgres 17 database in a container. | Optional - only if you do **not** have Postgres installed natively. |
-| `docker-compose.swtsw.yml` | The application services (`svt-db-agent`, `svt-ui`, ...), built from each team's folder. Reads its DB connection from `.env`. | Yes |
+| `docker-compose.swtsw.yml` | The application services (`svt-db-agent-next`, `svt-ui`, the WP agents, ...), built from each team's folder. Reads its DB connection from `.env`. | Yes |
 | `.env.example` | Template for the variables (DB host/password, ports). Copy to `.env`. | Yes (copy once) |
 | `docker-compose.e2e.yml` | The Kafka broker of the epic-measure-api e2e suite (localhost:9185, own compose project `svt-e2e`, no network of its own to share). See `UI/apps/epic-measure-api/test-e2e/README.md`. | Only for that suite |
 
@@ -99,7 +99,7 @@ the one you'll run yourself:
 
 ```powershell
 # Option 1 - start only the services you want (everything except the UI):
-docker compose -f docker-compose.swtsw.yml up -d --build svt-db-agent
+docker compose -f docker-compose.swtsw.yml up -d --build svt-db-agent-next
 
 # Option 2 - start everything, then stop the one you'll run locally:
 docker compose -f docker-compose.swtsw.yml up -d --build
@@ -119,6 +119,8 @@ Postgres on `localhost:5500`.
 | Postgres (container) | `postgres-db--local:5432` | `localhost:5500` |
 | Postgres (native) | `host.docker.internal:5432` | `localhost:5432` |
 | UI | `svt-ui:7575` | http://localhost:7575 |
+| DB agent (`svt-db-agent-next`) | `GET /health` on `svt-db-agent-next:7676` | - |
+| WP agents (`svt-wp-agent-next-*`) | `GET /health` on port 7686 of each | - |
 
 Containerised Postgres defaults: database `svt_sw_db`, user `postgres`, password
 `postgres` (all driven by `.env`).
@@ -157,13 +159,219 @@ The deployed brokers in [`../Environment/Dev`](../Environment/Dev) and
 hardcoded (they have no `.env` - the compose file is copied to the host on its
 own). Change the limit here and you must change it there too.
 
+## The WP agent on the simulator
+
+The whole chain of the new WP agent on one computer: the UI and its BFF, the DB agent, WPAgentNext
+([`../WPAgentNext/`](../WPAgentNext/README.md)) and the WP tool on its simulator. Nothing here drives a machine.
+How the agent runs in a container: [WPAgentNext/docs/runtime-and-deployment.md](../WPAgentNext/docs/runtime-and-deployment.md).
+
+You need Docker and Node 22 (for steps 2 and 4), and the one-time setup above (`.env` with `SVT_UI_AUTH_SECRET`). All
+commands run from `Dev/` unless a step says otherwise.
+
+**1. The broker and PostgreSQL.**
+
+```powershell
+docker compose -f docker-compose.kafka-local.yml up -d
+```
+
+```powershell
+docker compose -f docker-compose.postgres.yml up -d
+```
+
+**2. The example data.** It drops and re-creates the database `svt_sw_db` (the one of `DbAgentNext/.env.development`)
+from the dump that the script names ([db-example/README.md](db-example/README.md)): everything in that database is
+replaced. It has wafers and probe cards (probe cards cannot be created through the UI), and the machine record `WPMIT`.
+
+```powershell
+cd ..\DbAgentNext
+npm ci
+npm run db:restore
+cd ..\Dev
+```
+
+**3. The DB agent.** In a container (it applies its migrations at its start):
+
+```powershell
+docker compose -f docker-compose.swtsw.yml up -d --build svt-db-agent-next
+```
+
+Or natively, from `DbAgentNext/`: `npm start`. Not both: two DB agents on one broker both answer every request.
+
+**4. The first Admin.** The database has no user yet. Make the hash of a password of your own (it asks twice and shows
+nothing), then insert the user by hand ([Environment/README.md](../Environment/README.md#the-first-admin), "The
+first Admin", has the rules: the login in lower case, no `id`):
+
+```powershell
+cd ..\UI
+npm ci
+npm run auth:hash-password
+cd ..\Dev
+```
+
+```powershell
+docker exec -it postgres-db--local psql -U postgres -d svt_sw_db
+```
+
+```sql
+INSERT INTO main."SvtUser" ("login", "name", "role", "passwordHash") VALUES ('admin.local', 'Local Admin', 'Admin', '<the hash>');
+```
+
+The other users and the machine record `WPSIM` are made on the admin pages of the UI, in step 6.
+
+**5. The new agent**, with the tool on its simulator, for the machine name `WPSIM`:
+
+```powershell
+docker compose -f docker-compose.swtsw.yml up -d --build svt-wp-agent-next-wpsim
+```
+
+```powershell
+docker logs -f svt.wp-agent-next-wpsim
+```
+
+The log says `This instance serves WPSIM now` and `The tool runs: wp-tool ...`. Its state events are on the topic
+`svt.wp-agent-next.state` (the Kafka UI, <http://localhost:8087>), every 5 s; until the record `WPSIM` exists, the
+state says that the machine has no record. Or natively, from `WPAgentNext/`: `npm start` (machine `WPSIM`, the
+simulator; it needs Python 3.12 and the tool, see [WPAgentNext/README.md](../WPAgentNext/README.md#the-tool-on-a-laptop)).
+Not both: the second one waits as standby.
+
+**6. The BFF and the UI.**
+
+```powershell
+docker compose -f docker-compose.swtsw.yml up -d --build svt-ui
+```
+
+Open <http://localhost:7575/app> (or, natively from `UI/`, `npm run start::api` and `npm run start::ui`:
+<http://localhost:7755/app>) and log in as the first Admin. Then:
+
+- **Admin → Users → New user**: one user each with the roles `User`, `Expert` and `Developer` (made-up names; a
+  password of 8 to 128 characters).
+- **Admin → General → WP Machines → Create New**: name `WPSIM`, any serial number, host name `simulator`, port
+  `35555` (any port from 1 to 65535: the simulator connects to nothing), any location, connection type, software and
+  vendor.
+- **WPM**, then the arrow of `WPSIM`: the page of the machine (`/app/wp-machines/details/<id>`). Within 5 s it says
+  `agent online`, `SIMULATOR` and the version of the tool; **Take control**, then **Connect**.
+
+The quickest way to give the page an agent without the tool is the mock agent (no tool, no prober; it reads and
+writes nothing in the database): it serves the machine `WPMIT` of the example data (record 1), or the name and id
+of `WP_AGENT_NEXT_MOCK_MACHINE` and `WP_AGENT_NEXT_MOCK_MACHINE_ID` in `.env`. Never start it with the name of a real
+agent on this broker (A22): the two share the consumer group of that name, so one of them answers and the other waits
+as standby, and the page may show the mock while you think it shows the machine.
+
+```powershell
+docker compose -f docker-compose.swtsw.yml up -d --build svt-wp-agent-next-mock
+```
+
+**7. The test commands of the tool** (`_Wait`, `_Sim`, ...). Set `WP_AGENT_NEXT_TOOL_TESTING=true` in `.env` and
+recreate the agent (`docker compose -f docker-compose.swtsw.yml up -d svt-wp-agent-next-wpsim`); natively:
+`$env:SVT_WP_AGENT_NEXT_TOOL_TESTING = 'true'` before `npm start`. The command list then has them (role
+`Developer`). `_Wait { seconds }` is a command that takes that long (the `202` of the BFF after 20 s); `_Sim` plays
+the machine: `action` `dropConnection` (the machine is lost), `failNext` with `method` (the next call of that method
+of the SENTIO driver fails), `delay` with `method` and `seconds` (a slow machine), `restore`
+([WPTool/docs/development.md](../WPTool/docs/development.md)). For this local stack only:
+`SVT_WP_AGENT_NEXT_TOOL_TESTING` is never set in `Environment/`.
+
+**8. Values that work on the simulator**, with the example data, in this order, inside your session (Take control) as
+the `Developer`. On the page of the machine, or as messages on `svt.wp-agent-next.request`
+([the contract](../Documentation/Kafka/svt.wp-agent-next.kafka.yaml)) with the header `svt_userId`:
+
+| Step | Message or command | Values |
+|---|---|---|
+| The wafer | `SetLoadedWafer` | `waferId` 4 (`HS02695-17B4`), `orientation` `West` |
+| The probe card | `SetInstalledProbeCard` | `probeCardId` 2 (`MOSAIX_LEC`), `orientation` `West` |
+| Connect | `Initialize` | none: the agent takes the address from the record |
+| | `MoveChuckSeparation` | none |
+| Open the project | `OpenProject` | `projectName` `ER2_MOSAIX_Vertical_V0_NotchW_ArrowW` (the agent adds the two orientations of the record: West fits `NotchW_ArrowW`) |
+| Align | `InitProbing` | `projectName` `ER2_MOSAIX_Vertical_V0_NotchW_ArrowW`, `alignmentProject` `ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW` |
+| A die | `MoveChuckRowColumn` | `label` `SEG1` with `projectName` `ER2_MOSAIX_Vertical_V0_NotchW_ArrowW` (col 0, row 1), or `col` 0, `row` -1 |
+| | `RunPTPA`, `MoveChuckWide`, `MoveChuckContact`, `MoveChuckSeparation` | none |
+
+A project whose name does not fit the orientations (`..._NotchE_ArrowE` with `West`) is refused with `400 Wafer
+orientation mismatch: ...` before anything moves. A move to a die is refused until `InitProbing` aligned the wafer.
+
+**9. Ending the tool process** (a crash of the tool: the agent starts it again within a second and says so; the
+machine counts as not connected, and a person connects again):
+
+```powershell
+docker exec svt.wp-agent-next-wpsim pkill -KILL -f "wptool serve"
+```
+
+```powershell
+docker exec svt.wp-agent-next-wpsim ps -eo pid,ppid,pgid,user,args
+```
+
+With the agent of `npm start` on Windows, end the tool's `python.exe`:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object CommandLine -match 'wptool serve' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+**The stop.** `docker compose -f docker-compose.swtsw.yml stop svt-wp-agent-next-wpsim` gives the agent 45 s: it
+closes the open session (`AgentRestart`), lets the tool give the machine back and ends it (`The tool ended (exit code
+0)` in `docker logs`). On the simulator this takes about 10 s. A container started by hand is stopped with
+`docker stop -t 45 <container>`.
+
+## The WP agent with a real machine
+
+For the PoC run ([#438](https://github.com/SVT-WP2/SVTSW/issues/438)): the same chain on a computer that reaches the
+prober, with the tool connected to the real machine (`SVT_WP_AGENT_NEXT_TOOL_MOCK=false`). Nothing is deployed, and no
+shared environment changes: the records of dev and prod stay as the old agent needs them.
+
+1. **One agent per machine.** Stop every other program that drives the machine first: the old WPAgent (its system
+   service and every listener), an agent of the machine on the servers, and on this broker the mock if it serves the
+   same name (`docker compose -f docker-compose.swtsw.yml stop svt-wp-agent-next-mock`). The agent's check for the old
+   WPAgent sees the heartbeats of this broker only.
+2. **The record, in the local database only.** On the admin page of the local UI (Admin → General → WP Machines),
+   give the machine record (for example `WPMIT` of the example data) the real host name and port of the prober. The
+   agent uses `hostName` exactly as the record has it: the old system service adds a prefix to the value of its
+   record, the new agent does not, so the record holds the full host name. Type the real host name into the local
+   database only: never into a file, a ticket, a commit, a log or a screenshot that you post (the repository is
+   public; write `192.0.2.10` instead).
+3. **The name must resolve, and the machine must answer, where the agent runs.** Check from this computer, without the
+   tool and without sending anything to SENTIO (a TCP connect that is closed at once, as the tool's own check):
+
+   ```powershell
+   Test-NetConnection -ComputerName <host name> -Port <port>
+   ```
+
+   `TcpTestSucceeded : True` is the answer. Without PowerShell: `nc -z -w 2 <host name> <port>`.
+4. **The agent** of that machine (the name of its record in `WP_AGENT_NEXT_MACHINE` of `.env`, default `WPMIT`):
+
+   ```powershell
+   docker compose -f docker-compose.swtsw.yml up -d --build svt-wp-agent-next-machine
+   ```
+
+   Then the same checks from inside its container (the container resolves names through Docker; a VPN of this
+   computer may not reach it):
+
+   ```powershell
+   docker exec svt.wp-agent-next-machine getent hosts <host name>
+   ```
+
+   ```powershell
+   docker exec svt.wp-agent-next-machine python3 -c "import socket; socket.create_connection(('<host name>', <port>), timeout=2).close(); print('the machine answers')"
+   ```
+
+   If the computer reaches the machine and the container does not, run the agent natively instead, from
+   `WPAgentNext/` (Python 3.12 and the tool installed, [WPAgentNext/README.md](../WPAgentNext/README.md#the-tool-on-a-laptop)):
+
+   ```powershell
+   $env:SVT_WP_AGENT_NEXT_MACHINE_NAME = 'WPMIT'; $env:SVT_WP_AGENT_NEXT_TOOL_MOCK = 'false'; npm start
+   ```
+
+   `SVT_WP_AGENT_NEXT_TOOL_TESTING` stays off with a real machine.
+5. **The page** of that machine: Take control, Connect (`Initialize` reads the record and connects to it), and the
+   steps of step 8 above with the projects and dies of the run.
+6. **At the end**: Release, then stop the agent so that the tool gives the machine back:
+   `docker compose -f docker-compose.swtsw.yml stop svt-wp-agent-next-machine` (or Ctrl+C of `npm start`). Then the
+   old WPAgent may run again.
+
 ## Stopping & cleanup
 
 Tear down in reverse order (apps and DB first, Kafka last, since Kafka owns the
 network):
 
 ```powershell
-docker compose -f docker-compose.swtsw.yml down
+docker compose -f docker-compose.swtsw.yml --profile mock --profile real-machine down
 docker compose -f docker-compose.postgres.yml down
 docker compose -f docker-compose.kafka-local.yml down
 
@@ -171,9 +379,14 @@ docker compose -f docker-compose.kafka-local.yml down
 docker compose -f docker-compose.kafka-local.yml down -v
 ```
 
+The two `--profile` options make `down` remove the containers of the mock and of the real-machine agent too: a plain
+`down` leaves the container of a service that is behind a profile. `down` stops each agent with its 45 s, so the tool
+gives the machine back.
+
 ## Adding your service to the stack
 
 Each team adds its service to `docker-compose.swtsw.yml` following the existing
 pattern: a `build.context` pointing at your folder (e.g. `../WPAgent`), attachment
-to `svt-network--local`, and the env vars your service needs. `svt-db-agent`,
-`svt-ui`, and `wp-agent` are wired up today.
+to `svt-network--local`, and the env vars your service needs. `svt-db-agent-next`,
+`svt-ui`, `wp-agent` (the old WPAgent) and the services of WPAgentNext are wired up
+today. The C++ DB agent (`DbAgent/`, frozen) is not started here any more.

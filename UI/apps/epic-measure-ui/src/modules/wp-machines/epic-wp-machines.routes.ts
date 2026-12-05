@@ -1,12 +1,16 @@
 import { Routes } from '@angular/router'
 
-import { EpicWpMachinesListPageComponent } from './pages'
+import { EpicWpMachineDetailsPageComponent, EpicWpMachinesListPageComponent } from './pages'
 
 
 export const routes: Routes = [
     {
         path: 'list',
         component: EpicWpMachinesListPageComponent,
+    },
+    {
+        path: 'details/:wpMachineId',
+        component: EpicWpMachineDetailsPageComponent,
     },
     {
         path: '',

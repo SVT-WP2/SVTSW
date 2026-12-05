@@ -1,0 +1,636 @@
+{
+  "tool": "wp-tool",
+  "version": "0.1.0",
+  "contract": "0.1",
+  "commands": [
+    {
+      "name": "AlignWafer",
+      "summary": "Align the wafer on a die (SENTIO steps to the die, then aligns)",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "align_die_col": {
+          "type": "integer",
+          "required": true,
+          "description": "the column of the die to align on"
+        },
+        "align_die_row": {
+          "type": "integer",
+          "required": true,
+          "description": "the row of the die to align on"
+        },
+        "subsite": {
+          "type": "integer",
+          "required": false,
+          "default": 0
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": true,
+      "needsConnection": true
+    },
+    {
+      "name": "AutoFocus",
+      "summary": "Auto focus at the current position (reports the focus height)",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "DisableOvertravel",
+      "summary": "Set the overtravel gap to 0, as WPAgent does it: the overtravel stays switched ON (with a gap of 0), it is not switched off",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "Disconnect",
+      "summary": "Give the machine back and close the connection (the tool keeps running)",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": false
+    },
+    {
+      "name": "FindHome",
+      "summary": "Find the home position with the vision (reports X, Y and the contact height before and after)",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": true,
+      "needsConnection": true
+    },
+    {
+      "name": "GetChuckPosition",
+      "summary": "The Z position hint of the chuck, as SENTIO reports it (In Separation, In Contact, ...)",
+      "level": "Developer",
+      "changesMachine": false,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "GetChuckXY",
+      "summary": "The X and Y position of the chuck in µm, as SENTIO reports it (Zero reference)",
+      "level": "Developer",
+      "changesMachine": false,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "InitProbing",
+      "summary": "Prepare the probing: separation, open the project, off-axis area, center, auto focus, align the wafer (on the alignment project), find home",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "projectName": {
+          "type": "string",
+          "required": true,
+          "description": "the project of the measurement"
+        },
+        "alignmentProject": {
+          "type": "string",
+          "required": true,
+          "description": "the project to align with (the same name when the project aligns on itself)"
+        },
+        "align_die_col": {
+          "type": "integer",
+          "required": false,
+          "default": -1,
+          "description": "the column of the die to align on"
+        },
+        "align_die_row": {
+          "type": "integer",
+          "required": false,
+          "default": 1,
+          "description": "the row of the die to align on"
+        },
+        "waferOrientation": {
+          "type": "string",
+          "required": false,
+          "choices": [
+            "North",
+            "East",
+            "South",
+            "West"
+          ],
+          "ignoreCase": true,
+          "description": "the orientation of the mounted wafer; with the other one, the project name must fit it (the orientation check)"
+        },
+        "probeCardOrientation": {
+          "type": "string",
+          "required": false,
+          "choices": [
+            "North",
+            "East",
+            "South",
+            "West"
+          ],
+          "ignoreCase": true,
+          "description": "the orientation of the mounted probe card; with the other one, the project name must fit it (the orientation check)"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": true,
+      "needsConnection": true
+    },
+    {
+      "name": "Initialize",
+      "summary": "Connect to the machine: the parameters, else the config machine (with --mock: the simulator)",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "address": {
+          "type": "string",
+          "required": false,
+          "description": "where SENTIO listens; default: machine.address of the config"
+        },
+        "port": {
+          "type": "integer",
+          "required": false,
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "default: machine.port of the config"
+        },
+        "force": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "connect again also when connected (a restarted machine)"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": false
+    },
+    {
+      "name": "LocalMode",
+      "summary": "Give the machine back to SENTIO's own screen (local mode), and read the machine facts",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckBottomLeft",
+      "summary": "Move the chuck by the fixed offset of WPAgent: x=+15 µm, y=+10 µm, Relative",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckBottomRight",
+      "summary": "Move the chuck by the fixed offset of WPAgent: x=-15 µm, y=+10 µm, Relative",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckCenter",
+      "summary": "Move the chuck to the center",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckContact",
+      "summary": "Move the chuck up to contact; only in the probing area (the contact check: run MoveChuckWide first)",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckHome",
+      "summary": "Move the chuck to its home position",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckOffAxis",
+      "summary": "Move the chuck to the off-axis area (the camera side, where the probes cannot touch the wafer)",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckRowColumn",
+      "summary": "Move to a die: col and row, or a die label with projectName (the off-axis area first). The precise mode of WPAgent is not in the tool yet (step 2)",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "col": {
+          "type": "integer",
+          "required": false,
+          "description": "the column of the die (with row)"
+        },
+        "row": {
+          "type": "integer",
+          "required": false,
+          "description": "the row of the die (with col)"
+        },
+        "label": {
+          "type": "string",
+          "required": false,
+          "description": "a die label, alias or SVT serial number (with projectName), instead of col and row"
+        },
+        "projectName": {
+          "type": "string",
+          "required": false,
+          "description": "the project whose die map turns the label into col and row (its wafer type: the part before the first '_'); it must be the project that SENTIO has open"
+        },
+        "subsite": {
+          "type": "integer",
+          "required": false,
+          "default": 0,
+          "description": "kept in the reply; not sent to the machine (as WPAgent)"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckSafePosition",
+      "summary": "Move the chuck to WPAgent's safe position: the off-axis area, then x=37500, y=160000 µm from the center (off the wafer), then z=10377.7 µm (Zero reference)",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckSeparation",
+      "summary": "Move the chuck down to separation",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckTopLeft",
+      "summary": "Move the chuck by the fixed offset of WPAgent: x=+15 µm, y=-10 µm, Relative",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckTopRight",
+      "summary": "Move the chuck by the fixed offset of WPAgent: x=-15 µm, y=-10 µm, Relative",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckWide",
+      "summary": "Move the chuck to the probing area (under the probes), at separation",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckXY",
+      "summary": "Move the chuck in X and Y (µm): Zero sets the position, Relative adds to it, Center is the center plus (x, y)",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "x": {
+          "type": "number",
+          "required": true,
+          "description": "µm"
+        },
+        "y": {
+          "type": "number",
+          "required": true,
+          "description": "µm"
+        },
+        "position": {
+          "type": "string",
+          "required": true,
+          "choices": [
+            "Zero",
+            "Relative",
+            "Center"
+          ],
+          "description": "the reference of x and y"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckXYPrecise",
+      "summary": "Move the chuck in X and Y, then read and correct until the position is within precision_um (the closed loop of WPAgent); Center is one plain move",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "x": {
+          "type": "number",
+          "required": true,
+          "description": "µm: the move (Relative) or the position (Zero, Center)"
+        },
+        "y": {
+          "type": "number",
+          "required": true,
+          "description": "µm: the move (Relative) or the position (Zero, Center)"
+        },
+        "position": {
+          "type": "string",
+          "required": false,
+          "default": "Relative",
+          "choices": [
+            "Relative",
+            "Zero",
+            "Center"
+          ],
+          "description": "the reference of x and y"
+        },
+        "abs_target_x": {
+          "type": "number",
+          "required": false,
+          "description": "µm, Zero reference: an absolute target, with abs_target_y; only with Relative"
+        },
+        "abs_target_y": {
+          "type": "number",
+          "required": false,
+          "description": "µm, Zero reference: an absolute target, with abs_target_x; only with Relative"
+        },
+        "precision_um": {
+          "type": "number",
+          "required": false,
+          "default": 1.0,
+          "description": "the error allowed on each axis, in µm (at least 0.10 is used)"
+        },
+        "max_iterations": {
+          "type": "integer",
+          "required": false,
+          "default": 3,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "the most corrections after the first move"
+        },
+        "correction_settle_s": {
+          "type": "number",
+          "required": false,
+          "default": 0.2,
+          "minimum": 0,
+          "maximum": 10.0,
+          "description": "the wait after each correction, in s"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "MoveChuckZ",
+      "summary": "Move the chuck to the height z (µm, Zero reference); the separation check first: only from In Separation, or from In Default in the off-axis area (OffAxisCamera)",
+      "level": "Developer",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "z": {
+          "type": "number",
+          "required": true,
+          "description": "µm, Zero reference: the height to move to, not a step"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "OpenProject",
+      "summary": "Open a SENTIO project (SENTIO restores its heights); with both orientations, the orientation check first",
+      "level": "User",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "projectName": {
+          "type": "string",
+          "required": true,
+          "description": "the name of the SENTIO project"
+        },
+        "waferOrientation": {
+          "type": "string",
+          "required": false,
+          "choices": [
+            "North",
+            "East",
+            "South",
+            "West"
+          ],
+          "ignoreCase": true,
+          "description": "the orientation of the mounted wafer; with the other one, the project name must fit it (the orientation check)"
+        },
+        "probeCardOrientation": {
+          "type": "string",
+          "required": false,
+          "choices": [
+            "North",
+            "East",
+            "South",
+            "West"
+          ],
+          "ignoreCase": true,
+          "description": "the orientation of the mounted probe card; with the other one, the project name must fit it (the orientation check)"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "RunPTPA",
+      "summary": "Run PTPA (probe tip to pad alignment; minutes); reports X, Y and the contact height before and after",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {},
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": true,
+      "needsConnection": true
+    },
+    {
+      "name": "SetChuckOvertravel",
+      "summary": "Switch the overtravel on and set its gap (µm past the contact height) for every chuck site",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "overtravelGap": {
+          "type": "number",
+          "required": true,
+          "description": "µm (the overdrive of the Kafka contract is wrong)"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "SetContactHeight",
+      "summary": "Set the contact height of the wafer site (µm); SENTIO keeps the separation and overtravel gaps and does not move the chuck. Not in the off-axis area",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "contactHeight": {
+          "type": "number",
+          "required": true,
+          "description": "µm, above 0; required: the tool does not remember the height of an earlier OpenProject"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "SetPTPA",
+      "summary": "Switch PTPA (probe tip to pad alignment) on or off",
+      "level": "Expert",
+      "changesMachine": true,
+      "context": [],
+      "params": {
+        "enable": {
+          "type": "boolean",
+          "required": true,
+          "description": "true: on, false: off"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": true,
+      "long": false,
+      "needsConnection": true
+    },
+    {
+      "name": "ShowStatus",
+      "summary": "Show the tool and its connection to the machine",
+      "level": "User",
+      "changesMachine": false,
+      "context": [],
+      "params": {
+        "facts": {
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "description": "false: only check that the connection is alive, which sends nothing to SENTIO (no facts, SENTIO stays in local mode)"
+        }
+      },
+      "kind": "MACHINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": false
+    },
+    {
+      "name": "Shutdown",
+      "summary": "Give the machine back, close the connection and end the tool",
+      "level": "User",
+      "changesMachine": false,
+      "context": [],
+      "params": {},
+      "kind": "OFFLINE",
+      "movesChuck": false,
+      "long": false,
+      "needsConnection": false
+    }
+  ]
+}

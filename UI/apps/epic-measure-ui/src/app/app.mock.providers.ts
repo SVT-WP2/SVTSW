@@ -18,6 +18,8 @@ import {
     EpicWafersApiClient,
     EpicWaferTestsApiClient,
     EpicWaferTypesApiClient,
+    EpicWpAgentApiClient,
+    EpicWpAgentEventsClient,
     EpicWpMachinesApiClient,
     EpicWpProbeCardsApiClient,
     EpicWpProjectsApiClient,
@@ -39,6 +41,8 @@ import {
     EpicUsersApiClientMock,
     EpicWafersApiClientMock,
     EpicWaferTypesApiClientMock,
+    EpicWpAgentApiClientMock,
+    EpicWpAgentEventsClientMock,
     EpicWpMachinesApiClientMock,
     EpicWpProbeCardsApiClientMock,
     EpicWpProjectsApiClientMock,
@@ -84,6 +88,14 @@ export function provideMockData(): Provider[] {
         {
             provide: EpicWpProjectsApiClient,
             useClass: EpicWpProjectsApiClientMock,
+        },
+        {
+            provide: EpicWpAgentApiClient,
+            useClass: EpicWpAgentApiClientMock,
+        },
+        {
+            provide: EpicWpAgentEventsClient,
+            useClass: EpicWpAgentEventsClientMock,
         },
         {
             provide: EpicEnumsApiClient,

@@ -11,7 +11,9 @@ import { SvtDbWpMachineEntity } from './svt-db-wp-machine.entity'
 /**
  * `main."WaferProbeProject"`: a prober project (machine + wafer type + alignment), with the local-to-global
  * die map as `json`. The contract sends and receives `local2GlobalMap` as a JSON **string** (R-7); the
- * database column is nullable, the contract makes every field required.
+ * database column is nullable, the contract makes every field required. `alignmentDie` is a die `col,row` when the agent
+ * wrote it (migration 8, #461); an older row keeps its free text or `NULL`, and the contract marks it nullable in the
+ * reply. `alignmentProjectName` is `NULL` when not set.
  */
 @Entity({ tableName: 'WaferProbeProject' })
 export class SvtDbWpProjectEntity {
@@ -54,10 +56,14 @@ export class SvtDbWpProjectEntity {
     @Property({ type: 'string', length: 100, nullable: true })
     homeDie!: string | null
 
+    /** The SENTIO project that is open while the wafer is aligned (migration 8); `NULL`: not set. */
+    @Property({ type: 'string', length: 100, nullable: true })
+    alignmentProjectName!: string | null
+
     /** The stored text of the `json` column, returned byte for byte. */
     @Property({ type: SvtDbJsonTextType, columnType: 'json', nullable: true })
     local2GlobalMap!: string | null;
 
-    [OptionalProps]?: 'id' | 'asicFamilyType' | 'orientation' | 'alignmentDie' | 'homeDie' | 'local2GlobalMap'
+    [OptionalProps]?: 'id' | 'asicFamilyType' | 'orientation' | 'alignmentDie' | 'homeDie' | 'alignmentProjectName' | 'local2GlobalMap'
 
 }

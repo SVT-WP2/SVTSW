@@ -29,6 +29,49 @@ This is UI for EpicMeasure project. Project represents **2 services**: front-end
 > **_NOTE:_**  
 > Kafka broker should be running before yuo start project (BE side).
 
+## Git hook (pre-commit)
+
+The one Git hook of the repository is [`.husky/pre-commit`](.husky/pre-commit). `npm install` or `npm ci` in `UI/`
+sets it up: the `prepare` script runs husky, which sets `core.hooksPath` to `./UI/.husky/_` in `.git/config` and
+writes `.husky/_/`. That folder is not tracked. Its stub `_/pre-commit` runs `.husky/pre-commit`.
+
+On a commit, the hook runs the lint-staged of each folder below that has staged files, in that folder, with the
+folder's own ESLint config and `node_modules`:
+
+| Staged files (added, copied, modified, renamed) | lint-staged of |
+|---|---|
+| `*.ts`, `*.scss` under `UI/` or `Shared/` | `UI/` (its `.lintstagedrc` also lints `../Shared/**/*.ts`) |
+| `*.ts` under `DbAgentNext/` | `DbAgentNext/` |
+| `*.ts` under `WPAgentNext/` | `WPAgentNext/` |
+
+A lint error blocks the commit. So do staged files of a folder that has no `node_modules`: run `npm ci` in that
+folder first. The patterns are in the hook; keep them in step with the folders' `.lintstagedrc`.
+
+The hook lints the checkout that is being committed. It takes that checkout from git (git starts a hook at the top
+of the work tree being committed), never from the path of the hook file. When `core.hooksPath` points into another
+checkout, the hook hands over to the `UI/.husky/pre-commit` of the checkout being committed, so each branch commits
+with its own version of the hook.
+
+### In a git worktree (Claude Code sessions too)
+
+`UI/.husky/_` is not tracked, so a new worktree has none. Which hook git runs there depends on `core.hooksPath`:
+
+- **A worktree with its own `core.hooksPath`** in `.git/worktrees/<name>/config.worktree`. Every Claude Code
+  worktree has one: the main checkout's absolute `UI\.husky\_`. `git worktree add` copies it from the worktree it
+  runs in. Git runs the main checkout's copy of the hook, which hands over to the worktree's own copy.
+  - The worktree needs `npm ci` in each of `UI/`, `DbAgentNext/` and `WPAgentNext/` whose files it commits.
+  - The main checkout needs `npm ci` in `UI/` (for `UI/.husky/_`) and a branch with this version of the hook.
+    An older copy `cd`s into the main checkout and runs lint-staged there: it fails with "lint-staged failed due
+    to a git error", or it lints and changes files of the main checkout.
+- **A worktree without one**, for example made by `git worktree add` in the main checkout. Git looks for
+  `./UI/.husky/_` in the worktree itself. Until `npm ci` has run in the worktree's `UI/`, there is none, and git
+  commits **without any check**, silently. Run `npm ci` in its `UI/` first.
+
+While the main checkout is on a branch with an older hook, a worktree can run its own hook: run `npm ci` in its
+`UI/`, then either `git config --worktree --unset core.hooksPath` in the worktree (from then on), or
+`git -c core.hooksPath=<worktree>/UI/.husky/_ commit ...` (one commit). Never skip the hook with `--no-verify` or
+`core.hooksPath=/dev/null`.
+
 ## How To Build the app
 
 - `npm install`

@@ -227,9 +227,10 @@ export class EpicDbAgentWafersController {
                     )
             case SvtDbAgentKafkaWpProjects.MessageType.CreateWpProject:
                 return this.epicDbAgentWpProjectsService.create(message.data.create)
-                    .pipe(
-                        map(entity => JSON.stringify(new SvtDbAgentKafkaWpProjects.CreateWpProjectReplyMessage({ entity }))),
-                    )
+                    .pipe(map(reply => JSON.stringify(reply)))
+            case SvtDbAgentKafkaWpProjects.MessageType.UpdateWpProject:
+                return this.epicDbAgentWpProjectsService.update(message.data.id, message.data.update)
+                    .pipe(map(reply => JSON.stringify(reply)))
             // EQUIPMENT TYPES
             case SvtDbAgentKafkaEquipmentTypes.MessageType.GetAllEquipmentTypes:
                 return this.epicDbAgentEquipmentTypesService.getAll()

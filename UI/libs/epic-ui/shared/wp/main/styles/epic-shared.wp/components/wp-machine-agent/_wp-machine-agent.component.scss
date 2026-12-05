@@ -1,0 +1,103 @@
+@import 'vars';
+
+
+// The marks and the texts of the page of one WP machine (header, session, state, functions, commands, activity).
+.epic-wp-machine-agent {
+    &__command,
+    &__activity {
+        border-bottom: 1px solid $color-neutral-50;
+
+        &:last-child {
+            border-bottom: 0;
+        }
+    }
+
+    &__command-text {
+        min-width: 0;
+    }
+
+    &__command-actions {
+        flex-shrink: 0;
+        max-width: 40%;
+    }
+
+    // The fields of "To a die" of the functions panel, in one line with the button.
+    &__die-number {
+        width: 96px;
+    }
+
+    &__die-label {
+        width: 200px;
+    }
+
+    // A setup row of the state panel: its Change button at the right end, so that the values stay in the column of the facts.
+    &__setup-row {
+        align-items: center;
+        display: flex;
+        min-height: 40px;
+        position: relative;
+
+        > .row {
+            flex: 1 1 auto;
+        }
+    }
+
+    &__setup-action {
+        position: absolute;
+        right: 0;
+        top: 50%;
+        transform: translateY(-50%);
+    }
+
+    // The activity stays in sight while the long list of commands beside it scrolls.
+    &__sticky {
+        max-height: calc(100vh - 96px);
+        overflow-y: auto;
+        position: sticky;
+        top: 0;
+    }
+
+    &__json {
+        background: $color-neutral-50;
+        border-radius: 4px;
+        font-size: 12px;
+        max-height: 320px;
+        overflow: auto;
+        padding: 8px;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
+
+    &__mark--success {
+        background: $color-success-50;
+        color: $color-success-300;
+    }
+
+    &__mark--error {
+        background: $color-error-50;
+        color: $color-error-300;
+    }
+
+    &__mark--warning {
+        background: $color-warning-50;
+        color: $color-warning-300;
+        font-weight: 600;
+    }
+
+    &__mark--info {
+        background: $color-info-50;
+        color: $color-info-300;
+    }
+
+    &__text--success {
+        color: $color-success-300;
+    }
+
+    &__text--error {
+        color: $color-error-300;
+    }
+
+    &__text--warning {
+        color: $color-warning-300;
+    }
+}

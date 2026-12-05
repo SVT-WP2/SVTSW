@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { IsNumber, IsString } from 'class-validator'
-import { EpicWpProjectCreateRequest } from 'svt-ts-types'
+import { IsNumber, IsOptional, IsString, Matches } from 'class-validator'
+import { EPIC_WP_DIE_PATTERN, EPIC_WP_DIE_RULE_TEXT, EpicWpProjectCreateRequest } from 'svt-ts-types'
 
 
 export class EpicWpProjectCreateDto implements EpicWpProjectCreateRequest {
@@ -26,12 +26,23 @@ export class EpicWpProjectCreateDto implements EpicWpProjectCreateRequest {
     orientation: string
 
     @IsString()
-    @ApiProperty({ type: 'string' })
+    @Matches(EPIC_WP_DIE_PATTERN, { message: `$property ${EPIC_WP_DIE_RULE_TEXT}` })
+    @ApiProperty({ type: 'string', example: '-1,1', description: 'A die: col,row, two integers' })
     alignmentDie: string
 
     @IsString()
     @ApiProperty({ type: 'string' })
     homeDie: string
+
+    @IsOptional()
+    @IsString()
+    @ApiProperty({
+        type: 'string',
+        nullable: true,
+        required: false,
+        description: 'The SENTIO project that is open while the wafer is aligned. Absent, null or blank: not set.',
+    })
+    alignmentProjectName?: string | null
 
     @IsString()
     @ApiProperty({ type: 'string', description: 'Stringified JSON' })

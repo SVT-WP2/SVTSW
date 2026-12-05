@@ -1,0 +1,68 @@
+<mat-card appearance="outlined" class="h-100">
+    <mat-card-content>
+        <h2 class="mb-2">Commands</h2>
+
+        @if (note(); as note) {
+            <epic-alert severity="neutral" class="d-block" data-test="commands-note">
+                <epic-icon epicAlertIcon name="epic-info"/>
+                {{ note }}
+            </epic-alert>
+        }
+
+        @for (group of groups(); track group.name) {
+            <div class="epic-font-title-sm mt-3 mb-1" [attr.data-test]="'group-' + group.name">{{ group.name }}</div>
+            @for (row of group.rows; track row.command.name) {
+                <div class="epic-wp-machine-agent__command py-2" [attr.data-test]="'command-' + row.command.name">
+                    <div class="d-flex align-items-start justify-content-between gap-2">
+                        <div class="flex-grow-1 epic-wp-machine-agent__command-text">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="epic-font-label" data-test="command-name">{{ row.command.name }}</span>
+                                @for (mark of row.marks; track mark.key) {
+                                    <epic-label [attr.data-test]="'mark-' + mark.key" [class]="'epic-wp-machine-agent__mark--' + mark.severity">
+                                        {{ mark.text }}
+                                    </epic-label>
+                                }
+                            </div>
+                            <div class="epic-font-body-sm epic-color-neutral-300" data-test="command-summary">{{ row.command.summary }}</div>
+                            @if (row.disabledReason; as reason) {
+                                <div class="epic-font-body-sm epic-wp-machine-agent__text--error" data-test="command-reason">{{ reason }}</div>
+                            }
+                        </div>
+                        <div class="d-flex flex-column align-items-end gap-1 epic-wp-machine-agent__command-actions">
+                            <span [matTooltip]="row.disabledReason ?? ''">
+                                <button mat-stroked-button
+                                        data-test="command-run"
+                                        [disabled]="!!row.disabledReason || sending().has(row.command.name)"
+                                        (click)="onRun(row)">
+                                    <epic-icon [name]="row.hasParams ? (isOpen(row.command.name) ? 'expand_less' : 'tune') : 'play_arrow'" matButtonIcon/>
+                                    @if (sending().has(row.command.name)) {
+                                        Sending …
+                                    } @else if (row.hasParams) {
+                                        Run …
+                                    } @else {
+                                        Run
+                                    }
+                                </button>
+                            </span>
+                            @for (warning of row.warnings; track $index) {
+                                <div class="epic-font-body-sm epic-wp-machine-agent__text--warning text-end" data-test="command-hint">
+                                    {{ warning }}
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    @if (row.hasParams && isOpen(row.command.name)) {
+                        @let form = formOf(row.command);
+                        <epic-wp-machine-agent-command-form [command]="row.command.name"
+                                                            [fields]="form.fields"
+                                                            [form]="form.group"
+                                                            [disabledReason]="row.disabledReason"
+                                                            [busy]="sending().has(row.command.name)"
+                                                            (run)="onSubmit(row, $event)"
+                                                            (closed)="toggle(row.command.name)"/>
+                    }
+                </div>
+            }
+        }
+    </mat-card-content>
+</mat-card>

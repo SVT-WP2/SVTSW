@@ -48,7 +48,9 @@ the DB agent (`GetAll<…>`, `Create<…>`) and, after the slash, the type of
 | **Orientation** | How a wafer or a probe card is turned in the machine: north, south, east, west. | | enum `waferMapOrientation` | fields `loadedWaferOrientation`, `installedProbeCardOrientation`, `orientation` |
 | **Load, unload** | To put a wafer on a machine, to take it off. | | `WaferLoadedInMachine`; enum `waferInMachineStatus` | `UpdateWpMachineLoadedWafer` |
 | **Install** | To mount a probe card on a machine. | | `ProbeCardInstalledInMachine` | `UpdateWpMachineInstalledProbeCard` |
-| **Alignment die**, **home die** | The two reference dies of a project. | | `WaferProbeProject.alignmentDie`, `.homeDie` | fields `alignmentDie`, `homeDie` |
+| **Alignment die** | The die that a wafer is aligned on, for a project: two integers written `col,row`, for example `-1,1`. | align die | `WaferProbeProject.alignmentDie` | field `alignmentDie`; the rule `EPIC_WP_DIE_PATTERN`, `parseEpicWpDie`, `formatEpicWpDie` (`svt-ts-types`) |
+| **Alignment project** | The SENTIO project that is open while a wafer is aligned. A project that aligns on itself names itself. | | `WaferProbeProject.alignmentProjectName`; `WpAgentWaferAlignment.alignmentProject` (the copy in an alignment record) | field `alignmentProjectName` |
+| **Home die** | A reference die of a project. Free text: nothing reads it yet. | | `WaferProbeProject.homeDie` | field `homeDie` |
 | **Local-to-global map** | The JSON map from the coordinates of the prober to the coordinates of the wafer map. | | `WaferProbeProject.local2GlobalMap` | field `local2GlobalMap` |
 | **WPAgent** | The control software of the prober. A service of this repository. | WP agent | | |
 

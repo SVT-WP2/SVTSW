@@ -21,6 +21,24 @@ that the address resolves to (the SENTIO library connects over IPv4): a host nam
 one lock, and so are `localhost` and `127.0.0.1`. A name that does not resolve is named as it is written, in any case;
 its `Initialize` then fails with 503 anyway.
 
+**One folder for every tool of a computer: `WPTOOL_LOCK_DIR`.** Two tools meet only in one folder. Where the tools of
+a computer do not find the same folder by themselves, the variable `WPTOOL_LOCK_DIR` names it, with its full path, on
+Linux and on Windows. A server whose agents run in containers is such a computer: every container has its own
+`/tmp/wptool`, so the containers mount one folder of the host there
+([the lock folder of the tool](../../WPAgentNext/docs/runtime-and-deployment.md#the-lock-folder-of-the-tool)), and a
+tool that is started on the host itself names that folder with the variable. An administrator sets the variable once
+for all users of the computer and makes the folder once, open to every user (on Linux with the mode 1777).
+
+- The tool never makes a folder that the variable names: with a wrong value it would lock alone in a new, empty
+  folder, and every other tool would find the machine free. So `Initialize` answers 500, and nothing is sent, for a
+  folder that is not there (`500 Failed to connect: the folder of the lock files <folder>, named by WPTOOL_LOCK_DIR, is
+  not there, and the tool does not make a folder that is named for it. ...`), for a value that is not a full path, and
+  for a folder that is a link.
+- An empty value counts as not set. `--mock` takes no lock, with or without the variable.
+- A tool that is started without the variable locks in the folder of the system and does not see the others. A
+  program that does not get the variables of a log-in (a cron job, a service) sets it itself. To check: after the
+  first `Initialize`, the lock file of the machine is in the named folder (the file stays when the lock is released).
+
 A link in the place of the folder or of a lock file is refused, so that the tool never writes into a file elsewhere
 (in a folder that every user may write, another user could put one there): `500 Failed to connect: the lock file
 <path> is not a plain file of its own (a link to another file, or not a file), so the tool writes nothing into it. An

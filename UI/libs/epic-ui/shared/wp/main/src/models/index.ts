@@ -1,6 +1,10 @@
 export * from './dialogs'
 export * from './forms'
+export * from './epic-wp-machine-activity-view.models'
+export * from './epic-wp-machine-agent.models'
+export * from './epic-wp-machine-agent-view.models'
+export * from './epic-wp-machine-commands.models'
+export * from './epic-wp-machine-functions.models'
 export * from './epic-wp-machines-grid.models'
 export * from './epic-wp-probe-cards-grid.models'
 export * from './epic-wp-projects-admin-grid.models'
-

@@ -34,7 +34,7 @@ src/
 ├── db/                     the database layer, strict (src/db/tsconfig.json)
 │   ├── orm/                SvtDbOrmModule, runtime options, SvtDbNamingStrategy
 │   └── data/<domain>/      entities, repositories, enum values service, pure domain logic (wafer-maps/)
-└── migrations/             MikroORM migrations 0 to 5 and their list, applied at start (02)
+└── migrations/             MikroORM migrations 0 to 7 and their list, applied at start (02)
 ```
 
 | Topic | Rule | Why |
@@ -125,7 +125,10 @@ src/
     contract. The relation is `user` (column `userId`) or `createdByUser` (column `createdByUserId`), written as the
     plain id.
   - Business rules live in the handlers. The exceptions are the pure functions of `wafer-maps/` and
-    `chips/svt-db-chip-block-generation.ts`.
+    `chips/svt-db-chip-block-generation.ts`, and the rules that must be checked inside the transaction of a write:
+    the last-Admin rule of the users and the guard of the open session of a WP machine. Such a write returns an
+    outcome (`{ outcome: 'updated', … } | { outcome: 'notFound' } | …`), and the handler makes the reply: `src/db`
+    imports neither the modules nor the contract.
 - **Location pattern** (wafers, chips, equipment):
   - `createWithLocation` writes the parent and a first history row with the note `Location at creation` and the
     `userId` of the input.
@@ -225,6 +228,25 @@ Implementation details behind the decisions of [01 §6](01-behaviour-decisions.m
 - **Wafer probing** (`db/data/wp/`). The machine reply type is `EpicWpMachine`, which carries the two
   orientations since 2026-11-16 (until then the handlers had a wire type of their own). Probe cards and their family
   types have no create message; the e2e suite seeds them with SQL (`test-e2e/utils/wp-fixtures.ts`).
+- **WP agent sessions and alignments** (`db/data/wp/svt-db-wp-agent.repository.ts`, `handlers/wp-agent/`).
+  - `lockWpMachine(em, machineId)` takes `pg_advisory_xact_lock(SVT_DB_WP_MACHINE_LOCK, machineId)`, the form with two
+    `int4` keys, which PostgreSQL keeps apart from the one key of `SVT_DB_USERS_UPDATE_LOCK`. The five writes of a
+    machine (open, close, the two setup writes of `svt-db-wp-machines.repository.ts`, the alignment) call it first in
+    their transaction, then `checkWpMachineSession(em, machineId, sessionId)` where the guard applies. The handlers
+    check that the machine exists before: an id out of the range of `int4` would make the lock call fail.
+  - What a write decides on is read after the lock with `refresh: true`. The request's identity map can hold an
+    entity read before the lock (the handler's own check of the machine), and `transactional` forks it with its
+    identity map; a `findOne` by id answers from the map without a query.
+  - The database stamps `openedAt`, `closedAt` and `alignedAt` in UTC (`SVT_DB_UTC_NOW_SQL`, `now() AT TIME ZONE
+    'utc'`, whatever the `TimeZone` of the server or of the connection; `test-e2e/wp-agent/wp-agent-time-zone`
+    checks it in `Europe/Zurich`): an insert takes the default, and a close is
+    `em.nativeUpdate(…, { closedAt: raw(SVT_DB_UTC_NOW_SQL), … })`, before the insert of a take-over (the unique
+    index on the open rows checks each statement). A `Date` of Node is not written.
+  - `findOperatingData` reads in `em.transactional(…, { isolationLevel: IsolationLevel.REPEATABLE_READ, readOnly: true })`.
+  - The e2e spec puts two requests in a known order behind a table lock (`lock table … in share mode` in a test
+    transaction opened with `em.begin()`), as `users.e2e-spec.ts` does: the first waits at its write, the second at
+    the advisory lock. Without the advisory lock, the second open would end with the generic text of a unique
+    violation.
 - **Test setups and types.** `configBody` is `@Property({ type: 'text', lazy: true })`: lists never load it, and the
   two `Get*ConfigBody` messages populate it.
 - **Tests.** The two device filters are resolved through the link tables first and intersected with `ids`; the

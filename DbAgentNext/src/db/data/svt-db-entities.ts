@@ -22,6 +22,8 @@ import { SvtDbUserEntity } from './users'
 import { SvtDbWaferTypeEntity, SvtDbWaferTypeMapEntity } from './wafer-types'
 import { SvtDbWaferEntity, SvtDbWaferLocationEntity } from './wafers'
 import {
+    SvtDbWpAgentSessionEntity,
+    SvtDbWpAgentWaferAlignmentEntity,
     SvtDbWpMachineEntity,
     SvtDbWpProbeCardEntity,
     SvtDbWpProbeCardFamilyTypeEntity,
@@ -66,4 +68,6 @@ export const SVT_DB_ENTITIES = [
     SvtDbSvtTestDutEntityNameEntity,
     SvtDbSvtTestDutIdEntity,
     SvtDbUserEntity,
+    SvtDbWpAgentSessionEntity,
+    SvtDbWpAgentWaferAlignmentEntity,
 ]

@@ -1,0 +1,68 @@
+<epic-mat-dialog-header>
+    {{ TEXT.title(dialogData.machineName) }}
+</epic-mat-dialog-header>
+
+<mat-dialog-content>
+    <epic-alert severity="info" class="d-block mb-3" data-test="align-note">
+        <epic-icon epicAlertIcon name="epic-info"/>
+        {{ TEXT.note }}
+    </epic-alert>
+
+    @if (disabledReason(); as reason) {
+        <epic-alert severity="warning" class="d-block mb-3" data-test="align-disabled">
+            <epic-icon epicAlertIcon name="epic-info"/>
+            {{ reason }}
+        </epic-alert>
+    }
+
+    @if (loading()) {
+        <epic-loader/>
+    } @else if (loadError(); as loadError) {
+        <epic-alert severity="error" class="d-block mb-3" data-test="align-load-error">
+            <epic-icon epicAlertIcon name="epic-info"/>
+            {{ loadError }}
+        </epic-alert>
+    } @else {
+        @if (wafer(); as wafer) {
+            <div class="epic-font-body mb-2" data-test="align-wafer">
+                {{ TEXT.wafer(wafer.serialNumber, dialogData.wafer?.orientation ?? TEXT.notSet) }}
+            </div>
+        }
+        @if (emptyReason(); as reason) {
+            <epic-alert severity="warning" class="d-block mb-3" data-test="align-empty">
+                <epic-icon epicAlertIcon name="epic-info"/>
+                {{ reason }}
+            </epic-alert>
+        }
+        @if (rows().length) {
+            <mat-radio-group class="d-flex flex-column gap-2" data-test="align-projects" [value]="picked()">
+                @for (row of rows(); track row.id) {
+                    <div class="d-flex flex-column" [attr.data-test]="'align-project-' + row.id">
+                        <mat-radio-button [value]="row.id" [disabled]="!row.canPick" (change)="onPick(row.id)">
+                            <span class="epic-font-label" data-test="align-project-name">{{ row.name }}</span>
+                        </mat-radio-button>
+                        <div class="epic-font-body-sm epic-color-neutral-300 ms-5" data-test="align-project-details">
+                            {{ TEXT.columns.asicFamily }}: {{ row.asicFamily }} ·
+                            {{ TEXT.columns.alignmentDie }}: {{ row.alignmentDie }} ·
+                            {{ TEXT.columns.alignmentProject }}: {{ row.alignmentProject }}
+                        </div>
+                        @if (row.problem; as problem) {
+                            <div class="epic-font-body-sm epic-wp-machine-agent__text--error ms-5" data-test="align-project-problem">
+                                {{ problem }}
+                            </div>
+                        }
+                    </div>
+                }
+            </mat-radio-group>
+        }
+    }
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+    <button mat-stroked-button data-test="align-cancel" [mat-dialog-close]="false">
+        {{ TEXT.cancel }}
+    </button>
+    <button color="primary" mat-flat-button data-test="align-run" [disabled]="!canAlign()" (click)="onAlign()">
+        {{ TEXT.align }}
+    </button>
+</mat-dialog-actions>
