@@ -1,0 +1,58 @@
+name: WP Tool
+
+# CI of the WP tool, WPTool/ (#405, #407, #408): lint, tests and the console script on Linux and Windows.
+# Nothing is built or deployed: the tool runs on the bench and next to the test scripts.
+# The tool installs the shared package by its path (WPTool/requirements.txt), so a change there runs this too.
+# tests/test_its3_order.py and tests/test_its3_order_compat.py read the ITS3 script, its configs and its run lists, and
+# run the script's own code: a change of ITS3TestAgent/ runs this too.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'WPTool/**'
+      - 'Shared/svt-wp-core/**'
+      - 'ITS3TestAgent/**'
+      - '.github/workflows/wp-tool.yml'
+  pull_request:
+    paths:
+      - 'WPTool/**'
+      - 'Shared/svt-wp-core/**'
+      - 'ITS3TestAgent/**'
+      - '.github/workflows/wp-tool.yml'
+
+concurrency:
+  # The group name is shared by all the workflows of the repository: it must be unique to this one.
+  group: wp-tool-${{ github.ref }}
+  # Cancel old PR runs only.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # A hang (a tool process that never ends) must not hold a runner for 6 hours.
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: WPTool
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the tool with its extra dev, and the shared package by its path
+        run: python -m pip install -r requirements.txt
+      - name: Lint
+        run: python -m flake8 wptool tests
+      - name: Test
+        run: python -m pytest tests -q -rs
+      - name: The console script works
+        run: wptool describe

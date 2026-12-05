@@ -1,0 +1,78 @@
+# The command order of the ITS3 script for the run on WPMIT (the plan, "Done when"; the checklist is in
+# Documentation/Tools/wp-tool/progress.md, "The run on WPMIT"). Not a production flow: the order of
+# ITS3TestAgent/its3_test_agent.py (inventory B3, C.3) without the users, with the values of the checklist: one BAM chip
+# with the precise offset x=0 y=10 (the ITS3 config ER2B_Pad uses y=23474.965 on other dies), the switch to the SEG
+# project, which first undoes the offset, one SEG chip, the cleanup. tests/its3_steps.py has the same order for the
+# simulator, with the values of the ITS3 configs.
+#
+# Run it from WPTool/examples, with no other wptool on this computer (leave the shell first: the lock answers 409):
+#   wptool run flows/ITS3-order-WPMIT.yaml --config config-WPMIT.yaml
+# One computer drives one machine (D20): stop every WPAgent listener of WPMIT first (the service and any DEV listener).
+#
+# The number after each step is the step number that run prints ([n/43]).
+# - Step 19, MoveChuckXYPrecise x=0 y=10, may answer 500 "Precision not reached": that is a result, not a refusal.
+#   Write down the residual. The run stops there, at separation in the probing area, with the chuck moved by about
+#   10 um. Do as the ITS3 script: no contact for this chip (skip step 20), and the offset is undone next. In
+#   `wptool shell --config config-WPMIT.yaml`: Initialize, ShowStatus (write down the facts), then the steps from
+#   step 21 on, one by one.
+# - The dies are given by col and row, as the script sends them (the dies BAM00 and SEG1 of ITS3TestAgent/run_list.csv):
+#   no project check (#409). The orientations are not sent by the script today (#412 adds them); they are here, so that
+#   the orientation check runs: set the orientations that are mounted.
+
+- Initialize  # 1
+# The chuck may be anywhere after the last run: separation first.
+- MoveChuckSeparation  # 2
+
+# The init (its3_test_agent.py lines 497-587).
+- OpenProject projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West  # 3
+- MoveChuckOffAxis  # 4
+- MoveChuckCenter  # 5
+- AutoFocus  # 6
+- AlignWafer align_die_col=-1 align_die_row=1  # 7
+- FindHome  # 8
+
+# A BAM chip with a precise offset (_wp_move_to_die, lines 808-912).
+- MoveChuckSeparation  # 9
+- MoveChuckOffAxis  # 10
+- OpenProject projectName=ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West  # 11
+- FindHome  # 12
+- MoveChuckRowColumn col=-3 row=0  # 13
+- SetPTPA enable=false  # 14
+- SetPTPA enable=true  # 15
+- RunPTPA  # 16
+- MoveChuckWide  # 17
+- MoveChuckXY x=15 y=0 position=Relative  # 18
+- MoveChuckXYPrecise x=0 y=10 position=Relative  # 19
+- MoveChuckContact  # 20
+# the tests of the chip run here
+
+# The switch to the SEG project (_change_wp_project, lines 914-943): its MoveChuckOffAxis first undoes the offset
+# (lines 255-261, 301-317).
+- MoveChuckSeparation  # 21
+- MoveChuckSeparation  # 22
+- MoveChuckXYPrecise x=0 y=-10 position=Relative  # 23
+- MoveChuckOffAxis  # 24
+- OpenProject projectName=ER2_MOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West  # 25
+- MoveChuckCenter  # 26
+- AutoFocus  # 27
+- FindHome  # 28
+
+# A SEG chip, without a precise offset.
+- MoveChuckSeparation  # 29
+- MoveChuckOffAxis  # 30
+- OpenProject projectName=ER2_MOSAIX_Vertical_V0_NotchW_ArrowW waferOrientation=West probeCardOrientation=West  # 31
+- FindHome  # 32
+- MoveChuckRowColumn col=0 row=1  # 33
+- SetPTPA enable=false  # 34
+- SetPTPA enable=true  # 35
+- RunPTPA  # 36
+- MoveChuckWide  # 37
+- MoveChuckXY x=15 y=0 position=Relative  # 38
+- MoveChuckContact  # 39
+# the tests of the chip run here
+
+# The cleanup (lines 1101-1129), and the machine given back.
+- MoveChuckSeparation  # 40
+- MoveChuckOffAxis  # 41
+- MoveChuckHome  # 42
+- Disconnect  # 43
