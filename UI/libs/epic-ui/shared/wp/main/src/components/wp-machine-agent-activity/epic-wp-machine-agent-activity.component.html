@@ -1,0 +1,74 @@
+<mat-card appearance="outlined" class="h-100">
+    <mat-card-content>
+        <h2 class="mb-2">Activity</h2>
+
+        @if (running(); as running) {
+            <div class="epic-wp-machine-agent__activity py-2" data-test="activity-running">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <epic-label class="epic-wp-machine-agent__mark--info">running</epic-label>
+                    <span class="epic-font-label" data-test="running-command">{{ running.command }}</span>
+                </div>
+                <div class="epic-font-body-sm epic-color-neutral-300" data-test="running-who">
+                    by {{ running.who }}, {{ running.since }}
+                </div>
+                @if (running.progress; as progress) {
+                    <div class="epic-font-body-sm mt-1" data-test="running-progress">{{ progress }}</div>
+                    @if (running.percent !== null) {
+                        <mat-progress-bar class="mt-1" mode="determinate" [value]="running.percent"/>
+                    }
+                } @else {
+                    <mat-progress-bar class="mt-1" mode="indeterminate"/>
+                }
+            </div>
+        }
+
+        @for (entry of entries(); track entry.requestId) {
+            <div class="epic-wp-machine-agent__activity py-2" data-test="activity-entry">
+                <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                    <div class="flex-grow-1">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="epic-font-body-sm epic-color-neutral-300" data-test="entry-time">{{ entry.time }}</span>
+                            <span class="epic-font-label" data-test="entry-command">{{ entry.command }}</span>
+                            <epic-label data-test="entry-outcome" [class]="'epic-wp-machine-agent__mark--' + entry.severity">
+                                {{ entry.outcome }}{{ entry.code ? ' (' + entry.code + ')' : '' }}
+                            </epic-label>
+                            @if (entry.who) {
+                                <span class="epic-font-body-sm epic-color-neutral-300" data-test="entry-who">by {{ entry.who }}</span>
+                            }
+                        </div>
+                        @if (entry.message) {
+                            <div class="epic-font-body-sm"
+                                 data-test="entry-message"
+                                 [class.epic-wp-machine-agent__text--error]="entry.severity === 'error'">{{ entry.message }}</div>
+                        }
+                        @if (entry.warnings.length) {
+                            <div class="epic-font-body-sm epic-wp-machine-agent__text--warning" data-test="entry-warning-count">
+                                {{ entry.warnings.length }} warning{{ entry.warnings.length === 1 ? '' : 's' }}
+                            </div>
+                        }
+                    </div>
+                    @if (entry.canOpen) {
+                        <button mat-button data-test="entry-toggle" (click)="toggle(entry.requestId)">
+                            <epic-icon [name]="isOpen(entry.requestId) ? 'expand_less' : 'expand_more'" matButtonIcon/>
+                            {{ isOpen(entry.requestId) ? 'Close' : 'Open' }}
+                        </button>
+                    }
+                </div>
+                @if (isOpen(entry.requestId)) {
+                    <div class="mt-2" data-test="entry-details">
+                        @for (warning of entry.warnings; track $index) {
+                            <div class="epic-font-body-sm epic-wp-machine-agent__text--warning" data-test="entry-warning">{{ warning }}</div>
+                        }
+                        @if (entry.result) {
+                            <pre class="epic-wp-machine-agent__json mt-2 mb-0" data-test="entry-result">{{ entry.result }}</pre>
+                        }
+                    </div>
+                }
+            </div>
+        } @empty {
+            @if (!running()) {
+                <div class="epic-font-body-sm epic-color-neutral-300" data-test="activity-empty">{{ emptyText }}</div>
+            }
+        }
+    </mat-card-content>
+</mat-card>
