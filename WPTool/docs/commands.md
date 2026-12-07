@@ -15,41 +15,51 @@ ERROR 404: UserLogIn is not a command of the WP tool: users belong to the agent 
 ```
 
 `wptool describe` lists the commands with their parameters. Besides the fields of the tool contract, each command has
-`kind` (`OFFLINE` or `MACHINE`), `movesChuck` (the separation check runs before it), `long` (it can take more than
+`kind` (`OFFLINE` or `MACHINE`), `movesChuck` (the separation check runs before it; despite its name, not "the chuck
+moves": see [All commands](#all-commands)), `long` (it can take more than
 30 s) and `needsConnection` (#426: without a connection it gets `503 Not connected to a machine: run Initialize
 first`, so a host can refuse it early); a parameter whose choices are accepted in any case has `"ignoreCase": true`.
 
 ## All commands
 
-Every command is of the kind `MACHINE` but `Shutdown` (`OFFLINE`). "Moves" is `movesChuck` in `describe`: the
-separation check ([the machine](machine.md#the-separation-check-d11)) runs before it. A machine command replies with
-`data.facts`, the facts of the machine after it ([the facts](machine.md#the-machine-facts-in-every-reply)), unless the
-last column says otherwise.
+Every command is of the kind `MACHINE` but `Shutdown` (`OFFLINE`). A machine command replies with `data.facts`, the
+facts of the machine after it ([the facts](machine.md#the-machine-facts-in-every-reply)), unless the last column says
+otherwise.
 
-| Command | Level | Moves | Parameters | Machine calls | Reply `data` besides `message` and `facts` |
+"Separation check" is `movesChuck` in `describe`: the separation check ([the
+machine](machine.md#the-separation-check-d11)) runs before the command, and refuses it unless the chuck is in
+separation. **It does not say whether the chuck moves:**
+
+- `OpenProject`, `AutoFocus`, `SetPTPA`, `SetChuckOvertravel` and `DisableOvertravel` do not move the chuck (the review
+  of #423, from the people who run the prober; `AutoFocus` moves the microscope). They keep the check as a guard: the flows and the ITS3 script send
+  them at separation, and what SENTIO does with them at contact is not recorded.
+- `InitProbing`, `MoveChuckContact` and `MoveChuckSeparation` move the chuck without the check: `InitProbing` goes to
+  separation itself first, and the other two move in Z on purpose.
+
+| Command | Level | Separation check | Parameters | Machine calls | Reply `data` besides `message` and `facts` |
 |---|---|---|---|---|---|
 | **The connection** (#407, #408, #426) | | | | | |
-| `Initialize` | User | no | `address` (text), `port` (1 to 65535), `force` (default false) | connects to the machine: [the connection](#the-connection) | `machine` `{address, port}` |
+| `Initialize` | User | no | `address` (text), `port` (1 to 65535): optional, for a host ([who sends them](#who-gives-the-address)); `force` (default false) | connects to the machine: [the connection](#the-connection) | `machine` `{address, port}` |
 | `Disconnect` | User | no | none | gives the machine back and closes the connection; the tool keeps running. `Not connected` when there is none. | no facts (it closes first) |
 | `LocalMode` | Developer | no | none | reads the machine facts; the engine's `local_mode()` after it gives the machine back. | — |
-| `ShowStatus` | User | no (a query) | `facts` (default true) | none without a connection; connected: the alive check of the connection, then the facts. `facts: false`: only the alive check, nothing is sent to SENTIO ([a lost connection](machine.md#a-lost-connection-426)) | `machine`, `proberConnected`; `facts` only when connected and not `facts: false`; ` \| Chuck: <hint> \| Area: <area>` in the message with the facts |
+| `ShowStatus` | User | no: it only reads | `facts` (default true) | none without a connection; connected: the alive check of the connection, then the facts. `facts: false`: only the alive check, nothing is sent to SENTIO ([a lost connection](machine.md#a-lost-connection-426)) | `machine`, `proberConnected`; `facts` only when connected and not `facts: false`; ` \| Chuck: <hint> \| Area: <area>` in the message with the facts |
 | `Shutdown` | User | no | none | gives the machine back, closes the connection, replies, and the tool ends. | — |
 | **Project, alignment, die and contact** (#409) | | | | | |
-| `OpenProject` | User | yes (SENTIO restores the project's heights) | `projectName` (required), `waferOrientation`, `probeCardOrientation` | `open_project`, `get_contact_height` (the orientation check before, without the machine) | `projectName`, `orientationChecked`, `contactHeight` (what SENTIO reports; not kept) |
-| `InitProbing` | User | no: its first call is `go_to_separation` | `projectName`, `alignmentProject` (both required), `align_die_col` (default -1), `align_die_row` (default 1), `waferOrientation`, `probeCardOrientation` | [InitProbing](#initprobing) | `projectName`, `alignmentProject`, `alignDie` `{col, row}`, `orientationChecked` |
+| `OpenProject` | User | yes, as a guard: it does not move the chuck (SENTIO loads the project's settings, its heights too) | `projectName` (required), `waferOrientation`, `probeCardOrientation` | `open_project`, `get_contact_height` (the orientation check before, without the machine) | `projectName`, `orientationChecked`, `contactHeight` (what SENTIO reports; not kept) |
+| `InitProbing` | User | no, but it moves the chuck: its first call is `go_to_separation`, then the off-axis area, the center, the alignment and find home | `projectName`, `alignmentProject` (both required), `align_die_col` (default -1), `align_die_row` (default 1), `waferOrientation`, `probeCardOrientation` | [InitProbing](#initprobing) | `projectName`, `alignmentProject`, `alignDie` `{col, row}`, `orientationChecked`; no ASIC family (the tool has no DB; [the tool remembers no project](#the-tool-remembers-no-project)) |
 | `AlignWafer` | Developer | yes | `align_die_col`, `align_die_row` (required), `subsite` (default 0) | `align_wafer` | — |
 | `FindHome` | Developer | yes | none | `get_chuck_xy`, `get_contact_height`, `find_home`, `get_chuck_xy`, `get_contact_height` | `before`, `after` `{x, y, contactHeight}`, `correction` `{dx, dy, dz}` |
 | `MoveChuckCenter` | Developer | yes | none | `move_chuck_center` | — |
-| `AutoFocus` | Expert | yes (it is not known that it never moves the chuck) | none | `auto_focus` | `focus` (µm) |
+| `AutoFocus` | Expert | yes, as a guard: it does not move the chuck (SENTIO moves the microscope to focus) | none | `auto_focus` | `focus` (µm): what the driver's `auto_focus()` returns; WPAgent's reply does not have it |
 | `MoveChuckOffAxis` | User | yes | none | `move_chuck_offaxis_area` | — |
-| `MoveChuckRowColumn` | Expert | yes | `col` and `row`, or `label` with `projectName`; `subsite` (default 0) | the project check (with `projectName`), `move_chuck_offaxis_area`, `go_to_die` | `die` `{col, row, subsite}` |
-| `SetPTPA` | Expert | yes (it is not known that it never moves the chuck) | `enable` (required) | `set_ptpa` | — |
+| `MoveChuckRowColumn` | Expert | yes | `col` and `row`, or `label` with `projectName` ([why](#the-tool-remembers-no-project)); `subsite` (default 0) | the project check (with `projectName`), `move_chuck_offaxis_area`, `go_to_die` | `die` `{col, row, subsite}` |
+| `SetPTPA` | Expert | yes, as a guard: it does not move the chuck (it only switches the compensation on or off) | `enable` (required) | `set_ptpa` | — |
 | `RunPTPA` | Expert | yes | none | `get_chuck_xy`, `get_contact_height`, `run_ptpa`, `get_chuck_xy`, `get_contact_height` | `before`, `after`, `correction` as `FindHome` |
 | `MoveChuckWide` | Expert | yes | none | `move_chuck_wide` (the probing area) | — |
-| `MoveChuckContact` | User | no: it moves in Z on purpose | none | the contact check, `go_to_contact` | — |
-| `MoveChuckSeparation` | User | no: it moves in Z on purpose | none | `go_to_separation` | — |
+| `MoveChuckContact` | User | no, but it moves the chuck: in Z, on purpose (the contact check runs instead) | none | the contact check, `go_to_contact` | — |
+| `MoveChuckSeparation` | User | no, but it moves the chuck: in Z, on purpose | none | `go_to_separation` | — |
 | `MoveChuckHome` | Developer | yes | none | `move_chuck_home` | — |
-| `GetChuckPosition` | Developer | no (a query: `changesMachine` false) | none | `get_chuck_position` | `chuckPosition`; no facts |
+| `GetChuckPosition` | Developer | no: it only reads | none | `get_chuck_position` | `chuckPosition`; no facts |
 | **XY moves and the precise move** (#410) | | | | | |
 | `MoveChuckXY` | Developer | yes | `x`, `y` (µm), `position` (`Zero`, `Relative` or `Center`): all three required | `move_chuck_xy(x, y, position)` | — |
 | `MoveChuckTopLeft` | Developer | yes | none | `move_chuck_xy(15, -10, Relative)` | — |
@@ -57,13 +67,13 @@ last column says otherwise.
 | `MoveChuckBottomLeft` | Developer | yes | none | `move_chuck_xy(15, 10, Relative)` | — |
 | `MoveChuckBottomRight` | Developer | yes | none | `move_chuck_xy(-15, 10, Relative)` | — |
 | `MoveChuckXYPrecise` | Developer | yes | [the precise move](#the-precise-move) | [the loop](#the-precise-move) | `x`, `y`, `error` `{x, y}`, `iterations`, `reached`, `target` `{x, y}` |
-| `GetChuckXY` | Developer | no (a query: `changesMachine` false) | none | `get_chuck_xy` (the `Zero` reference) | `x`, `y` in µm; no facts |
+| `GetChuckXY` | Developer | no: it only reads | none | `get_chuck_xy` (the `Zero` reference) | `x`, `y` in µm; no facts |
 | **Settings and heights** (#413) | | | | | |
 | `MoveChuckZ` | Developer | yes | `z` (required, µm, `Zero` reference: the height to go to, not a step) | `move_chuck_z(z)` | — |
 | `MoveChuckSafePosition` | User | yes | none | `move_chuck_offaxis_area`, `move_chuck_xy(37500, 160000, Center)`, `move_chuck_z(10377.7)` | `position` `{x, y, z}`: what was sent (x and y from SENTIO's center, z with the `Zero` reference) |
 | `SetContactHeight` | Expert | no: SENTIO does not move the chuck for it | `contactHeight` (required, µm, above 0) | `get_current_working_area`, `set_contact_height(contactHeight)`, `get_contact_height` | `contactHeight`: what SENTIO reports after the setting |
-| `SetChuckOvertravel` | Expert | yes (it is not known that it never moves the chuck) | `overtravelGap` (required, µm) | `enable_overtravel(True)`, `set_overtravel(overtravelGap)`, `get_overtravel` | `overtravelActive`, `overtravelGap`: what SENTIO reports for the wafer site after the setting |
-| `DisableOvertravel` | Expert | yes (as `SetChuckOvertravel`) | none | `set_overtravel(0)`, `enable_overtravel(True)`, `get_overtravel` | `overtravelActive` (true: see [the notes](#settings-and-heights-413)), `overtravelGap` (0), as SENTIO reports them |
+| `SetChuckOvertravel` | Expert | yes, as a guard: it does not move the chuck (the next `MoveChuckContact` goes the gap past the contact height) | `overtravelGap` (required, µm) | `enable_overtravel(True)`, `set_overtravel(overtravelGap)`, `get_overtravel` | `overtravelActive`, `overtravelGap`: what SENTIO reports for the wafer site after the setting |
+| `DisableOvertravel` | Expert | yes, as a guard: it does not move the chuck (as `SetChuckOvertravel`) | none | `set_overtravel(0)`, `enable_overtravel(True)`, `get_overtravel` | `overtravelActive` (true: see [the notes](#settings-and-heights-413)), `overtravelGap` (0), as SENTIO reports them |
 
 ## The connection
 
@@ -79,6 +89,21 @@ last column says otherwise.
   and the config key.
 - `Initialize` of another machine than the connected one connects to it, also without `force` (the old connection is
   closed after the new one is open).
+
+### Who gives the address
+
+**A person does not send `address` and `port`:** the config has the machine (`--config config-WPMIT.yaml`, then a bare
+`Initialize`), as in the flow files, the ITS3 script (`wptool.compat`) and the end-to-end tests (all but the one that
+tries an address that cannot be reached, for its 503).
+
+The two parameters are for a host that has the address from elsewhere. The WP agent of #425 (`WPAgentNext/`) starts
+`wptool serve` without a config and sends `Initialize` with the address and the port of the machine record, read from
+the DB before every connect (decision A3 of `Documentation/decisions/2026-11-wp-agent-next-poc.md`: the address is
+never kept). So a changed record counts at the next `Initialize`, without a config file and without a restart of the
+tool. The agent always puts the record's address in, so a person in the UI cannot choose another machine.
+
+WPAgent's `Initialize` has no address either: it reads the machine record from the DB, which the tool cannot (the
+plan, "Commands").
 - Without a connection, every command of the machine except `Initialize` and `Disconnect` gets `503 Not connected to a
   machine: run Initialize first` (`needsConnection` in `describe`).
 - How the connection behaves after that (the lock of one machine, a lost connection, SENTIO that does not answer,
@@ -88,8 +113,9 @@ last column says otherwise.
 
 The commands that the production flows of #404 and the ITS3 script use to open a project, align the wafer, go to a
 die, run PTPA and make contact. Each sends the machine calls of its WPAgent handler, in the same order, then reads the
-machine facts; the engine gives the machine back after it. "Moves" (`movesChuck` in `describe`): the separation check
-runs first.
+machine facts; the engine gives the machine back after it. "Separation check" (`movesChuck` in `describe`): the
+separation check runs first; `OpenProject`, `AutoFocus` and `SetPTPA` keep it as a guard, though they do not move the
+chuck ([All commands](#all-commands)).
 
 - The orientations are `North`, `East`, `South` or `West`, in any case.
 - A project name (`projectName`, `alignmentProject`) has no line break, no other control character, no DEL and no
@@ -110,9 +136,13 @@ runs first.
 WPAgent keeps the open project and its contact height in its globals; the tool keeps nothing (D10). So:
 
 - `InitProbing` names the project of the measurement and the project to align with. It needs no `OpenProject`
-  before it: it opens `projectName` itself.
-- A label move (`MoveChuckRowColumn label=...`) names its project: `projectName` chooses the die map, and the tool
-  checks with SENTIO that this project is the one SENTIO has open.
+  before it: it opens `projectName` itself. WPAgent finds the alignment project from the ASIC family of its open
+  project (the family from the DB, then `configs/WPInitProbingConfig.json`) and names the family in its message; the
+  tool has no DB, so its reply has no ASIC family.
+- A label move (`MoveChuckRowColumn label=...`) names its project: WPAgent takes it from its globals
+  (`g.projectName`, the project of its last `OpenProject`); the tool has none. `projectName` chooses the die map, and
+  the tool checks with SENTIO that this project is the one SENTIO has open. A move by `col` and `row` needs no
+  `projectName`; when it has one, the same check runs.
 - `OpenProject` reports the contact height in its reply, and forgets it.
 
 ### InitProbing
@@ -279,6 +309,9 @@ no heights) and the machine facts; the engine gives the machine back after it.
   the probing area first.` (SENTIO disables "Set Contact" there). An error of the work area query is `503 No answer
   from the machine to the position query: ...`, as in the separation check. SENTIO keeps the separation and overtravel
   gaps of the site (the absolute heights follow) and does not move the chuck, so it has no separation check.
+- `SetChuckOvertravel` and `DisableOvertravel` do not move the chuck either (the review of #423): the gap counts at the
+  next `MoveChuckContact`. They keep the separation check as a guard: what SENTIO does with a new gap while the chuck
+  is at contact is not recorded.
 - `MoveChuckSafePosition` has WPAgent's fixed position and no parameters: with parameters this User-level command would
   be a free XY and Z move (`MoveChuckSafePosition x=1` is `400 Unknown parameter 'x' for MoveChuckSafePosition`). The
   position comes from a 300 mm wafer: x a quarter of the radius, y the radius plus 10 mm (off the wafer), both from

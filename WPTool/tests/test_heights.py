@@ -78,8 +78,8 @@ def test_the_five_commands_with_their_level_handler_and_moves():
         assert spec.kind.value == "MACHINE" and spec.needs_connection and spec.changes_machine, name
         source = inspect.getsource(spec.func)
         assert f"WPAgent/actions/WPTestingActions.py lines {lines} (a862772f)" in source, name
-    # "Moves" of the plan: a Z move is a move; the two overtravel commands may move the chuck. SetContactHeight does
-    # not move it (SENTIO's set_chuck_site_heights moves nothing).
+    # The separation check: a Z move is a move; the two overtravel commands keep it as a guard, though they do not move
+    # the chuck (the review of #423). SetContactHeight does not move it (SENTIO's set_chuck_site_heights moves nothing).
     assert {name: REGISTRY[name].moves_chuck for name in HEIGHTS} == {
         "MoveChuckZ": True,
         "MoveChuckSafePosition": True,

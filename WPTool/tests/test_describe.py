@@ -26,7 +26,7 @@ def test_describe_without_the_test_commands(tmp_path):
     assert {name: (c["level"], c["kind"], c["changesMachine"], c["movesChuck"], c["long"]) for name, c in commands.items()} == {
         "AlignWafer": ("Developer", "MACHINE", True, True, True),
         "AutoFocus": ("Expert", "MACHINE", True, True, False),
-        # As SetChuckOvertravel: it is not known that it never moves the chuck (#413).
+        # A guard, as SetChuckOvertravel: it does not move the chuck (the review of #423).
         "DisableOvertravel": ("Expert", "MACHINE", True, True, False),
         "Disconnect": ("User", "MACHINE", True, False, False),
         "FindHome": ("Developer", "MACHINE", True, True, True),
@@ -53,10 +53,10 @@ def test_describe_without_the_test_commands(tmp_path):
         "MoveChuckXYPrecise": ("Developer", "MACHINE", True, True, False),
         # A Z move is a move (#413).
         "MoveChuckZ": ("Developer", "MACHINE", True, True, False),
-        # SENTIO restores the heights of the project.
+        # A guard: it does not move the chuck, SENTIO loads the project's settings (the review of #423).
         "OpenProject": ("User", "MACHINE", True, True, False),
         "RunPTPA": ("Expert", "MACHINE", True, True, True),
-        # It is not known that it never moves the chuck (#413).
+        # A guard: it does not move the chuck; the gap counts at the next MoveChuckContact (the review of #423).
         "SetChuckOvertravel": ("Expert", "MACHINE", True, True, False),
         # SENTIO's set_chuck_site_heights does not move the chuck (#413).
         "SetContactHeight": ("Expert", "MACHINE", True, False, False),

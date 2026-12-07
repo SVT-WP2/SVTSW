@@ -193,7 +193,9 @@ log: wptool.log
 ```
 
 - `machine`: `address` (a text) and `port` (an integer from 1 to 65535), both needed when `machine` is given. Without
-  it, `Initialize` needs `address` and `port` as parameters (or `--mock`).
+  it, `Initialize` needs `address` and `port` as parameters (or `--mock`): that is how a host such as the WP agent of
+  #425 uses the tool, with the address of its DB record ([who gives the address](commands.md#who-gives-the-address)).
+  People use the config.
 - `log`: the log file, by default `wptool.log` in the working directory. A relative path is relative to the working
   directory. The file gets every log line at DEBUG. It is opened in append mode and never cut; with `--no-log-file`
   there is no file at all.

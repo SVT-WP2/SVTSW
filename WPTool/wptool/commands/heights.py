@@ -15,8 +15,9 @@ The production flows and the ITS3 script do not use them (the plan, "Settings an
   shows that the overtravel is on. A failed read after the setting is the 500 of the command with what was set
   (`_then`). PTPA cannot be read: the SENTIO library has no query for it (24.4.0).
 - MoveChuckZ, MoveChuckSafePosition, SetChuckOvertravel and DisableOvertravel have `moves_chuck=True`: the separation
-  check runs before them (D11). A Z move is a move. The two overtravel commands may never move the chuck, but that is
-  not known (the plan, "Commands").
+  check runs before them (D11). A Z move is a move. The two overtravel commands do not move the chuck (the review of
+  #423: the gap counts at the next MoveChuckContact); they keep the check as a guard, because what SENTIO does with a
+  new gap while the chuck is at contact is not recorded.
 - SetContactHeight moves nothing: SENTIO's `set_chuck_site_heights` does not move the chuck (the shared SENTIO driver,
   `WPSentioProber.py`, `set_contact_height`). So no separation check, as in the ticket; it refuses in the off-axis
   area (400), as WPAgent does, before anything is set.
@@ -174,7 +175,7 @@ def _then(call: Callable[[], Any], command: str, state: str) -> Any:
     summary="Switch the overtravel on and set its gap (µm past the contact height) for every chuck site",
     kind=Kind.MACHINE,
     level=Level.EXPERT,
-    moves_chuck=True,  # it is not known that it never moves the chuck
+    moves_chuck=True,  # a guard: it does not move the chuck (the review of #423)
     params={"overtravelGap": Param("number", required=True, description="µm (the overdrive of the Kafka contract is wrong)")},
 )
 def set_chuck_overtravel(ctx: CommandContext, overtravelGap: float) -> dict:
@@ -209,7 +210,7 @@ def set_chuck_overtravel(ctx: CommandContext, overtravelGap: float) -> dict:
     ),
     kind=Kind.MACHINE,
     level=Level.EXPERT,
-    moves_chuck=True,  # as SetChuckOvertravel: it is not known that it never moves the chuck
+    moves_chuck=True,  # a guard, as SetChuckOvertravel: it does not move the chuck (the review of #423)
 )
 def disable_overtravel(ctx: CommandContext) -> dict:
     # WPAgent/actions/WPTestingActions.py lines 1458-1490 (a862772f): set_overtravel(0), enable_overtravel(True), the

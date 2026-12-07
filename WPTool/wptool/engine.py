@@ -172,9 +172,9 @@ class Engine:
             self.connection.require()
 
     def _check_machine(self, spec: CommandSpec, ctx: CommandContext) -> None:
-        """Check 2, always last: the checks that ask the machine. The separation check before every command that
-        moves or may move the chuck, the contact check before every command that goes to contact (D11). Nothing
-        switches them off."""
+        """Check 2, always last: the checks that ask the machine. The separation check before every command with
+        `moves_chuck` (the moves, and the commands that keep it as a guard), the contact check before every command
+        that goes to contact (D11). Nothing switches them off."""
         if spec.moves_chuck:
             check_separation(self.connection.require())
         if spec.to_contact:

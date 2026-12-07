@@ -30,7 +30,7 @@ def _open_project_precheck(projectName: str, waferOrientation: str | None, probe
     summary="Open a SENTIO project (SENTIO restores its heights); with both orientations, the orientation check first",
     kind=Kind.MACHINE,
     level=Level.USER,
-    moves_chuck=True,  # SENTIO restores the heights of the project
+    moves_chuck=True,  # a guard: it does not move the chuck, SENTIO loads the project's settings (the review of #423)
     params={
         "projectName": Param("string", required=True, sentio_text=True, description="the name of the SENTIO project"),
         **ORIENTATION_PARAMS,
@@ -241,10 +241,10 @@ def find_home(ctx: CommandContext) -> dict:
 
 @command(
     name="AutoFocus",
-    summary="Auto focus at the current position (reports the focus height)",
+    summary="Auto focus at the current position: SENTIO moves the microscope, not the chuck (reports the focus height)",
     kind=Kind.MACHINE,
     level=Level.EXPERT,
-    moves_chuck=True,  # it is not known that it never moves the chuck
+    moves_chuck=True,  # a guard: it moves the microscope, not the chuck (the review of #423)
 )
 def auto_focus(ctx: CommandContext) -> dict:
     # WPAgent/actions/WPTestingActions.py lines 939-966 (a862772f): auto_focus, the facts.
@@ -257,7 +257,7 @@ def auto_focus(ctx: CommandContext) -> dict:
     summary="Switch PTPA (probe tip to pad alignment) on or off",
     kind=Kind.MACHINE,
     level=Level.EXPERT,
-    moves_chuck=True,  # it is not known that it never moves the chuck
+    moves_chuck=True,  # a guard: it does not move the chuck (the review of #423)
     params={"enable": Param("boolean", required=True, description="true: on, false: off")},
 )
 def set_ptpa(ctx: CommandContext, enable: bool) -> dict:

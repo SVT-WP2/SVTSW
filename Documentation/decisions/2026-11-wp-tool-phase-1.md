@@ -141,7 +141,7 @@ log: wptool.log
 
 What happens to each of the 93 commands of `COMMAND_ROUTER`. "Write new" means: a new command of the tool that does what the WPAgent handler does with the machine (the same calls in the same order), without the agent's checks (D4).
 
-"Machine" means the command needs a connection (503 without one); "offline" means it does not. "Moves" marks a command that moves or may move the chuck: the separation check (D11) runs before it. `OpenProject` counts as a move, because SENTIO restores the heights of the project; `AutoFocus`, `SetPTPA`, `SetChuckOvertravel` and `DisableOvertravel` too, because it is not known that they never move the chuck. The flows and the ITS3 script send `SetPTPA` only at separation, after `MoveChuckRowColumn`.
+"Machine" means the command needs a connection (503 without one); "offline" means it does not. "Moves" marks a command that moves or may move the chuck: the separation check (D11) runs before it. `OpenProject` counts as a move, because SENTIO restores the heights of the project; `AutoFocus`, `SetPTPA`, `SetChuckOvertravel` and `DisableOvertravel` too, because it is not known that they never move the chuck. The flows and the ITS3 script send `SetPTPA` only at separation, after `MoveChuckRowColumn`. (The review of #423: none of these five moves the chuck. They keep the separation check as a guard; `WPTool/docs/commands.md` calls the mark "Separation check", and `progress.md` has the details.)
 
 `changesMachine` in `describe` (tool contract): false for `ShowStatus`, `GetChuckPosition`, `GetChuckXY` and every offline command; true for every other machine command.
 

@@ -144,8 +144,10 @@ def command(
 
     - `changes_machine` (default: true for MACHINE): false for ShowStatus, GetChuckPosition, GetChuckXY and every
       offline command; true for every other machine command (the plan, "Commands"). Only for describe.
-    - `moves_chuck`: the command moves or may move the chuck ("moves" in the plan): the engine runs the separation
-      check before it (D11). It needs a connection.
+    - `moves_chuck`: the engine runs the separation check before the command (D11). Every command that moves the chuck
+      in X, Y or between the work areas has it; OpenProject, AutoFocus, SetPTPA and the two overtravel commands keep it
+      as a guard, though they do not move the chuck (the review of #423). The name is older than that, and `describe`
+      gives it as `movesChuck`. It needs a connection.
     - `long`: the command can take more than 30 s.
     - `needs_connection` (default: true for MACHINE): without a connection the engine refuses with 503. Initialize and
       Disconnect set it to false.

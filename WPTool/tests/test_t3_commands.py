@@ -141,7 +141,7 @@ MOVES = [
         {"x": None, "y": None, "error": None, "iterations": 0, "reached": None, "target": None},
         "Moved (unsupported reference 'Center', no loop)",
     ),
-    # The moves of #413: a Z move is a move; the overtravel commands may move the chuck.
+    # The commands of #413: a Z move is a move; the overtravel commands keep the separation check as a guard.
     ("MoveChuckZ", {"z": 9000}, [("move_chuck_z", (9000.0,))], {}, "Moved chuck to z=9000.0"),
     ("MoveChuckZ", {"z": "9750.5"}, [("move_chuck_z", (9750.5,))], {}, "Moved chuck to z=9750.5"),
     (
