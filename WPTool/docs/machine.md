@@ -150,8 +150,9 @@ move](commands.md#the-die-move-and-its-project-check).
 
 ### The separation check (D11)
 
-Before every command with `movesChuck` in `describe` (the moves in X, Y and between the work areas, and five commands
-that do not move the chuck but keep the check as a guard: [All commands](commands.md#all-commands)), the tool asks
+Before every command with `movesChuck` in `describe` (the moves in X, Y and between the work areas, `AutoFocus`, and
+four commands that do not move the chuck but keep the check as a guard: [All commands](commands.md#all-commands)), the
+tool asks
 SENTIO where the chuck is, and refuses unless SENTIO reports one of these pairs:
 
 | Z hint | Work area |

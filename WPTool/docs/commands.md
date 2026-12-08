@@ -30,9 +30,9 @@ otherwise.
 machine](machine.md#the-separation-check-d11)) runs before the command, and refuses it unless the chuck is in
 separation. **It does not say whether the chuck moves:**
 
-- `OpenProject`, `AutoFocus`, `SetPTPA`, `SetChuckOvertravel` and `DisableOvertravel` do not move the chuck (the review
-  of #423, from the people who run the prober; `AutoFocus` moves the microscope). They keep the check as a guard: the flows and the ITS3 script send
-  them at separation, and what SENTIO does with them at contact is not recorded.
+- `OpenProject`, `SetPTPA`, `SetChuckOvertravel` and `DisableOvertravel` do not move the chuck (the review of #423,
+  from the people who run the prober). They keep the check as a guard: the flows and the ITS3 script send them at
+  separation, and what SENTIO does with them at contact is not recorded.
 - `InitProbing`, `MoveChuckContact` and `MoveChuckSeparation` move the chuck without the check: `InitProbing` goes to
   separation itself first, and the other two move in Z on purpose.
 
@@ -50,7 +50,7 @@ separation. **It does not say whether the chuck moves:**
 | `AlignWafer` | Developer | yes | `align_die_col`, `align_die_row` (required), `subsite` (default 0) | `align_wafer` | — |
 | `FindHome` | Developer | yes | none | `get_chuck_xy`, `get_contact_height`, `find_home`, `get_chuck_xy`, `get_contact_height` | `before`, `after` `{x, y, contactHeight}`, `correction` `{dx, dy, dz}` |
 | `MoveChuckCenter` | Developer | yes | none | `move_chuck_center` | — |
-| `AutoFocus` | Expert | yes, as a guard: it does not move the chuck (SENTIO moves the microscope to focus) | none | `auto_focus` | `focus` (µm): what the driver's `auto_focus()` returns; WPAgent's reply does not have it |
+| `AutoFocus` | Expert | yes: SENTIO moves the chuck a little while it focuses | none | `auto_focus` | `focus` (µm): what the driver's `auto_focus()` returns; WPAgent's reply does not have it |
 | `MoveChuckOffAxis` | User | yes | none | `move_chuck_offaxis_area` | — |
 | `MoveChuckRowColumn` | Expert | yes | `col` and `row`, or `label` with `projectName` ([why](#the-tool-remembers-no-project)); `subsite` (default 0) | the project check (with `projectName`), `move_chuck_offaxis_area`, `go_to_die` | `die` `{col, row, subsite}` |
 | `SetPTPA` | Expert | yes, as a guard: it does not move the chuck (it only switches the compensation on or off) | `enable` (required) | `set_ptpa` | — |
@@ -114,8 +114,8 @@ plan, "Commands").
 The commands that the production flows of #404 and the ITS3 script use to open a project, align the wafer, go to a
 die, run PTPA and make contact. Each sends the machine calls of its WPAgent handler, in the same order, then reads the
 machine facts; the engine gives the machine back after it. "Separation check" (`movesChuck` in `describe`): the
-separation check runs first; `OpenProject`, `AutoFocus` and `SetPTPA` keep it as a guard, though they do not move the
-chuck ([All commands](#all-commands)).
+separation check runs first; `OpenProject` and `SetPTPA` keep it as a guard, though they do not move the chuck
+([All commands](#all-commands)). `AutoFocus` moves the chuck a little while it focuses.
 
 - The orientations are `North`, `East`, `South` or `West`, in any case.
 - A project name (`projectName`, `alignmentProject`) has no line break, no other control character, no DEL and no

@@ -587,7 +587,7 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   set (`_then` returns the value now). PTPA cannot be read: the library has no query for it (`SetPTPA` says so in its
   comment). What goes to SENTIO is pinned over TCP (`test_the_exact_text_that_goes_to_sentio`). The run on WPMIT checks
   the read-backs: `SetChuckOvertravel overtravelGap=<the site's gap>` must answer that gap and `overtravelActive: true`.
-- **#409, #413, the review of #423: five commands with the separation check do not move the chuck** (see Facts). The
+- **#409, #413, the review of #423: four commands with the separation check do not move the chuck** (see Facts). The
   plan counted them as moves because that was not known. No code changes: they keep `moves_chuck=True` as a guard
   (the flows and the ITS3 script send them at separation; what SENTIO does with them at contact is not recorded). The
   docs call the column "Separation check" now (`WPTool/docs/commands.md`, `machine.md`, the tool contract) and say
@@ -595,7 +595,8 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   `MoveChuckSeparation`). The table also says what the tool's replies have and WPAgent's do not (`alignDie` of
   `InitProbing`, `focus` of `AutoFocus`), that `InitProbing` names no ASIC family (no DB), and why a label move needs
   `projectName` (WPAgent takes its `g.projectName`). `ShowStatus`, `GetChuckPosition` and `GetChuckXY` say "it only
-  reads" instead of `changesMachine` false. The comments of the specs and the tests say the same.
+  reads" instead of `changesMachine` false. The comments of the specs and the tests say the same. `AutoFocus` was
+  counted with them for a day, as moving the microscope only; it moves the chuck a little (see Facts).
 - **#408, the review of #423: `address` and `port` of `Initialize` stay, for a host.** People take the machine from the
   config; the WP agent of #425 starts `wptool serve` without a config and sends the address of its DB machine record
   with every `Initialize` (A3 of its plan: the address is never kept, a changed record counts at the next connect,
@@ -1043,8 +1044,8 @@ reuse.
 - **#426 review, `_Sim dropConnection` with the test seam** says in its reply that `Initialize` still finds the machine
   until the test closes its listener (with `--mock`: that `Initialize` finds no machine).
 - **For #425 (the hosts), the review of #423: `movesChuck` is the separation check, not "the chuck moves".** A host
-  that shows "moves the chuck" from it is wrong for 8 commands: 5 keep the check and do not move (`OpenProject`,
-  `AutoFocus`, `SetPTPA`, `SetChuckOvertravel`, `DisableOvertravel`), 3 move without it (`InitProbing`,
+  that shows "moves the chuck" from it is wrong for 7 commands: 4 keep the check and do not move (`OpenProject`,
+  `SetPTPA`, `SetChuckOvertravel`, `DisableOvertravel`), 3 move without it (`InitProbing`,
   `MoveChuckContact`, `MoveChuckSeparation`). The UI of #425 does (`It moves the chuck.` in
   `epic-wp-machine-commands.models.ts`). Open: a field of its own in `describe` for the move, with the tool contract.
 ## Facts
@@ -1186,10 +1187,16 @@ Learned from the SENTIO library, from WPMIT, or from the code, with where it com
 - **The SENTIO library reads an answer with `socket.makefile().readline()`** (`sentio-prober-control` 24.4.0,
   `Communication/CommunicatorTcpIp.py`) and raises no `TimeoutError` of its own: its timeouts (`wait_complete`,
   `wait_all`) are SENTIO's, answered by SENTIO.
-- **Five commands do not move the chuck** (the review of #423, 7 Dec 2026, from the people who run the prober):
+- **Four commands do not move the chuck** (the review of #423, 7 Dec 2026, from the people who run the prober):
   `OpenProject` (SENTIO loads the project's settings, its heights too: `restore_heights=True` of the shared driver),
-  `AutoFocus` (it moves the microscope), `SetPTPA` (it only switches the compensation), `SetChuckOvertravel` and
-  `DisableOvertravel` (the gap counts at the next `MoveChuckContact`).
+  `SetPTPA` (it only switches the compensation), `SetChuckOvertravel` and `DisableOvertravel` (the gap counts at the
+  next `MoveChuckContact`).
+- **`AutoFocus` moves the chuck a little while it focuses** (8 Dec 2026, from the people who run the prober; on 7 Dec
+  it was taken to move the microscope only). The separation check before it is needed, not a guard.
+- **SENTIO takes several TCP connections at the same time** (8 Dec 2026, from the people who run the prober): a second
+  client next to the first is no problem for SENTIO. So D20 (one program drives a machine; the lock of #408) is a rule
+  of safety against two programs that send commands, not a limit of SENTIO. The open question of
+  `inventory-B3.md` ("Two clients of SENTIO") is answered.
 ## The run on WPMIT
 
 The checklist is in the plan ("Done when"). Write here, step by step, what SENTIO reported for the Z hint and the work

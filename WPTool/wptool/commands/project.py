@@ -241,10 +241,10 @@ def find_home(ctx: CommandContext) -> dict:
 
 @command(
     name="AutoFocus",
-    summary="Auto focus at the current position: SENTIO moves the microscope, not the chuck (reports the focus height)",
+    summary="Auto focus at the current position (reports the focus height)",
     kind=Kind.MACHINE,
     level=Level.EXPERT,
-    moves_chuck=True,  # a guard: it moves the microscope, not the chuck (the review of #423)
+    moves_chuck=True,  # SENTIO moves the chuck a little while it focuses (after the review of #423)
 )
 def auto_focus(ctx: CommandContext) -> dict:
     # WPAgent/actions/WPTestingActions.py lines 939-966 (a862772f): auto_focus, the facts.
