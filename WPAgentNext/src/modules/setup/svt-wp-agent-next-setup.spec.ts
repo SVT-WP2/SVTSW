@@ -50,12 +50,12 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
         return harness.db.requests.filter((request) => request.type === type).map(({ data, options }) => ({ data, userId: options.userId }))
     }
 
-    /** A harness whose DB was read; `userId` holds the session (the first one: 100). */
-    async function make(userId: number | null = DEV): Promise<void> {
+    /** A harness whose DB was read; `userId` holds the session (the first one: 100), with `process` (#459). */
+    async function make(userId: number | null = DEV, process = 'Manual'): Promise<void> {
         harness = new SvtWpAgentNextSetupHarness(LIST, { settings: { sessionStartReadMs: 200 } })
         await harness.readDb()
         if (userId !== null) {
-            expect((await harness.request('OpenSession', {}, userId)).status).toBe('Success')
+            expect((await harness.request('OpenSession', { process }, userId)).status).toBe('Success')
         }
         harness.db.requests.length = 0
     }
@@ -393,6 +393,73 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
                 })
             }
             expect(dbRequests(INSTALL)).toEqual([])
+        })
+
+    })
+
+    describe('sessionId (#459)', () => {
+
+        const BAD_ID = 'sessionId must be a positive integer: the id of the session that OpenSession gave'
+        const WAFER = { waferId: 24, orientation: 'West' }
+        const CARD = { probeCardId: 3, orientation: null }
+        const since = () => harness.state.current.session!.openedAt
+        const needsId = (process: string) => `The machine is held by Ada Example (${process}) since ${since()}: a request for that `
+            + 'session carries its sessionId. To work by hand, take it over (TakeOverSession)'
+        const notOpen = (id: number, process: string) =>
+            `Session ${id} is not the open session: the machine is held by Ada Example (${process}) since ${since()}`
+
+        it('refuses a sessionId that is not a session id (400): after the data, before the user; nothing is written', async () => {
+            await make()
+            for (const sessionId of [0, -1, 1.5, '100', true, {}]) {
+                const label = JSON.stringify(sessionId)
+                expect(failure(await loadWafer({ ...WAFER, sessionId })), label)
+                    .toEqual({ status: 'BadRequest', code: 400, message: BAD_ID })
+                expect(failure(await installProbeCard({ ...CARD, sessionId })), label)
+                    .toEqual({ status: 'BadRequest', code: 400, message: BAD_ID })
+                expect(failure(await harness.request('SetLoadedWafer', { ...WAFER, sessionId }, undefined)).message, label).toBe(BAD_ID)
+            }
+            expect(failure(await loadWafer({ waferId: 'x', orientation: 'West', sessionId: 0 })).message)
+                .toBe('waferId must be an integer, or null')
+            expect(failure(await loadWafer({ waferId: 24, orientation: null, sessionId: 0 })).message)
+                .toBe('orientation is required with a wafer: North, East, South or West')
+            expect(dbRequests(LOAD)).toEqual([])
+            expect(dbRequests(INSTALL)).toEqual([])
+        })
+
+        it('in a manual session: no id, null and its id pass, another id is 423; the DB gets the id of the state\'s session', async () => {
+            await make()
+
+            success(await loadWafer(WAFER))
+            success(await loadWafer({ ...WAFER, sessionId: null }))
+            success(await loadWafer({ ...WAFER, sessionId: SESSION }))
+            success(await installProbeCard({ ...CARD, sessionId: SESSION }))
+            expect(failure(await loadWafer({ ...WAFER, sessionId: SESSION + 1 })))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(SESSION + 1, 'Manual') })
+
+            expect(dbRequests(LOAD).map(({ data }) => data['sessionId'])).toEqual([SESSION, SESSION, SESSION])
+            expect(dbRequests(INSTALL).map(({ data }) => data['sessionId'])).toEqual([SESSION])
+        })
+
+        it('in an exclusive session: no id and another id are 423; its id writes with that id; another user gets 423', async () => {
+            await make(DEV, 'Measurement 1')
+
+            expect(failure(await loadWafer(WAFER))).toEqual({ status: 'Locked', code: 423, message: needsId('Measurement 1') })
+            expect(failure(await installProbeCard(CARD))).toEqual({ status: 'Locked', code: 423, message: needsId('Measurement 1') })
+            expect(failure(await loadWafer({ ...WAFER, sessionId: 7 })))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(7, 'Measurement 1') })
+            expect(failure(await installProbeCard({ ...CARD, sessionId: 7 })).message).toBe(notOpen(7, 'Measurement 1'))
+            expect(failure(await installProbeCard({ ...CARD, sessionId: SESSION }, EXPERT)))
+                .toEqual({ status: 'Locked', code: 423, message: `The machine is held by Ada Example (Measurement 1) since ${since()}` })
+            expect(dbRequests(LOAD)).toEqual([])
+            expect(dbRequests(INSTALL)).toEqual([])
+
+            success(await loadWafer({ ...WAFER, sessionId: SESSION }))
+            success(await installProbeCard({ ...CARD, sessionId: SESSION }))
+            expect(dbRequests(LOAD)).toEqual([{
+                data: { wpMachineId: 1, loadedWaferId: 24, loadedWaferOrientation: 'West', sessionId: SESSION },
+                userId: DEV,
+            }])
+            expect(dbRequests(INSTALL).map(({ data }) => data['sessionId'])).toEqual([SESSION])
         })
 
     })

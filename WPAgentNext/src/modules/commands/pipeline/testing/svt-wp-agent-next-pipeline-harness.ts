@@ -163,7 +163,7 @@ export class SvtWpAgentNextPipelineHarness {
             toolTesting: true,
             version: '0.1.0',
         }
-        const configService = new ConfigService(this.config) as ConfigService<SvtWpAgentNextConfig, true>
+        const configService = new ConfigService<SvtWpAgentNextConfig, true>(this.config)
         this.configService = configService
         // The timer of the read during a session does not run by itself here: a spec calls `second()`.
         const fullSettings = { ...SVT_WP_AGENT_NEXT_COMMAND_DEFAULT_SETTINGS, sessionReadCheckMs: 3_600_000, ...settings }
@@ -257,9 +257,9 @@ export class SvtWpAgentNextPipelineHarness {
         return this.ownReads.readDuringSession()
     }
 
-    /** The user holds an open session of the machine (88 by default), in the fake DB and in the state. */
-    holdSession(userId = 12, id = 88): void {
-        const session = fakeWpAgentSession({ id, userId })
+    /** The user holds an open session of the machine (88, `Manual` by default), in the fake DB and in the state. */
+    holdSession(userId = 12, id = 88, process = 'Manual'): void {
+        const session = fakeWpAgentSession({ id, userId, process })
         const data = this.db.machine(SvtWpAgentNextPipelineHarness.MACHINE) ?? fakeWpMachineOperatingData()
         this.db.setMachine(SvtWpAgentNextPipelineHarness.MACHINE, { ...data, session })
         this.state.update({

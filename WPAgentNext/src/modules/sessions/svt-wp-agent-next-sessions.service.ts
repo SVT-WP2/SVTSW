@@ -1,17 +1,34 @@
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
-import { SvtUserRole, EpicWpAgentReplyStatus, EpicWpAgentRequirement, EpicWpAgentSession, EpicWpAgentStateSession } from 'svt-ts-types'
+import {
+    SvtUser,
+    SvtUserRole,
+    EpicWpAgentReplyStatus,
+    EpicWpAgentRequirement,
+    EpicWpAgentSession,
+    EpicWpAgentStateSession,
+    isSvtUserRoleAtLeast,
+} from 'svt-ts-types'
 import { EpicKafkaReplyStatus, SvtDbAgentKafkaWpAgent, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { SvtWpAgentNextConfig } from '../../config'
-import { SVT_WP_AGENT_NEXT_MESSAGE_LEVELS } from '../commands'
+import {
+    SVT_WP_AGENT_NEXT_MESSAGE_LEVELS,
+    SVT_WP_AGENT_NEXT_TAKE_OVER_OTHER_LEVEL,
+    svtWpAgentNextOpenOutcome,
+    svtWpAgentNextSessionIdOf,
+    svtWpAgentNextTakeOverLevel,
+} from '../commands'
 import {
     SVT_WP_AGENT_NEXT_COMMAND_TEXT as COMMAND_TEXT,
+    SvtWpAgentNextCheckInput,
     SvtWpAgentNextOperationSlot,
     SvtWpAgentNextOwnReads,
     SvtWpAgentNextRequirements,
     SvtWpAgentNextSlotHolder,
     svtWpAgentNextHeldBy,
+    svtWpAgentNextOwnerName,
+    svtWpAgentNextSessionRefusal,
 } from '../commands/pipeline'
 import { SvtWpAgentNextDbClient, SvtWpAgentNextDbReader, SvtWpAgentNextDbReply, svtWpAgentNextStateSessionOf } from '../db'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../dispatch'
@@ -65,9 +82,26 @@ export function svtWpAgentNextSessionProcessOf(data: Record<string, unknown>): s
 }
 
 /**
+ * `sessionId` of `CloseSession`, `SetLoadedWafer` and `SetInstalledProbeCard` (#459; `ExecuteCommand` checks it in the
+ * pipeline): the id of a session, or `null` for a manual request; 400 for anything else.
+ */
+export function svtWpAgentNextRequestSessionIdOf(data: Record<string, unknown>): number | null {
+    const form = svtWpAgentNextSessionIdOf(data)
+    if (!form.ok) {
+        throw SvtWpAgentNextRequestError.badRequest(COMMAND_TEXT.badSessionId)
+    }
+    return form.sessionId
+}
+
+/**
  * The session that holds the machine (A10; #432): `OpenSession`, `CloseSession`, `TakeOverSession`, the session in the
  * state, and its close at the stop and after a crash.
  *
+ * - **Manual and exclusive sessions** (#459): `Manual` is the one shared process: every client of its owner uses a manual
+ *   session with no session id, and `OpenSession` returns it to a manual request. Any other process makes an exclusive
+ *   session: its requests carry its `sessionId`, `OpenSession` never returns it, and a take-over of it, also by its own
+ *   user, is a new session with a new id. The rules are those of `svt-wp-agent-next-session-rules.ts`, which the mock uses
+ *   too.
  * - **The session in the state is what the DB says**: the last read of `GetWpMachineOperatingData`, or the last write of
  *   the agent itself (the agent is the only writer of the sessions of its machine). A write changes the state at once
  *   (one event), and the reads that crossed it are left out ({@link SvtWpAgentNextDbReader.invalidateReadsInFlight}).
@@ -142,40 +176,53 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
 
     // THE MESSAGES
 
-    /** `OpenSession { process? }`: the sender's own session as it is, or a new one; another user's session is 423. */
+    /**
+     * `OpenSession { process? }`: with no session open, a new one; the sender's manual session for a `Manual` request, as
+     * it is; the sender's session in any other case is 423 (wait, or take it over); another user's session is 423.
+     */
     async open(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Promise<Kafka.OpenSessionReplyMessageData> {
         const type = Kafka.MessageType.OpenSession
         const process = svtWpAgentNextSessionProcessOf(data)
-        const checked = await this.requirements.check(this.input(type, context), [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role])
-        return { session: await this.openFor(checked.userId!, process, false, null) }
+        const checked = await this.requirements.check(
+            this.input(type, null, context),
+            [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role],
+        )
+        return { session: await this.openFor(checked.user!, process, false, null) }
     }
 
     /**
-     * `TakeOverSession { process? }` (role `Expert`, not while a command runs): with no session open, as `OpenSession`;
-     * the sender's own session as it is; another user's session is closed (`TakenOver`) and a new one opened, in one step
-     * of the DB agent.
+     * `TakeOverSession { process? }` (not while a command runs): with no session open, as `OpenSession`; the sender's
+     * manual session for a `Manual` request, as it is; the sender's session in any other case, and another user's
+     * session, is closed (`TakenOver`) and a new one opened, in one step of the DB agent. The role (#459, decision 6):
+     * `Expert` for the session of another user, else `User`; it is checked against the session of the state in one step
+     * with `idle`.
      */
     async takeOver(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Promise<Kafka.TakeOverSessionReplyMessageData> {
         const type = Kafka.MessageType.TakeOverSession
         const process = svtWpAgentNextSessionProcessOf(data)
         const checked = await this.requirements.check(
-            this.input(type, context),
+            { ...this.input(type, null, context), levelOf: (state, userId) => svtWpAgentNextTakeOverLevel(state.session, userId) },
             [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role, EpicWpAgentRequirement.Idle],
         )
-        return { session: await this.openFor(checked.userId!, process, true, checked.slot) }
+        return { session: await this.openFor(checked.user!, process, true, checked.slot) }
     }
 
     /**
-     * `CloseSession`: `user`, `role`; the 503s of the DB; a session is open (else 409); the sender owns it (else 423);
-     * `idle` (it takes the slot). Then `CloseWpAgentSession { reason: 'Closed' }` with the sender's header. The reply is
-     * the closed session. The connection to the machine stays as it is.
+     * `CloseSession { sessionId? }`: `sessionId` (400); `user`, `role`; the 503s of the DB; a session is open (else 409);
+     * the table of `session` (the sender owns it, and the request is for it: no `sessionId` for a manual session, or its
+     * id; else 423); `idle` (it takes the slot). Then `CloseWpAgentSession { reason: 'Closed' }` with the sender's header.
+     * The reply is the closed session. The connection to the machine stays as it is.
      */
     async close(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Promise<Kafka.CloseSessionReplyMessageData> {
         const type = Kafka.MessageType.CloseSession
-        const checked = await this.requirements.check(this.input(type, context), [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role])
+        const sessionId = svtWpAgentNextRequestSessionIdOf(data)
+        const checked = await this.requirements.check(
+            this.input(type, sessionId, context),
+            [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role],
+        )
         const userId = checked.userId!
         this.refuseWhileDbUnknown()
-        const session = this.ownSessionOf(userId)
+        const session = this.sessionFor(userId, sessionId)
         // No await between the checks of the session and the slot: nothing can change in between.
         const slot = this.requirements.takeIdle(type)
         try {
@@ -198,7 +245,7 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
             }
             // The DB agent refused (the session is not open any more): read again, then answer by what the DB says.
             await this.readAgain()
-            this.ownSessionOf(userId)
+            this.sessionFor(userId, sessionId)
             throw SvtWpAgentNextRequestError.unavailable(this.answeredText(reply))
         }
         finally {
@@ -272,28 +319,46 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
 
     /**
      * The table of `OpenSession` (`mayTakeOver` false) and `TakeOverSession` (true): the 503s and the 404 of the DB, then
-     * by the session of the state: the sender's own is returned as it is; another user's is 423, or taken over; with none,
-     * one is opened. When the DB agent refuses because a session was opened in the same moment, the data is read again
-     * and the table answers once more. The slot of `TakeOverSession` is freed when the DB part is done, before the read of
-     * the machine.
+     * by the session of the state (`svtWpAgentNextOpenOutcome`, #459): with none, one is opened; the sender's manual
+     * session for a `Manual` request is returned as it is; the sender's session in any other case is 423 (`OpenSession`)
+     * or taken over (`TakeOverSession`); another user's is 423, or taken over with the role `Expert`. When the DB agent
+     * refuses because a session was opened in the same moment, the data is read again and the table answers once more;
+     * when that second look finds the session of another user, `Expert` is checked again before anything is written. The
+     * slot of `TakeOverSession` is freed when the DB part is done, before the read of the machine.
      */
     private async openFor(
-        userId: number,
+        user: SvtUser,
         process: string,
         mayTakeOver: boolean,
         slot: SvtWpAgentNextSlotHolder | null,
     ): Promise<EpicWpAgentStateSession> {
+        const userId = user.id
         let opened: EpicWpAgentSession | null = null
         try {
             this.refuseWhileDbUnknown()
             this.refuseWithoutRecord()
             for (let attempt = 1; !opened; attempt += 1) {
                 const session = this.state.current.session
-                if (session?.userId === userId) {
+                const outcome = svtWpAgentNextOpenOutcome(session, userId, process)
+                if (session && outcome === 'return') {
                     return { ...session }
                 }
                 if (session && !mayTakeOver) {
-                    throw locked(svtWpAgentNextHeldBy(session))
+                    throw locked(outcome === 'own'
+                        ? TEXT.ownSessionHeld(svtWpAgentNextOwnerName(session), session.process, session.openedAt)
+                        : svtWpAgentNextHeldBy(session))
+                }
+                if (outcome === 'otherUser' && !isSvtUserRoleAtLeast(user.role, SVT_WP_AGENT_NEXT_TAKE_OVER_OTHER_LEVEL)) {
+                    // The role belongs to the session that is replaced: a second look may find another user's.
+                    throw new SvtWpAgentNextRequestError(
+                        EpicWpAgentReplyStatus.Forbidden,
+                        COMMAND_TEXT.needsRole(
+                            Kafka.MessageType.TakeOverSession,
+                            SVT_WP_AGENT_NEXT_TAKE_OVER_OTHER_LEVEL,
+                            userId,
+                            String(user.role),
+                        ),
+                    )
                 }
                 const machine = this.state.current.machine
                 if (!machine) {
@@ -313,7 +378,8 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
                 }
             }
             this.openedHere.add(opened.id)
-            this.logger.log(`Session ${opened.id} of user ${userId} is open (${mayTakeOver ? 'TakeOverSession' : 'OpenSession'})`)
+            this.logger.log(`Session ${opened.id} of user ${userId} is open, process ${opened.process} `
+                + `(${mayTakeOver ? 'TakeOverSession' : 'OpenSession'})`)
             this.state.update({ session: this.stateSessionOf(opened) })
             // The session, the setup and the alignment of the first moment of the session: until now anybody could change
             // the setup, and the copy can be one period old. A failure leaves it to the periodic read.
@@ -422,9 +488,13 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
 
     // THE CHECKS AND THE WRITES
 
-    private input(type: keyof typeof SVT_WP_AGENT_NEXT_MESSAGE_LEVELS, context: SvtWpAgentNextRequestContext) {
+    private input(
+        type: keyof typeof SVT_WP_AGENT_NEXT_MESSAGE_LEVELS,
+        sessionId: number | null,
+        context: SvtWpAgentNextRequestContext,
+    ): SvtWpAgentNextCheckInput {
         const level: SvtUserRole = SVT_WP_AGENT_NEXT_MESSAGE_LEVELS[type]
-        return { type, what: type, command: null, level, context }
+        return { type, what: type, command: null, level, sessionId, context }
     }
 
     /** #431: the instance may have lost its partition while the checks waited; it writes nothing then. */
@@ -434,14 +504,18 @@ export class SvtWpAgentNextSessions implements OnModuleInit {
         }
     }
 
-    /** The open session of the state, when the sender owns it: else 409 (none) or 423 (another user's). */
-    private ownSessionOf(userId: number): EpicWpAgentStateSession {
+    /**
+     * The open session of the state, when the request of `CloseSession` is for it: else 409 (none is open) or the 423 of
+     * the check `session` (another user's; another id; the sender's exclusive session and no `sessionId`).
+     */
+    private sessionFor(userId: number, sessionId: number | null): EpicWpAgentStateSession {
         const session = this.state.current.session
         if (!session) {
             throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Conflict, TEXT.noSessionOpen)
         }
-        if (session.userId !== userId) {
-            throw locked(svtWpAgentNextHeldBy(session))
+        const refusal = svtWpAgentNextSessionRefusal(Kafka.MessageType.CloseSession, session, userId, sessionId)
+        if (refusal) {
+            throw refusal
         }
         return session
     }

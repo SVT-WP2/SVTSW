@@ -3,14 +3,15 @@ import { EpicWpAgentReplyStatus } from 'svt-ts-types'
 
 /**
  * The texts of `ExecuteCommand` and of its checks (#430; the user, the role and the session: #432; the setup and the
- * alignment: #433), word for word as the tickets give them where they do; the mock agent (#441) has the same ones. Every
- * refusal says what to do next.
+ * alignment: #433; `sessionId` and exclusive sessions: #459), word for word as the tickets give them where they do; the
+ * mock agent (#441) has the same ones. Every refusal says what to do next.
  */
 export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     // The data of the request (400)
     badCommand: 'command must be the name of a command: a text that is not empty',
     badParams: 'params must be an object',
     badRequestId: 'requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)',
+    badSessionId: 'sessionId must be a positive integer: the id of the session that OpenSession gave',
     unknownParam: (name: string, command: string) => `Unknown parameter '${name}' for ${command}`,
     wrongType: (name: string, type: string) => `Invalid type for '${name}': expected ${type}`,
     fromRecord: (parameter: string) => `${parameter} comes from the machine record: do not send it`,
@@ -28,6 +29,11 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
         `${what} needs the role ${level}; user ${id} has the role ${role}`,
     needsSession: (what: string) => `${what} needs a session: take control first (OpenSession)`,
     heldBy: (name: string, process: string, since: string) => `The machine is held by ${name} (${process}) since ${since}`,
+    notOpenSession: (id: number, name: string, process: string, since: string) =>
+        `Session ${id} is not the open session: the machine is held by ${name} (${process}) since ${since}`,
+    needsSessionId: (name: string, process: string, since: string) =>
+        `The machine is held by ${name} (${process}) since ${since}: a request for that session carries its sessionId. To work by hand, `
+        + 'take it over (TakeOverSession)',
     toolNotRunning: 'The tool is not running',
     toolNotRunningSince: (exit: string, at: string) => `The tool is not running (it ended: ${exit} at ${at}): wait until it runs again`,
     running: (what: string, since: string) => `${what} is running since ${since}: wait for it to end`,

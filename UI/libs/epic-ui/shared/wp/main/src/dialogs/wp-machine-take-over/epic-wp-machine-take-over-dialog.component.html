@@ -3,12 +3,22 @@
 </epic-mat-dialog-header>
 
 <mat-dialog-content>
-    <p>
-        Take the machine from <strong>{{ dialogData.holderName }}</strong> ({{ dialogData.process }})?
-    </p>
-    <p class="mb-3">
-        Their session ends and a new one opens for you. They are told, and their next command is refused.
-    </p>
+    @if (dialogData.myProcess) {
+        <p>
+            Take the machine from your process <strong>{{ dialogData.process }}</strong>?
+        </p>
+        <p class="mb-3">
+            Its session ends and a manual one opens for you. The next command of that process is refused.
+        </p>
+    }
+    @else {
+        <p>
+            Take the machine from <strong>{{ dialogData.holderName }}</strong> ({{ dialogData.process }})?
+        </p>
+        <p class="mb-3">
+            Their session ends and a new one opens for you. They are told, and their next command is refused.
+        </p>
+    }
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">

@@ -195,7 +195,8 @@ describeWithTool('the setup and the alignment with the real tool, through Kafka 
             // The guard of the DB agent (#427): a write without the session id is refused while the session is open.
             const stray = await db.request('UpdateWpMachineLoadedWafer',
                 { wpMachineId: 1, loadedWaferId: 99, loadedWaferOrientation: 'West' })
-            expect(stray.error.message).toBe(`Wafer probe machine 1 is held by session ${session?.id}: the change must carry its sessionId`)
+            expect(stray.error?.message)
+                .toBe(`Wafer probe machine 1 is held by session ${session?.id}: the change must carry its sessionId`)
 
             // 4. Not aligned yet.
             expect((await command('MoveChuckRowColumn', { col: 0, row: 1 })).error).toEqual({ code: 409, message: NOT_ALIGNED })
@@ -248,6 +249,37 @@ describeWithTool('the setup and the alignment with the real tool, through Kafka 
             expect(agent.state.current.unmet).not.toContain('aligned')
             // The stop closed the session (AgentRestart): a person takes control again.
             expect(agent.state.current.session).toBeNull()
+        })
+
+    it('an exclusive session (#459): a manual setup message is refused; with the session\'s id it is written with that id',
+        { timeout: 120_000 },
+        async () => {
+            const opened = await step(request('OpenSession', { process: 'Measurement 1' }), { status: 'Success' },
+                (state) => state.session?.process === 'Measurement 1')
+            const id = (opened.data as SvtWpAgentNextKafka.OpenSessionReplyMessageData).session.id
+            const writes = () => db.requests.filter(({ type }) => type.startsWith('UpdateWpMachine')).length
+            const before = writes()
+            const needsId = expect.stringMatching(/: a request for that session carries its sessionId\. To work by hand, take it over/)
+
+            expect((await request('SetLoadedWafer', { waferId: 26, orientation: 'West' })).error)
+                .toMatchObject({ code: 423, message: needsId })
+            expect((await request('SetInstalledProbeCard', { probeCardId: 3, orientation: 'West' })).error)
+                .toMatchObject({ code: 423, message: needsId })
+            expect((await request('SetLoadedWafer', { waferId: 26, orientation: 'West', sessionId: id + 1 })).error)
+                .toMatchObject({ code: 423, message: expect.stringMatching(new RegExp(`^Session ${id + 1} is not the open session: `)) })
+            expect((await request('SetLoadedWafer', { waferId: 26, orientation: 'West', sessionId: '1' })).error).toEqual({
+                code: 400,
+                message: 'sessionId must be a positive integer: the id of the session that OpenSession gave',
+            })
+            expect(writes()).toBe(before)
+
+            await step(request('SetLoadedWafer', { waferId: 26, orientation: 'West', sessionId: id }), { status: 'Success' },
+                (state) => state.setup?.wafer?.id === 26)
+            await step(request('SetInstalledProbeCard', { probeCardId: 4, orientation: 'West', sessionId: id }), { status: 'Success' },
+                (state) => state.setup?.probeCard?.id === 4)
+            const written = db.requests.filter(({ type }) => type.startsWith('UpdateWpMachine')).slice(before)
+            expect(written.map(({ data }) => data['sessionId'])).toEqual([id, id])
+            await step(request('CloseSession', { sessionId: id }), { status: 'Success' }, (state) => state.session === null)
         })
 
 })

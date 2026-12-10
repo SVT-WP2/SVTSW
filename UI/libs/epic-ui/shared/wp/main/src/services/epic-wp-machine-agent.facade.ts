@@ -101,9 +101,14 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     readonly online = computed(() => !!this.agent()?.online)
     readonly connected = computed(() => !!this.state()?.connection.connected)
     readonly session = computed<EpicWpAgentStateSession | null>(() => this.state()?.session ?? null)
+    /** The page's own session: my user, the process `Manual` (#459). */
     readonly heldByMe = computed(() => Agent.isMySession(this.session(), this.me()))
+    /**
+     * A session that the page cannot use: another user's, or an exclusive session of a process of my own user (#459). For
+     * another user's alone, compare `session.userId`.
+     */
     readonly heldByOther = computed(() => !!this.session() && !this.heldByMe())
-    readonly canTakeOver = computed(() => Agent.canTakeOver(this.me()))
+    readonly canTakeOver = computed(() => Agent.canTakeOver(this.me(), this.session()))
     /** An operation runs (or a session message holds the slot of the agent). */
     readonly busy = computed(() => Agent.isBusy(this.state()))
     /** The last command that this page sent (the header shows it). */
@@ -175,7 +180,10 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
         return this.sessionCall((name) => this.agentApi.closeSession(name))
     }
 
-    /** Take over: `TakeOverSession` (`Expert` and higher; the page asks first, naming the other user). */
+    /**
+     * Take over: `TakeOverSession` with `Manual` (the page asks first, naming the other user, or my process): `Expert` and
+     * higher for another user's session, any role for a session of a process of my own user (#459).
+     */
     takeOver(): Promise<Agent.CallResult<EpicWpAgentStateSession>> {
         return this.sessionCall((name) => this.agentApi.openSession(name, { process: Agent.SESSION_PROCESS, takeOver: true }))
     }
@@ -485,8 +493,9 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     }
 
     /**
-     * Before a request that needs a session (`needed`): nothing when I hold the machine; "Held by <name>" when another
-     * user does (never a take-over by itself); else take control (`OpenSession`). Shows no toast: the caller does.
+     * Before a request that needs a session (`needed`): nothing when I hold the machine (my manual session); "Held by
+     * <name>" when another user does, "Held by your process <process>" when a process of my user does (#459; never a
+     * take-over by itself); else take control (`OpenSession`). Shows no toast: the caller does.
      */
     protected async ensureSession(needed: boolean): Promise<Agent.CallResult<null>> {
         if (!needed || this.heldByMe()) {
@@ -494,7 +503,7 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
         }
         const session = this.session()
         if (session) {
-            return { ok: false, message: Agent.TEXT.heldBy(Agent.holderName(session)) }
+            return { ok: false, message: Agent.heldText(session, this.me()) }
         }
         const name = this.machineName
         if (!name) {

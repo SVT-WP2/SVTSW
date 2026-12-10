@@ -11,6 +11,7 @@ import {
     isSvtUserRoleAtLeast,
 } from 'svt-ts-types'
 
+import { svtWpAgentNextCheckSession } from '..'
 import { SvtWpAgentNextConfig } from '../../../config'
 import { SvtWpAgentNextDbReader } from '../../db'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError, svtWpAgentNextUserIdOf } from '../../dispatch'
@@ -32,6 +33,13 @@ export type SvtWpAgentNextCheckInput = {
     command: EpicWpAgentCommand | null
     /** The lowest role that may send it (the check `role`, #432). */
     level: SvtUserRole
+    /**
+     * The role that the check `role` asks for, when it depends on the state of that moment (`TakeOverSession`: `Expert`
+     * only for the session of another user, #459); without it, {@link level}.
+     */
+    levelOf?: (state: Readonly<SvtWpAgentNextStateBody>, userId: number) => SvtUserRole
+    /** `sessionId` of the request (#459): the session that it is for; `null` for a manual request. Only `session` reads it. */
+    sessionId: number | null
     context: SvtWpAgentNextRequestContext
 }
 
@@ -70,9 +78,10 @@ function failure(status: EpicWpAgentReplyStatus, message: string): SvtWpAgentNex
  * its log at its start.
  *
  * Registered here: `user` (the header `svt_userId` names a user that the DB agent has), `role` (the user is switched on
- * and has the level; #432), `session` (the sender owns the open session of the state; #432), `toolRunning`, `idle` (it
- * takes the operation slot), `machineRecord` (a read of the DB now), `connected` (#430), `waferLoaded` (the setup of the
- * state has a wafer with a load record) and `aligned` (the state has an alignment of the current load; #433). #431
+ * and has the level; #432), `session` (the sender owns the open session of the state, and the request is for it; #432,
+ * #459), `toolRunning`, `idle` (it takes the operation slot), `machineRecord` (a read of the DB now), `connected` (#430),
+ * `waferLoaded` (the setup of the state has a wafer with a load record) and `aligned` (the state has an alignment of the
+ * current load; #433). #431
  * registers `noOldAgent` ({@link register}).
  */
 @Injectable()
@@ -92,8 +101,13 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
     ) {
         this.machineName = configService.get('machineName', { infer: true })
         this.register(EpicWpAgentRequirement.User, (input, _state, found) => this.checkUser(input, found))
-        this.register(EpicWpAgentRequirement.Role, (input, _state, found) => this.checkRole(input, found))
-        this.register(EpicWpAgentRequirement.Session, (input, state, found) => this.checkSession(input, state, found))
+        this.register(EpicWpAgentRequirement.Role, (input, state, found) => this.checkRole(input, state, found))
+        this.register(EpicWpAgentRequirement.Session, (input, state, found) => svtWpAgentNextSessionRefusal(
+            input.what,
+            state.session,
+            found.userId,
+            input.sessionId,
+        ))
         this.register(EpicWpAgentRequirement.ToolRunning, (_input, state) => this.checkToolRunning(state))
         this.register(EpicWpAgentRequirement.Idle, (input, _state, found) => this.takeSlot(input, found))
         this.register(EpicWpAgentRequirement.MachineRecord, (_input, _state, found) => this.readRecord(found))
@@ -207,9 +221,14 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
 
     /**
      * `role` (#432, A9): the user that `user` found is switched on, and its role is at least the level of what it sends
-     * (`Admin` is above `Developer`: `isSvtUserRoleAtLeast`, the one order of the roles).
+     * (`Admin` is above `Developer`: `isSvtUserRoleAtLeast`, the one order of the roles). The level is `levelOf` of the
+     * state of this moment when the request has one (`TakeOverSession`, #459), else `level`.
      */
-    private checkRole(input: SvtWpAgentNextCheckInput, found: SvtWpAgentNextChecked): SvtWpAgentNextRequestError | null {
+    private checkRole(
+        input: SvtWpAgentNextCheckInput,
+        state: Readonly<SvtWpAgentNextStateBody>,
+        found: SvtWpAgentNextChecked,
+    ): SvtWpAgentNextRequestError | null {
         const user = found.user
         if (!user) {
             // `user` comes before `role` in every `requires`; without it there is nobody to check.
@@ -218,28 +237,9 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
         if (!user.isActive) {
             return failure(EpicWpAgentReplyStatus.Forbidden, TEXT.switchedOff(user.id))
         }
-        if (!isSvtUserRoleAtLeast(user.role, input.level)) {
-            return failure(EpicWpAgentReplyStatus.Forbidden, TEXT.needsRole(input.what, input.level, user.id, String(user.role)))
-        }
-        return null
-    }
-
-    /**
-     * `session` (#432, A10): the sender owns the open session, as the state has it (the last read of the DB, or the last
-     * write of the agent). It reads nothing, so that it runs in one step with `toolRunning` and `idle`; while the DB agent
-     * does not answer, the commands of an open session keep running.
-     */
-    private checkSession(
-        input: SvtWpAgentNextCheckInput,
-        state: Readonly<SvtWpAgentNextStateBody>,
-        found: SvtWpAgentNextChecked,
-    ): SvtWpAgentNextRequestError | null {
-        const session = state.session
-        if (!session) {
-            return failure(EpicWpAgentReplyStatus.Locked, TEXT.needsSession(input.what))
-        }
-        if (session.userId !== found.userId) {
-            return failure(EpicWpAgentReplyStatus.Locked, svtWpAgentNextHeldBy(session))
+        const level = input.levelOf ? input.levelOf(state, user.id) : input.level
+        if (!isSvtUserRoleAtLeast(user.role, level)) {
+            return failure(EpicWpAgentReplyStatus.Forbidden, TEXT.needsRole(input.what, level, user.id, String(user.role)))
         }
         return null
     }
@@ -306,10 +306,43 @@ export class SvtWpAgentNextRequirements implements OnApplicationBootstrap {
 
 }
 
-/**
- * `The machine is held by <name> (<process>) since <time>`, for a session of another user: the name of the owner as the
- * state has it, or `user <id>` while the agent could not read it.
- */
+/** The name of the owner of a session as the state has it, or `user <id>` while the agent could not read it. */
+export function svtWpAgentNextOwnerName(session: Readonly<EpicWpAgentStateSession>): string {
+    return session.userName ?? `user ${session.userId}`
+}
+
+/** `The machine is held by <name> (<process>) since <time>`, for a session of another user. */
 export function svtWpAgentNextHeldBy(session: Readonly<EpicWpAgentStateSession>): string {
-    return TEXT.heldBy(session.userName ?? `user ${session.userId}`, session.process, session.openedAt)
+    return TEXT.heldBy(svtWpAgentNextOwnerName(session), session.process, session.openedAt)
+}
+
+/**
+ * The check `session` (#432, A10; #459): the sender owns the open session, as the state has it (the last read of the DB,
+ * or the last write of the agent), and the request is for it: no `sessionId` for a manual session, or the id of the
+ * session (the table of `svtWpAgentNextCheckSession`). It reads nothing, so that it runs in one step with `toolRunning` and
+ * `idle`; while the DB agent does not answer, the commands of an open session keep running. `CloseSession` uses it too,
+ * after its own 409.
+ */
+export function svtWpAgentNextSessionRefusal(
+    what: string,
+    session: Readonly<EpicWpAgentStateSession> | null,
+    userId: number | null,
+    sessionId: number | null,
+): SvtWpAgentNextRequestError | null {
+    const outcome = svtWpAgentNextCheckSession(session, userId, sessionId)
+    if (outcome === 'passes') {
+        return null
+    }
+    if (outcome === 'none' || !session) {
+        return failure(EpicWpAgentReplyStatus.Locked, TEXT.needsSession(what))
+    }
+    const name = svtWpAgentNextOwnerName(session)
+    switch (outcome) {
+        case 'otherUser':
+            return failure(EpicWpAgentReplyStatus.Locked, svtWpAgentNextHeldBy(session))
+        case 'otherId':
+            return failure(EpicWpAgentReplyStatus.Locked, TEXT.notOpenSession(sessionId!, name, session.process, session.openedAt))
+        case 'needsId':
+            return failure(EpicWpAgentReplyStatus.Locked, TEXT.needsSessionId(name, session.process, session.openedAt))
+    }
 }

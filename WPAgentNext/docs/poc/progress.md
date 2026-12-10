@@ -21,6 +21,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) U1 | in review | [#450](https://github.com/SVT-WP2/SVTSW/pull/450) | the BFF module `wp-agent`: the eight routes, the state consumer, the stream (SSE), the general send helper, the connect check per reply topic, the topics, nginx |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | in review | [#453](https://github.com/SVT-WP2/SVTSW/pull/453) | the page `/wp-machines/details/:wpMachineId`: the clients of the routes and of the stream (with the watch of silence), their mock twins, the page-scoped facade, the header, the session panel, the state panel, the take-over dialog, the Details link of the card |
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | in review | [#455](https://github.com/SVT-WP2/SVTSW/pull/455) | the commands panel built from the command list (groups, reasons, hints, marks, the form of each command), the confirm dialog, the activity panel, the setup dialog (wafer, probe card), `recordSetup`, the mock twin's commands and rules |
+| [#459](https://github.com/SVT-WP2/SVTSW/issues/459) | in review | [#460](https://github.com/SVT-WP2/SVTSW/pull/460) | `sessionId` in four requests; the check `session` by manual and exclusive sessions; the new tables of `OpenSession`, `TakeOverSession` (`Expert` only for another user's session) and `CloseSession`; the same in the mock agent, the page and its mock twin |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
 ## Changes to the tickets
@@ -569,6 +570,49 @@ says. Additions and choices:
   change of the agent's code for a ticket of its own.
 - **Not changed**: the code of the agent, the contract and the mock (no behaviour changed), `WPTool/`, `WPAgent/`,
   `Environment/deploy-service.sh`.
+
+**#459.** Manual and exclusive sessions are as the ticket says. Decision 6: the owner's role model of 2026-12-11 says
+that a `User` may take over the own session that is not manual, and an `Expert` any session; so `TakeOverSession` needs
+`Expert` only for the session of another user. Two cases that the owner did not name are built as the ticket proposed,
+with the role `User`: `TakeOverSession` with no session open, and a take-over of the sender's own manual session with
+another process (a program of the user takes the machine from the page). Additions and choices:
+
+- **One file of rules for the agent and the mock agent**: `src/modules/commands/svt-wp-agent-next-session-rules.ts`
+  (`svtWpAgentNextSessionIdOf`, `svtWpAgentNextCheckSession`, `svtWpAgentNextOpenOutcome`,
+  `svtWpAgentNextTakeOverLevel`, `SVT_WP_AGENT_NEXT_MANUAL_PROCESS`, `SVT_WP_AGENT_NEXT_TAKE_OVER_OTHER_LEVEL`), with its
+  own spec. Each keeps its texts; the agent's are `svtWpAgentNextSessionRefusal` of the requirements (exported, also
+  `svtWpAgentNextOwnerName`).
+- **The role of `TakeOverSession` depends on the state**: `SVT_WP_AGENT_NEXT_MESSAGE_LEVELS` has `User` for it, and the
+  check input got an optional `levelOf(state, userId)`, which the check `role` uses in the same step as `idle`. The
+  command list's levels did not change.
+- **The setup service**: `beforeWrite` returns `{ machineId, openSessionId }`, the id of the session of the state that
+  `session` let the request in with; the writes send that id, never the request's.
+- **The e2e of #432** (`test-e2e/sessions/`): its session `Probing` is exclusive now, so its requests carry the id; the
+  `403` of `TakeOverSession` for a `User` is for another user's session, as before.
+- **The page**: `isMySession` is a session of my user with the process `SESSION_PROCESS`; a session of my user with
+  another process is `isMyOtherProcess`, the kind `myProcess` of `sessionOf` (text `Your process <process> holds the
+  machine since <time>`, no **Release**, **Take over** for every role), and the reason `Held by your process <process>`
+  (`heldText`) of commands and setup. `heldByOther` of the facade is true for it too: the page cannot send into it.
+  `canTakeOver(me, session)` takes the session. The take-over dialog has `myProcess` in its data. `sessionNoticeOf`
+  speaks only of a manual session of mine: a session of my process that ends is not the page's.
+- **The UI's mock twin**: `openSession` follows the tables (with the process of the request), and the 423 of a manual
+  request in an exclusive session (`needsSessionId`) and of `OpenSession` on one's own session (`ownSessionHeld`), with
+  the agent's texts. It cannot send a `sessionId`: an exclusive session there comes only from `openSession` with
+  another process.
+- **The check by hand** of the ticket was done in the review of #460 (2026-12-11), with the mock agent as `CERN WP`,
+  the UI's mock DB agent, the BFF and the page on the local broker, logged in as `user` (role `User`). The requests of
+  the "program" went from a kafkajs script, as the Kafka UI sends them, with the header `svt_userId` 4. Two tabs ran
+  commands in one manual session. `OpenSession { "process": "Measurement 1" }` made the page say `Your process
+  Measurement 1 holds the machine since ...`, with **Take over** and no **Release**, and every command and setup change
+  of the role `User` that needs a session disabled with `Held by your process Measurement 1`. **Take over** (the dialog
+  names the process) gave a new manual session; `ExecuteCommand` and `CloseSession` with the old `sessionId` got 423
+  `Session 2 is not the open session: ...`, and a manual command passed. A `TakeOverSession { "process": "Measurement
+  2" }` of the same user then showed `Your process Measurement 2 took over the machine` in both tabs.
+- **The review of #460** added two specs of the sessions service: the role of `TakeOverSession` comes from the session
+  of the state in the step of `idle` (a `User` gets 403 for another user's session, not the 409 of a running command nor
+  the 503 of a DB agent that does not answer; no spec failed when `levelOf` was left out), and the take-over of a
+  measurement by hand with a held-back reply of the DB agent (the measurement's requests with its id get 409, then 423).
+- **Not changed**: the BFF, `DbAgentNext/`, `WPTool/`, `WPAgent/`, the state document, `GetCommands`.
 
 ## Notes for later tickets
 
@@ -1248,6 +1292,33 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     "unknown" `202` entry that takes a later `lastResult`, the setup disabled while `setup` is `null` and its errors in
     the dialog only, the general warning of an unknown hint key, a required boolean with the default `true` checked, the
     confirm dialog of its own, the mock twin's `_Wait`, `Echo` and checks.
+
+- **#459: manual and exclusive sessions.** The rules: `WPAgentNext/docs/messages.md` §7, the contract's "Sessions".
+  - **A client that drives the machine by itself** (a measurement, the planned Supervisor) opens its session with a
+    process of its own (not `Manual`) and sends the `id` of the reply as `sessionId` in every `ExecuteCommand`,
+    `SetLoadedWafer`, `SetInstalledProbeCard` and `CloseSession`. Without it, its requests are manual and are refused
+    in its own session. A process `Manual` (or none) gives a shared session and no protection.
+  - **A lost reply of `OpenSession`**: a second `OpenSession` does not give the id again (423). The client takes its own
+    session over (`TakeOverSession` with the same process): a new session and a new id.
+  - **The BFF and the page send no `sessionId`**: the page is a manual client. A route with `sessionId` is a later
+    ticket's, if a client of HTTP ever needs an exclusive session.
+  - **Still open** (the ticket's "Not in this ticket"): a read-only command of another client (`ShowStatus`) takes the
+    operation slot for a moment during an exclusive session, and the program's command meanwhile gets the 409 of
+    `idle`.
+  - **The check by hand of #459** was done with the mock agent (see "Changes to the tickets"). The run of #438 can
+    repeat it with the agent on the page of `WPSIM`: two tabs of one user work in one manual session; an
+    `OpenSession { "process": "Measurement 1" }` sent through the Kafka UI with the header `svt_userId` of the user of
+    the page makes the page say `Your process Measurement 1 holds the machine`, with every command that needs a session
+    disabled and no **Release**; **Take over** gives a manual session, and an `ExecuteCommand` with the old `sessionId`
+    gets 423 `Session <id> is not the open session: ...`.
+  - **Tests**: `holdSession(userId, id, process)` of the pipeline harness opens a session of any process; the sessions
+    spec has a describe `manual and exclusive sessions (#459)`, and the setup spec `sessionId (#459)`. The commands of a
+    test inside a session see a `ShowStatus` first (the read at the start of a session): filter the tool's commands by
+    name.
+  - **The pre-commit hook can break the typecheck**: its `eslint --fix` (`no-unnecessary-type-assertion`) removed the
+    cast of `new ConfigService(...) as ConfigService<SvtWpAgentNextConfig, true>` in the pipeline harness, which `tsc`
+    needs. The harness now passes the type arguments (`new ConfigService<SvtWpAgentNextConfig, true>(...)`), which the
+    rule leaves alone. After a commit that the hook changed, run `npm run typecheck` again.
 
 ## Facts
 

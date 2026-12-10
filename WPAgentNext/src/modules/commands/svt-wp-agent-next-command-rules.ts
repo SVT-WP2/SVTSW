@@ -17,11 +17,12 @@ export enum SvtWpAgentNextAgentCommand {
 /**
  * The levels of the messages that are not commands (the plan's message table; A9): the lowest role that may send them.
  * The level of a command is its `level` in the command list. The agent (#432, #433) and the mock use this one table.
+ * `TakeOverSession` needs `Expert` for the session of another user (`svtWpAgentNextTakeOverLevel`, #459).
  */
 export const SVT_WP_AGENT_NEXT_MESSAGE_LEVELS = {
     [SvtWpAgentNextKafka.MessageType.OpenSession]: SvtUserRole.User,
     [SvtWpAgentNextKafka.MessageType.CloseSession]: SvtUserRole.User,
-    [SvtWpAgentNextKafka.MessageType.TakeOverSession]: SvtUserRole.Expert,
+    [SvtWpAgentNextKafka.MessageType.TakeOverSession]: SvtUserRole.User,
     [SvtWpAgentNextKafka.MessageType.SetLoadedWafer]: SvtUserRole.User,
     [SvtWpAgentNextKafka.MessageType.SetInstalledProbeCard]: SvtUserRole.Expert,
 } as const satisfies Readonly<Record<string, SvtUserRole>>

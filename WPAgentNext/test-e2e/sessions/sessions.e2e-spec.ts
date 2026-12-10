@@ -83,8 +83,13 @@ describeWithTool('users, roles and sessions with the real tool, through Kafka (e
         return reply
     }
 
-    const command = (name: string, user: number, params?: Record<string, unknown>) =>
-        request('ExecuteCommand', { command: name, ...(params ? { params } : {}) }, user)
+    /** A command; with the `sessionId` of an exclusive session (#459) when one is given. */
+    const command = (name: string, user: number, params?: Record<string, unknown>, sessionId?: number) =>
+        request('ExecuteCommand', { command: name, ...(params ? { params } : {}), ...(sessionId === undefined ? {} : { sessionId }) }, user)
+
+    /** The id of the session of a reply of OpenSession or TakeOverSession. */
+    const sessionIdOf = (reply: SvtWpAgentNextReply) => (reply.data as SvtWpAgentNextKafka.SessionReplyMessageData).session.id
+    const NEEDS_ID = /: a request for that session carries its sessionId\. To work by hand, take it over \(TakeOverSession\)$/
 
     /** A step: the request, its status (and message), and a state event after it that fits `check`. */
     async function step(
@@ -171,11 +176,11 @@ describeWithTool('users, roles and sessions with the real tool, through Kafka (e
     it('A holds the machine; B is refused; C takes over; A is locked out; C moves and closes; the read during a session',
         { timeout: 120_000 },
         async () => {
-            // A opens a session, connects and moves.
-            await step(request('OpenSession', { process: 'Probing' }, A), { status: 'Success' },
-                (state) => state.session?.userId === A && state.session.userName === 'Ann Example')
-            await step(command('Initialize', A), { status: 'Success' }, (state) => state.connection.connected)
-            await step(command('MoveChuckWide', A), { status: 'Success' },
+            // A opens a session, connects and moves. Probing is exclusive (#459): A's requests carry its id.
+            const probing = sessionIdOf(await step(request('OpenSession', { process: 'Probing' }, A), { status: 'Success' },
+                (state) => state.session?.userId === A && state.session.userName === 'Ann Example'))
+            await step(command('Initialize', A, undefined, probing), { status: 'Success' }, (state) => state.connection.connected)
+            await step(command('MoveChuckWide', A, undefined, probing), { status: 'Success' },
                 (state) => state.lastResult?.command === 'MoveChuckWide' && state.lastResult.userId === A)
 
             // B (role User): 423 for a move of its level (MoveChuckOffAxis: User) and for OpenSession, 403 for a move above its
@@ -194,14 +199,14 @@ describeWithTool('users, roles and sessions with the real tool, through Kafka (e
                 .toEqual({ code: 401, message: 'ExecuteCommand needs a user: send the header svt_userId' })
 
             // C (role Expert) takes over: one step in the DB, and A's next move gets 423.
-            await step(request('TakeOverSession', { process: 'Repair' }, C), { status: 'Success' },
-                (state) => state.session?.userId === C && state.session.process === 'Repair')
+            const repair = sessionIdOf(await step(request('TakeOverSession', { process: 'Repair' }, C), { status: 'Success' },
+                (state) => state.session?.userId === C && state.session.process === 'Repair'))
             expect(db.sessions.filter(({ closeReason }) => closeReason === 'TakenOver')).toEqual([
                 expect.objectContaining({ userId: A, closedByUserId: C }),
             ])
-            expect((await command('MoveChuckWide', A)).error)
+            expect((await command('MoveChuckWide', A, undefined, probing)).error)
                 .toMatchObject({ code: 423, message: expect.stringMatching(HELD_BY('Cid Example', 'Repair')) })
-            await step(command('MoveChuckWide', C), { status: 'Success' }, (state) => state.lastResult?.userId === C)
+            await step(command('MoveChuckWide', C, undefined, repair), { status: 'Success' }, (state) => state.lastResult?.userId === C)
 
             // The read during a session: facts.readAt moves on by itself (ShowStatus every second here).
             const readAt = agent!.state.current.facts?.readAt
@@ -214,7 +219,7 @@ describeWithTool('users, roles and sessions with the real tool, through Kafka (e
             expect(states.some((state) => state.facts?.readAt === later)).toBe(true)
 
             // C closes: the session is gone, the connection stays, and facts.readAt stands still.
-            await step(request('CloseSession', {}, C), { status: 'Success' },
+            await step(request('CloseSession', { sessionId: repair }, C), { status: 'Success' },
                 (state) => state.session === null && state.connection.connected)
             await sleep(500)
             const still = agent!.state.current.facts?.readAt
@@ -222,6 +227,42 @@ describeWithTool('users, roles and sessions with the real tool, through Kafka (e
             expect(agent!.state.current.facts?.readAt).toBe(still)
             expect(agent!.state.current.connection.connected).toBe(true)
             expect(db.openSession(MACHINE)).toBeNull()
+        })
+
+    it('manual and exclusive sessions (#459): two clients of one user, the id of an exclusive session, the take-over by hand',
+        { timeout: 120_000 },
+        async () => {
+            // A manual session: every client of A works in it with no id; a second OpenSession gets it as it is.
+            const manual = sessionIdOf(await step(request('OpenSession', {}, A), { status: 'Success' },
+                (state) => state.session?.userId === A && state.session.process === 'Manual'))
+            expect(sessionIdOf(await request('OpenSession', {}, A))).toBe(manual)
+            await step(command('MoveChuckWide', A), { status: 'Success' }, (state) => state.lastResult?.userId === A)
+            await step(command('MoveChuckWide', A, undefined, manual), { status: 'Success' }, (state) => state.lastResult?.userId === A)
+            await step(request('CloseSession', {}, A), { status: 'Success' }, (state) => state.session === null)
+
+            // An exclusive session refuses a manual command and a manual CloseSession of the same user, and takes them with its id.
+            const measurement = sessionIdOf(await step(request('OpenSession', { process: 'Measurement 1' }, A), { status: 'Success' },
+                (state) => state.session?.process === 'Measurement 1'))
+            expect((await request('OpenSession', { process: 'Measurement 1' }, A)).error)
+                .toMatchObject({ code: 423, message: expect.stringMatching(/: wait until that session is closed, or take it over/) })
+            expect((await command('MoveChuckWide', A)).error).toMatchObject({ code: 423, message: expect.stringMatching(NEEDS_ID) })
+            expect((await request('CloseSession', {}, A)).error).toMatchObject({ code: 423, message: expect.stringMatching(NEEDS_ID) })
+            await step(command('MoveChuckWide', A, undefined, measurement), { status: 'Success' },
+                (state) => state.lastResult?.userId === A)
+            await step(request('CloseSession', { sessionId: measurement }, A), { status: 'Success' }, (state) => state.session === null)
+
+            // The take-over by hand: a new manual session; the old id is refused, a manual request passes.
+            const old = sessionIdOf(await step(request('OpenSession', { process: 'Measurement 1' }, A), { status: 'Success' },
+                (state) => state.session?.process === 'Measurement 1'))
+            const byHand = sessionIdOf(await step(request('TakeOverSession', {}, A), { status: 'Success' },
+                (state) => state.session?.process === 'Manual'))
+            expect(byHand).not.toBe(old)
+            expect((await command('MoveChuckWide', A, undefined, old)).error).toMatchObject({
+                code: 423,
+                message: expect.stringContaining(`Session ${old} is not the open session: the machine is held by Ann Example (Manual)`),
+            })
+            await step(command('MoveChuckWide', A), { status: 'Success' }, (state) => state.lastResult?.userId === A)
+            await step(request('CloseSession', {}, A), { status: 'Success' }, (state) => state.session === null)
         })
 
     it('closes the open session with AgentRestart at a clean stop', { timeout: 120_000 }, async () => {

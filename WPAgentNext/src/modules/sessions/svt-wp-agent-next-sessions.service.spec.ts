@@ -54,10 +54,12 @@ describe('SvtWpAgentNextSessions', () => {
     }
 
     const open = (userId: number | undefined = DEV, data: Record<string, unknown> = {}) => harness.request('OpenSession', data, userId)
-    const close = (userId: number | undefined = DEV) => harness.request('CloseSession', {}, userId)
+    const close = (userId: number | undefined = DEV, data: Record<string, unknown> = {}) => harness.request('CloseSession', data, userId)
     const takeOver = (userId: number | undefined = EXPERT, data: Record<string, unknown> = {}) =>
         harness.request('TakeOverSession', data, userId)
-    const command = (name: string, userId: number = DEV) => harness.send({ command: name }, { userId: String(userId) })
+    /** A command; with a `sessionId` (#459) when one is given, also `null`. */
+    const command = (name: string, userId: number = DEV, sessionId?: unknown, more: Record<string, unknown> = {}) =>
+        harness.send({ command: name, ...(sessionId === undefined ? {} : { sessionId }), ...more }, { userId: String(userId) })
 
     beforeAll(() => Logger.overrideLogger(false))
     afterAll(() => Logger.overrideLogger(['error', 'warn', 'log']))
@@ -170,13 +172,38 @@ describe('SvtWpAgentNextSessions', () => {
             expect(sessionOf(await open(DEV, { process: `  ${'p'.repeat(50)}  ` })).process).toBe('p'.repeat(50))
         })
 
-        it('returns the sender\'s own session as it is: nothing is written, process does not change', async () => {
+        it('returns the sender\'s own manual session to a Manual request as it is: nothing is written (#459)', async () => {
             await make()
-            const first = sessionOf(await open(DEV, { process: 'Probing' }))
+            const first = sessionOf(await open(DEV))
             const writes = harness.dbRequests(OPEN, CLOSE).length
 
-            expect(sessionOf(await open(DEV, { process: 'Other' }))).toEqual(first)
+            expect(sessionOf(await open(DEV, { process: 'Manual' }))).toEqual(first)
+            expect(sessionOf(await open(DEV, { process: '  Manual ' }))).toEqual(first)
             expect(harness.dbRequests(OPEN, CLOSE)).toHaveLength(writes)
+        })
+
+        it('refuses the sender\'s own session in every other case (423: wait, or take it over), and writes nothing (#459)', async () => {
+            await make()
+            const rows: [string, string][] = [
+                ['Manual', 'Measurement 1'],
+                ['Measurement 1', 'Manual'],
+                ['Measurement 1', 'Measurement 1'],
+                ['manual', 'manual'],
+            ]
+            for (const [held, asked] of rows) {
+                const session = sessionOf(await open(DEV, { process: held }))
+                const writes = harness.dbRequests(OPEN, CLOSE).length
+
+                expect(failure(await open(DEV, { process: asked })), `${held}, then ${asked}`).toEqual({
+                    status: 'Locked',
+                    code: 423,
+                    message: `The machine is held by Ada Example (${held}) since ${session.openedAt}: wait until that session is closed, `
+                        + 'or take it over (TakeOverSession)',
+                })
+                expect(harness.dbRequests(OPEN, CLOSE)).toHaveLength(writes)
+                expect(harness.state.current.session).toEqual(session)
+                sessionOf(await close(DEV, { sessionId: session.id }))
+            }
         })
 
         it('refuses while another user holds the machine (423), with the owner\'s name, process and time', async () => {
@@ -365,16 +392,53 @@ describe('SvtWpAgentNextSessions', () => {
 
         beforeEach(() => make())
 
-        it('needs the role Expert (403 for a User), and Admin is above Developer', async () => {
+        it('needs the role Expert for the session of another user (403 for a User), and Admin is above Developer (#459)', async () => {
+            sessionOf(await open(OTHER))
             expect(failure(await takeOver(USER))).toEqual({
                 status: 'Forbidden',
                 code: 403,
                 message: 'TakeOverSession needs the role Expert; user 13 has the role User',
             })
-            sessionOf(await open(USER))
+            expect(harness.dbRequests(OPEN)).toHaveLength(1)
+            expect(harness.slot.held).toBe(false)
             for (const userId of [EXPERT, DEV, ADMIN]) {
                 expect(sessionOf(await takeOver(userId)).userId).toBe(userId)
             }
+        })
+
+        it('checks the role against the session of the state in one step with idle: a User gets 403, not 409 or 503 (#459)', async () => {
+            const needsExpert = {
+                status: 'Forbidden',
+                code: 403,
+                message: 'TakeOverSession needs the role Expert; user 13 has the role User',
+            }
+            sessionOf(await open(DEV))
+            harness.connect()
+            const running = command('MoveChuckWide', DEV)
+            await harness.flush()
+
+            // A command of the owner runs: the role comes first (403), then idle (409).
+            expect(failure(await takeOver(USER))).toEqual(needsExpert)
+            expect(failure(await takeOver(EXPERT)))
+                .toMatchObject({ code: 409, message: expect.stringMatching(/^MoveChuckWide is running since /) })
+            harness.tool.waiting[0].reply(toolSuccess({ message: 'Moved' }))
+            expect((await running).status).toBe('Success')
+
+            // The DB agent does not answer: the session of the state still sets the role, before the 503.
+            harness.db.answer(READ, () => Promise.reject(new Error('The DB agent did not answer within 2000 ms')))
+            await harness.readDb()
+            expect(failure(await takeOver(USER))).toEqual(needsExpert)
+            expect(failure(await takeOver(EXPERT)).code).toBe(503)
+            expect(harness.dbRequests(OPEN)).toHaveLength(1)
+            expect(harness.slot.held).toBe(false)
+        })
+
+        it('lets a User take over with none open, and take over the own session (#459, decision 6)', async () => {
+            expect(sessionOf(await takeOver(USER))).toMatchObject({ id: 100, userId: USER, process: 'Manual' })
+            expect(sessionOf(await takeOver(USER, { process: 'Measurement 1' }))).toMatchObject({ id: 101, userId: USER })
+            expect(sessionOf(await takeOver(USER))).toMatchObject({ id: 102, userId: USER, process: 'Manual' })
+            expect(harness.db.requests.filter(({ type }) => type === OPEN).map(({ data }) => data['takeOver'] ?? false))
+                .toEqual([false, true, true])
         })
 
         it('answers 503 while the machine was not read from the DB yet, and 404 without a record; the slot is free after', async () => {
@@ -401,12 +465,64 @@ describe('SvtWpAgentNextSessions', () => {
             expect(harness.db.requests.find(({ type }) => type === OPEN)?.data).toEqual({ wpMachineId: 1, process: 'Repair' })
         })
 
-        it('returns the sender\'s own session: nothing is written', async () => {
-            const own = sessionOf(await open(EXPERT))
+        it('returns the sender\'s own manual session to a Manual request: nothing is written (#459)', async () => {
+            const own = sessionOf(await open(USER))
             const writes = harness.dbRequests(OPEN, CLOSE).length
 
-            expect(sessionOf(await takeOver(EXPERT, { process: 'Other' }))).toEqual(own)
+            expect(sessionOf(await takeOver(USER))).toEqual(own)
             expect(harness.dbRequests(OPEN, CLOSE)).toHaveLength(writes)
+            expect(harness.slot.held).toBe(false)
+        })
+
+        it('takes the sender\'s own session over in every other case: a new session with a new id (#459)', async () => {
+            const rows: [string, string][] = [
+                ['Manual', 'Measurement 1'],
+                ['Measurement 1', 'Manual'],
+                // The lost reply: the same process again gives a new id.
+                ['Measurement 1', 'Measurement 1'],
+            ]
+            for (const [held, asked] of rows) {
+                const old = sessionOf(await open(USER, { process: held }))
+
+                const taken = sessionOf(await takeOver(USER, { process: asked }))
+
+                expect(taken, `${held}, then ${asked}`).toMatchObject({ userId: USER, userName: 'Max Example', process: asked })
+                expect(taken.id).toBe(old.id + 1)
+                expect(harness.db.requests.filter(({ type }) => type === OPEN).at(-1)).toEqual({
+                    type: OPEN,
+                    data: { wpMachineId: 1, process: asked, takeOver: true },
+                    options: { userId: USER },
+                })
+                expect(harness.db.sessions.find(({ id }) => id === old.id))
+                    .toMatchObject({ closeReason: 'TakenOver', closedByUserId: USER })
+                expect(harness.state.current.session).toEqual(taken)
+                sessionOf(await close(USER, { sessionId: taken.id }))
+            }
+        })
+
+        it('refuses a user who is switched off (403) in every row of the table (#459)', async () => {
+            const now = Date.now()
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+            const off = (id: number) => ({ status: 'Forbidden', code: 403, message: `User ${id} is switched off` })
+            harness.db.setUser(fakeUser({ id: USER, login: 'max.example', name: 'Max Example', isActive: false }))
+            expect(failure(await takeOver(USER))).toEqual(off(USER))
+            harness.db.setUser(fakeUser({ id: USER, login: 'max.example', name: 'Max Example', isActive: true }))
+            clock.mockReturnValue(now + 30_000)
+            for (const process of ['Manual', 'Measurement 1']) {
+                const session = sessionOf(await open(USER, { process }))
+                harness.db.setUser(fakeUser({ id: USER, login: 'max.example', name: 'Max Example', isActive: false }))
+                clock.mockReturnValue(Date.now() + 60_000)
+                for (const asked of ['Manual', 'Measurement 1']) {
+                    expect(failure(await takeOver(USER, { process: asked })), `${process}, then ${asked}`).toEqual(off(USER))
+                }
+                harness.db.setUser(fakeUser({ id: USER, login: 'max.example', name: 'Max Example', isActive: true }))
+                clock.mockReturnValue(Date.now() + 120_000)
+                sessionOf(await close(USER, { sessionId: session.id }))
+            }
+            sessionOf(await open(OTHER))
+            harness.db.setUser(fakeUser({ id: EXPERT, login: 'eve.example', name: 'Eve Example', isActive: false }))
+            expect(failure(await takeOver(EXPERT))).toEqual(off(EXPERT))
+            expect(harness.db.openSession(MACHINE)).toMatchObject({ userId: OTHER })
         })
 
         it('takes another user\'s session in one step (takeOver, with its header); the old owner\'s next command gets 423', async () => {
@@ -429,7 +545,10 @@ describe('SvtWpAgentNextSessions', () => {
                 code: 423,
                 message: `The machine is held by Eve Example (Repair) since ${taken.openedAt}`,
             })
-            expect((await command('MoveChuckWide', EXPERT)).status).toBe('Success')
+            expect(failure(await command('MoveChuckWide', DEV, old.id)).message)
+                .toBe(`The machine is held by Eve Example (Repair) since ${taken.openedAt}`)
+            // Repair is exclusive (#459): a request for it carries its id.
+            expect((await command('MoveChuckWide', EXPERT, taken.id)).status).toBe('Success')
         })
 
         it('is refused while a command runs (409): the command of the old owner ends first', async () => {
@@ -477,6 +596,202 @@ describe('SvtWpAgentNextSessions', () => {
             expect(sessionOf(await taking).userId).toBe(EXPERT)
             expect(harness.db.requests.filter(({ type }) => type === OPEN).map(({ data }) => data['takeOver'] ?? false))
                 .toEqual([false, false, true])
+        })
+
+    })
+
+    describe('manual and exclusive sessions (#459)', () => {
+
+        const BAD_ID = 'sessionId must be a positive integer: the id of the session that OpenSession gave'
+        const BAD_VALUES: unknown[] = [0, -1, 1.5, 2147483648, '7', '', true, {}, [7]]
+        /** The 423 of a manual request in the sender's exclusive session. */
+        const needsId = (session: EpicWpAgentStateSession) => `The machine is held by ${session.userName} (${session.process}) since `
+            + `${session.openedAt}: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)`
+        /** The 423 of a request with another id. */
+        const notOpen = (id: number, session: EpicWpAgentStateSession) => `Session ${id} is not the open session: the machine is held `
+            + `by ${session.userName} (${session.process}) since ${session.openedAt}`
+
+        beforeEach(async () => {
+            await make()
+            harness.connect()
+            harness.tool.answer = () => toolSuccess({ message: 'Done' })
+        })
+
+        it('refuses a sessionId that is not a session id (400) before anything else; null and absent are none', async () => {
+            const session = sessionOf(await open(DEV))
+            for (const sessionId of BAD_VALUES) {
+                const label = JSON.stringify(sessionId)
+                expect(failure(await command('MoveChuckWide', DEV, sessionId)), label)
+                    .toEqual({ status: 'BadRequest', code: 400, message: BAD_ID })
+                expect(failure(await close(DEV, { sessionId })), label).toEqual({ status: 'BadRequest', code: 400, message: BAD_ID })
+                // Before the user: also without the header.
+                expect(failure(await close(undefined, { sessionId })).code, label).toBe(400)
+            }
+            expect(harness.tool.commands.filter((name) => name === 'MoveChuckWide')).toEqual([])
+            expect((await command('MoveChuckWide', DEV, null)).status).toBe('Success')
+            expect((await command('MoveChuckWide', DEV)).status).toBe('Success')
+            expect((await command('MoveChuckWide', DEV, 2147483647)).status).toBe('Locked')
+            expect(sessionOf(await close(DEV, { sessionId: null })).id).toBe(session.id)
+        })
+
+        it('checks sessionId after params and before the requestId is taken: the same requestId works afterwards', async () => {
+            sessionOf(await open(DEV))
+
+            expect(failure(await command('MoveChuckWide', DEV, '7', { params: 7, requestId: 'r-1' })))
+                .toMatchObject({ code: 400, message: 'params must be an object' })
+            expect(failure(await command('MoveChuckWide', DEV, '7', { requestId: 'r-1' }))).toMatchObject({ code: 400, message: BAD_ID })
+            const reply = await command('MoveChuckWide', DEV, null, { requestId: 'r-1' })
+            expect(reply.status).toBe('Success')
+            expect((reply.data as { requestId: string }).requestId).toBe('r-1')
+            expect(failure(await command('MoveChuckWide', DEV, null, { requestId: 'r-1' })))
+                .toEqual({ status: 'Conflict', code: 409, message: 'The request r-1 was taken before' })
+        })
+
+        it('answers ExecuteCommand by the table of session', async () => {
+            const manual = sessionOf(await open(DEV))
+            expect((await command('MoveChuckWide', DEV)).status).toBe('Success')
+            expect((await command('MoveChuckWide', DEV, manual.id)).status).toBe('Success')
+            expect(failure(await command('MoveChuckWide', DEV, manual.id + 1)))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(manual.id + 1, manual) })
+            expect(failure(await command('MoveChuckWide', EXPERT, manual.id)))
+                .toEqual({ status: 'Locked', code: 423, message: `The machine is held by Ada Example (Manual) since ${manual.openedAt}` })
+            sessionOf(await close(DEV))
+
+            const exclusive = sessionOf(await open(DEV, { process: 'Measurement 1' }))
+            expect(failure(await command('MoveChuckWide', DEV))).toEqual({ status: 'Locked', code: 423, message: needsId(exclusive) })
+            expect(failure(await command('MoveChuckWide', DEV, null))).toMatchObject({ code: 423, message: needsId(exclusive) })
+            expect(failure(await command('MoveChuckWide', DEV, manual.id)))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(manual.id, exclusive) })
+            expect((await command('MoveChuckWide', DEV, exclusive.id)).status).toBe('Success')
+            expect(failure(await command('MoveChuckWide', EXPERT, exclusive.id)).message)
+                .toBe(`The machine is held by Ada Example (Measurement 1) since ${exclusive.openedAt}`)
+            expect(harness.tool.commands.filter((name) => name === 'MoveChuckWide')).toHaveLength(3)
+        })
+
+        it('lets a command without session in its requires run in an exclusive session, with no id or another', async () => {
+            sessionOf(await open(DEV, { process: 'Measurement 1' }))
+            harness.tool.answer = () => toolSuccess({ message: 'Status', facts: svtWpAgentNextToolFacts() })
+
+            expect((await command('ShowStatus', DEV)).status).toBe('Success')
+            expect((await command('ShowStatus', DEV, 999)).status).toBe('Success')
+            expect((await command('ShowStatus', OTHER)).status).toBe('Success')
+            // The form of sessionId is checked for every command.
+            expect(failure(await command('ShowStatus', DEV, 0)).code).toBe(400)
+        })
+
+        it('answers CloseSession by the table of session, and closes with the id of the session of the state', async () => {
+            const exclusive = sessionOf(await open(DEV, { process: 'Measurement 1' }))
+
+            expect(failure(await close(DEV))).toEqual({ status: 'Locked', code: 423, message: needsId(exclusive) })
+            expect(failure(await close(DEV, { sessionId: exclusive.id + 1 })))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(exclusive.id + 1, exclusive) })
+            expect(failure(await close(EXPERT, { sessionId: exclusive.id })).message)
+                .toBe(`The machine is held by Ada Example (Measurement 1) since ${exclusive.openedAt}`)
+            expect(harness.dbRequests(CLOSE)).toEqual([])
+            expect(harness.slot.held).toBe(false)
+
+            expect(sessionOf(await close(DEV, { sessionId: exclusive.id }))).toEqual(exclusive)
+            const closes = () => harness.db.requests.filter(({ type }) => type === CLOSE).map(({ data }) => data)
+            expect(closes()).toEqual([{ wpMachineId: 1, sessionId: exclusive.id, reason: 'Closed' }])
+
+            const manual = sessionOf(await open(DEV))
+            expect(sessionOf(await close(DEV))).toEqual(manual)
+            expect(closes().at(-1)).toEqual({ wpMachineId: 1, sessionId: manual.id, reason: 'Closed' })
+            expect(failure(await close(DEV, { sessionId: manual.id })))
+                .toEqual({ status: 'Conflict', code: 409, message: 'No session is open' })
+        })
+
+        it('keeps two scripts of one user apart: the second gets 423 for OpenSession and for a command without the id', async () => {
+            const first = sessionOf(await open(DEV, { process: 'Measurement 1' }))
+
+            expect(failure(await open(DEV, { process: 'Measurement 1' }))).toEqual({
+                status: 'Locked',
+                code: 423,
+                message: `The machine is held by Ada Example (Measurement 1) since ${first.openedAt}: wait until that session is closed, `
+                    + 'or take it over (TakeOverSession)',
+            })
+            expect(failure(await command('MoveChuckWide', DEV))).toEqual({ status: 'Locked', code: 423, message: needsId(first) })
+            expect(harness.tool.commands.filter((name) => name === 'MoveChuckWide')).toEqual([])
+            expect((await command('MoveChuckWide', DEV, first.id)).status).toBe('Success')
+        })
+
+        it('takes a measurement over by hand: a new id; the old id is refused, a manual request passes', async () => {
+            const measurement = sessionOf(await open(DEV, { process: 'Measurement 1' }))
+
+            const manual = sessionOf(await takeOver(DEV))
+
+            expect(manual).toMatchObject({ id: measurement.id + 1, userId: DEV, process: 'Manual' })
+            expect(harness.state.current.session).toEqual(manual)
+            expect(failure(await command('MoveChuckWide', DEV, measurement.id)))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(measurement.id, manual) })
+            expect(failure(await close(DEV, { sessionId: measurement.id })).code).toBe(423)
+            expect((await command('MoveChuckWide', DEV)).status).toBe('Success')
+            expect(harness.tool.commands.filter((name) => name === 'MoveChuckWide')).toHaveLength(1)
+        })
+
+        it('gives a program whose reply was lost a new id by a take-over of its own session; the old id is refused', async () => {
+            const lost = sessionOf(await open(DEV, { process: 'Measurement 1' }))
+
+            const again = sessionOf(await takeOver(DEV, { process: 'Measurement 1' }))
+
+            expect(again).toMatchObject({ id: lost.id + 1, userId: DEV, process: 'Measurement 1' })
+            expect(failure(await command('MoveChuckWide', DEV, lost.id)))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(lost.id, again) })
+            expect((await command('MoveChuckWide', DEV, again.id)).status).toBe('Success')
+        })
+
+        it('holds the slot while an exclusive session is closed: its command gets 409, after the reply 423', async () => {
+            const session = sessionOf(await open(DEV, { process: 'Measurement 1' }))
+            harness.db.holdBack(CLOSE)
+
+            const closing = close(DEV, { sessionId: session.id })
+            await vi.waitFor(() => expect(harness.db.heldBackCount(CLOSE)).toBe(1))
+            expect(failure(await command('MoveChuckWide', DEV, session.id)))
+                .toMatchObject({ code: 409, message: expect.stringMatching(/^CloseSession is running since /) })
+
+            harness.db.release(CLOSE)
+            await closing
+            expect(failure(await command('MoveChuckWide', DEV, session.id)))
+                .toEqual({ status: 'Locked', code: 423, message: 'MoveChuckWide needs a session: take control first (OpenSession)' })
+            expect(harness.tool.commands.filter((name) => name === 'MoveChuckWide')).toEqual([])
+        })
+
+        it('holds the slot while a measurement is taken over by hand: its requests with its id get 409, after the reply 423', async () => {
+            const measurement = sessionOf(await open(DEV, { process: 'Measurement 1' }))
+            harness.db.holdBack(OPEN)
+
+            const taking = takeOver(DEV)
+            await vi.waitFor(() => expect(harness.db.heldBackCount(OPEN)).toBe(1))
+            const running = { code: 409, message: expect.stringMatching(/^TakeOverSession is running since /) }
+            expect(failure(await command('MoveChuckWide', DEV, measurement.id))).toMatchObject(running)
+            expect(failure(await close(DEV, { sessionId: measurement.id }))).toMatchObject(running)
+
+            harness.db.release(OPEN)
+            const manual = sessionOf(await taking)
+            expect(manual).toMatchObject({ id: measurement.id + 1, process: 'Manual' })
+            expect(failure(await command('MoveChuckWide', DEV, measurement.id)))
+                .toEqual({ status: 'Locked', code: 423, message: notOpen(measurement.id, manual) })
+            expect(harness.dbRequests(CLOSE)).toEqual([])
+            expect(harness.tool.commands.filter((name) => name === 'MoveChuckWide')).toEqual([])
+        })
+
+        it('checks Expert again when the second look after a refusal of the DB agent finds another user\'s session', async () => {
+            harness.db.holdBack(OPEN)
+            const opening = open(OTHER)
+            const taking = takeOver(USER)
+            await vi.waitFor(() => expect(harness.db.heldBackCount(OPEN)).toBe(2))
+            harness.db.release(OPEN)
+
+            expect(sessionOf(await opening).userId).toBe(OTHER)
+            expect(failure(await taking)).toEqual({
+                status: 'Forbidden',
+                code: 403,
+                message: 'TakeOverSession needs the role Expert; user 13 has the role User',
+            })
+            expect(harness.db.requests.filter(({ type }) => type === OPEN).map(({ data }) => data['takeOver'] ?? false))
+                .toEqual([false, false])
+            expect(harness.db.openSession(MACHINE)).toMatchObject({ userId: OTHER })
+            expect(harness.slot.held).toBe(false)
         })
 
     })
@@ -652,6 +967,25 @@ describe('SvtWpAgentNextSessions', () => {
             await harness.readDb()
             expect(harness.state.current.session).toBeNull()
             expect(sessionOf(await open(DEV)).userId).toBe(DEV)
+        })
+
+        it('refuses the id of the session of the last run once the user opened a manual session (#459)', async () => {
+            harness = new SvtWpAgentNextSessionsHarness(LIST, { active: false })
+            const session = fakeWpAgentSession({ id: 7, userId: DEV, process: 'Measurement 1' })
+            harness.db.setMachine(MACHINE, fakeWpMachineOperatingData({ session }))
+            harness.instance.assigned([0])
+            await harness.readDb()
+            await vi.waitFor(() => expect(harness.db.openSession(MACHINE)).toBeNull())
+            await harness.readDb()
+
+            const manual = sessionOf(await open(DEV))
+
+            expect(harness.db.sessions.find(({ id }) => id === 7)).toMatchObject({ closeReason: 'AgentRestart' })
+            expect(failure(await command('MoveChuckWide', DEV, 7))).toEqual({
+                status: 'Locked',
+                code: 423,
+                message: `Session 7 is not the open session: the machine is held by Ada Example (Manual) since ${manual.openedAt}`,
+            })
         })
 
         it('answers the three messages 503 until the close worked, and tries again with every read', async () => {

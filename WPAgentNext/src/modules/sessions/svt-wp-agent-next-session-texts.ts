@@ -5,6 +5,9 @@
 export const SVT_WP_AGENT_NEXT_SESSION_TEXT = {
     badProcess: 'process must be a text of 1 to 50 characters',
     noSessionOpen: 'No session is open',
+    /** `OpenSession` while the sender's own session is open, and it or the request is not `Manual` (#459). */
+    ownSessionHeld: (name: string, process: string, since: string) =>
+        `The machine is held by ${name} (${process}) since ${since}: wait until that session is closed, or take it over (TakeOverSession)`,
     closingLastRun: 'The agent is closing the session of its last run: try again',
     /** The reason of `The DB agent does not answer: <reason>` before the first read of the DB. */
     notReadYet: 'the machine was not read from the DB yet',

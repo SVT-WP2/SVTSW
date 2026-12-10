@@ -26,7 +26,11 @@ export namespace EpicWpMachineAgent {
     /** While the stream is down, the page asks for the state this often (A18). */
     export const POLL_INTERVAL_MS = 2000
 
-    /** The process of a session that the page opens. */
+    /**
+     * The process of a session that the page opens: `Manual`, the one process that the agent shares among the clients of
+     * its owner (#459). The page is a manual client: it sends no `sessionId`, so a session of my user with another
+     * process (an exclusive one, of a program) refuses its commands.
+     */
     export const SESSION_PROCESS = 'Manual'
 
     /** The answer of a call of the facade: never thrown; a failure has the text to show (the BFF's, or the page's). */
@@ -84,6 +88,7 @@ export namespace EpicWpMachineAgent {
         offline: 'The agent is not running',
         needsRole: (level: string) => `Needs the role ${level}`,
         heldBy: (name: string) => `Held by ${name}`,
+        heldByMyProcess: (process: string) => `Held by your process ${process}`,
         oldAgent: 'An old WPAgent runs for this machine',
         toolNotRunning: 'The tool is not running',
         running: (command: string) => `${command} is running`,
@@ -93,6 +98,7 @@ export namespace EpicWpMachineAgent {
         notAligned: 'The wafer is not aligned: run InitProbing',
         resultNotKnown: 'Result not known: check the state',
         tookOver: (name: string) => `${name} took over the machine`,
+        myProcessTookOver: (process: string) => `Your process ${process} took over the machine`,
         agentRestarted: 'The agent restarted: your session ended',
         commandsUnknown: 'The command list of the agent could not be read: the page tries again with the next state',
         commandsLoading: 'The command list of the agent is being read',
@@ -108,14 +114,36 @@ export namespace EpicWpMachineAgent {
         return session.userName?.trim() || `user ${session.userId}`
     }
 
-    /** The open session belongs to `me`. */
+    /**
+     * The open session is the page's: a session of `me` with the process {@link SESSION_PROCESS} (#459), which the agent
+     * lets every manual client of its owner use. A session of `me` with another process is not (see {@link isMyOtherProcess}).
+     */
     export function isMySession(session: EpicWpAgentStateSession | null, me: SvtAuthUser | null): boolean {
-        return !!session && !!me && session.userId === me.id
+        return !!session && !!me && session.userId === me.id && session.process === SESSION_PROCESS
     }
 
-    /** The role of `me` takes over a session of somebody else (`Expert` or higher, as the agent checks). */
-    export function canTakeOver(me: SvtAuthUser | null): boolean {
-        return !!me && isSvtUserRoleAtLeast(me.role, SvtUserRole.Expert)
+    /**
+     * The open session is of `me`, with another process than {@link SESSION_PROCESS}: an exclusive session of a program of
+     * my user (#459). The agent refuses the page's requests inside it; the page may take it over with any role.
+     */
+    export function isMyOtherProcess(session: EpicWpAgentStateSession | null, me: SvtAuthUser | null): boolean {
+        return !!session && !!me && session.userId === me.id && session.process !== SESSION_PROCESS
+    }
+
+    /**
+     * The role of `me` takes `session` over, as the agent checks it (#459): any role for a session of my own user (and
+     * with none open); `Expert` or higher for the session of another user.
+     */
+    export function canTakeOver(me: SvtAuthUser | null, session: EpicWpAgentStateSession | null): boolean {
+        if (!me) {
+            return false
+        }
+        return !session || session.userId === me.id || isSvtUserRoleAtLeast(me.role, SvtUserRole.Expert)
+    }
+
+    /** Why the page cannot use a session that is not its own: `Held by your process <process>`, or `Held by <name>`. */
+    export function heldText(session: EpicWpAgentStateSession, me: SvtAuthUser | null): string {
+        return isMyOtherProcess(session, me) ? TEXT.heldByMyProcess(session.process) : TEXT.heldBy(holderName(session))
     }
 
     /** A command or a session message holds the operation slot of the agent. */
@@ -149,8 +177,8 @@ export namespace EpicWpMachineAgent {
         }
         const requires = (key: EpicWpAgentRequirement) => command.requires.includes(key)
         const unmet = (key: EpicWpAgentRequirement) => requires(key) && (state.unmet as EpicWpAgentRequirement[]).includes(key)
-        if (requires(EpicWpAgentRequirement.Session) && state.session && state.session.userId !== me.id) {
-            return TEXT.heldBy(holderName(state.session))
+        if (requires(EpicWpAgentRequirement.Session) && state.session && !isMySession(state.session, me)) {
+            return heldText(state.session, me)
         }
         if (unmet(EpicWpAgentRequirement.ToolRunning)) {
             return TEXT.toolNotRunning
@@ -209,8 +237,8 @@ export namespace EpicWpMachineAgent {
         if (!me || !isSvtUserRoleAtLeast(me.role, level)) {
             return TEXT.needsRole(level)
         }
-        if (state.session && state.session.userId !== me.id) {
-            return TEXT.heldBy(holderName(state.session))
+        if (state.session && !isMySession(state.session, me)) {
+            return heldText(state.session, me)
         }
         if (isBusy(state)) {
             return runningText(state)
@@ -281,17 +309,21 @@ export namespace EpicWpMachineAgent {
     }
 
     /**
-     * What two states one after the other say about the session of `meId`, said once by the page: another user took the
-     * machine over (a new session of another user), or the agent restarted (no session, and `agent.startedAt`
-     * changed). `null` in every other case, also when I released the machine myself.
+     * What two states one after the other say about the page's session of `meId` (my user, {@link SESSION_PROCESS}), said
+     * once by the page: another user took the machine over (a new session of another user); a process of my own user took
+     * it over (a new session of mine with another process, #459); or the agent restarted (no session, and
+     * `agent.startedAt` changed). `null` in every other case, also when I released the machine myself.
      */
     export function sessionNoticeOf(previous: EpicWpAgentState | null, next: EpicWpAgentState, meId: number | null): string | null {
         const mine = previous?.session
-        if (!previous || !mine || meId === null || mine.userId !== meId) {
+        if (!previous || !mine || meId === null || mine.userId !== meId || mine.process !== SESSION_PROCESS) {
             return null
         }
         if (next.session && next.session.id !== mine.id && next.session.userId !== meId) {
             return TEXT.tookOver(holderName(next.session))
+        }
+        if (next.session && next.session.id !== mine.id && next.session.process !== SESSION_PROCESS) {
+            return TEXT.myProcessTookOver(next.session.process)
         }
         if (!next.session && next.agent.startedAt !== previous.agent.startedAt) {
             return TEXT.agentRestarted

@@ -170,26 +170,34 @@ export class EpicWpAgentMockAgent {
         return done$.asObservable()
     }
 
+    /**
+     * `OpenSession`, or `TakeOverSession` with `takeOver` (#459): the sender's manual session is returned to a `Manual`
+     * request as it is; the sender's session in any other case is 423 for `OpenSession` and a new session for
+     * `TakeOverSession` (role `User`); another user's is 423, or taken over with the role `Expert`.
+     */
     openSession(user: SvtAuthUser | null, request: EpicWpAgentOpenSessionRequest): Observable<EpicWpAgentSessionResponse> {
         const type = request.takeOver ? 'TakeOverSession' : 'OpenSession'
-        const level = request.takeOver ? SvtUserRole.Expert : SvtUserRole.User
+        const session = this.state.session
+        const own = !!session && session.userId === user?.id
+        const level = request.takeOver && session && !own ? SvtUserRole.Expert : SvtUserRole.User
         const keys = request.takeOver ? [EpicWpAgentRequirement.Idle] : []
         const refusal = this.check(user, type, level, [...USER_KEYS, ...keys])
         if (refusal) {
             return throwError(() => refusal)
         }
-        const session = this.state.session
-        if (session?.userId === user!.id) {
+        const process = request.process?.trim() || Mock.MANUAL_PROCESS
+        if (session && own && session.process === Mock.MANUAL_PROCESS && process === Mock.MANUAL_PROCESS) {
             return of({ session })
         }
         if (session && !request.takeOver) {
-            return throwError(() => this.heldByError(session))
+            const text = (own ? Mock.TEXT.ownSessionHeld : Mock.TEXT.heldBy)(this.holderName(session), session.process, session.openedAt)
+            return throwError(() => Mock.httpError(HttpStatusCode.Locked, text))
         }
         const opened: EpicWpAgentStateSession = {
             id: this.nextSessionId++,
             userId: user!.id,
             userName: user!.name,
-            process: request.process?.trim() || 'Manual',
+            process,
             openedAt: new Date().toISOString(),
         }
         this.update({ session: opened })
@@ -205,8 +213,9 @@ export class EpicWpAgentMockAgent {
         if (!session) {
             return throwError(() => Mock.httpError(HttpStatusCode.Conflict, Mock.TEXT.noSessionOpen))
         }
-        if (session.userId !== user!.id) {
-            return throwError(() => this.heldByError(session))
+        const notMine = this.sessionRefusal('CloseSession', session, user!)
+        if (notMine) {
+            return throwError(() => notMine)
         }
         const busy = this.check(user, 'CloseSession', SvtUserRole.User, [EpicWpAgentRequirement.Idle])
         if (busy) {
@@ -269,11 +278,9 @@ export class EpicWpAgentMockAgent {
             return Mock.httpError(HttpStatusCode.Forbidden, Mock.TEXT.needsRole(what, level, user.id, user.role))
         }
         if (requires.includes(EpicWpAgentRequirement.Session)) {
-            if (!state.session) {
-                return Mock.httpError(HttpStatusCode.Locked, Mock.TEXT.needsSession(what))
-            }
-            if (state.session.userId !== user.id) {
-                return this.heldByError(state.session)
+            const notMine = this.sessionRefusal(what, state.session, user)
+            if (notMine) {
+                return notMine
             }
         }
         if (requires.includes(EpicWpAgentRequirement.Idle) && state.operation) {
@@ -334,9 +341,30 @@ export class EpicWpAgentMockAgent {
         }, Mock.STEP_MS)
     }
 
+    /**
+     * The check `session` for a manual request (the page sends no `sessionId`, #459): 423 with no session, in another
+     * user's session, and in an exclusive session (any other process than `Manual`) of the sender's own user.
+     */
+    protected sessionRefusal(what: string, session: EpicWpAgentStateSession | null, user: SvtAuthUser): HttpErrorResponse | null {
+        if (!session) {
+            return Mock.httpError(HttpStatusCode.Locked, Mock.TEXT.needsSession(what))
+        }
+        if (session.userId !== user.id) {
+            return this.heldByError(session)
+        }
+        if (session.process !== Mock.MANUAL_PROCESS) {
+            const text = Mock.TEXT.needsSessionId(this.holderName(session), session.process, session.openedAt)
+            return Mock.httpError(HttpStatusCode.Locked, text)
+        }
+        return null
+    }
+
+    protected holderName(session: EpicWpAgentStateSession): string {
+        return session.userName ?? `user ${session.userId}`
+    }
+
     protected heldByError(session: EpicWpAgentStateSession): HttpErrorResponse {
-        const name = session.userName ?? `user ${session.userId}`
-        return Mock.httpError(HttpStatusCode.Locked, Mock.TEXT.heldBy(name, session.process, session.openedAt))
+        return Mock.httpError(HttpStatusCode.Locked, Mock.TEXT.heldBy(this.holderName(session), session.process, session.openedAt))
     }
 
     /** What a command does to the simulated machine; its text for `lastResult`. */

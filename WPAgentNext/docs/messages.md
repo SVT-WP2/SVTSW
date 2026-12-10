@@ -35,7 +35,8 @@ not have, and the agent wants the answer "no such user"), and keeps each answer 
 agent does not answer, a user read before counts as it was, however old; one never read is 503. It never logs a name or
 a login. **The roles** are `User` < `Expert` < `Developer` < `Admin` (`isSvtUserRoleAtLeast` of
 `Shared/svt-ts-types`): a command needs its `level` of the command list; `OpenSession`, `CloseSession` and
-`SetLoadedWafer` need `User`, `TakeOverSession` and `SetInstalledProbeCard` `Expert` (`SVT_WP_AGENT_NEXT_MESSAGE_LEVELS`).
+`SetLoadedWafer` need `User`, `SetInstalledProbeCard` `Expert` (`SVT_WP_AGENT_NEXT_MESSAGE_LEVELS`); `TakeOverSession`
+needs `User`, and `Expert` for the session of another user (#459, [§7](#7-the-sessions)).
 A request never carries a role. **The header is passed on**: the agent's writes to the DB agent for a user (the session
 messages, the setup messages and the alignment record, #433) carry the same `svt_userId`; its own requests (the periodic
 read, the reads of users, the close of a session at a stop or after a crash) carry none.
@@ -143,8 +144,8 @@ once more, at that moment, whether the instance is active or not ([below](#6-exe
 
 ## 6. ExecuteCommand
 
-`{ "type": "ExecuteCommand", "data": { "wpMachineName": "<name>", "command": "<name>", "params": { ... }, "requestId": "<id>" } }`
-with the header `svt_userId` →
+`{ "type": "ExecuteCommand", "data": { "wpMachineName": "<name>", "command": "<name>", "params": { ... }, "requestId": "<id>",
+"sessionId": <id> } }` with the header `svt_userId` (`sessionId` only for an exclusive session, [§7](#7-the-sessions)) →
 `ExecuteCommandReply` with `{ requestId, command, result, warnings }`: `result` is the `data` of the tool's reply (or
 the agent's own for `RestartTool`), `warnings` a list of texts, empty when there are none. The code is in
 `src/modules/commands/pipeline/` ([architecture](architecture.md#the-run-of-a-command)).
@@ -155,6 +156,7 @@ the agent's own for `RestartTool`), `warnings` a list of texts, empty when there
 |---|---|
 | `command` is not a text that is not empty | 400 `command must be the name of a command: a text that is not empty` |
 | `params` is given and is not an object (`null` counts as none) | 400 `params must be an object` |
+| `sessionId` is given and is not a JSON integer from 1 to 2147483647 (`null` counts as none; `"1"`, `1.5`, `0` do not fit; #459) | 400 `sessionId must be a positive integer: the id of the session that OpenSession gave` |
 | `requestId` is given and is not 1 to 64 characters of `A-Z a-z 0-9 . _ -` | 400 `requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)` |
 | `requestId` was taken in the last 10 minutes (at most 1000 kept; taken once it passed the rows above, also when the request was refused later) | 409 `The request <id> was taken before` |
 | the name is not in the command list (also `Shutdown`, `_Mock`, a command of the old agent) | 404 `Unknown command: <name>`; never passed to the tool |
@@ -174,7 +176,7 @@ that needs no `await` runs at once, so nothing changes between `session`, `toolR
 |---|---|
 | `user` | 401 `ExecuteCommand needs a user: send the header svt_userId` (no header; the session messages say their own type); 401 `The header svt_userId must be a positive integer` (not a positive integer in plain decimal form up to 2147483647, `^[1-9][0-9]{0,9}$`: an empty value, `0`, `-1`, `1.5`, `01`, `abc`); 401 `Unknown user: <id>` (the DB agent has no such user); 503 `The DB agent does not answer: the user <id> cannot be checked` (no reply, for a user that was never read; one read before counts as it was) |
 | `role` (#432) | 403 `User <id> is switched off` (`isActive` false, whatever the role); 403 `<what> needs the role <level>; user <id> has the role <role>` (`<what>` the command or the message type, `<level>` its level) |
-| `session` (#432) | It reads nothing: the session of the state. 423 `<what> needs a session: take control first (OpenSession)` (none is open); 423 `The machine is held by <name> (<process>) since <time>` (another user's: `<name>` the owner's name, or `user <id>` while the agent cannot read it, `<time>` its `openedAt`). The old owner's next command after a take-over gets the second text |
+| `session` (#432, #459) | It reads nothing: the session of the state and the `sessionId` of the request, by the table of [§7](#7-the-sessions). 423 `<what> needs a session: take control first (OpenSession)` (none is open); 423 `The machine is held by <name> (<process>) since <time>` (another user's: `<name>` the owner's name, or `user <id>` while the agent cannot read it, `<time>` its `openedAt`); 423 `Session <id> is not the open session: the machine is held by <name> (<process>) since <time>` (the sender's own session, another id); 423 `The machine is held by <name> (<process>) since <time>: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)` (the sender's exclusive session, no id). After a take-over, the old owner's next command gets the second text when another user took over; when the same user took over, a request with the old id gets the third, and a manual request in the new exclusive session the fourth |
 | `toolRunning` | 503 `The tool is not running`; after an end of the tool `The tool is not running (it ended: <exit> at <time>): wait until it runs again` |
 | `idle` | 409 `<what> is running since <time>: wait for it to end`. It takes the operation slot in the same step; a check after it that fails frees it |
 | `machineRecord` (`Initialize`) | a read of the DB now (`GetWpMachineOperatingData`), not the copy of the state; its answer changes the state as the periodic read does. 404 `The DB has no WP machine named <name>`; 503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another status); 409 `The record of <name> has no address` (`hostName` empty after trimming, or a port that is not 1 to 65535) |
@@ -273,14 +275,36 @@ A session holds the machine (A10; #432): one open session per machine, in the DB
 `OpenWpAgentSession` and `CloseWpAgentSession` of the DB agent), with an owner and a `process`, and no time limit. A
 command that changes the machine (`session` in its `requires`) needs the sender's open session. A session is not the
 connection: opening or closing one connects and disconnects nothing. The code is `src/modules/sessions/`
-([architecture](architecture.md#the-sessions)).
+([architecture](architecture.md#the-sessions)), the rules of #459 `src/modules/commands/svt-wp-agent-next-session-rules.ts`
+(shared with the mock agent).
+
+**Manual and exclusive sessions** (#459). A session of the process `Manual` (the default) is shared: every client of
+its owner (two tabs of the page, a script by hand) works in it without an id. A session of any other process is
+exclusive: it is one program's, and a request for it carries its id (`sessionId`, the `id` of the reply of
+`OpenSession` or `TakeOverSession`) in `ExecuteCommand`, `SetLoadedWafer`, `SetInstalledProbeCard` and `CloseSession`.
+The process is compared exactly after trimming: `manual` is exclusive. A request without `sessionId` is a manual one.
+The id is not a secret (every state event shows it): it keeps a program and a person of the same user from mixing their
+requests, not one user from another. **The check `session`**:
+
+| The machine has | The request | Result |
+|---|---|---|
+| no open session | anything | 423 `<what> needs a session: take control first (OpenSession)` |
+| another user's session | anything | 423 `The machine is held by <name> (<process>) since <time>` |
+| the sender's manual session | no `sessionId` | passes |
+| the sender's session | its id | passes (manual or exclusive) |
+| the sender's session | another id | 423 `Session <id> is not the open session: the machine is held by <name> (<process>) since <time>` |
+| the sender's exclusive session | no `sessionId` | 423 `The machine is held by <name> (<process>) since <time>: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)` |
+
+The writes to the DB agent (the setup, the close, the record of an alignment) carry the id of the session of the state:
+the one that the check let the request into.
 
 **The session in the state** is what the DB says: the last read that was answered, or the agent's own last write (the
 agent is the only writer of the sessions of its machine). A write is a state event at once.
 
 **The checks of the three messages**, in this order: `process` (`OpenSession`, `TakeOverSession`: a text of 1 to 50
-characters after trimming, `Manual` when absent; else 400 `process must be a text of 1 to 50 characters`), then
-`user` and `role` (and `idle` for `TakeOverSession`) with the texts of [§6](#6-executecommand), then:
+characters after trimming, `Manual` when absent; else 400 `process must be a text of 1 to 50 characters`), or
+`sessionId` (`CloseSession`: the 400 of [§6](#6-executecommand)), then `user` and `role` (and `idle` for
+`TakeOverSession`) with the texts of [§6](#6-executecommand), then:
 
 | What | Reply |
 |---|---|
@@ -296,21 +320,27 @@ inside a session that is open keep running: the check `session` uses the session
 | The machine has | Result |
 |---|---|
 | no open session | `OpenWpAgentSession { wpMachineId, process }` with the sender's header; reply `{ session }` |
-| the sender's own session | reply `{ session }`, the session as it is: nothing is written, `process` does not change |
+| the sender's manual session, and `process` is `Manual` | reply `{ session }`, the session as it is: nothing is written (a second client of the same person) |
+| the sender's session in any other case (an exclusive one, or a manual one and another `process`) | 423 `The machine is held by <name> (<process>) since <time>: wait until that session is closed, or take it over (TakeOverSession)` |
 | another user's session | 423 `The machine is held by <name> (<process>) since <time>` |
 
 When the DB agent refuses the open (a session was opened in the same moment), the agent reads the DB again and answers
 by the table once more (a second refusal: 503 `The DB agent answered <status>: <message>`). No reply: 503 `The DB
 agent does not answer: <reason>`.
 
-**`TakeOverSession { process? }`**, role `Expert`, not while a command runs (`idle`, 409: the command of the old owner
-ends first):
+**`TakeOverSession { process? }`**, role `User`, and `Expert` for the session of another user (#459; the role is checked
+against the session of the state in the same step as `idle`), not while a command runs (`idle`, 409: the command of the
+old owner ends first):
 
 | The machine has | Result |
 |---|---|
 | no open session | as `OpenSession` |
-| the sender's own session | reply `{ session }`, nothing is written |
-| another user's session | `OpenWpAgentSession { wpMachineId, process, takeOver: true }` with the sender's header: the DB closes the old one (`TakenOver`, `closedByUserId` the sender) and opens the new one in one step; reply `{ session }`, the new one |
+| the sender's manual session, and `process` is `Manual` | reply `{ session }`, nothing is written |
+| the sender's session in any other case | a take-over, as below: a new session with a new id (the person takes the machine from their own program; the program's next request with the old id gets 423) |
+| another user's session (role `Expert` or higher; else 403 `TakeOverSession needs the role Expert; user <id> has the role <role>`) | `OpenWpAgentSession { wpMachineId, process, takeOver: true }` with the sender's header: the DB closes the old one (`TakenOver`, `closedByUserId` the sender) and opens the new one in one step; reply `{ session }`, the new one |
+
+When the DB agent refuses the open and the second look finds the session of another user, the role `Expert` is checked
+again before anything is written (403 as above).
 
 **A new session** (both messages): the state has it at once (one event); then the agent reads
 `GetWpMachineOperatingData` once and puts the session, the setup and the alignment of that read into the state (until
@@ -319,8 +349,10 @@ true); then, when the tool is connected, it reads the machine (`ShowStatus`) and
 that does not answer keeps the tool waiting up to 900 s; the facts go into the state when they come); then it answers.
 A failure of either read does not fail the message.
 
-**`CloseSession`**, role `User`: no session is open: 409 `No session is open`; another user's: 423 `The machine is held
-by <name> (<process>) since <time>` (they take it over first); then `idle` (409 while a command runs). Then
+**`CloseSession { sessionId? }`**, role `User`: no session is open: 409 `No session is open`; another user's: 423 `The
+machine is held by <name> (<process>) since <time>` (they take it over first); the sender's own: the table of the check
+`session` above (a manual session closes with no id or its id, an exclusive one with its id only); then `idle` (409 while
+a command runs). Then
 `CloseWpAgentSession { wpMachineId, sessionId, reason: 'Closed' }` with the sender's header; reply `{ session }`, the
 closed one; the state shows none. The connection stays as it is. When the DB agent refuses (the session was closed in
 the DB meanwhile), the agent reads the DB again and answers 409 or 423 by what it says.
@@ -379,7 +411,8 @@ this order:
 | `waferId` (`probeCardId`) is not an integer or `null` (also a missing key) | 400 `waferId must be an integer, or null` (`probeCardId must be ...`) |
 | `orientation` is not a text or `null` (also a missing key) | 400 `orientation must be a text (North, East, South or West), or null` |
 | `SetLoadedWafer`: a wafer without an orientation (`null`, or blank) | 400 `orientation is required with a wafer: North, East, South or West` |
-| `user`, `role`, `session`, `idle` | the texts of [§6](#6-executecommand); `idle` takes the operation slot |
+| `sessionId` (#459): given, and not an integer from 1 to 2147483647 (`null` counts as none) | 400 `sessionId must be a positive integer: the id of the session that OpenSession gave` |
+| `user`, `role`, `session`, `idle` | the texts of [§6](#6-executecommand) (`session` by the table of [§7](#7-the-sessions): an exclusive session needs its id); `idle` takes the operation slot |
 | the DB was never read, or the last read failed; the last read found no record | the 503 and the 404 of the session messages ([§7](#7-the-sessions)) |
 | the instance is not active any more (#431) | 503 `This agent instance does not serve <name> at this moment: send the command again in a few seconds` |
 
@@ -387,7 +420,7 @@ The values (the ids, the orientation: `North`, `East`, `South`, `West` of the en
 agent's to check. **The write**: `UpdateWpMachineLoadedWafer { wpMachineId, loadedWaferId, loadedWaferOrientation,
 sessionId }` or `UpdateWpMachineInstalledProbeCard { wpMachineId, installedProbeCardId, installedProbeCardOrientation,
 sessionId }` (the orientation `null` without an id), with the sender's `svt_userId` and the id of the session of the
-state (the guard of #427). Its answer:
+state, the one that the check `session` let the request into (the guard of #427). Its answer:
 
 | Answer of the DB agent | Reply |
 |---|---|
@@ -480,6 +513,11 @@ The mock agent (#441, [mock.md](mock.md)) answers all eight messages the same wa
   exactly that moment.
 - A session that a crashed agent left open stays open until that agent starts again, or until somebody closes it in
   the DB agent by hand ([§7](#7-the-sessions)). A session has no time limit and never ends by itself.
+- The id of an exclusive session is not a secret (#459): every state event shows it. It keeps a program and a person of
+  the same user apart; it is no lock against a client that sends it on purpose.
+- An exclusive session is not alone on the machine: a command that needs no session (`ShowStatus`, and every command
+  with no `session` in its `requires`) runs for any client of any user, and takes the operation slot while it runs; the
+  program's command meanwhile gets the 409 of `idle`.
 - "Aligned" is what the DB recorded for the load ([§8](#8-the-setup-and-the-alignment)), not what SENTIO has now; and the
   `AlignWafer` that a `FindHome` completes lives in the memory of one run (a restart between the two records nothing).
 - The first read of the DB at the start: the consumer of requests and the client of the DB agent join their groups at
