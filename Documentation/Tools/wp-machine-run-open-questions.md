@@ -136,9 +136,11 @@ The steps of "Done when" of the PoC plan, on the real machine, after the run of 
   the new agent uses the record as it is.
 - **Dev and prod name the same physical machine.** The check for the old WPAgent sees one broker; the lock sees one
   host folder.
-- **The lock outside the agents:** a `wptool` by hand in a shell of the server locks in `/tmp/wptool`, not in the
-  folder that the agents share; a developer's tool through the tunnel is seen by nobody. The access guard is not
-  decided; D6 answers its first input: SENTIO takes every connection, so only the guard can keep a second program out.
+- **The lock outside the agents:** a `wptool` by hand in a shell of the server takes the lock of the agents once the
+  host names their folder with `WPTOOL_LOCK_DIR` (`Environment/README.md`, "The lock folder of the WP tool"); without
+  the variable it locks in `/tmp/wptool` and sees nobody. A developer's tool through the tunnel is seen by nobody. The
+  access guard for it is not decided; D6 answers its first input: SENTIO takes every connection, so only the guard can
+  keep a second program out.
 - **ITS3 (#412):** which Python its computer has; the timeouts (C5); reading the position before an undo after a
   precise move that stopped; who sends `Initialize`.
 - **A host on Windows:** no signal reaches the tool there; a tool that is killed cannot give the machine back (D5).

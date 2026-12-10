@@ -60,9 +60,11 @@ def run_tool(
 
 @pytest.fixture(autouse=True)
 def lock_dir(tmp_path: Path, monkeypatch) -> Path:
-    """The lock files of every test in its own folder: never in the folder shared by the users of the computer."""
+    """The lock files of every test in its own folder: never in the folder shared by the users of the computer, nor in
+    one that WPTOOL_LOCK_DIR names on the computer that runs the tests."""
     folder = tmp_path / "locks"
     monkeypatch.setenv("WPTOOL_TEST_LOCK_DIR", str(folder))
+    monkeypatch.delenv("WPTOOL_LOCK_DIR", raising=False)
     return folder
 
 

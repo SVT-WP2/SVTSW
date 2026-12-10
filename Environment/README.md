@@ -231,6 +231,20 @@ sudo install -d -m 1777 /opt/docker/svtsw/wptool-lock
 Mode `1777`: the user of the image (uid 10001) makes its lock files there, and only their maker can remove them. The
 folder is not under `/tmp`, so it is there again after a reboot.
 
+A `wptool` that is started on the host itself, outside a container (a script, `wptool run` in a shell), would lock in
+the host's own `/tmp/wptool` and not see the agents. The variable `WPTOOL_LOCK_DIR` names the shared folder for it; an
+admin sets it once per host, for all users:
+
+```bash
+echo 'WPTOOL_LOCK_DIR=/opt/docker/svtsw/wptool-lock' | sudo tee -a /etc/environment
+```
+
+It holds from the next log-in on. Then the agents of both environments and every tool on the host take one lock file
+per machine, and it is safe to start a script on the server while an agent runs: whoever connects second gets the
+`409`. A program that is not started from a log-in (a cron job, a systemd unit) sets the variable itself. The tool
+refuses a value that is not the full path of a folder that is there
+([WPTool/docs/machine.md](../WPTool/docs/machine.md#one-computer-drives-one-machine-d20)).
+
 ### One agent per real machine
 
 Two rules that the software does not see:
@@ -301,8 +315,10 @@ sudo cp .env.example /opt/docker/svtsw/dev/.env
 sudo chmod 600 /opt/docker/svtsw/dev/.env
 sudoedit /opt/docker/svtsw/dev/.env
 
-# 3. The lock folder of the WP tool, shared by the agent containers of dev and prod (once per host)
+# 3. The lock folder of the WP tool, shared by the agent containers of dev and prod (once per host),
+#    and the variable that names it for a wptool started on the host itself
 sudo install -d -m 1777 /opt/docker/svtsw/wptool-lock
+echo 'WPTOOL_LOCK_DIR=/opt/docker/svtsw/wptool-lock' | sudo tee -a /etc/environment
 
 # 4. systemd units
 sudo cp svt.kafka--dev.service svt.svtsw--dev.service /etc/systemd/system/

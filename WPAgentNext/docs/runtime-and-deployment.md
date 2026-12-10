@@ -195,6 +195,19 @@ is the container's own, so **every agent container of a host shares one folder f
   remove them. While the folder is missing, a container of an agent does not start (`bind source path does not
   exist`); no other service is touched. A container started by hand on the server mounts it too:
   `--mount type=bind,source=/opt/docker/svtsw/wptool-lock,target=/tmp/wptool`.
+- **A tool started on the server itself**, outside a container (a script, `wptool run` or `wptool shell` in a shell of
+  the host), finds the host's own `/tmp/wptool` by default, which is another folder. The variable `WPTOOL_LOCK_DIR`
+  names the shared folder for it ([WPTool/docs/machine.md](../../WPTool/docs/machine.md#one-computer-drives-one-machine-d20)).
+  An admin sets it once per host, for all users:
+
+  ```bash
+  echo 'WPTOOL_LOCK_DIR=/opt/docker/svtsw/wptool-lock' | sudo tee -a /etc/environment
+  ```
+
+  It holds from the next log-in on (`echo $WPTOOL_LOCK_DIR` shows it). The containers need no variable: they have the
+  folder at `/tmp/wptool`. An agent of dev, an agent of prod and a script on the host then take one lock file, and
+  whoever comes second gets the `409`. A program that is not started from a log-in (a cron job, a systemd unit) sets
+  the variable itself: without it the tool locks in the host's `/tmp/wptool` and sees nobody.
 - **The local stack**: the named volume `svt-wptool-lock--local` (compose makes it; at its first use it takes the
   mode `1777` of the image's folder). A container started by hand: `-v svt-wptool-lock--local:/tmp/wptool`.
 
