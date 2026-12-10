@@ -24,6 +24,10 @@ import {
     SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP,
     SvtWpAgentNextAgentCommand,
     SvtWpAgentNextCommandList,
+    svtWpAgentNextCheckSession,
+    svtWpAgentNextOpenOutcome,
+    svtWpAgentNextSessionIdOf,
+    svtWpAgentNextTakeOverLevel,
 } from '../commands'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError, svtWpAgentNextUserIdOf } from '../dispatch'
 import { SvtWpAgentNextInstanceService } from '../kafka'
@@ -44,7 +48,7 @@ import { SvtWpAgentNextMockUser, SvtWpAgentNextMockUsers } from './svt-wp-agent-
 
 import Kafka = SvtWpAgentNextKafka
 
-/** The texts of the agent's tickets (#429 to #433), word for word, so that the page shows what it will show with the agent. */
+/** The texts of the agent's tickets (#429 to #433, #459), word for word, so that the page shows what it will show with the agent. */
 const TEXT = {
     needsUser: (type: string) => `${type} needs a user: send the header svt_userId`,
     badHeader: 'The header svt_userId must be a positive integer',
@@ -55,6 +59,15 @@ const TEXT = {
         `${what} needs the role ${level}; user ${id} has the role ${role}`,
     needsSession: (what: string) => `${what} needs a session: take control first (OpenSession)`,
     heldBy: (name: string, process: string, since: string) => `The machine is held by ${name} (${process}) since ${since}`,
+    badSessionId: 'sessionId must be a positive integer: the id of the session that OpenSession gave',
+    notOpenSession: (id: number, name: string, process: string, since: string) =>
+        `Session ${id} is not the open session: the machine is held by ${name} (${process}) since ${since}`,
+    needsSessionId: (name: string, process: string, since: string) =>
+        `The machine is held by ${name} (${process}) since ${since}: a request for that session carries its sessionId. To work by hand, `
+        + 'take it over (TakeOverSession)',
+    ownSessionHeld: (name: string, process: string, since: string) =>
+        `The machine is held by ${name} (${process}) since ${since}: wait until that session is closed, or take it over `
+        + '(TakeOverSession)',
     toolNotRunning: 'The tool is not running',
     running: (what: string, since: string) => `${what} is running since ${since}: wait for it to end`,
     dbDoesNotAnswer: (reason: string) => `The DB agent does not answer: ${reason}`,
@@ -123,6 +136,10 @@ function refusal(code: number, message: string): SvtWpAgentNextRequestError {
 
 function badRequest(message: string): SvtWpAgentNextRequestError {
     return SvtWpAgentNextRequestError.badRequest(message)
+}
+
+function locked(message: string): SvtWpAgentNextRequestError {
+    return new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Locked, message)
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -230,6 +247,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         if (!isObject(params)) {
             throw badRequest('params must be an object')
         }
+        // #459: before the requestId is taken, as in the agent.
+        const sessionId = sessionIdOf(data)
         const requestId = this.takeRequestId(data['requestId'])
         const entry = this.commandList.commands.find((each) => each.name === command)
         if (!entry) {
@@ -240,7 +259,7 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
                 throw badRequest(TEXT.fromRecord(parameter))
             }
         }
-        const user = this.check(type, entry.name, entry.level, context.userId, entry.requires)
+        const user = this.check(type, entry.name, entry.level, context.userId, entry.requires, sessionId)
         if (entry.name === SVT_WP_AGENT_NEXT_MOCK_COMMAND) {
             const result = this.mockAction(entry, params)
             return { requestId, command: entry.name, result, warnings: [] }
@@ -255,21 +274,20 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
     openSession(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Kafka.OpenSessionReplyMessageData {
         const type = Kafka.MessageType.OpenSession
         const process = processOf(data)
-        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, userRequires())
-        return { session: this.openOrReturn(user, process) }
+        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, userRequires(), null)
+        return { session: this.openFor(user, process, false) }
     }
 
     closeSession(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Kafka.CloseSessionReplyMessageData {
         const type = Kafka.MessageType.CloseSession
-        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, userRequires())
+        const sessionId = sessionIdOf(data)
+        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, userRequires(), sessionId)
         this.requireSessionDb()
         const session = this.db.session
         if (!session) {
             throw refusal(409, TEXT.noSessionOpen)
         }
-        if (session.userId !== user.id) {
-            throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Locked, this.heldBy(session))
-        }
+        this.checkSession(type, user, sessionId)
         this.takeSlot(type)
         try {
             const closed = this.db.closeSession(session.id)
@@ -285,18 +303,11 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         const type = Kafka.MessageType.TakeOverSession
         const process = processOf(data)
         const requires = [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role, EpicWpAgentRequirement.Idle]
-        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, requires)
+        // #459, decision 6: `Expert` for the session of another user, else `User`.
+        const level = (sender: SvtWpAgentNextMockUser) => svtWpAgentNextTakeOverLevel(this.db.session, sender.id)
+        const user = this.check(type, type, level, context.userId, requires, null)
         try {
-            this.requireSessionDb()
-            this.requireMachineRead()
-            const session = this.db.session
-            if (!session || session.userId === user.id) {
-                return { session: this.openOrReturn(user, process) }
-            }
-            const opened = this.db.openSession(user.id, process, true)
-            this.readDb()
-            this.readFactsNow()
-            return { session: this.stateSession(opened) }
+            return { session: this.openFor(user, process, true) }
         }
         finally {
             this.freeSlot()
@@ -310,7 +321,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         if (waferId !== null && orientation === null) {
             throw badRequest('orientation is required with a wafer: North, East, South or West')
         }
-        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, setupRequires())
+        const sessionId = sessionIdOf(data)
+        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, setupRequires(), sessionId)
         try {
             this.requireMachineRead()
             this.requireDb()
@@ -332,7 +344,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         const type = Kafka.MessageType.SetInstalledProbeCard
         const probeCardId = idOf(data, 'probeCardId')
         const orientation = orientationOf(data)
-        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, setupRequires())
+        const sessionId = sessionIdOf(data)
+        const user = this.check(type, type, MESSAGE_LEVELS[type], context.userId, setupRequires(), sessionId)
         try {
             this.requireMachineRead()
             this.requireDb()
@@ -350,14 +363,16 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
 
     /**
      * The checks of `requires` in their order; the first that is not met is the refusal. `idle` takes the slot, and a
-     * check after it that fails frees it again. Returns the user of the request.
+     * check after it that fails frees it again. Returns the user of the request. `level` is the role of `role`, or the
+     * role by the session of that moment (`TakeOverSession`, #459); `sessionId` is the one of the request (#459).
      */
     private check(
         type: string,
         what: string,
-        level: SvtUserRole,
+        level: SvtUserRole | ((user: SvtWpAgentNextMockUser) => SvtUserRole),
         header: string | null | undefined,
         requires: readonly EpicWpAgentRequirement[],
+        sessionId: number | null,
     ): SvtWpAgentNextMockUser {
         let user: SvtWpAgentNextMockUser | null = null
         let tookSlot = false
@@ -374,10 +389,10 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
                         user = this.userOf(type, header)
                         break
                     case EpicWpAgentRequirement.Role:
-                        this.checkRole(what, sender(), level)
+                        this.checkRole(what, sender(), typeof level === 'function' ? level(sender()) : level)
                         break
                     case EpicWpAgentRequirement.Session:
-                        this.checkSession(what, sender())
+                        this.checkSession(what, sender(), sessionId)
                         break
                     case EpicWpAgentRequirement.ToolRunning:
                         this.checkToolRunning()
@@ -445,13 +460,24 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         }
     }
 
-    private checkSession(what: string, user: SvtWpAgentNextMockUser): void {
+    /** The table of the check `session` (#459): the sender owns the open session, and the request is for it. */
+    private checkSession(what: string, user: SvtWpAgentNextMockUser, sessionId: number | null): void {
         const session = this.db.session
-        if (!session) {
-            throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Locked, TEXT.needsSession(what))
+        const outcome = svtWpAgentNextCheckSession(session, user.id, sessionId)
+        if (outcome === 'passes') {
+            return
         }
-        if (session.userId !== user.id) {
-            throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Locked, this.heldBy(session))
+        if (!session) {
+            throw locked(TEXT.needsSession(what))
+        }
+        const name = this.ownerName(session)
+        switch (outcome) {
+            case 'otherId':
+                throw locked(TEXT.notOpenSession(sessionId ?? 0, name, session.process, session.openedAt))
+            case 'needsId':
+                throw locked(TEXT.needsSessionId(name, session.process, session.openedAt))
+            default:
+                throw locked(this.heldBy(session))
         }
     }
 
@@ -572,18 +598,25 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
 
     // SESSIONS
 
-    /** `OpenSession` (and `TakeOverSession` with no other user's session): the own session as it is, or a new one. */
-    private openOrReturn(user: SvtWpAgentNextMockUser, process: string): EpicWpAgentStateSession {
+    /**
+     * The table of `OpenSession` (`mayTakeOver` false) and `TakeOverSession` (true), #459: with no session, a new one; the
+     * sender's manual session for a `Manual` request, as it is; the sender's session in any other case is 423
+     * (`OpenSession`) or taken over; another user's is 423, or taken over (`role` checked `Expert` for it).
+     */
+    private openFor(user: SvtWpAgentNextMockUser, process: string, mayTakeOver: boolean): EpicWpAgentStateSession {
         this.requireSessionDb()
         this.requireMachineRead()
         const session = this.db.session
-        if (session?.userId === user.id) {
+        const outcome = svtWpAgentNextOpenOutcome(session, user.id, process)
+        if (session && outcome === 'return') {
             return this.stateSession(session)
         }
-        if (session) {
-            throw new SvtWpAgentNextRequestError(EpicWpAgentReplyStatus.Locked, this.heldBy(session))
+        if (session && !mayTakeOver) {
+            throw locked(outcome === 'own'
+                ? TEXT.ownSessionHeld(this.ownerName(session), session.process, session.openedAt)
+                : this.heldBy(session))
         }
-        const opened = this.db.openSession(user.id, process, false)
+        const opened = this.db.openSession(user.id, process, session !== null)
         this.readDb()
         // The copy of the facts is true from the first moment of the session (#432).
         this.readFactsNow()
@@ -600,8 +633,12 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         }
     }
 
+    private ownerName(session: SvtWpAgentNextMockSession): string {
+        return this.users.find(session.userId)?.name ?? `user ${session.userId}`
+    }
+
     private heldBy(session: SvtWpAgentNextMockSession): string {
-        return TEXT.heldBy(this.users.find(session.userId)?.name ?? `user ${session.userId}`, session.process, session.openedAt)
+        return TEXT.heldBy(this.ownerName(session), session.process, session.openedAt)
     }
 
     // COMMANDS (#430, #433)
@@ -1098,6 +1135,15 @@ function userRequires(): EpicWpAgentRequirement[] {
 
 function setupRequires(): EpicWpAgentRequirement[] {
     return [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role, EpicWpAgentRequirement.Session, EpicWpAgentRequirement.Idle]
+}
+
+/** `sessionId` of a request (#459): an id, or `null` (a manual request); 400 for anything else. */
+function sessionIdOf(data: Record<string, unknown>): number | null {
+    const form = svtWpAgentNextSessionIdOf(data)
+    if (!form.ok) {
+        throw badRequest(TEXT.badSessionId)
+    }
+    return form.sessionId
 }
 
 /** `process` of a session message: 1 to 50 characters after trimming; `Manual` when absent. */

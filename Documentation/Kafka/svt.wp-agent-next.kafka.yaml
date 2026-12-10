@@ -13,7 +13,8 @@ info:
     The whole contract is written here from the start, so that the mock agent and the UI can be built against it. The
     real agent answers `GetState` since #428, `GetCommands` since #429, `ExecuteCommand` since #430, `OpenSession`,
     `CloseSession` and `TakeOverSession` since #432, and `SetLoadedWafer` and `SetInstalledProbeCard` since #433: the
-    whole contract. A later change of the behaviour changes this file in the same pull request.
+    whole contract. A later change of the behaviour changes this file in the same pull request. #459 made sessions with
+    another process than `Manual` exclusive: their requests carry `sessionId` (see "Sessions").
 
     ### The mock agent
     The mock agent (#441, `WPAgentNext/docs/mock.md`) answers this whole contract with a simulated machine, and its
@@ -106,7 +107,7 @@ info:
     | `Forbidden` | 403 | the user is switched off, or the role is below the level of the command |
     | `NotFound` | 404 | an unknown command (also the tool's "not in the WP tool yet"), or the machine has no record in the DB |
     | `Conflict` | 409 | a command is running; a state rule of the agent (no wafer loaded, not aligned, an old WPAgent runs); a refusal of the tool (not in separation, contact outside the probing area, another tool holds the machine) |
-    | `Locked` | 423 | the machine is held by another session, or the command needs a session and the sender has none |
+    | `Locked` | 423 | the machine is held by another session (also the sender's own exclusive session, for a request that is not for it: #459), or the command needs a session and the sender has none |
     | `UnexpectedError` | 500 | the command failed on the machine, in the tool or in the agent (`Unexpected error while processing <type>` for an error that the agent did not expect; the error itself goes to its log only) |
     | `Unavailable` | 503 | the tool is not running, the machine is not connected or not reachable, the DB agent does not answer, the request is too old |
 
@@ -122,7 +123,7 @@ info:
     |---|---|---|---|
     | `user` | `svt_userId` is the id of a user | 401 | everything but `GetState`, `GetCommands` |
     | `role` | the user is switched on, and its role is at least the level | 403 | the same |
-    | `session` | the sender owns the open session of the machine | 423 | every command with `changesMachine: true`, `Initialize`, `Disconnect`, `SetLoadedWafer`, `SetInstalledProbeCard` |
+    | `session` | the sender owns the open session of the machine, and the request is for it: no `sessionId` in a manual session, or the session's id (#459) | 423 | every command with `changesMachine: true`, `Initialize`, `Disconnect`, `SetLoadedWafer`, `SetInstalledProbeCard` |
     | `toolRunning` | the tool process runs and has sent `ready` | 503 | `ExecuteCommand`, but not `RestartTool` |
     | `idle` | the operation slot is free; this check takes it | 409 | `ExecuteCommand` (but not `RestartTool`), `CloseSession`, `TakeOverSession`, `SetLoadedWafer`, `SetInstalledProbeCard` |
     | `machineRecord` | the DB has the record of the machine | 404, or 503 when the DB agent does not answer | `Initialize` |
@@ -144,13 +145,14 @@ info:
       was, however old).
     - `role` (#432): 403 `User <id> is switched off` (`isActive` false); 403 `<what> needs the role <level>; user <id> has
       the role <role>` (`<what>` is the command, or the message type). The level of a command is its `level`; of the
-      other messages: `OpenSession`, `CloseSession`, `SetLoadedWafer` `User`; `TakeOverSession`, `SetInstalledProbeCard`
-      `Expert`. The roles in their order: `User` < `Expert` < `Developer` < `Admin`.
-    - `session` (#432): 423 `<what> needs a session: take control first (OpenSession)` (no session is open); 423 `The
-      machine is held by <name> (<process>) since <time>` (another user's session; `<name>` is the owner's name, or
-      `user <id>` while the agent cannot read it; `<time>` is `openedAt`). It uses the session of the state, so the
-      commands of an open session keep running while the DB agent does not answer. After a take-over the old owner's next
-      command gets the second text.
+      other messages: `OpenSession`, `CloseSession`, `SetLoadedWafer` `User`; `SetInstalledProbeCard` `Expert`;
+      `TakeOverSession` `Expert` for the session of another user, else `User` (#459: the sender's own session, or none
+      open; the level follows the session of the state, checked in one step with `idle`). The roles in their order:
+      `User` < `Expert` < `Developer` < `Admin`.
+    - `session` (#432, #459): the table of the check `session` in "Sessions", each refusal 423. It uses the session of
+      the state, so the commands of an open session keep running while the DB agent does not answer. After a take-over
+      the old owner's next command gets `The machine is held by <name> (<process>) since <time>`; after a take-over of
+      one's own session, a request with the old id gets `Session <id> is not the open session: ...`.
     - `toolRunning`: 503 `The tool is not running`, or, after an end of the tool, `The tool is not running (it ended:
       <exit> at <time>): wait until it runs again` (`<exit>` is `exit code <n>` or `signal <name>`).
     - `idle`: 409 `<what> is running since <time>: wait for it to end` (`<what>` is the command, or the message type of
@@ -182,6 +184,42 @@ info:
     ### Sessions
     A session holds the machine (#432): one open session per machine, kept in the DB (`WpAgentSession`), with an owner
     and no time limit. A session is not the connection: opening or closing one connects and disconnects nothing.
+
+    **Manual and exclusive sessions** (#459). A session whose `process` is exactly `Manual` (the default of
+    `OpenSession`) is manual: it is shared among its owner's clients (the page in two tabs, a script by hand), and their
+    requests carry no `sessionId`. Any other process makes an exclusive session (the comparison is exact, after the
+    trimming of `process`: `manual` is exclusive): only the requests that carry its `sessionId`, the `id` of the reply of
+    `OpenSession` or `TakeOverSession`, pass in it, so neither the page nor a second program of the same user sends into
+    a measurement that a program runs. `sessionId` of `ExecuteCommand`, `CloseSession`, `SetLoadedWafer` and
+    `SetInstalledProbeCard` names the session that a request is for (a manual session may be named too); it is an
+    integer from 1 to 2147483647, absent or `null` for none, else `BadRequest`, `sessionId must be a positive integer:
+    the id of the session that OpenSession gave`. The check `session` (`<name>` is the owner's name, or `user <id>`
+    while the agent cannot read it; `<time>` is `openedAt`; `<id>` is the request's `sessionId`):
+
+    | The state has | The request has | Reply |
+    |---|---|---|
+    | no session | anything | 423 `<what> needs a session: take control first (OpenSession)` |
+    | the session of another user | anything | 423 `The machine is held by <name> (<process>) since <time>` |
+    | the sender's manual session | no `sessionId` | passes |
+    | the sender's session, manual or exclusive | its id | passes |
+    | the sender's session, manual or exclusive | another id | 423 `Session <id> is not the open session: the machine is held by <name> (<process>) since <time>` |
+    | the sender's exclusive session | no `sessionId` | 423 `The machine is held by <name> (<process>) since <time>: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)` |
+
+    - **Who gets an open session back**: `OpenSession` returns the open session as it is (nothing is written) only to its
+      owner, and only when the session and the request are both `Manual`. In every other case the sender's own session
+      is `Locked` for `OpenSession` (wait until it is closed, or take it over), and `TakeOverSession` takes it over: a
+      new session with a new id, the old one closed `TakenOver`, with the role `User`. Another user's session needs the
+      role `Expert` to take over.
+    - **A lost reply**: a program whose `OpenSession` got no reply does not know its session's id. It takes its own
+      session over with the same process (`TakeOverSession`, role `User`) and goes on with the new id.
+    - **A client that sends no `process`** opens `Manual` and gets no protection from the other clients of its user, as
+      before #459.
+    - **The id is not a secret**: the state shows it to every client. It keeps the programs of one user apart; who may
+      do what is decided by the user header and the roles.
+    - **The ids that the agent sends to the DB agent** with its own writes (`UpdateWpMachineLoadedWafer` and
+      `UpdateWpMachineInstalledProbeCard` for the setup messages, `CloseWpAgentSession` for `CloseSession`,
+      `AddWpAgentWaferAlignment` after an alignment) are the id of the session of the state, which the check `session`
+      let the request into.
     - **The session in the state is what the DB says**: the last read of the DB agent, or the last write of the agent
       itself (the agent is the only writer of the sessions of its machine). A change of the session is a state event at
       once. `session.userName` is the `name` of the owner, `null` while the agent cannot read it.
@@ -358,7 +396,8 @@ paths:
       summary: Run one command of the machine or of the agent
       description: >-
         Runs one command of `GetCommands`. Needs `svt_userId` of a user whose role is at least the `level` of the command,
-        and, for a command with `session` in its `requires`, the open session of that user (#432). The
+        and, for a command with `session` in its `requires`, the open session of that user (#432), with its `sessionId`
+        when the session is exclusive (#459; see "Sessions"). A command that only reads ignores `sessionId`. The
         agent checks the `requires` of the command in their order (see "Requirements"); the first one that is not met is
         the reply. An unknown command is `NotFound`. The check `idle` takes the one operation slot: a second command while
         one runs is `Conflict`, not queued. The command is never retried. `operation` of the state shows it while it runs
@@ -373,8 +412,10 @@ paths:
 
         Before the checks of `requires` (#430): `command` must be a text that is not empty (`BadRequest`, `command must
         be the name of a command: a text that is not empty`), `params` an object when given (`params must be an
-        object`), `requestId` 1 to 64 characters of `A-Z a-z 0-9 . _ -` when given (`requestId must be 1 to 64
-        characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)`). A `requestId` that was taken in the last
+        object`), `sessionId` an integer from 1 to 2147483647, `null` or absent (`sessionId must be a positive integer: the
+        id of the session that OpenSession gave`, #459), `requestId` 1 to 64 characters of `A-Z a-z 0-9 . _ -` when given
+        (`requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)`), in this
+        order: a request refused for its `sessionId` has not taken its `requestId`. A `requestId` that was taken in the last
         10 minutes is `Conflict`, `The request <id> was taken before` (taken: it passed these checks, also when the
         request was refused later). A name that is not in the command list is `NotFound`, `Unknown command: <name>`, and
         never goes to the tool (`Shutdown` is unknown). While the command list of the tool is not known yet, any name but
@@ -454,17 +495,24 @@ paths:
       tags:
         - Sessions
       summary: Take the machine for the sender
-      description: >-
+      description: |-
         Needs `svt_userId` (role `User` or higher; `user`, `role`). `process` is 1 to 50 characters after trimming
         (`Manual` when absent), else `BadRequest`, `process must be a text of 1 to 50 characters` (before the checks). Then,
         in this order: the session of the last run is being closed: `Unavailable`, `The agent is closing the session of its
         last run: try again`; the machine was never read from the DB (or not since the agent became active again, see
         "Sessions"), or the DB agent does not answer: `Unavailable`, `The DB agent does not answer: <reason>` (or `The DB
         agent answered <status>: <message>`); the DB has no record of the
-        machine: `NotFound`, `The DB has no WP machine named <name>`. Then by the session of the state: the sender's own is
-        returned as it is (nothing is written, `process` does not change); another user's is `Locked`, `The machine is
-        held by <name> (<process>) since <time>`; with none, the DB agent opens one for the sender
-        (`OpenWpAgentSession` with the sender's `svt_userId`). When the DB agent refuses because a session was opened in
+        machine: `NotFound`, `The DB has no WP machine named <name>`. Then by the session of the state (#459):
+
+        | The state has | The request's `process` | Reply |
+        |---|---|---|
+        | no session | any | a new session (`OpenWpAgentSession` with the sender's `svt_userId`) |
+        | the sender's manual session | `Manual` | that session as it is (nothing is written) |
+        | the sender's manual session | another | `Locked`, `The machine is held by <name> (<process>) since <time>: wait until that session is closed, or take it over (TakeOverSession)` |
+        | the sender's exclusive session | any | the same `Locked` |
+        | the session of another user | any | `Locked`, `The machine is held by <name> (<process>) since <time>` |
+
+        When the DB agent refuses because a session was opened in
         the same moment, the agent reads the DB again and answers by the same table. A new session is a state event at
         once; the agent then reads `GetWpMachineOperatingData` (the session, the setup and the alignment of its first
         moment) and, when the tool is connected, the machine (`ShowStatus`, at most 5 s), and answers. Opening a session
@@ -500,13 +548,15 @@ paths:
         - Sessions
       summary: Give the machine free
       description: >-
-        Needs `svt_userId` (role `User` or higher; `user`, `role`). Then, in this order: the two `Unavailable` of
-        `OpenSession` (the session of the last run is being closed; the DB was never read, or the DB agent does not
-        answer); no session is open: `Conflict`, `No session is open`; another user owns it: `Locked`, `The machine is held
-        by <name> (<process>) since <time>` (that user takes it over first); `idle`: a command runs, `Conflict` (the check
-        takes the operation slot until the DB agent has answered). Then `CloseWpAgentSession { reason: 'Closed' }` with the
-        sender's `svt_userId`. The reply has the session as it was closed; the state shows none (one event). Closing a
-        session disconnects nothing.
+        `sessionId` as for `ExecuteCommand` (`BadRequest`, before the checks; #459). Needs `svt_userId` (role `User` or
+        higher; `user`, `role`). Then, in this order: the two `Unavailable` of `OpenSession` (the session of the last run is
+        being closed; the DB was never read, or the DB agent does not answer); no session is open: `Conflict`, `No session
+        is open`; the table of the check `session` (see "Sessions": another user's session, the sender's session with
+        another id, the sender's exclusive session without its id: `Locked`; to close another user's session, take it over
+        first); `idle`: a command runs, `Conflict` (the check takes the operation slot until the DB agent has answered).
+        Then `CloseWpAgentSession { reason: 'Closed' }` with the sender's `svt_userId` and the id of the session of the
+        state. The reply has the session as it was closed; the state shows none (one event). Closing a session disconnects
+        nothing.
       requestBody:
         content:
           application/json:
@@ -537,15 +587,30 @@ paths:
       tags:
         - Sessions
       summary: Take the machine from the owner of its session
-      description: >-
-        Needs `svt_userId` with the role `Expert` or higher (`user`, `role`, then `idle`: refused while a command runs,
-        `Conflict`; the command ends first; the check takes the operation slot until the DB agent has answered). `process`
-        as for `OpenSession`. Then the two `Unavailable` and the `NotFound` of `OpenSession`, then by the session of the
-        state: with none, as `OpenSession`; the sender's own is returned as it is (nothing is written); another user's:
-        `OpenWpAgentSession { takeOver: true }` with the sender's `svt_userId`, which closes the old session (`TakenOver`)
-        and opens the new one in one step. The reply is the new session, after the reads of `OpenSession`. After it the old
-        owner's next command gets `Locked`, `The machine is held by <name> (<process>) since <time>`. A session whose
-        owner was switched off is ended this way: the owner's commands and `CloseSession` get `Forbidden`.
+      description: |-
+        Needs `svt_userId` (`user`, `role`, then `idle`: refused while a command runs, `Conflict`; the command ends first;
+        the check takes the operation slot until the DB agent has answered). The role follows the session of the state
+        (#459, checked in one step with `idle`): `Expert` or higher for the session of another user (`Forbidden`,
+        `TakeOverSession needs the role Expert; user <id> has the role <role>`), `User` for the sender's own session and
+        with none open. `process` as for `OpenSession`. Then the two `Unavailable` and the `NotFound` of `OpenSession`, then
+        by the session of the state:
+
+        | The state has | The request's `process` | Reply |
+        |---|---|---|
+        | no session | any | a new session, as `OpenSession` |
+        | the sender's manual session | `Manual` | that session as it is (nothing is written) |
+        | the sender's manual session | another | a take-over: a new session with a new id |
+        | the sender's exclusive session | any | a take-over: a new session with a new id (also for the same process: the way to get an id whose reply was lost) |
+        | the session of another user | any | a take-over (role `Expert`) |
+
+        A take-over is `OpenWpAgentSession { takeOver: true }` with the sender's `svt_userId`, which closes the old session
+        (`TakenOver`) and opens the new one in one step. When the DB agent refuses because a session was opened in the same
+        moment, the agent reads the DB again and answers by the same table; when that read shows another user's session,
+        `Expert` is checked again before anything is written. The reply is the new session, after the reads of
+        `OpenSession`. After it the old owner's next command gets `Locked`, `The machine is held by <name> (<process>)
+        since <time>`; after a take-over of one's own session, a request with the old id gets `Session <id> is not the open
+        session: ...`. A session whose owner was switched off is ended this way: the owner's commands and `CloseSession`
+        get `Forbidden`.
       requestBody:
         content:
           application/json:
@@ -583,11 +648,13 @@ paths:
         `orientation` a text or `null` (`orientation must be a text (North, East, South or West), or null`, also when it
         is missing: the key is required, its value may be `null`); a wafer
         needs an orientation (`orientation is required with a wafer: North, East, South or West`; a blank text is none);
-        then `user`, `role` (`User`), `session` (the sender's open session, `Locked`) and `idle` (`Conflict` while a
+        `sessionId` as for `ExecuteCommand` (#459); then `user`, `role` (`User`), `session` (the sender's open session, and
+        the request is for it: see "Sessions"; `Locked`) and `idle` (`Conflict` while a
         command runs; it takes the operation slot until the DB part is done, so that no command starts with the setup of
         before); then the `Unavailable` and the `NotFound` of the DB of `OpenSession`, and `Unavailable` when the agent
         does not serve the machine at this moment. Then `UpdateWpMachineLoadedWafer { wpMachineId, loadedWaferId,
-        loadedWaferOrientation, sessionId }` with the sender's `svt_userId` and the id of the session. The answer of the DB
+        loadedWaferOrientation, sessionId }` with the sender's `svt_userId` and the id of the session of the state. The
+        answer of the DB
         agent: `BadRequest` is `BadRequest` with its text (an unknown wafer, a wrong orientation, nothing to unload, a
         refusal of its guard); `NotFound` is `NotFound` with its text; another status `UnexpectedError`, `The DB agent
         answered <status>: <message>`; no answer `Unavailable`, `The DB agent does not answer: <reason>`. After a success
@@ -832,6 +899,8 @@ components:
                 Names this one request in the state and in the reply; never used twice. 1 to 64 characters, each one of
                 `A-Z a-z 0-9 . _ -` (a UUID fits; #430); another one is `BadRequest`. Without it the agent makes one (a
                 UUID).
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
     ExecuteCommandReplyMessage:
       properties:
         type:
@@ -899,6 +968,8 @@ components:
           properties:
             wpMachineName:
               type: string
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
     CloseSessionReplyMessage:
       properties:
         type:
@@ -932,6 +1003,17 @@ components:
           default: "TakeOverSessionReply"
         data:
           $ref: "#/components/schemas/SessionReplyData"
+    SessionId:
+      type: integer
+      minimum: 1
+      maximum: 2147483647
+      nullable: true
+      description: >-
+        The session that the request is for (#459): the `id` of the session that `OpenSession` or `TakeOverSession` gave.
+        Absent or `null`: a manual request, which passes only in the sender's own `Manual` session; a request for an
+        exclusive session (any other process) carries its id. Another value (`0`, `1.5`, `"7"`) is `BadRequest`,
+        `sessionId must be a positive integer: the id of the session that OpenSession gave`. Not a secret: the state shows
+        it.
     SessionReplyData:
       type: object
       required:
@@ -962,6 +1044,8 @@ components:
               type: string
               nullable: true
               description: Enum value of `waferMapOrientation`; required with a wafer, `null` without one.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
     SetLoadedWaferReplyMessage:
       properties:
         type:
@@ -1007,6 +1091,8 @@ components:
               description: >-
                 Enum value of `waferMapOrientation`, or `null` (also with a probe card: its orientation is optional);
                 ignored without a probe card.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
     SetInstalledProbeCardReplyMessage:
       properties:
         type:
@@ -1407,6 +1493,7 @@ components:
       properties:
         id:
           type: integer
+          description: The id that a request for an exclusive session carries as `sessionId` (#459).
         userId:
           type: integer
           description: The owner.
@@ -1416,7 +1503,9 @@ components:
           description: The `name` of the owner, from the users of the DB agent; `null` while the agent cannot read it.
         process:
           type: string
-          description: What the owner runs, for example `Manual`.
+          description: >-
+            What the owner runs, for example `Manual`. Exactly `Manual` makes a manual session, shared among the owner's
+            clients; any other process an exclusive one (#459, see "Sessions").
         openedAt:
           type: string
           format: date-time

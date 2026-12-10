@@ -218,6 +218,12 @@ export namespace SvtWpAgentNextKafka {
         params?: Record<string, unknown>
         /** 1 to 64 characters of `A-Z a-z 0-9 . _ -` (a UUID fits); never used twice. Without it the agent makes one. */
         requestId?: string
+        /**
+         * The session that the request is for (#459): the `id` of the session that `OpenSession` or `TakeOverSession` gave, an
+         * integer from 1 to 2147483647. Absent or `null`: a manual request, which passes only in the sender's own `Manual`
+         * session; a request for an exclusive session (any other process) carries its id. Not a secret: the state shows it.
+         */
+        sessionId?: number | null
     }
 
     export class ExecuteCommandMessage extends EpicKafkaMessageClass<ExecuteCommandMessageData> {
@@ -270,7 +276,14 @@ export namespace SvtWpAgentNextKafka {
 
     }
 
-    export type CloseSessionMessageData = MachineRequestData
+    export type CloseSessionMessageData = MachineRequestData & {
+        /**
+         * The session that the request is for (#459): the `id` of the session that `OpenSession` or `TakeOverSession` gave, an
+         * integer from 1 to 2147483647. Absent or `null`: a manual request, which passes only in the sender's own `Manual`
+         * session; a request for an exclusive session (any other process) carries its id. Not a secret: the state shows it.
+         */
+        sessionId?: number | null
+    }
 
     export class CloseSessionMessage extends EpicKafkaMessageClass<CloseSessionMessageData> {
 
@@ -317,6 +330,12 @@ export namespace SvtWpAgentNextKafka {
         waferId: number | null
         /** Enum value of `waferMapOrientation`; required with a wafer, `null` without one. */
         orientation: string | null
+        /**
+         * The session that the request is for (#459): the `id` of the session that `OpenSession` or `TakeOverSession` gave, an
+         * integer from 1 to 2147483647. Absent or `null`: a manual request, which passes only in the sender's own `Manual`
+         * session; a request for an exclusive session (any other process) carries its id. Not a secret: the state shows it.
+         */
+        sessionId?: number | null
     }
 
     export class SetLoadedWaferMessage extends EpicKafkaMessageClass<SetLoadedWaferMessageData> {
@@ -344,6 +363,12 @@ export namespace SvtWpAgentNextKafka {
         probeCardId: number | null
         /** Enum value of `waferMapOrientation`, or `null`. */
         orientation: string | null
+        /**
+         * The session that the request is for (#459): the `id` of the session that `OpenSession` or `TakeOverSession` gave, an
+         * integer from 1 to 2147483647. Absent or `null`: a manual request, which passes only in the sender's own `Manual`
+         * session; a request for an exclusive session (any other process) carries its id. Not a secret: the state shows it.
+         */
+        sessionId?: number | null
     }
 
     export class SetInstalledProbeCardMessage extends EpicKafkaMessageClass<SetInstalledProbeCardMessageData> {

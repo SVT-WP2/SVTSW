@@ -22,6 +22,8 @@ const ME: SvtAuthUser = { id: 4, login: 'user', name: 'Mock User', role: SvtUser
 const EXPERT: SvtAuthUser = { id: 3, login: 'expert', name: 'Mock Expert', role: SvtUserRole.Expert }
 const OTHERS: EpicWpAgentStateSession = { id: 7, userId: 99, userName: 'Mock Operator', process: 'Manual', openedAt: T0 }
 const MINE: EpicWpAgentStateSession = { id: 8, userId: ME.id, userName: ME.name, process: 'Manual', openedAt: T0 }
+/** An exclusive session of a program of my user (#459). */
+const MY_PROCESS: EpicWpAgentStateSession = { id: 9, userId: ME.id, userName: ME.name, process: 'Measurement 1', openedAt: T0 }
 
 function state(change: Partial<EpicWpAgentState> = {}): EpicWpAgentState {
     return EpicWpAgentMock.newState({ unmet: [], ...change }, T0)
@@ -59,6 +61,13 @@ describe('EpicWpMachineAgent.whyCommandCannotRun', () => {
         expect(why(command([Key.Session]), online({ session: OTHERS }), ME)).toBe('Held by Mock Operator')
         expect(why(command([Key.Session]), online({ session: { ...OTHERS, userName: null } }), ME)).toBe('Held by user 99')
         expect(why(command([]), online({ session: OTHERS }), ME)).toBeNull()
+    })
+
+    it('3: a process of my own user holds the machine and the command needs a session (#459)', () => {
+        expect(why(command([Key.Session]), online({ session: MY_PROCESS }), ME)).toBe('Held by your process Measurement 1')
+        expect(why(command([Key.Session]), online({ session: { ...MINE, process: 'manual' } }), ME)).toBe('Held by your process manual')
+        expect(why(command([]), online({ session: MY_PROCESS }), ME)).toBeNull()
+        expect(why(command([Key.Session]), online({ session: MINE }), ME)).toBeNull()
     })
 
     it('4: the tool is not running', () => {
@@ -179,6 +188,19 @@ describe('EpicWpMachineAgent: the states one after the other', () => {
             .toBe('user 99 took over the machine')
     })
 
+    it('sessionNoticeOf: a process of my own user took my session over (#459)', () => {
+        const before = state({ session: MINE })
+        expect(Agent.sessionNoticeOf(before, { ...before, seq: 2, session: MY_PROCESS }, ME.id))
+            .toBe('Your process Measurement 1 took over the machine')
+    })
+
+    it('sessionNoticeOf: nothing about a session of my process, which was not the page\'s (#459)', () => {
+        const before = state({ session: MY_PROCESS })
+        expect(Agent.sessionNoticeOf(before, { ...before, seq: 2, session: OTHERS }, ME.id)).toBeNull()
+        expect(Agent.sessionNoticeOf(before, { ...before, seq: 2, session: MINE }, ME.id)).toBeNull()
+        expect(Agent.sessionNoticeOf(before, { ...before, seq: 2, session: { ...MY_PROCESS, id: 10 } }, ME.id)).toBeNull()
+    })
+
     it('sessionNoticeOf: the agent restarted and my session ended', () => {
         const before = state({ session: MINE })
         const restarted = state({ session: null, agent: { ...before.agent, startedAt: '2026-12-01T11:00:00.000Z' } })
@@ -248,11 +270,31 @@ describe('EpicWpMachineAgent: the states one after the other', () => {
 
 describe('EpicWpMachineAgent: the roles and the slot', () => {
 
-    it('canTakeOver: Expert and higher', () => {
-        expect(Agent.canTakeOver(ME)).toBe(false)
-        expect(Agent.canTakeOver(EXPERT)).toBe(true)
-        expect(Agent.canTakeOver({ ...ME, role: SvtUserRole.Admin })).toBe(true)
-        expect(Agent.canTakeOver(null)).toBe(false)
+    it('canTakeOver: Expert and higher for another user\'s session; any role for a session of my own user (#459)', () => {
+        expect(Agent.canTakeOver(ME, OTHERS)).toBe(false)
+        expect(Agent.canTakeOver(EXPERT, OTHERS)).toBe(true)
+        expect(Agent.canTakeOver({ ...ME, role: SvtUserRole.Admin }, OTHERS)).toBe(true)
+        expect(Agent.canTakeOver(ME, MY_PROCESS)).toBe(true)
+        expect(Agent.canTakeOver(ME, MINE)).toBe(true)
+        expect(Agent.canTakeOver(ME, null)).toBe(true)
+        expect(Agent.canTakeOver(null, OTHERS)).toBe(false)
+        expect(Agent.canTakeOver(null, null)).toBe(false)
+    })
+
+    it('isMySession: a session of my user with the process Manual; isMyOtherProcess: of my user with another (#459)', () => {
+        expect(Agent.SESSION_PROCESS).toBe('Manual')
+        expect(Agent.isMySession(MINE, ME)).toBe(true)
+        expect(Agent.isMySession(MY_PROCESS, ME)).toBe(false)
+        expect(Agent.isMySession({ ...MINE, process: 'manual' }, ME)).toBe(false)
+        expect(Agent.isMySession(OTHERS, ME)).toBe(false)
+        expect(Agent.isMySession(MINE, null)).toBe(false)
+        expect(Agent.isMySession(null, ME)).toBe(false)
+        expect(Agent.isMyOtherProcess(MY_PROCESS, ME)).toBe(true)
+        expect(Agent.isMyOtherProcess(MINE, ME)).toBe(false)
+        expect(Agent.isMyOtherProcess(OTHERS, ME)).toBe(false)
+        expect(Agent.isMyOtherProcess(MY_PROCESS, null)).toBe(false)
+        expect(Agent.heldText(MY_PROCESS, ME)).toBe('Held by your process Measurement 1')
+        expect(Agent.heldText(OTHERS, ME)).toBe('Held by Mock Operator')
     })
 
     it('isBusy: an operation, or the slot held by a session message', () => {
@@ -297,6 +339,7 @@ describe('EpicWpMachineAgent.whySetupCannotRun', () => {
         expect(Agent.whySetupCannotRun('wafer', online({ setup }), ME)).toBeNull()
         expect(Agent.whySetupCannotRun('wafer', online({ setup, session: MINE }), ME)).toBeNull()
         expect(Agent.whySetupCannotRun('wafer', online({ setup, session: OTHERS }), ME)).toBe('Held by Mock Operator')
+        expect(Agent.whySetupCannotRun('wafer', online({ setup, session: MY_PROCESS }), ME)).toBe('Held by your process Measurement 1')
         const operation = { requestId: 'r1', command: 'RunPTPA', userId: 99, startedAt: T0, progress: null }
         expect(Agent.whySetupCannotRun('wafer', online({ setup, operation }), ME)).toBe('RunPTPA is running')
         expect(Agent.whySetupCannotRun('wafer', online({ setup, unmet: unmet(Key.Idle) }), ME)).toBe('A command is running')

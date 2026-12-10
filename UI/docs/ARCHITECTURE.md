@@ -644,12 +644,22 @@ while the agent is offline stays open, and only a dead one is opened again. Unsu
 
 **What the page sends.**
 
+- **The page is a manual client** (#459): it opens its sessions with the process `Manual` (`SESSION_PROCESS`), which
+  every client of the same user shares (two tabs work in one session), and sends no `sessionId`. A session of my user
+  with another process belongs to a program (a measurement) and is exclusive: the agent refuses the page's requests in
+  it. So **mine** (`isMySession`, `heldByMe`) is a session of my user with the process `Manual`; a session of my user
+  with another process (`isMyOtherProcess`) is the kind `myProcess` of the session panel: "Your process <process> holds
+  the machine since <time>", no **Release**, **Take over** for every role (disabled while the agent is offline or a
+  command runs), and every command or setup change that needs a session is disabled with "Held by your process
+  <process>" (`heldText`). The facade counts it in `heldByOther`.
 - **Take control** (`POST session`, process `Manual`), **Release** (`DELETE session`), **Take over** (`POST session`
-  with `takeOver: true`, for `Expert` and higher, after the dialog). The new state comes with the stream; the facade
-  does not guess it.
+  with `takeOver: true`, after the dialog: for `Expert` and higher when another user holds the machine, for every role
+  when it is a process of my own user, `canTakeOver(me, session)`; the dialog then names the process and says that its
+  next command is refused). The new state comes with the stream; the facade does not guess it.
 - **`execute(command, params)`** (Connect, Reconnect, Disconnect, Read now and the commands panel):
   when the command needs a session (`session` in its `requires`) and nobody holds the machine, it takes control
-  first; when another user holds it, it stops with "Held by <name>" and never takes over by itself. Then
+  first; when another user (or a process of my user) holds it, it stops with "Held by <name>" ("Held by your process
+  <process>") and never takes over by itself. Then
   `POST commands` with a new `requestId` (`crypto.randomUUID`, or one made from `crypto.getRandomValues` where
   `randomUUID` is missing: a page served over plain HTTP from a host name is no secure context). `200`: the result
   and its warnings. `202`: the entry waits for the `lastResult` of a later state with its `requestId`, and ends as
@@ -657,15 +667,16 @@ while the agent is offline stays open, and only a dead one is opened again. Unsu
   retried.
 - **Why a command cannot run** (`EpicWpMachineAgent.whyCommandCannotRun`) is the first reason in the order of the
   agent's checks ("Requirements" of the contract): the agent offline, the role below the level, held by another user
-  (`session`), then `toolRunning` and `idle` of `unmet`, an old WPAgent (`noOldAgent`), then `connected`,
-  `waferLoaded`, `aligned` of `unmet`. No open session is not a reason; `machineRecord` and a key the page does not
-  know are left to the agent. A disabled button has the reason as its tooltip; a command of the panel shows it as
+  or by a process of my user (`session`), then `toolRunning` and `idle` of `unmet`, an old WPAgent (`noOldAgent`),
+  then `connected`, `waferLoaded`, `aligned` of `unmet`. No open session is not a reason; `machineRecord` and a key
+  the page does not know are left to the agent. A disabled button has the reason as its tooltip; a command of the panel shows it as
   text next to it too.
 - A failed call is returned to the caller with the text of the BFF (`toEpicApiErrorMessage`), and shown as a toast
   (the setup calls: in their dialog).
 - When my session ends without me, the page says so once, comparing the sessions of two states one after the other:
-  "<name> took over the machine", or "The agent restarted: your session ended" (no session, and `agent.startedAt`
-  changed).
+  "<name> took over the machine", "Your process <process> took over the machine" (a session of my user with another
+  process replaced my manual one), or "The agent restarted: your session ended" (no session, and `agent.startedAt`
+  changed). Only a manual session of mine counts: a session of my process that ends was not the page's.
 
 **The commands panel (#437) is built from the command list.** The page knows no single command: it shows what
 `GetCommands` lists, in its groups and its order, and decides from `requires`, `hints`, `level`, the state and the

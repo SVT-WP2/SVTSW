@@ -37,6 +37,8 @@ const EXPERT: SvtAuthUser = { id: 3, login: 'expert', name: 'Mock Expert', role:
 const MACHINE = { id: 5, name: 'CERN WP', serialNumber: 'C 3451', generalLocation: 'CERN' } as EpicWpMachine
 const MINE: EpicWpAgentStateSession = { id: 8, userId: ME.id, userName: ME.name, process: 'Manual', openedAt: T0 }
 const OTHERS: EpicWpAgentStateSession = { id: 7, userId: 99, userName: 'Mock Operator', process: 'Manual', openedAt: T0 }
+/** An exclusive session of a program of my user (#459): the page cannot send into it. */
+const MY_PROCESS: EpicWpAgentStateSession = { id: 9, userId: ME.id, userName: ME.name, process: 'Measurement 1', openedAt: T0 }
 const COMMANDS: EpicWpAgentCommandList = { toolVersion: '0.1.0', commands: EpicWpAgentMock.getCommands() }
 
 let seq = 0
@@ -307,6 +309,11 @@ describe('EpicWpMachineAgentFacade', () => {
             expect(facade.canTakeOver()).toBe(true)
         })
 
+        it('a process of my own user holds the machine (#459): not mine, and any role may take it over', () => {
+            start(online({ session: MY_PROCESS }))
+            expect([facade.heldByMe(), facade.heldByOther(), facade.canTakeOver()]).toEqual([false, true, true])
+        })
+
         it('busy while an operation runs or a session message holds the slot', () => {
             start(online({ operation: { requestId: 'r1', command: 'RunPTPA', userId: 99, startedAt: T0, progress: null } }))
             expect(facade.busy()).toBe(true)
@@ -329,6 +336,16 @@ describe('EpicWpMachineAgentFacade', () => {
             expect(await facade.release()).toEqual({ ok: true, value: MINE })
             expect(agentApi.closeSession).toHaveBeenCalledWith('CERN WP')
             expect(facade.session()).toBeNull()
+        })
+
+        it('takeOver takes the machine from a process of my own user: a manual session (#459)', async () => {
+            start(online({ session: MY_PROCESS }))
+            expect(await facade.takeOver()).toEqual({ ok: true, value: MINE })
+            expect(agentApi.openSession).toHaveBeenLastCalledWith('CERN WP', { process: 'Manual', takeOver: true })
+            // The state comes with the stream.
+            send(online({ session: MINE }))
+            expect(facade.heldByMe()).toBe(true)
+            expect(facade.sessionNotice()).toBeNull()
         })
 
         it('returns the text of the BFF and shows it as a toast', async () => {
@@ -392,6 +409,17 @@ describe('EpicWpMachineAgentFacade', () => {
             expect(calls).toEqual([])
             expect(facade.activity()).toEqual([])
             expect(notifications.error).toHaveBeenCalledWith('Held by Mock Operator', 'CERN WP')
+        })
+
+        it('with a session of my own process (#459): stops with that reason, sends nothing, takes nothing over', async () => {
+            start(online({ session: MY_PROCESS }))
+            calls = []
+            expect(await facade.execute('Initialize')).toEqual({ ok: false, message: 'Held by your process Measurement 1' })
+            expect(calls).toEqual([])
+            expect(notifications.error).toHaveBeenCalledWith('Held by your process Measurement 1', 'CERN WP')
+            // A command that needs no session is sent as it is.
+            await facade.execute('ShowStatus')
+            expect(calls).toEqual(['execute'])
         })
 
         it('stops when taking control fails', async () => {
@@ -646,6 +674,15 @@ describe('EpicWpMachineAgentFacade', () => {
             expect(calls).toEqual([])
         })
 
+        it('with a session of my own process (#459): stops with that reason and sends nothing', async () => {
+            start(online({ session: MY_PROCESS }))
+            calls = []
+            expect(await facade.recordSetup('wafer', { id: 24, orientation: 'West' }))
+                .toEqual({ ok: false, message: 'Held by your process Measurement 1' })
+            expect(facade.whySetupCannotRun('wafer')).toBe('Held by your process Measurement 1')
+            expect(calls).toEqual([])
+        })
+
         it('says why it cannot record: the role for the probe card, another user, a command that runs', () => {
             start()
             expect(facade.whySetupCannotRun('wafer')).toBeNull()
@@ -681,6 +718,13 @@ describe('EpicWpMachineAgentFacade', () => {
             send({ ...before, online: false })
             send(online({ agent: { ...before.state!.agent, startedAt: '2026-12-01T11:00:00.000Z' } }))
             expect(facade.sessionNotice()).toBe('The agent restarted: your session ended')
+        })
+
+        it('says once that a process of my own user took over (#459)', () => {
+            start(online({ session: MINE }))
+            send(online({ session: MY_PROCESS }))
+            expect(facade.sessionNotice()).toBe('Your process Measurement 1 took over the machine')
+            expect(notifications.warning).toHaveBeenCalledWith('Your process Measurement 1 took over the machine', 'CERN WP')
         })
 
         it('says nothing when I release the machine', () => {

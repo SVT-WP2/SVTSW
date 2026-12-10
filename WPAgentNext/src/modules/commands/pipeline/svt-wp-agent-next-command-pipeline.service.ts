@@ -11,7 +11,12 @@ import {
 } from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
-import { SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP, SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT, SvtWpAgentNextAgentCommand } from '..'
+import {
+    SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP,
+    SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT,
+    SvtWpAgentNextAgentCommand,
+    svtWpAgentNextSessionIdOf,
+} from '..'
 import { SvtWpAgentNextConfig } from '../../../config'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../../dispatch'
 import { SvtWpAgentNextInstanceService, SvtWpAgentNextSeenRequests } from '../../kafka'
@@ -150,6 +155,11 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         if (!isObject(params)) {
             throw badRequest(TEXT.badParams)
         }
+        // Before the requestId is taken: a request refused for its sessionId does not use its requestId up (#459).
+        const sessionId = svtWpAgentNextSessionIdOf(data)
+        if (!sessionId.ok) {
+            throw badRequest(TEXT.badSessionId)
+        }
         const requestId = this.takeRequestId(data['requestId'])
         const entry = this.find(name)
         if (entry.origin === 'tool') {
@@ -160,7 +170,14 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             }
         }
         const checked = await this.requirements.check(
-            { type: Kafka.MessageType.ExecuteCommand, what: entry.name, command: entry, level: entry.level, context },
+            {
+                type: Kafka.MessageType.ExecuteCommand,
+                what: entry.name,
+                command: entry,
+                level: entry.level,
+                sessionId: sessionId.sessionId,
+                context,
+            },
             entry.requires,
         )
         if (!this.instance.isActive) {

@@ -36,12 +36,24 @@ export namespace EpicWpAgentMock {
     /** A user of another browser who holds `Prague WP` at the start, so that "held by another user" can be seen. */
     export const OTHER_USER = { userId: 99, userName: 'Mock Operator' } as const
 
+    /**
+     * The one process that the agent shares among the clients of its owner (#459). A session with another process is
+     * exclusive: the page, a manual client, cannot send into it.
+     */
+    export const MANUAL_PROCESS = 'Manual'
+
     export const TEXT = {
         unknownCommand: (name: string) => `Unknown command: ${name}`,
         needsRole: (what: string, level: string, id: number, role: string) =>
             `${what} needs the role ${level}; user ${id} has the role ${role}`,
         needsSession: (what: string) => `${what} needs a session: take control first (OpenSession)`,
         heldBy: (name: string, process: string, since: string) => `The machine is held by ${name} (${process}) since ${since}`,
+        needsSessionId: (name: string, process: string, since: string) =>
+            `The machine is held by ${name} (${process}) since ${since}: a request for that session carries its sessionId. `
+            + 'To work by hand, take it over (TakeOverSession)',
+        ownSessionHeld: (name: string, process: string, since: string) =>
+            `The machine is held by ${name} (${process}) since ${since}: wait until that session is closed, or take it over `
+            + '(TakeOverSession)',
         running: (what: string, since: string) => `${what} is running since ${since}: wait for it to end`,
         notConnected: 'Not connected to the machine: run Initialize first',
         noSessionOpen: 'No session is open',

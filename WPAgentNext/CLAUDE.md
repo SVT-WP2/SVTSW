@@ -67,7 +67,9 @@ File names:
   `../Shared/svt-ts-types` (`SvtWpAgentNextKafka` in `kafka/`, the shapes that the UI shows in `main/src/wp-agent/`).
   A change of the contract changes the mock agent (#441, `src/modules/mock/`, [docs/mock.md](docs/mock.md)) in the
   same pull request (A22). The specs check every reply against the shapes of `src/modules/contract/`, which follow the
-  types.
+  types. The rules of the sessions (manual and exclusive, `sessionId`, the tables of `OpenSession` and
+  `TakeOverSession`, #459) are one file of pure functions for the agent and the mock agent,
+  `src/modules/commands/svt-wp-agent-next-session-rules.ts`: change them there, never in one of the two.
 - **Two entry points.** `src/main.ts` is the agent, `src/main.mock.ts` the mock agent; every build makes both. The
   agent imports nothing of `modules/mock/` (`npm run lint` refuses such an import outside the mock and the specs). The
   command list is built in one place, `src/modules/commands/`, for both.

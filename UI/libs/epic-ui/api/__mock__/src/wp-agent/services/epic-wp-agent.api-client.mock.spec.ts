@@ -122,6 +122,35 @@ describe('the WP agent of the mock mode', () => {
         expect((await taken).session).toMatchObject({ userId: 3, userName: 'Mock Expert' })
     })
 
+    it('an exclusive session of my own user (#459): the page\'s manual requests get 423; any role takes it over', async () => {
+        const opened = firstValueFrom(api.openSession('CERN WP', { process: 'Measurement 1' }))
+        await vi.advanceTimersByTimeAsync(1000)
+        const { session } = await opened
+        const held = `The machine is held by Mock User (Measurement 1) since ${session.openedAt}`
+        const needsId = `${held}: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)`
+
+        expect(await execute('Initialize')).toMatchObject({ value: null, error: { status: 423, error: { message: needsId } } })
+        await expect(firstValueFrom(api.closeSession('CERN WP'))).rejects.toMatchObject({ status: 423, error: { message: needsId } })
+        await expect(firstValueFrom(api.setLoadedWafer('CERN WP', { waferId: 24, orientation: 'West' })))
+            .rejects.toMatchObject({ status: 423, error: { message: needsId } })
+        await expect(firstValueFrom(api.openSession('CERN WP', { process: 'Manual' }))).rejects.toMatchObject({
+            status: 423,
+            error: { message: `${held}: wait until that session is closed, or take it over (TakeOverSession)` },
+        })
+        // A command that only reads needs no session.
+        expect(await execute('ShowStatus')).toMatchObject({ error: null })
+
+        const taken = firstValueFrom(api.openSession('CERN WP', { process: 'Manual', takeOver: true }))
+        await vi.advanceTimersByTimeAsync(1000)
+        const manual = (await taken).session
+        expect(manual).toMatchObject({ id: session.id + 1, userId: 4, process: 'Manual' })
+        // Manual to Manual: the session as it is.
+        const again = firstValueFrom(api.openSession('CERN WP', { process: 'Manual' }))
+        await vi.advanceTimersByTimeAsync(1000)
+        expect((await again).session).toEqual(manual)
+        expect(await execute('Initialize')).toMatchObject({ error: null })
+    })
+
     describe('the setup and the alignment', () => {
 
         /** An Expert with a session, connected. */

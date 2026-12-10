@@ -146,7 +146,7 @@ export class EpicWpMachineDetailsPageComponent {
         void this.facade.release()
     }
 
-    /** Asks first, naming the user who holds the machine. */
+    /** Asks first, naming the user who holds the machine, or the process of my own user that holds it (#459). */
     onTakeOver(): void {
         const session = this.facade.session()
         const machine = this.facade.machine()
@@ -157,6 +157,7 @@ export class EpicWpMachineDetailsPageComponent {
             machineName: machine.name,
             holderName: EpicWpMachineAgent.holderName(session),
             process: session.process,
+            myProcess: EpicWpMachineAgent.isMyOtherProcess(session, this.facade.me()),
         })
             .pipe(
                 filter((confirmed) => confirmed),

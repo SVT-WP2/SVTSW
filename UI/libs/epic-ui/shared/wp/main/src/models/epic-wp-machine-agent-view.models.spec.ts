@@ -20,7 +20,9 @@ const T0 = '2026-12-01T10:00:00.000Z'
 const ME: SvtAuthUser = { id: 4, login: 'user', name: 'Mock User', role: SvtUserRole.User }
 const EXPERT: SvtAuthUser = { id: 3, login: 'expert', name: 'Mock Expert', role: SvtUserRole.Expert }
 const OTHERS: EpicWpAgentStateSession = { id: 7, userId: 99, userName: 'Mock Operator', process: 'Manual', openedAt: T0 }
-const MINE: EpicWpAgentStateSession = { id: 8, userId: ME.id, userName: ME.name, process: 'Run', openedAt: T0 }
+const MINE: EpicWpAgentStateSession = { id: 8, userId: ME.id, userName: ME.name, process: 'Manual', openedAt: T0 }
+/** An exclusive session of a program of my user (#459). */
+const MY_PROCESS: EpicWpAgentStateSession = { id: 9, userId: ME.id, userName: ME.name, process: 'Measurement 1', openedAt: T0 }
 const RUNNING = { requestId: 'r1', command: 'RunPTPA', userId: 99, startedAt: T0, progress: null }
 
 function state(change: Partial<EpicWpAgentState> = {}): EpicWpAgentState {
@@ -181,11 +183,27 @@ describe('EpicWpMachineAgentView.sessionOf', () => {
     it('I hold it: Release, disabled while a command runs', () => {
         const view = View.sessionOf(online({ session: MINE }), ME)
         expect(view.kind).toBe('mine')
-        expect(view.text).toBe('You hold the machine (Run) since 01.12.26 - 10:00:00')
+        expect(view.text).toBe('You hold the machine (Manual) since 01.12.26 - 10:00:00')
         expect(view.release).toEqual({ visible: true, disabledReason: null })
         expect(view.takeControl.visible).toBe(false)
         expect(View.sessionOf(online({ session: MINE, operation: RUNNING }), ME).release.disabledReason).toBe('RunPTPA is running')
         expect(View.sessionOf(offline({ session: MINE }), ME).release.disabledReason).toBe('The agent is not running')
+    })
+
+    it('a process of my own user holds it (#459): Take over for every role, disabled while a command runs; no Release', () => {
+        const view = View.sessionOf(online({ session: MY_PROCESS }), ME)
+        expect(view).toEqual({
+            kind: 'myProcess',
+            text: 'Your process Measurement 1 holds the machine since 01.12.26 - 10:00:00',
+            takeControl: { visible: false, disabledReason: null },
+            release: { visible: false, disabledReason: null },
+            takeOver: { visible: true, disabledReason: null },
+        })
+        expect(View.sessionOf(online({ session: MY_PROCESS, operation: RUNNING }), ME).takeOver)
+            .toEqual({ visible: true, disabledReason: 'RunPTPA is running' })
+        expect(View.sessionOf(offline({ session: MY_PROCESS }), ME).takeOver.disabledReason).toBe('The agent is not running')
+        // The comparison is exact: `manual` is another process.
+        expect(View.sessionOf(online({ session: { ...MINE, process: 'manual' } }), ME).kind).toBe('myProcess')
     })
 
     it('another user holds it: Take over for Expert and higher only, disabled while a command runs', () => {

@@ -200,10 +200,15 @@ describeWithBroker('the mock agent over Kafka (e2e, a real broker)', () => {
         expect(held).toMatchObject({ status: 'Locked', error: { code: 423 } })
         expect(held.error.message).toMatch(/^The machine is held by Developer Example \(Manual\) since /)
 
-        await step('TakeOverSession', { process: 'Repair' }, EXPERT, 'Success', (state) => state.session?.userId === EXPERT)
+        const repair = await step('TakeOverSession', { process: 'Repair' }, EXPERT, 'Success', (state) => state.session?.userId === EXPERT)
         const old = await request('ExecuteCommand', { command: 'MoveChuckWide' }, OWNER)
         expect(old).toMatchObject({ status: 'Locked' })
-        await step('CloseSession', {}, EXPERT, 'Success', (state) => state.session === null)
+        // Repair is exclusive (#459): a manual CloseSession of its owner is refused, one with its id closes it.
+        const manual = await request('CloseSession', {}, EXPERT)
+        expect(manual).toMatchObject({ status: 'Locked', error: { code: 423 } })
+        expect(manual.error.message).toMatch(/: a request for that session carries its sessionId\. To work by hand, take it over/)
+        const sessionId = (repair.data as SvtWpAgentNextKafka.TakeOverSessionReplyMessageData).session.id
+        await step('CloseSession', { sessionId }, EXPERT, 'Success', (state) => state.session === null)
 
         expect(problems).toEqual([])
     })

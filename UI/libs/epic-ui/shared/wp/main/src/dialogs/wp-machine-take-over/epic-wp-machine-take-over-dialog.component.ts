@@ -9,7 +9,8 @@ import Dialog = EpicWpMachineTakeOverDialog
 
 
 /**
- * Asks before the machine is taken from another user, and names that user. The names are shown as text: the shared
+ * Asks before the machine is taken from another user, and names that user; or from a process of my own user (#459), and
+ * names the process. The names are shown as text: the shared
  * confirm dialog of `epic-ui/common/components` renders its message as HTML, so a name must not go there. It closes
  * with `true` on "Take over".
  */

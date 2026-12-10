@@ -159,6 +159,22 @@ of the mock is in its bundle (`npm run lint` refuses an import of `modules/mock/
 For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCommand", "data": { "wpMachineName":
 "CERN WP", "command": "_Mock", "params": { "action": "hangNext", "seconds": 25 } } }` with the header `svt_userId`.
 
+## An exclusive session
+
+The sessions of the mock follow the rules of #459 ([messages.md §7](messages.md#7-the-sessions)), from the same file as
+the agent (`svt-wp-agent-next-session-rules.ts`). To see what a program's session does to the page, send through the
+Kafka UI (or a script), with the header `svt_userId` of the user who is logged in to the page:
+
+1. `{ "type": "OpenSession", "data": { "wpMachineName": "CERN WP", "process": "Measurement 1" } }`: the reply has the
+   session and its `id`; the page says "Your process Measurement 1 holds the machine" and offers Take over.
+2. `{ "type": "ExecuteCommand", "data": { "wpMachineName": "CERN WP", "command": "Initialize", "sessionId": <id> } }`
+   runs; the same without `sessionId` (also from the page) gets `423 ... a request for that session carries its
+   sessionId. To work by hand, take it over (TakeOverSession)`.
+3. Take over on the page (any role: it is the user's own session): a new manual session; the program's next request with
+   the old id gets `423 Session <id> is not the open session: ...`.
+4. `{ "type": "CloseSession", "data": { "wpMachineName": "CERN WP", "sessionId": <id> } }` ends an exclusive session
+   that was not taken over.
+
 ## What it does not simulate
 
 - The physics of the prober, the timing of the real machine, the die maps and the die labels (`MoveChuckRowColumn` with

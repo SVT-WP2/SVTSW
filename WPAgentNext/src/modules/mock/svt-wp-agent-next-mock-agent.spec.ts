@@ -124,6 +124,8 @@ describe('SvtWpAgentNextMockAgent', () => {
             refused(await h.command('MoveChuckXY', USER, { x: 0, y: 0, position: 'Zero' }), 'Forbidden',
                 'MoveChuckXY needs the role Developer; user 4 has the role User')
             refused(await h.command('RestartTool', EXPERT), 'Forbidden', 'RestartTool needs the role Developer; user 3 has the role Expert')
+            // #459: Expert only for the session of another user.
+            ok(await h.send('OpenSession', {}, EXPERT))
             refused(
                 await h.send('TakeOverSession', {}, USER),
                 'Forbidden',
@@ -183,7 +185,13 @@ describe('SvtWpAgentNextMockAgent', () => {
                 { id: 1, userId: DEVELOPER, userName: 'Developer Example', process: 'Manual', openedAt: expect.any(String) as string },
             )
             expect(h.state.session).toEqual(opened)
-            expect(ok<{ session: unknown }>(await h.send('OpenSession', { process: 'Script' }, DEVELOPER)).session).toEqual(opened)
+            expect(ok<{ session: unknown }>(await h.send('OpenSession', {}, DEVELOPER)).session).toEqual(opened)
+            refused(
+                await h.send('OpenSession', { process: 'Script' }, DEVELOPER),
+                'Locked',
+                `The machine is held by Developer Example (Manual) since ${String(opened['openedAt'])}: wait until that session is `
+                    + 'closed, or take it over (TakeOverSession)',
+            )
             refused(
                 await h.send('OpenSession', {}, EXPERT),
                 'Locked',
@@ -201,19 +209,24 @@ describe('SvtWpAgentNextMockAgent', () => {
             refused(await h.send('CloseSession', {}, DEVELOPER), 'Conflict', 'No session is open')
             const opened = ok<{ session: { id: number } }>(await h.send('OpenSession', { process: ' ITS3 ' }, DEVELOPER)).session
             refused(await h.send('CloseSession', {}, EXPERT), 'Locked', /^The machine is held by Developer Example \(ITS3\) since /)
-            expect(ok<{ session: unknown }>(await h.send('CloseSession', {}, DEVELOPER)).session).toEqual(opened)
+            // ITS3 is exclusive (#459): its close carries its id.
+            expect(ok<{ session: unknown }>(await h.send('CloseSession', { sessionId: opened.id }, DEVELOPER)).session).toEqual(opened)
             expect(h.state.session).toBeNull()
+            const manual = ok<{ session: unknown }>(await h.send('OpenSession', {}, DEVELOPER)).session
+            expect(ok<{ session: unknown }>(await h.send('CloseSession', {}, DEVELOPER)).session).toEqual(manual)
         })
 
-        it('lets an Expert take over: the old owner gets 423, the new owner works, taking over the own session does nothing', async () => {
+        it('lets an Expert take over: the old owner gets 423, the new owner works; the own session is taken over too (#459)', async () => {
             await connected(DEVELOPER)
-            const taken = ok<{ session: unknown }>(await h.send('TakeOverSession', { process: 'Repair' }, EXPERT)).session
+            const taken = ok<{ session: { id: number } }>(await h.send('TakeOverSession', { process: 'Repair' }, EXPERT)).session
             expect(taken).toMatchObject({ id: 2, userId: EXPERT, userName: 'Expert Example', process: 'Repair' })
             refused(await h.command('MoveChuckWide', DEVELOPER), 'Locked', /^The machine is held by Expert Example \(Repair\) since /)
-            ok(await h.command('MoveChuckWide', EXPERT))
-            expect(ok<{ session: unknown }>(await h.send('TakeOverSession', {}, EXPERT)).session).toEqual(h.state.session)
+            ok(await h.send('ExecuteCommand', { command: 'MoveChuckWide', sessionId: taken.id }, EXPERT))
+            const manual = ok<{ session: unknown }>(await h.send('TakeOverSession', {}, EXPERT)).session
+            expect(manual).toMatchObject({ id: 3, userId: EXPERT, process: 'Manual' })
+            expect(ok<{ session: unknown }>(await h.send('TakeOverSession', {}, EXPERT)).session).toEqual(manual)
             ok(await h.send('CloseSession', {}, EXPERT))
-            expect(ok<{ session: { id: number } }>(await h.send('TakeOverSession', {}, OTHER_EXPERT)).session.id).toBe(3)
+            expect(ok<{ session: { id: number } }>(await h.send('TakeOverSession', {}, OTHER_EXPERT)).session.id).toBe(4)
         })
 
         it('refuses a take-over and a close while a command runs, and allows them after it', async () => {
@@ -266,6 +279,103 @@ describe('SvtWpAgentNextMockAgent', () => {
             ok(await other.send('TakeOverSession', {}, OTHER_EXPERT))
             expect(other.problems).toEqual([])
             await other.close()
+        })
+
+    })
+
+    describe('manual and exclusive sessions (#459)', () => {
+
+        const BAD_ID = 'sessionId must be a positive integer: the id of the session that OpenSession gave'
+        type Session = { id: number; process: string; openedAt: string }
+        const open = async (user: number, process?: string) =>
+            ok<{ session: Session }>(await h.send('OpenSession', process === undefined ? {} : { process }, user)).session
+        const move = (user: number, sessionId?: unknown, more: Record<string, unknown> = {}) =>
+            h.send('ExecuteCommand', { command: 'MoveChuckWide', ...(sessionId === undefined ? {} : { sessionId }), ...more }, user)
+        const heldBy = (name: string, session: Session) => `The machine is held by ${name} (${session.process}) since ${session.openedAt}`
+        const needsId = (session: Session) => `${heldBy('Developer Example', session)}: a request for that session carries its `
+            + 'sessionId. To work by hand, take it over (TakeOverSession)'
+        const notOpen = (id: number, session: Session) => `Session ${id} is not the open session: the machine is held by Developer `
+            + `Example (${session.process}) since ${session.openedAt}`
+
+        /** Connected, with no session (a close disconnects nothing). */
+        beforeEach(async () => {
+            await connected(DEVELOPER)
+            ok(await h.send('CloseSession', {}, DEVELOPER))
+        })
+
+        it('refuses a sessionId that is not a session id (400) before the checks; the requestId is not taken', async () => {
+            await open(DEVELOPER)
+            const lastResult = h.state.lastResult
+            for (const sessionId of [0, -1, 1.5, 2147483648, '1', true, {}]) {
+                const label = JSON.stringify(sessionId)
+                refused(await move(DEVELOPER, sessionId, { requestId: 'r-1' }), 'BadRequest', BAD_ID)
+                refused(await h.send('CloseSession', { sessionId }, undefined), 'BadRequest', BAD_ID)
+                refused(await h.send('SetLoadedWafer', { waferId: 24, orientation: 'West', sessionId }, DEVELOPER), 'BadRequest', BAD_ID)
+                refused(await h.send('SetInstalledProbeCard', { probeCardId: 3, orientation: null, sessionId }, DEVELOPER), 'BadRequest',
+                    BAD_ID)
+                expect(h.state.lastResult, label).toEqual(lastResult)
+            }
+            ok(await move(DEVELOPER, null, { requestId: 'r-1' }))
+            refused(await move(DEVELOPER, null, { requestId: 'r-1' }), 'Conflict', 'The request r-1 was taken before')
+        })
+
+        it('answers ExecuteCommand, the setup and CloseSession by the table of session', async () => {
+            const manual = await open(DEVELOPER)
+            ok(await move(DEVELOPER))
+            ok(await move(DEVELOPER, manual.id))
+            refused(await move(DEVELOPER, manual.id + 1), 'Locked', notOpen(manual.id + 1, manual))
+            refused(await move(EXPERT, manual.id), 'Locked', heldBy('Developer Example', manual))
+            ok(await h.send('CloseSession', {}, DEVELOPER))
+
+            const exclusive = await open(DEVELOPER, 'Measurement 1')
+            refused(await move(DEVELOPER), 'Locked', needsId(exclusive))
+            refused(await move(DEVELOPER, manual.id), 'Locked', notOpen(manual.id, exclusive))
+            ok(await move(DEVELOPER, exclusive.id))
+            refused(await h.send('SetLoadedWafer', { waferId: 24, orientation: 'West' }, DEVELOPER), 'Locked', needsId(exclusive))
+            refused(await h.send('SetInstalledProbeCard', { probeCardId: 3, orientation: null, sessionId: 9 }, DEVELOPER), 'Locked',
+                notOpen(9, exclusive))
+            ok(await h.send('SetLoadedWafer', { waferId: 24, orientation: 'West', sessionId: exclusive.id }, DEVELOPER))
+            ok(await h.send('SetInstalledProbeCard', { probeCardId: 3, orientation: null, sessionId: exclusive.id }, DEVELOPER))
+            // A command that only reads needs no session: no id and another id pass.
+            ok(await h.command('ShowStatus', DEVELOPER))
+            ok(await h.send('ExecuteCommand', { command: 'ShowStatus', sessionId: 999 }, DEVELOPER))
+            refused(await h.send('CloseSession', {}, DEVELOPER), 'Locked', needsId(exclusive))
+            refused(await h.send('CloseSession', { sessionId: 9 }, DEVELOPER), 'Locked', notOpen(9, exclusive))
+            refused(await h.send('CloseSession', { sessionId: exclusive.id }, EXPERT), 'Locked', heldBy('Developer Example', exclusive))
+            expect(ok<{ session: Session }>(await h.send('CloseSession', { sessionId: exclusive.id }, DEVELOPER)).session.id)
+                .toBe(exclusive.id)
+        })
+
+        it('answers OpenSession by its table: the open session only Manual to Manual', async () => {
+            for (const [held, asked] of [['Manual', 'Script'], ['Script', 'Manual'], ['Script', 'Script'], ['manual', 'manual']]) {
+                const session = await open(DEVELOPER, held)
+                refused(await h.send('OpenSession', { process: asked }, DEVELOPER), 'Locked',
+                    `${heldBy('Developer Example', session)}: wait until that session is closed, or take it over (TakeOverSession)`)
+                refused(await h.send('OpenSession', { process: asked }, EXPERT), 'Locked', heldBy('Developer Example', session))
+                ok(await h.send('CloseSession', { sessionId: session.id }, DEVELOPER))
+            }
+        })
+
+        it('answers TakeOverSession by its table, with the roles: Expert only for another user\'s session', async () => {
+            const opened = ok<{ session: Session }>(await h.send('TakeOverSession', {}, USER)).session
+            expect(opened).toMatchObject({ userId: USER, process: 'Manual' })
+            expect(ok<{ session: Session }>(await h.send('TakeOverSession', {}, USER)).session).toEqual(opened)
+            const script = ok<{ session: Session }>(await h.send('TakeOverSession', { process: 'Script' }, USER)).session
+            expect(script).toMatchObject({ id: opened.id + 1, userId: USER, process: 'Script' })
+            // The lost reply: the same process again gives a new id; the old one is refused.
+            const again = ok<{ session: Session }>(await h.send('TakeOverSession', { process: 'Script' }, USER)).session
+            expect(again.id).toBe(script.id + 1)
+            refused(await h.send('CloseSession', { sessionId: script.id }, USER), 'Locked',
+                `Session ${script.id} is not the open session: the machine is held by User Example (Script) since ${again.openedAt}`)
+            ok(await h.send('CloseSession', { sessionId: again.id }, USER))
+
+            await open(DEVELOPER, 'Measurement 1')
+            refused(await h.send('TakeOverSession', {}, USER), 'Forbidden',
+                'TakeOverSession needs the role Expert; user 4 has the role User')
+            refused(await h.send('TakeOverSession', {}, INACTIVE), 'Forbidden', 'User 5 is switched off')
+            const byHand = ok<{ session: Session }>(await h.send('TakeOverSession', {}, DEVELOPER)).session
+            expect(byHand).toMatchObject({ userId: DEVELOPER, process: 'Manual' })
+            ok(await move(DEVELOPER))
         })
 
     })

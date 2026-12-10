@@ -24,6 +24,7 @@ function input(changes: Partial<SvtWpAgentNextCheckInput> = {}): SvtWpAgentNextC
         what: 'MoveChuckWide',
         command: null,
         level: SvtUserRole.User,
+        sessionId: null,
         context: { userId: '12', correlationId: null, receivedAt: new Date() },
         ...changes,
     }
@@ -238,14 +239,33 @@ describe('SvtWpAgentNextRequirements', () => {
             }
         })
 
-        it('has the levels of the plan for the other messages: TakeOverSession and SetInstalledProbeCard need Expert', () => {
+        it('has the levels of the plan for the other messages: SetInstalledProbeCard needs Expert; TakeOverSession User (#459)', () => {
+            // TakeOverSession needs Expert for the session of another user: its `levelOf` (the sessions service) decides.
             expect(SVT_WP_AGENT_NEXT_MESSAGE_LEVELS).toEqual({
                 OpenSession: SvtUserRole.User,
                 CloseSession: SvtUserRole.User,
-                TakeOverSession: SvtUserRole.Expert,
+                TakeOverSession: SvtUserRole.User,
                 SetLoadedWafer: SvtUserRole.User,
                 SetInstalledProbeCard: SvtUserRole.Expert,
             })
+        })
+
+        it('takes the level of levelOf when there is one: by the state of that moment, in the text of the refusal (#459)', async () => {
+            harness.db.setUser(fakeUser({ role: SvtUserRole.User }))
+            const levelOf = vi.fn((state: { session: { userId: number } | null }, userId: number) =>
+                state.session && state.session.userId !== userId ? SvtUserRole.Expert : SvtUserRole.User)
+            const checking = (changes: Partial<SvtWpAgentNextCheckInput> = {}) =>
+                outcome(harness.requirements.check(input({ what: 'TakeOverSession', levelOf, ...changes }), [R.User, R.Role]))
+
+            await expect(checking()).resolves.toBe('passed')
+            expect(levelOf).toHaveBeenLastCalledWith(harness.state.current, 12)
+            harness.holdSession(13, 89)
+            await expect(checking()).resolves.toEqual({
+                status: EpicWpAgentReplyStatus.Forbidden,
+                message: 'TakeOverSession needs the role Expert; user 12 has the role User',
+            })
+            harness.endSession()
+            await expect(checking({ level: SvtUserRole.Admin })).resolves.toBe('passed')
         })
 
         it('refuses a user who is switched off (403), whatever the role, before the level', async () => {
@@ -276,6 +296,44 @@ describe('SvtWpAgentNextRequirements', () => {
                 status: EpicWpAgentReplyStatus.Locked,
                 message: 'MoveChuckWide needs a session: take control first (OpenSession)',
             })
+        })
+
+        it('answers by the table of #459: the session of the state, the sender, and the sessionId of the request', async () => {
+            const since = '2026-12-02T13:54:10.000Z'
+            const needsSession = 'MoveChuckWide needs a session: take control first (OpenSession)'
+            const max = 2147483647
+            const heldBy = (id: number, process: string) => `The machine is held by user ${id} (${process}) since ${since}`
+            const notOpen = (id: number, process: string) =>
+                `Session ${id} is not the open session: the machine is held by user 12 (${process}) since ${since}`
+            const needsId = (process: string) =>
+                `${heldBy(12, process)}: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)`
+            const rows: { session: { userId: number; process: string } | null; sessionId: number | null; expected: string }[] = [
+                { session: null, sessionId: null, expected: needsSession },
+                { session: null, sessionId: 88, expected: needsSession },
+                { session: { userId: 13, process: 'Manual' }, sessionId: null, expected: heldBy(13, 'Manual') },
+                { session: { userId: 13, process: 'Measurement 1' }, sessionId: 88, expected: heldBy(13, 'Measurement 1') },
+                { session: { userId: 12, process: 'Manual' }, sessionId: null, expected: 'passed' },
+                { session: { userId: 12, process: 'Manual' }, sessionId: 88, expected: 'passed' },
+                { session: { userId: 12, process: 'Manual' }, sessionId: 89, expected: notOpen(89, 'Manual') },
+                { session: { userId: 12, process: 'Measurement 1' }, sessionId: 88, expected: 'passed' },
+                { session: { userId: 12, process: 'Measurement 1' }, sessionId: max, expected: notOpen(max, 'Measurement 1') },
+                { session: { userId: 12, process: 'Measurement 1' }, sessionId: null, expected: needsId('Measurement 1') },
+                // The comparison is exact: `manual` is not `Manual`.
+                { session: { userId: 12, process: 'manual' }, sessionId: null, expected: needsId('manual') },
+            ]
+            harness.db.setUser(fakeUser({ id: 13, login: 'max.example', name: 'Max Example' }))
+            for (const { session, sessionId, expected } of rows) {
+                if (session) {
+                    harness.holdSession(session.userId, 88, session.process)
+                }
+                else {
+                    harness.endSession()
+                }
+                const result = await outcome(harness.requirements.check(input({ sessionId }), [R.User, R.Session]))
+                const label = `${JSON.stringify(session)} with ${String(sessionId)}`
+                const refusal = { status: EpicWpAgentReplyStatus.Locked, message: expected }
+                expect(result, label).toEqual(expected === 'passed' ? 'passed' : refusal)
+            }
         })
 
         it('refuses while another user holds the machine (423), with the owner\'s name, or its id while the name is unknown', async () => {
@@ -398,8 +456,8 @@ describe('SvtWpAgentNextRequirements', () => {
 
         const type = 'GetWpMachineOperatingData'
         // The NestJS client rejects with the error of a reply (a NestJS server's `{ status, message }`): its message.
-        const errorReply = { status: 'error', message: 'Internal server error' }
-        harness.db.answer(type, () => Promise.reject(errorReply as unknown as Error))
+        const errorReply = { status: 'error', message: 'Internal server error' } as unknown as Error
+        harness.db.answer(type, () => Promise.reject(errorReply))
         await expect(check()).resolves.toEqual({
             status: EpicWpAgentReplyStatus.Unavailable,
             message: 'The DB agent does not answer: Internal server error',

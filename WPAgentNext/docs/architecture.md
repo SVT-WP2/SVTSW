@@ -214,11 +214,21 @@ through the DB agent (`OpenWpAgentSession`, `CloseWpAgentSession` of #427). `Svt
   `SvtWpAgentNextDbReader.invalidateReadsInFlight()`, when it sends and when the answer comes: a read that was on its
   way then (sent before, answered after) puts only `db` and `machine` into the state, so that it never brings back a
   session that the write ended, or hides one that it opened. A write changes the state at once (one event).
+- **Manual and exclusive sessions (#459)**: the rules are pure functions of
+  `modules/commands/svt-wp-agent-next-session-rules.ts`, one file for the agent and the mock agent:
+  `svtWpAgentNextSessionIdOf` (the form of `sessionId`), `svtWpAgentNextCheckSession` (the table of the check
+  `session`: the session of the state, the sender, the request's id), `svtWpAgentNextOpenOutcome` (the table of
+  `OpenSession` and `TakeOverSession`) and `svtWpAgentNextTakeOverLevel` (the role of a take-over). The texts are
+  `svtWpAgentNextSessionRefusal` of the requirements. A `Manual` session is shared by its owner's clients; any other
+  process is exclusive, and its requests carry its id.
 - **The checks**: the messages use the requirement checks of the commands (`user`, `role`, and for `TakeOverSession`
   `idle`) with the levels of `SVT_WP_AGENT_NEXT_MESSAGE_LEVELS` (`modules/commands`, one table for the agent and the
-  mock). `CloseSession` checks the session first and then takes the slot (`SvtWpAgentNextRequirements.takeIdle`) with
-  no `await` in between. `CloseSession` and `TakeOverSession` hold the slot until the DB agent has answered (and, for a
-  new session, the read of the DB after it); they set no `operation`.
+  mock); the level of `TakeOverSession` comes from the session of the state (`levelOf` of the check input, in the same
+  step as `idle`), and `openFor` checks it again when the second look after a refusal of the DB agent finds another
+  user's session. `CloseSession` checks the session first (the table of `session`, with its `sessionId`) and then
+  takes the slot (`SvtWpAgentNextRequirements.takeIdle`) with no `await` in between. `CloseSession` and
+  `TakeOverSession` hold the slot until the DB agent has answered (and, for a new session, the read of the DB after
+  it); they set no `operation`.
 - **A new session** (`OpenSession`, or `TakeOverSession`): after the DB agent opened it, the state has it at once; then
   one `GetWpMachineOperatingData` (`readNow`) puts the session, the setup and the alignment of its first moment into
   the state; then, with the slot free, `SvtWpAgentNextOwnReads.readAtSessionStart()` reads the machine when the tool is
@@ -334,13 +344,15 @@ flowchart LR
   ticket replaces or adds one). A check is a function of the request (`SvtWpAgentNextCheckInput`), the state of this
   moment, and what the checks before it found (`SvtWpAgentNextChecked`: the sender's id, the slot, the record); it
   returns `null` or the refusal (`SvtWpAgentNextRequestError`). `check(input, requires)` runs them in order and awaits
-  only a check that returns a promise, so nothing changes between `session`, `toolRunning` and `idle`. When one fails
+  only a check that returns a promise, so nothing changes between `session`, `toolRunning` and `idle`. The input
+  carries the request's `sessionId` (checked for its form before, `null` for none) and may carry `levelOf`, a level
+  that depends on the state (`TakeOverSession`, #459). When one fails
   after `idle`, the slot is freed. Every key of the contract has a check (#433): a key without one never passes (`check`
   throws an `Error`, so the request is 500), and `onApplicationBootstrap` logs an error that names it (`missing`). It
   registers `user` (the header names a user that exists, read by `SvtWpAgentNextUsers`), `role` (switched on, and the
-  level by `isSvtUserRoleAtLeast`), `session` (the sender owns the session of the state; no read), `toolRunning`,
-  `idle`, `machineRecord`, `connected`, `waferLoaded` and `aligned` (the `setup` and the `alignment` of the state; no
-  read; #433); #431 adds `noOldAgent`. `found.user` is the user as the DB agent has it.
+  level by `isSvtUserRoleAtLeast`), `session` (the sender owns the session of the state, and the request's
+  `sessionId` fits it, #459; no read), `toolRunning`, `idle`, `machineRecord`, `connected`, `waferLoaded` and
+  `aligned` (the `setup` and the `alignment` of the state; no read; #433); #431 adds `noOldAgent`. `found.user` is the user as the DB agent has it.
 - **`SvtWpAgentNextOwnReads`**: the requests that the agent sends the tool by itself, `ShowStatus` after a failed
   command, `ShowStatus { facts: false }` at every tick of the state timer while connected and no session is open, and
   the read during a session (#432, [above](#the-sessions)).

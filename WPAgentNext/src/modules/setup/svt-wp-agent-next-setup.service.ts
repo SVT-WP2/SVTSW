@@ -16,13 +16,14 @@ import { SVT_WP_AGENT_NEXT_MESSAGE_LEVELS } from '../commands'
 import {
     SVT_WP_AGENT_NEXT_COMMAND_TEXT as COMMAND_TEXT,
     SvtWpAgentNextAlignments,
+    SvtWpAgentNextCheckInput,
     SvtWpAgentNextOperationSlot,
     SvtWpAgentNextRequirements,
 } from '../commands/pipeline'
 import { SvtWpAgentNextDbClient, SvtWpAgentNextDbReader, SvtWpAgentNextDbReply } from '../db'
 import { SvtWpAgentNextRequestContext, SvtWpAgentNextRequestError } from '../dispatch'
 import { errorText, SvtWpAgentNextInstanceService } from '../kafka'
-import { SvtWpAgentNextSessions } from '../sessions'
+import { SvtWpAgentNextSessions, svtWpAgentNextRequestSessionIdOf } from '../sessions'
 import { SvtWpAgentNextStateService } from '../state'
 
 import { SVT_WP_AGENT_NEXT_SETUP_TEXT as TEXT } from './svt-wp-agent-next-setup-texts'
@@ -77,8 +78,9 @@ export function svtWpAgentNextSetupOrientationOf(data: Record<string, unknown>):
  * The setup of the machine (A11; #433): `SetLoadedWafer` and `SetInstalledProbeCard` record what a person loaded or
  * installed by hand. They send nothing to the machine.
  *
- * - **The checks**: the data (400), then `user`, `role`, `session` and `idle` (the operation slot, held until the DB part
- *   is done, so that no command starts with the setup of before); then the 503s and the 404 of the DB, as the session
+ * - **The checks**: the data (400, `sessionId` last: #459), then `user`, `role`, `session` (with the `sessionId` of the
+ *   request: an exclusive session takes only requests that carry its id) and `idle` (the operation slot, held until the DB
+ *   part is done, so that no command starts with the setup of before); then the 503s and the 404 of the DB, as the session
  *   messages have them (`SvtWpAgentNextSessions.refuseWhileDbUnknown`); 503 when the instance is not active any more.
  * - **The write** goes to the DB agent (`UpdateWpMachineLoadedWafer`, `UpdateWpMachineInstalledProbeCard`) with the
  *   user's header and the id of the session (the guard of #427). Its answer: `BadRequest` is 400 with its text (an unknown
@@ -121,9 +123,11 @@ export class SvtWpAgentNextSetup {
         if (waferId !== null && orientation === null) {
             throw SvtWpAgentNextRequestError.badRequest(TEXT.orientationRequired)
         }
-        const checked = await this.requirements.check(this.input(type, context), REQUIRES)
+        const sessionId = svtWpAgentNextRequestSessionIdOf(data)
+        const checked = await this.requirements.check(this.input(type, sessionId, context), REQUIRES)
         try {
-            const { machineId, sessionId } = this.beforeWrite(type)
+            // The DB agent gets the id of the state's session: the one that `session` let the request into (#459).
+            const { machineId, openSessionId } = this.beforeWrite(type)
             let reply: SvtWpAgentNextDbReply
             try {
                 reply = await this.write(
@@ -132,7 +136,7 @@ export class SvtWpAgentNextSetup {
                         wpMachineId: machineId,
                         loadedWaferId: waferId,
                         loadedWaferOrientation: waferId === null ? null : orientation,
-                        sessionId,
+                        sessionId: openSessionId,
                     },
                     checked.userId!,
                 )
@@ -172,16 +176,18 @@ export class SvtWpAgentNextSetup {
         const type = Kafka.MessageType.SetInstalledProbeCard
         const probeCardId = svtWpAgentNextSetupIdOf(data, 'probeCardId')
         const orientation = svtWpAgentNextSetupOrientationOf(data)
-        const checked = await this.requirements.check(this.input(type, context), REQUIRES)
+        const sessionId = svtWpAgentNextRequestSessionIdOf(data)
+        const checked = await this.requirements.check(this.input(type, sessionId, context), REQUIRES)
         try {
-            const { machineId, sessionId } = this.beforeWrite(type)
+            // The DB agent gets the id of the state's session: the one that `session` let the request into (#459).
+            const { machineId, openSessionId } = this.beforeWrite(type)
             const reply = await this.write(
                 Machines.MessageType.UpdateWpMachineInstalledProbeCard,
                 {
                     wpMachineId: machineId,
                     installedProbeCardId: probeCardId,
                     installedProbeCardOrientation: probeCardId === null ? null : orientation,
-                    sessionId,
+                    sessionId: openSessionId,
                 },
                 checked.userId!,
             )
@@ -206,16 +212,16 @@ export class SvtWpAgentNextSetup {
 
     // THE CHECKS AND THE WRITES
 
-    private input(type: SetupType, context: SvtWpAgentNextRequestContext) {
+    private input(type: SetupType, sessionId: number | null, context: SvtWpAgentNextRequestContext): SvtWpAgentNextCheckInput {
         const level: SvtUserRole = SVT_WP_AGENT_NEXT_MESSAGE_LEVELS[type]
-        return { type, what: type, command: null, level, context }
+        return { type, what: type, command: null, level, sessionId, context }
     }
 
     /**
      * After the checks: the 503s and the 404 of the DB (as the session messages), and 503 when the instance is not active
      * any more (#431). Returns the machine and the session of the state that the write is for.
      */
-    private beforeWrite(type: SetupType): { machineId: number; sessionId: number } {
+    private beforeWrite(type: SetupType): { machineId: number; openSessionId: number } {
         this.sessions.refuseWhileDbUnknown()
         this.sessions.refuseWithoutRecord()
         const { machine, session } = this.state.current
@@ -229,7 +235,7 @@ export class SvtWpAgentNextSetup {
         if (!this.instance.isActive) {
             throw SvtWpAgentNextRequestError.unavailable(COMMAND_TEXT.notActive(this.machineName))
         }
-        return { machineId: machine.id, sessionId: session.id }
+        return { machineId: machine.id, openSessionId: session.id }
     }
 
     /**

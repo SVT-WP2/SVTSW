@@ -28,6 +28,7 @@ The start page for anyone, person or AI agent, who works on a ticket of the proo
 | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) | U1: UI :: WPAgentNext :: BFF Module | `425-wp-agent-next` | [#441](https://github.com/SVT-WP2/SVTSW/issues/441) |
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) | U2: UI :: WPAgentNext :: Machine Page, State and Session | `425-wp-agent-next` | [#435](https://github.com/SVT-WP2/SVTSW/issues/435) |
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) | U3: UI :: WPAgentNext :: Machine Page, Commands and Setup | `425-wp-agent-next` | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) |
+| [#459](https://github.com/SVT-WP2/SVTSW/issues/459) | WPAgentNext :: Shared Manual Session, Exclusive Sessions by Id | `425-wp-agent-next` | [#432](https://github.com/SVT-WP2/SVTSW/issues/432), [#433](https://github.com/SVT-WP2/SVTSW/issues/433), [#437](https://github.com/SVT-WP2/SVTSW/issues/437) |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) | P1: WPAgentNext :: PoC Run | (a run by a person) | all |
 
 They are done in the order of the table. After [#441](https://github.com/SVT-WP2/SVTSW/issues/441), two lines can run side by side: the agent ([#429](https://github.com/SVT-WP2/SVTSW/issues/429) to [#434](https://github.com/SVT-WP2/SVTSW/issues/434)) and the UI ([#435](https://github.com/SVT-WP2/SVTSW/issues/435) to [#437](https://github.com/SVT-WP2/SVTSW/issues/437)), which is built against the mock agent.

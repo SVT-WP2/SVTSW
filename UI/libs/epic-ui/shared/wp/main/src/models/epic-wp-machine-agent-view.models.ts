@@ -51,6 +51,7 @@ export namespace EpicWpMachineAgentView {
         sessionUnknown: 'The session is not known yet',
         nobodyHolds: 'Nobody holds the machine',
         youHold: (process: string, since: string) => `You hold the machine (${process}) since ${since}`,
+        myProcessHolds: (process: string, since: string) => `Your process ${process} holds the machine since ${since}`,
         heldBy: (name: string, process: string, since: string) => `Held by ${name} (${process}) since ${since}`,
         notRead: 'not read yet',
         readAgo: (ago: string, after: string) => `read ${ago}, after ${after}`,
@@ -93,7 +94,8 @@ export namespace EpicWpMachineAgentView {
         addressChanged: string | null
     }
 
-    export type SessionKind = 'unknown' | 'free' | 'mine' | 'other'
+    /** `mine`: the page's manual session; `myProcess`: a session of my user with another process (#459); `other`: another user's. */
+    export type SessionKind = 'unknown' | 'free' | 'mine' | 'myProcess' | 'other'
 
     export type SessionView = {
         kind: SessionKind
@@ -267,8 +269,9 @@ export namespace EpicWpMachineAgentView {
 
     /**
      * The session panel: nobody holds the machine (**Take control**); I hold it (**Release**, disabled while a command
-     * runs); another user holds it (**Take over**, only for `Expert` and higher, disabled while a command runs). Every
-     * button is disabled while the agent is offline.
+     * runs); a process of my own user holds it (#459: **Take over** for every role, disabled while a command runs; no
+     * **Release**, which the agent refuses to a manual client); another user holds it (**Take over**, only for `Expert`
+     * and higher, disabled while a command runs). Every button is disabled while the agent is offline.
      */
     export function sessionOf(agent: EpicWpAgentMachineState | null, me: SvtAuthUser | null): SessionView {
         const hidden: ButtonView = { visible: false, disabledReason: null }
@@ -298,12 +301,21 @@ export namespace EpicWpMachineAgentView {
                 takeOver: hidden,
             }
         }
+        if (Agent.isMyOtherProcess(session, me)) {
+            return {
+                kind: 'myProcess',
+                text: TEXT.myProcessHolds(session.process, since),
+                takeControl: hidden,
+                release: hidden,
+                takeOver: { visible: true, disabledReason: offline ?? busy },
+            }
+        }
         return {
             kind: 'other',
             text: TEXT.heldBy(Agent.holderName(session), session.process, since),
             takeControl: hidden,
             release: hidden,
-            takeOver: { visible: Agent.canTakeOver(me), disabledReason: offline ?? busy },
+            takeOver: { visible: Agent.canTakeOver(me, session), disabledReason: offline ?? busy },
         }
     }
 
