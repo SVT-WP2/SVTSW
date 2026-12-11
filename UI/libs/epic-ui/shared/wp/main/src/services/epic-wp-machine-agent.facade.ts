@@ -35,7 +35,10 @@ import {
     SvtAuthUser,
     EpicWafer,
     EpicWpAgentCommandList,
-    EpicWpAgentExecuteCommandResponse,
+    EpicWpAgentExecuteCommandPending,
+    EpicWpAgentFunction,
+    epicWpAgentFunctionRule,
+    EpicWpAgentFunctionRequestOf,
     EpicWpAgentMachineState,
     EpicWpAgentReplyStatus,
     EpicWpAgentRequirement,
@@ -113,10 +116,10 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     readonly busy = computed(() => Agent.isBusy(this.state()))
     /** The last command that this page sent (the header shows it). */
     readonly lastActivity = computed<Agent.Activity | null>(() => this.activity().filter((item) => item.sentHere).at(-1) ?? null)
-    /** The commands whose request of this page is on its way (their rows are busy). */
-    readonly sending = computed(() => new Set(this.activity()
-        .filter((item) => item.sentHere && item.outcome === 'running')
-        .map((item) => item.command)))
+    /** The commands whose request of this page is on its way, also while it takes control first (their rows are busy). */
+    readonly sending = computed(() => Agent.namesInFlight(this.inFlight(), 'command'))
+    /** The functions whose request of this page is on its way (#463): their buttons are busy, those of the header too. */
+    readonly sendingFunctions = computed(() => Agent.namesInFlight(this.inFlight(), 'function'))
 
     // DI
     protected readonly machinesApi = inject(EpicWpMachinesApiClient)
@@ -128,6 +131,11 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     protected readonly notifications = inject(EpicNotificationService)
     protected readonly store = inject(Store)
 
+    /**
+     * The requests of this page from the click to their answer (`Agent.inFlightKey`): also while it takes control first.
+     * A second request of the same command or function meanwhile is not sent (at most once from one intent).
+     */
+    protected readonly inFlight = signal<ReadonlySet<string>>(new Set())
     protected readonly destroyed$ = new Subject<void>()
     protected readonly streamStatus$ = new BehaviorSubject<Agent.StreamStatus>('down')
     /** The last state document that the page took: the base of the session notice and of the `202` entries. */
@@ -189,76 +197,41 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
     }
 
     /**
-     * Sends a command of the list (`POST .../commands`) with a new `requestId`, and keeps it in `activity`.
-     *
-     * 1. When the command needs a session (`session` in its `requires`) and none is open: take control first. When
-     *    another user holds the machine: stop with that reason (never a take-over by itself).
-     * 2. `pending: false` (`200`): the result and its warnings. `pending: true` (`202`): the result is the `lastResult`
-     *    of a later state with the same `requestId`; when a later state has neither its `operation` nor its
-     *    `lastResult`, the entry ends as "result not known". No retry. An error: its message.
+     * Sends a command of the list (`POST .../commands`) with a new `requestId`, and keeps it in `activity` (`track`):
+     * it takes control first when the command needs a session (`session` in its `requires`) and none is open.
      */
     async execute(command: string, params: Record<string, unknown> = {}): Promise<Agent.CallResult<Agent.Activity>> {
-        const name = this.machineName
-        if (!name) {
-            return this.fail(Agent.TEXT.noMachine)
-        }
         const entry = this.commands()?.commands.find((item) => item.name === command)
-        const controlled = await this.ensureSession(!!entry?.requires.includes(EpicWpAgentRequirement.Session))
-        if (controlled.ok === false) {
-            this.toastError(controlled.message)
-            return controlled
-        }
-        const requestId = Agent.newRequestId()
-        this.activity.update((list) => Agent.withActivity(list, {
-            requestId,
+        return this.track(
+            'command',
             command,
-            userId: this.me()?.id ?? null,
-            sentHere: true,
-            startedAt: new Date().toISOString(),
-            outcome: 'running',
-            status: null,
-            code: null,
-            message: null,
-            warnings: [],
-            result: null,
-            finishedAt: null,
-        }))
-        const reply = await this.call(this.agentApi.executeCommand(name, { command, params, requestId }))
-        if (reply.ok === false) {
-            const message = toEpicApiErrorMessage(reply.error)
-            const code = reply.error instanceof HttpErrorResponse && reply.error.status > 0 ? reply.error.status : null
-            this.updateActivity(requestId, (item) => ({
-                ...item,
-                outcome: 'failed',
-                status: code === null ? null : Agent.statusOfCode(code),
-                code,
-                message,
-                finishedAt: new Date().toISOString(),
-            }))
-            this.toastError(message)
-            return { ok: false, message }
-        }
-        const answer: EpicWpAgentExecuteCommandResponse = reply.value
-        if (answer.pending === true) {
-            this.updateActivity(requestId, (item) => ({ ...item, outcome: 'pending' }))
-            this.pendingSince.set(requestId, this.lastState)
-            this.resolvePending(this.lastState, false)
-        }
-        else {
-            const { warnings, result } = answer
-            const lastResult = this.lastState?.lastResult
-            this.updateActivity(requestId, (item) => ({
-                ...item,
-                outcome: 'done',
-                status: EpicWpAgentReplyStatus.Success,
-                code: 0,
-                message: lastResult?.requestId === requestId ? lastResult.message || null : null,
-                warnings,
-                result,
-                finishedAt: new Date().toISOString(),
-            }))
-        }
-        return { ok: true, value: this.activity().find((item) => item.requestId === requestId)! }
+            !!entry?.requires.includes(EpicWpAgentRequirement.Session),
+            (name, requestId) => this.agentApi.executeCommand(name, { command, params, requestId }),
+        )
+    }
+
+    /**
+     * Sends a function of the agent (#463, `POST .../functions/<route>`) with a new `requestId`, and keeps it in
+     * `activity` with the name of the function, as `execute` does for a command: it takes control first when no session
+     * is open (every function needs one), stops with "Held by …" when the machine is held, and follows a `202` until
+     * the `lastResult` with its `requestId`. No retry.
+     */
+    runFunction<TFunction extends EpicWpAgentFunction>(
+        fn: TFunction,
+        request: Omit<EpicWpAgentFunctionRequestOf<TFunction>, 'requestId'>,
+    ): Promise<Agent.CallResult<Agent.Activity>> {
+        const needsSession = !!epicWpAgentFunctionRule(fn)?.requires.includes(EpicWpAgentRequirement.Session)
+        return this.track(
+            'function',
+            fn,
+            needsSession,
+            (name, requestId) => this.agentApi.runFunction(name, fn, { ...request, requestId } as EpicWpAgentFunctionRequestOf<TFunction>),
+        )
+    }
+
+    /** Why a function of the agent cannot run now (the header's buttons and the functions panel, #463), or `null`. */
+    whyFunctionCannotRun(fn: EpicWpAgentFunction): string | null {
+        return Agent.whyFunctionCannotRun(fn, this.agent(), this.me())
     }
 
     /** Why a command of the list cannot run now (the header's buttons, "Read now", the commands of #437), or `null`. */
@@ -514,6 +487,111 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
             return { ok: false, message: toEpicApiErrorMessage(opened.error) }
         }
         return { ok: true, value: null }
+    }
+
+    /**
+     * Sends a command or a function (`send`) with a new `requestId`, and keeps it in `activity` as `command`.
+     *
+     * 0. While a request of the same command or function of this page is on its way (also while it takes control), the
+     *    second one is not sent: a double click sends once.
+     * 1. When it needs a session and none is open: take control first. When another user holds the machine: stop with
+     *    that reason (never a take-over by itself).
+     * 2. `pending: false` (`200`): the result and its warnings. `pending: true` (`202`): the result is the `lastResult`
+     *    of a later state with the same `requestId`; when a later state has neither its `operation` nor its
+     *    `lastResult`, the entry ends as "result not known". No retry. An error: its message.
+     */
+    protected async track(
+        kind: Agent.SendKind,
+        command: string,
+        needsSession: boolean,
+        send: (name: string, requestId: string) => Observable<
+            { pending: false; result: Record<string, unknown>; warnings: string[] } | EpicWpAgentExecuteCommandPending
+        >,
+    ): Promise<Agent.CallResult<Agent.Activity>> {
+        const name = this.machineName
+        if (!name) {
+            return this.fail(Agent.TEXT.noMachine)
+        }
+        const key = Agent.inFlightKey(kind, command)
+        if (this.inFlight().has(key)) {
+            return { ok: false, message: Agent.TEXT.alreadySending(command) }
+        }
+        this.inFlight.update((keys) => new Set([...keys, key]))
+        try {
+            return await this.sendTracked(kind, command, name, needsSession, send)
+        }
+        finally {
+            this.inFlight.update((keys) => new Set([...keys].filter((item) => item !== key)))
+        }
+    }
+
+    /** `track` once the request is on its way: the session, the entry of the activity, the answer. */
+    protected async sendTracked(
+        kind: Agent.SendKind,
+        command: string,
+        name: string,
+        needsSession: boolean,
+        send: (name: string, requestId: string) => Observable<
+            { pending: false; result: Record<string, unknown>; warnings: string[] } | EpicWpAgentExecuteCommandPending
+        >,
+    ): Promise<Agent.CallResult<Agent.Activity>> {
+        const controlled = await this.ensureSession(needsSession)
+        if (controlled.ok === false) {
+            this.toastError(controlled.message)
+            return controlled
+        }
+        const requestId = Agent.newRequestId()
+        this.activity.update((list) => Agent.withActivity(list, {
+            requestId,
+            command,
+            ...(kind === 'function' ? { isFunction: true } : {}),
+            userId: this.me()?.id ?? null,
+            sentHere: true,
+            startedAt: new Date().toISOString(),
+            outcome: 'running',
+            status: null,
+            code: null,
+            message: null,
+            warnings: [],
+            result: null,
+            finishedAt: null,
+        }))
+        const reply = await this.call(send(name, requestId))
+        if (reply.ok === false) {
+            const message = toEpicApiErrorMessage(reply.error)
+            const code = reply.error instanceof HttpErrorResponse && reply.error.status > 0 ? reply.error.status : null
+            this.updateActivity(requestId, (item) => ({
+                ...item,
+                outcome: 'failed',
+                status: code === null ? null : Agent.statusOfCode(code),
+                code,
+                message,
+                finishedAt: new Date().toISOString(),
+            }))
+            this.toastError(message)
+            return { ok: false, message }
+        }
+        const answer = reply.value
+        if (answer.pending === true) {
+            this.updateActivity(requestId, (item) => ({ ...item, outcome: 'pending' }))
+            this.pendingSince.set(requestId, this.lastState)
+            this.resolvePending(this.lastState, false)
+        }
+        else {
+            const { warnings, result } = answer
+            const lastResult = this.lastState?.lastResult
+            this.updateActivity(requestId, (item) => ({
+                ...item,
+                outcome: 'done',
+                status: EpicWpAgentReplyStatus.Success,
+                code: 0,
+                message: lastResult?.requestId === requestId ? lastResult.message || null : null,
+                warnings,
+                result,
+                finishedAt: new Date().toISOString(),
+            }))
+        }
+        return { ok: true, value: this.activity().find((item) => item.requestId === requestId)! }
     }
 
     protected async sessionCall(

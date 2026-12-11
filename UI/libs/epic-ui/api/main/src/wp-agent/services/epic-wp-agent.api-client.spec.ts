@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
 import { Observable } from 'rxjs'
+import { EpicWpAgentFunction } from 'svt-ts-types'
 
 import { EpicWpAgentApiClient } from './epic-wp-agent.api-client'
 
@@ -32,6 +33,34 @@ describe('EpicWpAgentApiClient', () => {
             method: 'POST',
             route: 'commands',
             body: { command: 'Initialize', params: { force: true }, requestId: 'r-1' },
+        },
+        {
+            name: 'runFunction Connect',
+            call: (api) => api.runFunction('CERN WP', EpicWpAgentFunction.Connect, { force: true, requestId: 'r-1' }),
+            method: 'POST',
+            route: 'functions/connect',
+            body: { force: true, requestId: 'r-1' },
+        },
+        {
+            name: 'runFunction MoveChuckToSafePosition',
+            call: (api) => api.runFunction('CERN WP', EpicWpAgentFunction.MoveChuckToSafePosition, {}),
+            method: 'POST',
+            route: 'functions/move-chuck-to-safe-position',
+            body: {},
+        },
+        {
+            name: 'runFunction AlignLoadedWafer',
+            call: (api) => api.runFunction('CERN WP', EpicWpAgentFunction.AlignLoadedWafer, { wpProjectId: 2, requestId: 'r-2' }),
+            method: 'POST',
+            route: 'functions/align-loaded-wafer',
+            body: { wpProjectId: 2, requestId: 'r-2' },
+        },
+        {
+            name: 'runFunction MoveToDie',
+            call: (api) => api.runFunction('CERN WP', EpicWpAgentFunction.MoveToDie, { label: 'A1' }),
+            method: 'POST',
+            route: 'functions/move-to-die',
+            body: { label: 'A1' },
         },
         { name: 'openSession', call: (api) => api.openSession('CERN WP'), method: 'POST', route: 'session', body: {} },
         {

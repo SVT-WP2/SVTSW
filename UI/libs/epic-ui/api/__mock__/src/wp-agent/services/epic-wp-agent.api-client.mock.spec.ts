@@ -1,11 +1,20 @@
 import { provideHttpClient } from '@angular/common/http'
 import { TestBed } from '@angular/core/testing'
-import { EpicWpAgentEvents } from 'epic-ui/api'
-import { firstValueFrom } from 'rxjs'
-import { EpicWpAgentRequirement, EpicWpAgentSetInstalledProbeCardRequest, EpicWpAgentSetLoadedWaferRequest } from 'svt-ts-types'
+import { EpicWafersApiClient, EpicWpAgentEvents, EpicWpProjectsApiClient } from 'epic-ui/api'
+import { firstValueFrom, of, throwError } from 'rxjs'
+import {
+    SvtAuthUser,
+    SvtUserRole,
+    EpicWpAgentFunction,
+    EpicWpAgentHint,
+    EpicWpAgentRequirement,
+    EpicWpAgentSetInstalledProbeCardRequest,
+    EpicWpAgentSetLoadedWaferRequest,
+} from 'svt-ts-types'
 
 import { EpicAuthMock } from '../../auth'
-import { EpicWpAgentMock } from '../models'
+import { EpicWpProjectsApiClientMock } from '../../wp'
+import { EpicWpAgentMock, EpicWpAgentMockAgent } from '../models'
 
 import { EpicWpAgentEventsClientMock } from './epic-wp-agent-events.api-client.mock'
 import { EpicWpAgentApiClientMock } from './epic-wp-agent.api-client.mock'
@@ -33,7 +42,19 @@ describe('the WP agent of the mock mode', () => {
     beforeEach(() => {
         vi.useFakeTimers()
         logIn('user')
-        TestBed.configureTestingModule({ providers: [provideHttpClient(), EpicWpAgentApiClientMock, EpicWpAgentEventsClientMock] })
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                EpicWpAgentApiClientMock,
+                EpicWpAgentEventsClientMock,
+                // The "DB" of the mock agent for AlignLoadedWafer: the mock projects, and the wafer type 1 for every wafer.
+                { provide: EpicWpProjectsApiClient, useClass: EpicWpProjectsApiClientMock },
+                {
+                    provide: EpicWafersApiClient,
+                    useValue: { fetchOne: (id: number) => of({ id, serialNumber: `wafer-${id}`, waferTypeId: 1 }) },
+                },
+            ],
+        })
         api = TestBed.inject(EpicWpAgentApiClientMock)
         events = TestBed.inject(EpicWpAgentEventsClientMock)
     })
@@ -56,7 +77,7 @@ describe('the WP agent of the mock mode', () => {
                 'Initialize', 'Disconnect', 'ShowStatus', 'RestartTool',
                 'InitProbing', 'RunPTPA', 'SetPTPA',
                 'MoveChuckContact', 'MoveChuckSeparation', 'MoveChuckWide',
-                'MoveChuckRowColumn', 'MoveChuckXY', 'MoveChuckZ', 'Echo', '_Wait',
+                'MoveChuckRowColumn', 'MoveChuckXY', 'MoveChuckZ', 'Echo', '_CloseProject', '_Wait',
             ])
     })
 
@@ -276,6 +297,236 @@ describe('the WP agent of the mock mode', () => {
             })
             await execute('MoveChuckWide')
             expect(await execute('MoveChuckContact')).toMatchObject({ value: { pending: false } })
+        })
+
+    })
+
+    describe('the functions (#463)', () => {
+
+        const F = EpicWpAgentFunction
+
+        /** Runs a function of the mock with fake timers, to its first answer or its error. */
+        async function run(fn: EpicWpAgentFunction, request: Record<string, unknown> = {}, name = 'CERN WP') {
+            const answer = firstValueFrom(api.runFunction(name, fn, request as never))
+                .then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error }))
+            await vi.advanceTimersByTimeAsync(3_000)
+            return answer
+        }
+
+        const refusal = (status: number, message: string) => ({ value: null, error: { status, error: { message } } })
+
+        async function takeControl(): Promise<void> {
+            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
+        }
+
+        async function loadWafer(orientation: string): Promise<void> {
+            const loaded = firstValueFrom(api.setLoadedWafer('CERN WP', { waferId: 24, orientation }))
+            await Promise.all([loaded, vi.advanceTimersByTimeAsync(1000)])
+        }
+
+        it('checks the keys first, then the level and the session, with the agent\'s texts', async () => {
+            expect(await run(F.MoveToDie, { col: 1 })).toMatchObject(refusal(400, 'MoveToDie takes col and row, or a label'))
+            expect(await run(F.MoveToDie, { col: 1, row: 2, label: 'A1' }))
+                .toMatchObject(refusal(400, 'MoveToDie takes col and row, or a label'))
+            expect(await run(F.AlignLoadedWafer, { wpProjectId: 0 }))
+                .toMatchObject(refusal(400, 'wpProjectId must be a positive integer: the id of a WP project'))
+            expect(await run(F.Connect, { force: 'yes' })).toMatchObject(refusal(400, 'Invalid type for \'force\': expected boolean'))
+            expect(await run(F.Disconnect, { sessionId: 3 })).toMatchObject(refusal(400, 'Unknown parameter \'sessionId\' for Disconnect'))
+
+            expect(await run(F.AlignLoadedWafer, { wpProjectId: 1 }))
+                .toMatchObject(refusal(403, 'AlignLoadedWafer needs the role Expert; user 4 has the role User'))
+            expect(await run(F.MoveChuckToSafePosition))
+                .toMatchObject(refusal(423, 'MoveChuckToSafePosition needs a session: take control first (OpenSession)'))
+            await takeControl()
+            expect(await run(F.MoveChuckToSafePosition)).toMatchObject(refusal(503, 'Not connected to the machine: run Initialize first'))
+        })
+
+        it('a User connects, and a move is refused while no project is open: the hint says so, the refusal has the text', async () => {
+            await takeControl()
+            expect(await run(F.Connect)).toMatchObject({ value: { pending: false, result: { message: 'Initialized 127.0.0.1:123' } } })
+            const connected = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+            expect(connected.connection.connected).toBe(true)
+            expect(connected.lastResult).toMatchObject({ command: 'Connect', status: 'Success' })
+            expect(connected.facts).toMatchObject({ after: 'Connect', projectName: '' })
+            expect(connected.hints).toContain(EpicWpAgentHint.OpenProject)
+
+            const noProject = 'No project is open on the machine, so the heights of the chuck are not known. An Expert opens one by '
+                + 'aligning the wafer (AlignLoadedWafer)'
+            expect(await run(F.MoveChuckToSafePosition)).toMatchObject(refusal(409, noProject))
+            const refused = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+            expect(refused.operation).toBeNull()
+            expect(refused.lastResult)
+                .toMatchObject({ command: 'MoveChuckToSafePosition', status: 'Conflict', code: 409, message: noProject })
+            expect(refused.facts?.after).toBe('ShowStatus')
+
+            expect(await run(F.Disconnect)).toMatchObject({ value: { pending: false } })
+        })
+
+        it('an Expert aligns with a project of the mock (202, then the steps), moves on the wafer and goes to contact', async () => {
+            logIn('expert')
+            await takeControl()
+            await run(F.Connect)
+            await loadWafer('North')
+
+            expect(await run(F.AlignLoadedWafer, { wpProjectId: 2 })).toMatchObject(refusal(409, 'The project Project #2 is for the '
+                + 'orientation South; the loaded wafer is recorded with North: pick a project of that orientation, or record the wafer '
+                + 'again (SetLoadedWafer)'))
+            expect(await run(F.AlignLoadedWafer, { wpProjectId: 99 })).toMatchObject(refusal(404, 'The DB has no WP project 99'))
+            expect(await run(F.AlignLoadedWafer, { wpProjectId: 3 }))
+                .toMatchObject(refusal(409, 'The project Project #3 is of another machine: pick a project of CERN WP'))
+
+            const answer = firstValueFrom(api.runFunction('CERN WP', F.AlignLoadedWafer, { wpProjectId: 1, requestId: 'align-1' }))
+            await vi.advanceTimersByTimeAsync(2_200)
+            expect(await answer).toEqual({ requestId: 'align-1', pending: true })
+            const running = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+            expect(running.operation).toMatchObject({ requestId: 'align-1', command: 'AlignLoadedWafer', progress: { of: 9 } })
+
+            await vi.advanceTimersByTimeAsync(9_000)
+            const aligned = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+            expect(aligned.operation).toBeNull()
+            expect(aligned.lastResult).toMatchObject({ requestId: 'align-1', command: 'AlignLoadedWafer', status: 'Success' })
+            expect(aligned.alignment)
+                .toMatchObject({ projectName: 'Project #1', alignmentProject: 'Align Project A', die: { col: 1, row: 1 } })
+            expect(aligned.facts).toMatchObject({ projectName: 'Project #1', after: 'AlignLoadedWafer' })
+            expect(aligned.hints).not.toContain(EpicWpAgentHint.OpenProject)
+
+            expect(await run(F.MoveChuckToSafePosition)).toMatchObject({ value: { pending: false } })
+            expect(await run(F.MoveChuckToProbingArea)).toMatchObject({ value: { pending: false } })
+            expect(await run(F.Contact)).toMatchObject({ value: { pending: false } })
+            expect(await run(F.MoveChuckToSeparation)).toMatchObject({ value: { pending: false } })
+            expect(await run(F.MoveToDie, { col: 0, row: 1 })).toMatchObject({ value: { pending: false } })
+            expect(await run(F.MoveToDie, { label: 'A1' }))
+                .toMatchObject(refusal(400, 'The mock agent has no die maps: give col and row instead of the label \'A1\''))
+            expect(await run(F.Contact))
+                .toMatchObject(refusal(409, 'Contact only in the probing area (SENTIO reports \'OffAxis\'): run MoveChuckWide first'))
+            const after = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+            expect(after.facts?.waferMapDiePosition).toEqual({ colIndex: 0, rowIndex: 1 })
+        })
+
+        it('_CloseProject closes the project on the machine: the next move is refused, the hint comes back', async () => {
+            logIn('expert')
+            await takeControl()
+            await run(F.Connect)
+            await loadWafer('North')
+            await run(F.AlignLoadedWafer, { wpProjectId: 1 })
+            await vi.advanceTimersByTimeAsync(9_000)
+
+            logIn('user')
+            expect(await execute(EpicWpAgentMock.CLOSE_PROJECT_COMMAND)).toMatchObject({ error: { status: 403 } })
+            logIn('expert')
+            expect(await execute(EpicWpAgentMock.CLOSE_PROJECT_COMMAND)).toMatchObject({ error: null })
+            const closed = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+            expect(closed.hints).toContain(EpicWpAgentHint.OpenProject)
+            expect(await run(F.MoveChuckToProbingArea)).toMatchObject({ error: { status: 409 } })
+            expect(await run(F.MoveToDie, { col: 0, row: 1 }))
+                .toMatchObject(refusal(409, 'projectName \'Project #1\' is not the open project \'\': open it first (OpenProject)'))
+        })
+
+        it('needs a wafer for the alignment, and the alignment for the moves on the wafer', async () => {
+            logIn('expert')
+            await takeControl()
+            await run(F.Connect)
+            expect(await run(F.AlignLoadedWafer, { wpProjectId: 1 }))
+                .toMatchObject(refusal(409, 'No wafer is recorded as loaded on CERN WP: record it first (SetLoadedWafer)'))
+            await loadWafer('North')
+            expect(await run(F.Contact)).toMatchObject(refusal(409, 'The loaded wafer is not aligned: run InitProbing first'))
+        })
+
+    })
+
+    describe('EpicWpAgentMock: the rules of the functions', () => {
+
+        const machine = { id: 1, name: 'CERN WP' }
+        const loaded = { id: 24, orientation: 'West' }
+        const project = {
+            id: 5, wpMachineId: 1, waferTypeId: 1, name: 'P5', asicFamilyType: 'BABYMOSS', orientation: 'West',
+            alignmentDie: '-1,1', homeDie: '3,3', alignmentProjectName: 'P5', local2GlobalMap: '{}',
+        }
+        const fit = (change: Partial<typeof project> | null, waferTypeId: number | null = 1, orientation: string | null = 'West') =>
+            EpicWpAgentMock.alignmentOf({
+                wpProjectId: 5,
+                project: change === null ? null : { ...project, ...change },
+                waferTypeId,
+                machine,
+                loaded: { ...loaded, orientation },
+            })
+
+        it('alignmentOf: the refusals of the agent in its order, else the parameters of InitProbing', () => {
+            expect(fit(null)).toEqual({ ok: false, code: 404, message: 'The DB has no WP project 5' })
+            expect(fit({ wpMachineId: 2 }, null))
+                .toMatchObject({ code: 409, message: 'The project P5 is of another machine: pick a project of CERN WP' })
+            expect(fit({}, null))
+                .toMatchObject({ message: 'The loaded wafer 24 is not in the DB: record the wafer again (SetLoadedWafer)' })
+            expect(fit({ waferTypeId: 2 })).toMatchObject({ message: expect.stringContaining('is for another wafer type') })
+            expect(fit({}, 1, null))
+                .toMatchObject({ message: expect.stringContaining('is for the orientation West; the loaded wafer is recorded with none') })
+            expect(fit({ alignmentDie: '1.1', alignmentProjectName: null }))
+                .toMatchObject({ message: 'The project P5 has no valid alignment die ("1.1"): correct the project (col,row)' })
+            expect(fit({ alignmentProjectName: ' ' }))
+                .toMatchObject({ message: 'The project P5 has no alignment project: set it in the project' })
+            expect(fit({})).toEqual({
+                ok: true,
+                params: { projectName: 'P5', alignmentProject: 'P5', align_die_col: -1, align_die_row: 1 },
+                steps: 7,
+            })
+            expect(fit({ alignmentProjectName: 'Other' })).toMatchObject({ ok: true, steps: 9 })
+        })
+
+        it('the read of the open project: not read (503), none open, another than the alignment\'s (409); .trex and case', () => {
+            const facts = (projectName: string | null, errors: string[] = []) => ({ projectName, errors })
+            const noProject = 'No project is open on the machine, so the heights of the chuck are not known. An Expert opens one by '
+                + 'aligning the wafer (AlignLoadedWafer)'
+
+            expect(EpicWpAgentMock.openProjectRefusal(null, null)).toEqual({
+                code: 503,
+                message: 'The open project could not be read from the machine: SENTIO did not report it. Nothing was moved',
+            })
+            expect(EpicWpAgentMock.openProjectRefusal(facts(null, ['timeout', 'get_project: no answer.']), null)).toEqual({
+                code: 503,
+                message: 'The open project could not be read from the machine: get_project: no answer. Nothing was moved',
+            })
+            expect(EpicWpAgentMock.openProjectRefusal(facts('  '), null)).toEqual({ code: 409, message: noProject })
+            expect(EpicWpAgentMock.openProjectRefusal(facts('P2'), null)).toBeNull()
+            expect(EpicWpAgentMock.openProjectRefusal(facts('P2'), 'P1')).toEqual({
+                code: 409,
+                message: 'The machine has the project P2 open, not P1, the project of the recorded alignment: align the wafer again '
+                    + '(AlignLoadedWafer)',
+            })
+            expect(EpicWpAgentMock.openProjectRefusal(facts(' p1.TREX '), 'P1')).toBeNull()
+            expect(EpicWpAgentMock.isSameProject('P1.trex', 'p1')).toBe(true)
+            expect(EpicWpAgentMock.isSameProject('P1', 'P1.trex')).toBe(false)
+        })
+
+        it('a read of the "DB" that fails: the agent\'s 503, and the operation ends', async () => {
+            const expert: SvtAuthUser = { id: 3, login: 'expert', name: 'Mock Expert', role: SvtUserRole.Expert }
+            const agent = new EpicWpAgentMockAgent({ id: 1, name: 'CERN WP', address: '192.0.2.10', port: 35555 }, 'free', {
+                projects: () => throwError(() => new Error('the DB agent is away')),
+                waferTypeIdOf: () => of(1),
+            })
+            await firstValueFrom(agent.openSession(expert, {}))
+            const connected = firstValueFrom(agent.runFunction(expert, EpicWpAgentFunction.Connect, {}))
+            await vi.advanceTimersByTimeAsync(1000)
+            await connected
+            await firstValueFrom(agent.setLoadedWafer(expert, { waferId: 24, orientation: 'North' }))
+
+            const answer = firstValueFrom(agent.runFunction(expert, EpicWpAgentFunction.AlignLoadedWafer, { wpProjectId: 1 }))
+                .catch((error: unknown) => error)
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(await answer).toMatchObject({ status: 503, error: { message: 'The DB agent does not answer: the DB agent is away' } })
+            expect(agent.state.operation).toBeNull()
+            expect(agent.state.lastResult).toMatchObject({ command: 'AlignLoadedWafer', status: 'Unavailable', code: 503 })
+        })
+
+        it('the hint openProject: only for an empty or blank project name of the copy while connected', () => {
+            const connection = { connected: true, address: '192.0.2.10', port: 35555, since: null, addressChanged: false, lastError: null }
+            const withProject = (projectName: string | null) => EpicWpAgentMock.newState({
+                connection,
+                facts: { ...EpicWpAgentMock.initialFacts('2026-12-01T10:00:00.000Z', 'Connect'), projectName },
+            })
+            expect(withProject('').hints).toContain(EpicWpAgentHint.OpenProject)
+            expect(withProject('  ').hints).toContain(EpicWpAgentHint.OpenProject)
+            expect(withProject('P1').hints).not.toContain(EpicWpAgentHint.OpenProject)
+            expect(withProject(null).hints).not.toContain(EpicWpAgentHint.OpenProject)
         })
 
     })

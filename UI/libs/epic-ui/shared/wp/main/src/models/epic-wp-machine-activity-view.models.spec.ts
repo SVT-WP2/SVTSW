@@ -55,6 +55,7 @@ describe('EpicWpMachineActivityView', () => {
                 progress: 'step 2 of 7: Open the project',
                 percent: 29,
                 sentHere: false,
+                isFunction: false,
             })
             expect(ActivityView.runningOf(state({ operation: { ...operation, userId: 12 } }), [], ME)?.who).toBe('user 12')
         })
@@ -134,6 +135,15 @@ describe('EpicWpMachineActivityView', () => {
                 finishedAt: T1,
             }), state(), ME)
             expect(row).toMatchObject({ who: 'user 12', severity: 'warning', canOpen: true, result: null })
+        })
+
+        it('a function that this page sent is marked as one (#463); a command and another client\'s result are not', () => {
+            expect(ActivityView.entryOf(entry({ command: 'Disconnect', isFunction: true }), state(), ME).isFunction).toBe(true)
+            expect(ActivityView.entryOf(entry({ command: 'Disconnect' }), state(), ME).isFunction).toBe(false)
+            const operation = { requestId: 'f1', command: 'AlignLoadedWafer', userId: ME.id, startedAt: T0, progress: null }
+            expect(ActivityView.runningOf(state({ operation }), [entry({ requestId: 'f1', isFunction: true })], ME))
+                .toMatchObject({ isFunction: true, sentHere: true })
+            expect(ActivityView.runningOf(state({ operation }), [], ME)).toMatchObject({ isFunction: false, sentHere: false })
         })
 
         it('pending and "result not known"', () => {

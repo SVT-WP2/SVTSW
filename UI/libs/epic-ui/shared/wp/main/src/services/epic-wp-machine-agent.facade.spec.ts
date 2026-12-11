@@ -17,6 +17,7 @@ import {
     SvtAuthUser,
     SvtUserRole,
     EpicWpAgentCommandList,
+    EpicWpAgentFunction,
     EpicWpAgentMachineState,
     EpicWpAgentReplyStatus,
     EpicWpAgentRequirement,
@@ -71,6 +72,7 @@ describe('EpicWpMachineAgentFacade', () => {
         fetchState: vi.fn(),
         fetchCommands: vi.fn(),
         executeCommand: vi.fn(),
+        runFunction: vi.fn(),
         openSession: vi.fn(),
         closeSession: vi.fn(),
         setLoadedWafer: vi.fn(),
@@ -572,6 +574,169 @@ describe('EpicWpMachineAgentFacade', () => {
             answer$.complete()
             await answer
             expect(facade.sending().size).toBe(0)
+        })
+
+    })
+
+    describe('runFunction (#463)', () => {
+
+        const F = EpicWpAgentFunction
+        const done = (requestId: string) => ({ requestId, pending: false, result: { message: 'done' }, warnings: ['w1'] })
+
+        beforeEach(() => {
+            agentApi.runFunction.mockImplementation((_name: string, _fn: string, request: { requestId: string }) => {
+                calls.push('runFunction')
+                return of(done(request.requestId))
+            })
+        })
+
+        it('with no session: takes control first, then sends the function with its keys and a new requestId', async () => {
+            start()
+            calls = []
+            const answer = await facade.runFunction(F.Connect, { force: true })
+
+            expect(calls).toEqual(['openSession', 'runFunction'])
+            const [name, fn, request] = agentApi.runFunction.mock.calls[0]
+            expect([name, fn]).toEqual(['CERN WP', F.Connect])
+            expect(request).toEqual({ force: true, requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+            expect(answer).toMatchObject({ ok: true, value: { requestId: request.requestId, outcome: 'done', warnings: ['w1'] } })
+            expect(facade.lastActivity()).toMatchObject({
+                command: 'Connect',
+                outcome: 'done',
+                status: EpicWpAgentReplyStatus.Success,
+                result: { message: 'done' },
+                sentHere: true,
+            })
+        })
+
+        it('with my session: sends at once; with another user\'s session: stops with that reason and sends nothing', async () => {
+            start(online({ session: MINE }))
+            calls = []
+            await facade.runFunction(F.MoveChuckToSafePosition, {})
+            expect(calls).toEqual(['runFunction'])
+
+            send(online({ session: OTHERS }))
+            calls = []
+            expect(await facade.runFunction(F.Disconnect, {})).toEqual({ ok: false, message: 'Held by Mock Operator' })
+            expect(calls).toEqual([])
+        })
+
+        it('a refusal of the agent: the entry fails with its status and text, shown as a toast', async () => {
+            const text = 'No project is open on the machine, so the heights of the chuck are not known. An Expert opens one by '
+                + 'aligning the wafer (AlignLoadedWafer)'
+            start(online({ session: MINE }))
+            agentApi.runFunction.mockReturnValue(throwError(() => httpError(409, text)))
+
+            expect(await facade.runFunction(F.MoveChuckToSeparation, {})).toEqual({ ok: false, message: text })
+            expect(facade.lastActivity()).toMatchObject({
+                command: 'MoveChuckToSeparation',
+                outcome: 'failed',
+                status: EpicWpAgentReplyStatus.Conflict,
+                code: 409,
+                message: text,
+            })
+            expect(notifications.error).toHaveBeenCalledWith(text, 'CERN WP')
+        })
+
+        it('202 (an alignment): pending, its operation in the state, then the lastResult of its requestId ends it', async () => {
+            start(online({ session: MINE }))
+            agentApi.runFunction.mockImplementation((_name: string, _fn: string, request: { requestId: string }) =>
+                of({ requestId: request.requestId, pending: true }))
+            await facade.runFunction(F.AlignLoadedWafer, { wpProjectId: 2 })
+            const { requestId } = facade.lastActivity()!
+            expect(agentApi.runFunction.mock.calls[0].slice(1)).toEqual([F.AlignLoadedWafer, { wpProjectId: 2, requestId }])
+            expect(facade.lastActivity()).toMatchObject({ command: 'AlignLoadedWafer', outcome: 'pending' })
+
+            const progress = { step: 3, of: 7, what: null }
+            const operation = { requestId, command: 'AlignLoadedWafer', userId: ME.id, startedAt: T0, progress }
+            send(online({ session: MINE, operation }))
+            expect(facade.lastActivity()?.outcome).toBe('pending')
+            expect([...facade.sending()]).toEqual([])
+
+            const lastResult = {
+                requestId,
+                command: 'AlignLoadedWafer',
+                userId: ME.id,
+                status: EpicWpAgentReplyStatus.Success,
+                code: 0,
+                message: 'Probing prepared: wafer aligned using die at Col -1, Row 1',
+                warnings: [],
+                finishedAt: T0,
+            }
+            send(online({ session: MINE, lastResult }))
+            expect(facade.lastActivity()).toMatchObject({
+                command: 'AlignLoadedWafer',
+                outcome: 'done',
+                message: 'Probing prepared: wafer aligned using die at Col -1, Row 1',
+            })
+            expect(facade.activity()).toHaveLength(1)
+        })
+
+        it('the button of a function is busy while its request is on its way', async () => {
+            start(online({ session: MINE }))
+            const answer$ = new Subject<ReturnType<typeof done>>()
+            agentApi.runFunction.mockReturnValue(answer$)
+            const answer = facade.runFunction(F.Contact, {})
+            await vi.advanceTimersByTimeAsync(0)
+            expect([...facade.sendingFunctions()]).toEqual(['Contact'])
+            expect(facade.sending().size).toBe(0)
+
+            answer$.next(done(facade.lastActivity()!.requestId))
+            answer$.complete()
+            await answer
+            expect(facade.sendingFunctions().size).toBe(0)
+        })
+
+        it('a double click sends once, also while it takes control first; a command of the same name is apart', async () => {
+            start()
+            const opened$ = new Subject<{ session: typeof MINE }>()
+            agentApi.openSession.mockReturnValueOnce(opened$)
+            calls = []
+
+            const first = facade.runFunction(F.Disconnect, {})
+            await vi.advanceTimersByTimeAsync(0)
+            expect([...facade.sendingFunctions()]).toEqual(['Disconnect'])
+            expect([...facade.sending()]).toEqual([])
+            expect(await facade.runFunction(F.Disconnect, {})).toEqual({ ok: false, message: 'Disconnect is on its way: it is sent once' })
+
+            opened$.next({ session: MINE })
+            opened$.complete()
+            await first
+            expect(agentApi.runFunction).toHaveBeenCalledTimes(1)
+            expect(facade.sendingFunctions().size).toBe(0)
+            expect(facade.lastActivity()).toMatchObject({ command: 'Disconnect', isFunction: true })
+            expect(notifications.error).not.toHaveBeenCalled()
+        })
+
+        it('the function Disconnect and the command Disconnect are two: each is busy alone', async () => {
+            start(online({ session: MINE }))
+            const answer$ = new Subject<ReturnType<typeof done>>()
+            agentApi.runFunction.mockReturnValue(answer$)
+            agentApi.executeCommand.mockImplementation((_name: string, request: { requestId: string }) =>
+                of({ requestId: request.requestId, pending: false, command: 'Disconnect', result: {}, warnings: [] }))
+            const fn = facade.runFunction(F.Disconnect, {})
+            await vi.advanceTimersByTimeAsync(0)
+            expect([...facade.sendingFunctions()]).toEqual(['Disconnect'])
+            expect([...facade.sending()]).toEqual([])
+
+            await facade.execute('Disconnect')
+            expect(agentApi.executeCommand).toHaveBeenCalledTimes(1)
+            expect(facade.activity().map((item) => [item.command, !!item.isFunction]))
+                .toEqual([['Disconnect', true], ['Disconnect', false]])
+
+            answer$.next(done(facade.activity()[0].requestId))
+            answer$.complete()
+            await fn
+        })
+
+        it('says why a function cannot run: the role, then the reasons of the state, with no command list', () => {
+            agentApi.fetchCommands.mockImplementation(() => new Subject())
+            start(online())
+            expect(facade.whyFunctionCannotRun(F.Connect)).toBeNull()
+            expect(facade.whyFunctionCannotRun(F.MoveChuckToSeparation)).toBe('Not connected: press Connect')
+            expect(facade.whyFunctionCannotRun(F.AlignLoadedWafer)).toBe('Needs the role Expert')
+            user$.next(EXPERT)
+            expect(facade.whyFunctionCannotRun(F.AlignLoadedWafer)).toBe('Not connected: press Connect')
         })
 
     })

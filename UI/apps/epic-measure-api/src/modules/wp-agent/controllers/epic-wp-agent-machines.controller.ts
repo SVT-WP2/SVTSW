@@ -1,11 +1,16 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, MessageEvent, Param, Post, Put, Res, Sse } from '@nestjs/common'
 import { ApiBody, ApiParam, ApiResponse } from '@nestjs/swagger'
 import {
+    EpicWpAgentAlignLoadedWaferRequestDto,
     EpicWpAgentCommandListDto,
+    EpicWpAgentConnectRequestDto,
     EpicWpAgentExecuteCommandDoneDto,
     EpicWpAgentExecuteCommandPendingDto,
     EpicWpAgentExecuteCommandRequestDto,
+    EpicWpAgentFunctionDoneDto,
+    EpicWpAgentFunctionRequestDto,
     EpicWpAgentMachineStateDto,
+    EpicWpAgentMoveToDieRequestDto,
     EpicWpAgentOpenSessionRequestDto,
     EpicWpAgentSessionResponseDto,
     EpicWpAgentSetInstalledProbeCardRequestDto,
@@ -16,8 +21,11 @@ import {
 import { Response } from 'express'
 import { Observable } from 'rxjs'
 import {
+    EPIC_WP_AGENT_FUNCTION_ROUTES,
     EpicWpAgentCommandList,
     EpicWpAgentExecuteCommandResponse,
+    EpicWpAgentFunction,
+    EpicWpAgentFunctionResponse,
     EpicWpAgentMachineState,
     EpicWpAgentSessionResponse,
     EpicWpAgentSetInstalledProbeCardResponse,
@@ -28,12 +36,26 @@ import { EpicWpAgentMachineNamePipe } from '../models'
 import { EpicWpAgentService } from '../services'
 
 
+const F = EpicWpAgentFunction
+/** The path of the route of a function: `functions/<route>` (`EPIC_WP_AGENT_FUNCTION_ROUTES`). */
+const FUNCTION_PATH = (fn: EpicWpAgentFunction) => `functions/${EPIC_WP_AGENT_FUNCTION_ROUTES[fn]}`
+
+/** The answer of a function as `POST .../commands` gives it: `202` when it is pending, else the `200` of the route. */
+async function functionAnswer(response: Response, run: Promise<EpicWpAgentFunctionResponse>): Promise<EpicWpAgentFunctionResponse> {
+    const answer = await run
+    if (answer.pending) {
+        response.status(HttpStatus.ACCEPTED)
+    }
+    return answer
+}
+
 /**
  * The routes of the WP agent of one machine (WPAgentNext, decision A18 of #425). `:wpMachineName` is the `name` of the
  * machine's record, URL-encoded by the caller: `400` when it is empty after trimming or longer than 100 characters.
  * Every route needs a session (the global guard puts the user into `svt_userId`); none has a role rule: the agent
  * checks the role (A9). The answers of the agent become HTTP statuses (`epicWpAgentReplyError`); no reply in time is
- * `503 The WP agent of <name> does not answer`.
+ * `503 The WP agent of <name> does not answer`. The functions (#463) have one route each, `POST .../functions/<route>`,
+ * which answers as `POST .../commands` does.
  */
 @Controller('/wp-agent/machines/:wpMachineName')
 @ApiParam({ name: 'wpMachineName', description: 'The name of the machine record, URL-encoded' })
@@ -77,6 +99,124 @@ export class EpicWpAgentMachinesController {
             response.status(HttpStatus.ACCEPTED)
         }
         return answer
+    }
+
+    @Post(FUNCTION_PATH(F.Connect))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentConnectRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    connect(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentConnectRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.Connect, body))
+    }
+
+    @Post(FUNCTION_PATH(F.Disconnect))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentFunctionRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    disconnect(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentFunctionRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.Disconnect, body))
+    }
+
+    @Post(FUNCTION_PATH(F.MoveChuckToSeparation))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentFunctionRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    moveChuckToSeparation(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentFunctionRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.MoveChuckToSeparation, body))
+    }
+
+    @Post(FUNCTION_PATH(F.MoveChuckToOffAxis))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentFunctionRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    moveChuckToOffAxis(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentFunctionRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.MoveChuckToOffAxis, body))
+    }
+
+    @Post(FUNCTION_PATH(F.MoveChuckToSafePosition))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentFunctionRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    moveChuckToSafePosition(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentFunctionRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.MoveChuckToSafePosition, body))
+    }
+
+    /** It takes minutes on a prober: the answer is usually the `202`, and the progress comes with the state. */
+    @Post(FUNCTION_PATH(F.AlignLoadedWafer))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentAlignLoadedWaferRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    alignLoadedWafer(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentAlignLoadedWaferRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.AlignLoadedWafer, body))
+    }
+
+    @Post(FUNCTION_PATH(F.MoveChuckToProbingArea))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentFunctionRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    moveChuckToProbingArea(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentFunctionRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.MoveChuckToProbingArea, body))
+    }
+
+    @Post(FUNCTION_PATH(F.MoveToDie))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentMoveToDieRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    moveToDie(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentMoveToDieRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.MoveToDie, body))
+    }
+
+    @Post(FUNCTION_PATH(F.Contact))
+    @HttpCode(HttpStatus.OK)
+    @ApiBody({ type: EpicWpAgentFunctionRequestDto })
+    @ApiResponse({ status: 200, type: EpicWpAgentFunctionDoneDto })
+    @ApiResponse({ status: 202, type: EpicWpAgentExecuteCommandPendingDto })
+    contact(
+        @Param('wpMachineName', EpicWpAgentMachineNamePipe) wpMachineName: string,
+        @Body() body: EpicWpAgentFunctionRequestDto,
+        @Res({ passthrough: true }) response: Response,
+    ): Promise<EpicWpAgentFunctionResponse> {
+        return functionAnswer(response, this.service.runFunction(wpMachineName, F.Contact, body))
     }
 
     @Post('session')

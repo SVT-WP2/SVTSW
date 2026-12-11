@@ -173,3 +173,19 @@ export const EPIC_WP_AGENT_FUNCTIONS: readonly EpicWpAgentFunctionRule[] = [
 export function epicWpAgentFunctionRule(name: string): EpicWpAgentFunctionRule | undefined {
     return EPIC_WP_AGENT_FUNCTIONS.find((rule) => rule.name === name)
 }
+
+/**
+ * The route of each function in the BFF (#463): `POST /api/wp-agent/machines/:wpMachineName/functions/<route>`, which
+ * sends the function as its own message. The body of each is `EpicWpAgentFunctionRequestOf<function>`.
+ */
+export const EPIC_WP_AGENT_FUNCTION_ROUTES: Readonly<Record<EpicWpAgentFunction, string>> = {
+    [EpicWpAgentFunction.Connect]: 'connect',
+    [EpicWpAgentFunction.Disconnect]: 'disconnect',
+    [EpicWpAgentFunction.MoveChuckToSeparation]: 'move-chuck-to-separation',
+    [EpicWpAgentFunction.MoveChuckToOffAxis]: 'move-chuck-to-off-axis',
+    [EpicWpAgentFunction.MoveChuckToSafePosition]: 'move-chuck-to-safe-position',
+    [EpicWpAgentFunction.AlignLoadedWafer]: 'align-loaded-wafer',
+    [EpicWpAgentFunction.MoveChuckToProbingArea]: 'move-chuck-to-probing-area',
+    [EpicWpAgentFunction.MoveToDie]: 'move-to-die',
+    [EpicWpAgentFunction.Contact]: 'contact',
+}

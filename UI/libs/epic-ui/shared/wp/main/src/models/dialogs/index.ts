@@ -1,3 +1,4 @@
+export * from './epic-wp-machine-align-dialog.models'
 export * from './epic-wp-machine-command-confirm-dialog.models'
 export * from './epic-wp-machine-setup-dialog.models'
 export * from './epic-wp-machine-take-over-dialog.models'

@@ -4,6 +4,8 @@ import {
     SvtAuthUser,
     SvtUserRole,
     EpicWpAgentCommand,
+    EpicWpAgentFunction,
+    epicWpAgentFunctionRule,
     EpicWpAgentMachineState,
     EpicWpAgentReplyStatus,
     EpicWpAgentRequirement,
@@ -63,7 +65,13 @@ export namespace EpicWpMachineAgent {
      */
     export type Activity = {
         requestId: string
+        /** The name of the command, or of the function (#463), as the agent names it in `operation` and `lastResult`. */
         command: string
+        /**
+         * This page sent it as a function of the agent (#463), not as a command of the list: `Disconnect` is both. Absent
+         * for a command, and for the result of another client (the state does not say).
+         */
+        isFunction?: boolean
         /** The sender: my user for a command of this page; `userId` of the `lastResult` of another one. */
         userId: number | null
         /** This page sent it. */
@@ -104,10 +112,25 @@ export namespace EpicWpMachineAgent {
         commandsLoading: 'The command list of the agent is being read',
         noSuchCommand: (name: string) => `The agent has no command ${name}`,
         noMachine: 'The machine is not loaded',
+        alreadySending: (name: string) => `${name} is on its way: it is sent once`,
         pageLeft: 'The page was left before the answer',
         takeOverNeedsRole: `Needs the role ${SvtUserRole.Expert}`,
         setupNotKnown: 'The setup is not known: the agent has not read the DB yet',
     } as const
+
+    /** What the page sends: a command of the list (`ExecuteCommand`) or a function of the agent (#463). */
+    export type SendKind = 'command' | 'function'
+
+    /** The key of a request of the page that is on its way: a command and a function of one name (`Disconnect`) are two. */
+    export function inFlightKey(kind: SendKind, name: string): string {
+        return `${kind}:${name}`
+    }
+
+    /** The names of the commands, or of the functions, among the keys of the requests on their way. */
+    export function namesInFlight(keys: ReadonlySet<string>, kind: SendKind): ReadonlySet<string> {
+        const prefix = inFlightKey(kind, '')
+        return new Set([...keys].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)))
+    }
 
     /** The name of the owner of a session: its `userName`, or `user <id>` while the agent has not read the name. */
     export function holderName(session: Pick<EpicWpAgentStateSession, 'userId' | 'userName'>): string {
@@ -164,7 +187,7 @@ export namespace EpicWpMachineAgent {
      * key of `requires` that the page does not know is ignored (the agent still checks it).
      */
     export function whyCommandCannotRun(
-        command: Pick<EpicWpAgentCommand, 'level' | 'requires'>,
+        command: { level: EpicWpAgentCommand['level']; requires: readonly EpicWpAgentRequirement[] },
         agent: EpicWpAgentMachineState | null,
         me: SvtAuthUser | null,
     ): string | null {
@@ -199,6 +222,21 @@ export namespace EpicWpMachineAgent {
             return TEXT.notAligned
         }
         return null
+    }
+
+    /**
+     * Why a function of the agent (#462) cannot run now, or `null`: the rules of {@link whyCommandCannotRun} with the level
+     * and the `requires` of its row of the table of the functions (`EPIC_WP_AGENT_FUNCTIONS`), in the order of the agent's
+     * checks. The page knows each function: it needs no command list. No open session is not a reason (the page takes
+     * control first); the open project is not one either (the agent reads the machine before the move: a hint).
+     */
+    export function whyFunctionCannotRun(
+        fn: EpicWpAgentFunction,
+        agent: EpicWpAgentMachineState | null,
+        me: SvtAuthUser | null,
+    ): string | null {
+        const rule = epicWpAgentFunctionRule(fn)
+        return rule ? whyCommandCannotRun(rule, agent, me) : TEXT.noSuchCommand(fn)
     }
 
     /**

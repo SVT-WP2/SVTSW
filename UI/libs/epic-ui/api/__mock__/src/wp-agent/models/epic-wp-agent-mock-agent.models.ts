@@ -1,6 +1,9 @@
 import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http'
 import {
     BehaviorSubject,
+    catchError,
+    EMPTY,
+    forkJoin,
     ignoreElements,
     interval,
     map,
@@ -21,6 +24,11 @@ import {
     EpicWpAgentCommandList,
     EpicWpAgentExecuteCommandRequest,
     EpicWpAgentExecuteCommandResponse,
+    EpicWpAgentFunction,
+    EpicWpAgentFunctionProject,
+    epicWpAgentFunctionRule,
+    EpicWpAgentFunctionRequestOf,
+    EpicWpAgentFunctionResponse,
     EpicWpAgentMachineState,
     EpicWpAgentOpenSessionRequest,
     EpicWpAgentReplyStatus,
@@ -33,8 +41,11 @@ import {
     EpicWpAgentState,
     EpicWpAgentStateFacts,
     EpicWpAgentStateSession,
+    EpicWpProject,
     isSvtUserRoleAtLeast,
 } from 'svt-ts-types'
+
+import { getMockEpicWpProjectsList } from '../../wp'
 
 import { EpicWpAgentMock } from './epic-wp-agent.mock.models'
 
@@ -44,6 +55,36 @@ import Mock = EpicWpAgentMock
 /** The keys of every message of a user. */
 const USER_KEYS = [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role]
 
+
+/** The tool command that each function sends, as in the agent (`SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS`). */
+const FUNCTION_TOOL_COMMANDS: Readonly<Record<EpicWpAgentFunction, string>> = {
+    [EpicWpAgentFunction.Connect]: 'Initialize',
+    [EpicWpAgentFunction.Disconnect]: 'Disconnect',
+    [EpicWpAgentFunction.MoveChuckToSeparation]: 'MoveChuckSeparation',
+    [EpicWpAgentFunction.MoveChuckToOffAxis]: 'MoveChuckOffAxis',
+    [EpicWpAgentFunction.MoveChuckToSafePosition]: 'MoveChuckSafePosition',
+    [EpicWpAgentFunction.AlignLoadedWafer]: 'InitProbing',
+    [EpicWpAgentFunction.MoveChuckToProbingArea]: 'MoveChuckWide',
+    [EpicWpAgentFunction.MoveToDie]: 'MoveChuckRowColumn',
+    [EpicWpAgentFunction.Contact]: 'MoveChuckContact',
+}
+
+/**
+ * What the mock agent reads of the "DB" for `AlignLoadedWafer`: the WP projects, and the wafer type of a wafer. The
+ * mode with no backend gives the mock clients of the projects and the wafers, so that a project corrected on the
+ * projects page counts at once.
+ */
+export type EpicWpAgentMockDb = {
+    projects(): Observable<EpicWpProject[]>
+    /** The wafer type of a wafer of the "DB", or `null` when it has no such wafer. */
+    waferTypeIdOf(waferId: number): Observable<number | null>
+}
+
+/** The "DB" of a mock agent with no clients (the specs): the made-up projects of the mock, and the wafer type 1 for every wafer. */
+export const EPIC_WP_AGENT_MOCK_DB: EpicWpAgentMockDb = {
+    projects: () => of(getMockEpicWpProjectsList()),
+    waferTypeIdOf: () => of(1),
+}
 
 /** What the mock agent needs of a machine record. */
 export type EpicWpAgentMockMachine = {
@@ -60,7 +101,9 @@ export type EpicWpAgentMockMachine = {
  * the commands of `EpicWpAgentMock.getCommands()`: `InitProbing` records an alignment, a move to a die needs one,
  * `RunPTPA` and `InitProbing` take five seconds with a progress, `_Wait` answers `202`. It checks what the agent checks,
  * in its order, with the texts of the agent's mock, and the parameters as the tool does. A command runs to its end even
- * when the page that sent it is left.
+ * when the page that sent it is left. The nine functions (#462) follow the table of the functions and the rules of the
+ * agent: the keys, the checks, the read of the open project before a move (none after `Initialize` and after
+ * `_CloseProject`), `AlignLoadedWafer` with the WP projects of the "DB" (`202` after 2 s, then 7 or 9 steps).
  */
 export class EpicWpAgentMockAgent {
 
@@ -71,7 +114,11 @@ export class EpicWpAgentMockAgent {
     protected nextSessionId = 1
     protected nextLoadId = 1
 
-    constructor(protected readonly machine: EpicWpAgentMockMachine, setup: 'free' | 'heldByOther' = 'free') {
+    constructor(
+        protected readonly machine: EpicWpAgentMockMachine,
+        setup: 'free' | 'heldByOther' = 'free',
+        protected readonly db: EpicWpAgentMockDb = EPIC_WP_AGENT_MOCK_DB,
+    ) {
         const state = Mock.newState({
             wpMachineName: machine.name,
             machine: { id: machine.id, address: machine.address, port: machine.port },
@@ -167,6 +214,65 @@ export class EpicWpAgentMockAgent {
         else {
             setTimeout(finish, Mock.COMMAND_MS)
         }
+        return done$.asObservable()
+    }
+
+    /**
+     * A function (#462, `POST .../functions/<route>`), as the agent runs it: its keys (`400`), then the checks of its row
+     * of the table in their order; the operation with the name of the function; then for a move with an open project the
+     * read of the machine (`after: ShowStatus`) and its refusals (`409` with no project open, or another one than the
+     * project of the alignment); `MoveToDie` the tool's check of the project instead. `AlignLoadedWafer` reads the project
+     * and the wafer of the "DB", refuses by the agent's rule, else answers `202` after 2 s and runs `InitProbing` in 7 or 9
+     * steps. A refusal after the checks ends the operation with a `lastResult`, as in the agent.
+     */
+    runFunction<TFunction extends EpicWpAgentFunction>(
+        user: SvtAuthUser | null,
+        fn: TFunction,
+        request: EpicWpAgentFunctionRequestOf<TFunction>,
+    ): Observable<EpicWpAgentFunctionResponse> {
+        const rule = epicWpAgentFunctionRule(fn)
+        if (!rule) {
+            return throwError(() => Mock.httpError(HttpStatusCode.NotFound, Mock.TEXT.unknownCommand(fn)))
+        }
+        const data = request as Record<string, unknown>
+        const invalid = Mock.functionParamsRefusal(rule, data)
+        if (invalid) {
+            return throwError(() => Mock.httpError(HttpStatusCode.BadRequest, invalid))
+        }
+        const refusal = this.check(user, fn, rule.level, [...rule.requires])
+        if (refusal) {
+            return throwError(() => refusal)
+        }
+        const userId = user!.id
+        const requestId = request.requestId ?? `mock-${Date.now()}`
+        this.update({ operation: { requestId, command: fn, userId, startedAt: new Date().toISOString(), progress: null } })
+        const done$ = new ReplaySubject<EpicWpAgentFunctionResponse>(1)
+        const end = (outcome: { code: number; message: string }) => {
+            this.update({
+                operation: null,
+                lastResult: {
+                    requestId,
+                    command: fn,
+                    userId,
+                    status: outcome.code === 0 ? EpicWpAgentReplyStatus.Success : this.statusOf(outcome.code),
+                    code: outcome.code,
+                    message: outcome.message,
+                    warnings: [],
+                    finishedAt: new Date().toISOString(),
+                },
+            })
+            if (outcome.code !== 0) {
+                done$.error(Mock.httpError(outcome.code, outcome.message))
+                return
+            }
+            done$.next({ requestId, pending: false, result: { message: outcome.message }, warnings: [] })
+            done$.complete()
+        }
+        if (fn === EpicWpAgentFunction.AlignLoadedWafer) {
+            this.align(data['wpProjectId'] as number, userId, requestId, done$, end)
+            return done$.pipe(take(1))
+        }
+        setTimeout(() => end(this.runMove(fn, rule.openProject, data, userId)), Mock.COMMAND_MS)
         return done$.asObservable()
     }
 
@@ -319,6 +425,96 @@ export class EpicWpAgentMockAgent {
         return null
     }
 
+    /**
+     * A function that is not `AlignLoadedWafer`, once its operation is set: the read of the open project when it needs
+     * one (not for `MoveToDie`: the tool checks the project it is sent), the tool's own refusals, then the move. Its code
+     * (`0`) and text.
+     */
+    protected runMove(
+        fn: EpicWpAgentFunction,
+        openProject: EpicWpAgentFunctionProject | null,
+        data: Record<string, unknown>,
+        userId: number,
+    ): { code: number; message: string } {
+        const command = FUNCTION_TOOL_COMMANDS[fn]
+        if (openProject !== null && fn !== EpicWpAgentFunction.MoveToDie) {
+            const facts = this.state.facts
+            if (facts) {
+                this.update({ facts: { ...facts, readAt: new Date().toISOString(), after: 'ShowStatus' } })
+            }
+            const aligned = openProject === EpicWpAgentFunctionProject.Alignment ? this.state.alignment?.projectName ?? '' : null
+            const refusal = Mock.openProjectRefusal(facts, aligned)
+            if (refusal) {
+                return refusal
+            }
+        }
+        const params: Record<string, unknown> = fn === EpicWpAgentFunction.Connect
+            ? { force: data['force'] === true }
+            : Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'requestId'))
+        if (fn === EpicWpAgentFunction.MoveToDie) {
+            if (typeof data['label'] === 'string') {
+                return { code: HttpStatusCode.BadRequest, message: Mock.TEXT.noDieMaps(data['label']) }
+            }
+            const project = this.state.alignment?.projectName ?? ''
+            const open = this.state.facts?.projectName ?? ''
+            if (!Mock.isSameProject(open, project)) {
+                return { code: HttpStatusCode.Conflict, message: Mock.TEXT.notTheOpenProject(project, open) }
+            }
+        }
+        const entry = Mock.getCommands().find((item) => item.name === command)
+        const failure = entry ? this.toolRefusal(entry, params) : null
+        if (failure) {
+            return failure
+        }
+        return { code: 0, message: this.apply(command, params, userId, fn) }
+    }
+
+    /**
+     * `AlignLoadedWafer` once its operation is set: the project and the wafer type of the loaded wafer from the "DB", the
+     * fit by the agent's rule (a refusal ends the operation), else `202` after 2 s and `InitProbing` in its steps.
+     */
+    protected align(
+        wpProjectId: number,
+        userId: number,
+        requestId: string,
+        done$: ReplaySubject<EpicWpAgentFunctionResponse>,
+        end: (outcome: { code: number; message: string }) => void,
+    ): void {
+        const loaded = this.state.setup?.wafer
+        if (!loaded) {
+            end({ code: HttpStatusCode.Conflict, message: Mock.TEXT.noWafer(this.machine.name) })
+            return
+        }
+        // A read that fails is the agent's 503 (`The DB agent does not answer: <reason>`), not a project that is not there.
+        forkJoin({
+            projects: this.db.projects(),
+            waferTypeId: this.db.waferTypeIdOf(loaded.id),
+        }).pipe(
+            catchError((error: unknown) => {
+                const reason = error instanceof Error ? error.message : String(error)
+                end({ code: HttpStatusCode.ServiceUnavailable, message: Mock.TEXT.dbDoesNotAnswer(reason) })
+                return EMPTY
+            }),
+        ).subscribe(({ projects, waferTypeId }) => {
+            const fit = Mock.alignmentOf({
+                wpProjectId,
+                project: projects.find((project) => project.id === wpProjectId) ?? null,
+                waferTypeId,
+                machine: { id: this.machine.id, name: this.machine.name },
+                loaded: { id: loaded.id, orientation: loaded.orientation },
+            })
+            if (fit.ok === false) {
+                end(fit)
+                return
+            }
+            setTimeout(() => done$.next({ requestId, pending: true }), Mock.PENDING_AFTER_MS)
+            this.runSteps(fit.steps, () => end({
+                code: 0,
+                message: this.apply('InitProbing', fit.params, userId, EpicWpAgentFunction.AlignLoadedWafer),
+            }))
+        })
+    }
+
     protected statusOf(code: number): EpicWpAgentReplyStatus {
         const found = Object.entries(EPIC_WP_AGENT_REPLY_CODE).find(([, value]) => value === code)
         return (found?.[0] as EpicWpAgentReplyStatus | undefined) ?? EpicWpAgentReplyStatus.UnexpectedError
@@ -368,12 +564,12 @@ export class EpicWpAgentMockAgent {
     }
 
     /** What a command does to the simulated machine; its text for `lastResult`. */
-    protected apply(command: EpicWpAgentCommand['name'], params: Record<string, unknown>, userId: number): string {
+    protected apply(command: EpicWpAgentCommand['name'], params: Record<string, unknown>, userId: number, after = command): string {
         const now = new Date().toISOString()
         const { connection, facts, setup } = this.state
         const { address, port } = this.machine
         const read = (change: Partial<EpicWpAgentStateFacts> = {}): void => this.update({
-            facts: { ...(facts ?? Mock.initialFacts(now, command)), readAt: now, after: command, ...change },
+            facts: { ...(facts ?? Mock.initialFacts(now, after)), readAt: now, after, ...change },
         })
         switch (command) {
             case 'Initialize': {
@@ -387,7 +583,8 @@ export class EpicWpAgentMockAgent {
                         addressChanged: false,
                         lastError: null,
                     },
-                    facts: Mock.initialFacts(now, 'Initialize'),
+                    // The machine keeps its open project while connections come and go, as a prober does.
+                    facts: { ...Mock.initialFacts(now, after), projectName: facts?.projectName ?? '' },
                 })
                 return keep ? `Already connected to ${address}:${port}` : `Initialized ${address}:${port}`
             }
@@ -406,6 +603,24 @@ export class EpicWpAgentMockAgent {
             case 'MoveChuckWide':
                 read({ x: 0, y: 0, currentWorkingArea: 'Probing', cameraMountPoint: 'Scope' })
                 return 'Moved the chuck to the probing area'
+            case 'MoveChuckOffAxis':
+                read({ currentWorkingArea: 'OffAxis', cameraMountPoint: 'OffAxisCamera' })
+                return 'Probe station is in off-axis position'
+            case 'MoveChuckSafePosition':
+                read({
+                    x: 0,
+                    y: 0,
+                    z: 0,
+                    chuckZPositionState: 'In Default',
+                    currentWorkingArea: 'OffAxis',
+                    cameraMountPoint: 'OffAxisCamera',
+                })
+                return 'Probe station is in safe position'
+            case Mock.CLOSE_PROJECT_COMMAND:
+                if (facts) {
+                    read({ projectName: '' })
+                }
+                return 'The project was closed on the machine'
             case 'MoveChuckContact':
                 read({ chuckZPositionState: 'In Contact' })
                 return 'Moved the chuck to contact'

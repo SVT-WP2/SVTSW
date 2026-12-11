@@ -1,7 +1,7 @@
 @import 'vars';
 
 
-// The marks and the texts of the page of one WP machine (header, session, state, commands, activity).
+// The marks and the texts of the page of one WP machine (header, session, state, functions, commands, activity).
 .epic-wp-machine-agent {
     &__command,
     &__activity {
@@ -19,6 +19,15 @@
     &__command-actions {
         flex-shrink: 0;
         max-width: 40%;
+    }
+
+    // The fields of "To a die" of the functions panel, in one line with the button.
+    &__die-number {
+        width: 96px;
+    }
+
+    &__die-label {
+        width: 200px;
     }
 
     // A setup row of the state panel: its Change button at the right end, so that the values stay in the column of the facts.

@@ -2,7 +2,7 @@ import moment from 'moment'
 import {
     SvtAuthUser,
     EpicWafer,
-    EpicWpAgentCommand,
+    EpicWpAgentFunction,
     EpicWpAgentMachineState,
     EpicWpAgentState,
     EpicWpAgentStateAlignment,
@@ -61,7 +61,8 @@ export namespace EpicWpMachineAgentView {
         noProbeCard: 'none recorded',
         orientation: (value: string | null) => `orientation ${value ?? '-'}`,
         notAligned: 'not aligned',
-        aligned: (at: string, project: string, col: number, row: number) => `aligned at ${at} with ${project}, die (${col}, ${row})`,
+        aligned: (at: string, project: string, alignmentProject: string, col: number, row: number) =>
+            `aligned at ${at} for the project ${project} (alignment project ${alignmentProject}), die (${col}, ${row})`,
         nothingRuns: 'no command runs',
         noResult: 'no command ended in this run of the agent',
         resultPending: 'still running: the result comes with the state',
@@ -246,24 +247,21 @@ export namespace EpicWpMachineAgentView {
     }
 
     /**
-     * The buttons of the header: **Connect** (`Initialize`) while not connected, **Reconnect** (`Initialize` with
-     * `force: true`) and **Disconnect** while connected. Each is disabled with the reason of
-     * `EpicWpMachineAgent.whyNamedCommandCannotRun` (the agent is offline, the tool is not running, a command is
-     * running, another user holds the machine, …).
+     * The buttons of the header: **Connect** (the function `Connect`) while not connected, **Reconnect** (`Connect` with
+     * `force: true`) and **Disconnect** (the function `Disconnect`) while connected (#463). Each is disabled with the
+     * reason of `EpicWpMachineAgent.whyFunctionCannotRun` (the agent is offline, another user holds the machine, the tool
+     * is not running, a command is running, an old WPAgent runs, …); the functions need no command list.
      */
     export function connectionButtonsOf(
-        commands: EpicWpAgentCommand[] | null,
         agent: EpicWpAgentMachineState | null,
         me: SvtAuthUser | null,
-        commandsLoading = false,
     ): { connect: ButtonView; reconnect: ButtonView; disconnect: ButtonView } {
         const connected = !!agent?.state?.connection.connected
-        const why = (name: string) => Agent.whyNamedCommandCannotRun(name, commands, agent, me, commandsLoading)
-        const initialize = why('Initialize')
+        const connect = Agent.whyFunctionCannotRun(EpicWpAgentFunction.Connect, agent, me)
         return {
-            connect: { visible: !connected, disabledReason: initialize },
-            reconnect: { visible: connected, disabledReason: initialize },
-            disconnect: { visible: connected, disabledReason: why('Disconnect') },
+            connect: { visible: !connected, disabledReason: connect },
+            reconnect: { visible: connected, disabledReason: connect },
+            disconnect: { visible: connected, disabledReason: Agent.whyFunctionCannotRun(EpicWpAgentFunction.Disconnect, agent, me) },
         }
     }
 
@@ -385,12 +383,16 @@ export namespace EpicWpMachineAgentView {
         return `${name}, ${TEXT.orientation(setup.probeCard.orientation)}`
     }
 
-    /** "aligned at <time> with <alignmentProject>, die (<col>, <row>)", or "not aligned". */
+    /**
+     * "aligned at <time> for the project <projectName> (alignment project <alignmentProject>), die (<col>, <row>)", or "not
+     * aligned". The project of the alignment is the one that the moves on the wafer need open (#463).
+     */
     export function alignmentOf(alignment: EpicWpAgentStateAlignment | null): string {
         if (!alignment) {
             return TEXT.notAligned
         }
-        return TEXT.aligned(formatTime(alignment.alignedAt), alignment.alignmentProject, alignment.die.col, alignment.die.row)
+        const { alignedAt, projectName, alignmentProject, die } = alignment
+        return TEXT.aligned(formatTime(alignedAt), projectName, alignmentProject, die.col, die.row)
     }
 
     /** The command in progress: "<command> since <time>", with "step <n> of <m>: <what>" when it has a progress. */

@@ -17,11 +17,10 @@
                                           [machine]="machine"
                                           [agent]="facade.agent()"
                                           [me]="facade.me()"
-                                          [commands]="facade.commands()?.commands ?? null"
-                                          [commandsLoading]="facade.commandsLoading()"
                                           [commandsError]="facade.commandsError()"
                                           [polling]="facade.polling()"
                                           [lastActivity]="facade.lastActivity()"
+                                          [sending]="facade.sendingFunctions()"
                                           (connect)="onConnect()"
                                           (reconnect)="onReconnect()"
                                           (disconnect)="onDisconnect()"/>
@@ -51,8 +50,12 @@
                                                  (changeProbeCard)="onChangeSetup('probeCard')"/>
                 </div>
                 <div class="col-12 col-xl-7">
-                    <epic-wp-machine-agent-commands class="h-100"
-                                                    [commands]="facade.commands()?.commands ?? null"
+                    <epic-wp-machine-agent-functions class="mb-3"
+                                                     [agent]="facade.agent()"
+                                                     [me]="facade.me()"
+                                                     [sending]="facade.sendingFunctions()"
+                                                     (run)="onRunFunction($event)"/>
+                    <epic-wp-machine-agent-commands [commands]="facade.commands()?.commands ?? null"
                                                     [commandsLoading]="facade.commandsLoading()"
                                                     [commandsError]="facade.commandsError()"
                                                     [agent]="facade.agent()"

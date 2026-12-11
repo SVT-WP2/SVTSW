@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 import { Consumer, Kafka, KafkaMessage, logLevel, Producer } from 'kafkajs'
-import { EpicWpAgentMachineState, EpicWpAgentReplyStatus, EpicWpAgentState } from 'svt-ts-types'
+import {
+    EPIC_WP_AGENT_FUNCTION_ROUTES,
+    EpicWpAgentFunction,
+    EpicWpAgentMachineState,
+    EpicWpAgentReplyStatus,
+    EpicWpAgentState,
+} from 'svt-ts-types'
 import { SvtKafkaHeader, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { EPIC_WP_AGENT_SETTINGS, EpicWpAgentSettings, EpicWpAgentStateService, EpicWpAgentSvc } from '../../src/modules/wp-agent'
@@ -163,6 +169,10 @@ describe('WP agent (e2e)', () => {
 
     /** The answer of a fake agent that does what it is asked. */
     function success(request: FakeAgentRequest): FakeAgentAnswer {
+        if ((SvtWpAgentNextKafka.FUNCTION_TYPES as readonly string[]).includes(request.type)) {
+            const result = { message: `${request.type} done` }
+            return { status: EpicWpAgentReplyStatus.Success, data: { requestId: request.data['requestId'], result, warnings: [] } }
+        }
         const data = (): Record<string, unknown> => {
             switch (request.type) {
                 case 'GetState':
@@ -181,6 +191,31 @@ describe('WP agent (e2e)', () => {
         }
         return { status: EpicWpAgentReplyStatus.Success, data: data() }
     }
+
+    /**
+     * A fake agent that answers `AlignLoadedWafer` by the project id: 1 as a success, 3 with a refusal (409, a text of the
+     * agent, here a made-up copy), any other with a 404. It does not apply the agent's rule of a project that fits: that
+     * is the agent's and its mock's (`WPAgentNext`). The spec checks that the BFF sends each id and passes on the
+     * success and the refusal with its status and text.
+     */
+    const REFUSED_PROJECT = 'The project MOCK_OtherWaferType_NotchW_ArrowW is for another wafer type than the loaded wafer: '
+        + 'pick a project of its wafer type'
+
+    function answeringByProjectId(request: FakeAgentRequest): FakeAgentAnswer {
+        if (request.type === EpicWpAgentFunction.AlignLoadedWafer) {
+            switch (request.data['wpProjectId']) {
+                case 1:
+                    break
+                case 3:
+                    return { status: EpicWpAgentReplyStatus.Conflict, message: REFUSED_PROJECT }
+                default:
+                    return { status: EpicWpAgentReplyStatus.NotFound, message: `The DB has no WP project ${request.data['wpProjectId']}` }
+            }
+        }
+        return success(request)
+    }
+
+    const functionRoute = (fn: EpicWpAgentFunction) => `functions/${EPIC_WP_AGENT_FUNCTION_ROUTES[fn]}`
 
     /** Sends state events until the BFF has one: its consumer of the state events starts in the background. */
     async function makeOnline(): Promise<EpicWpAgentState> {
@@ -268,6 +303,7 @@ describe('WP agent (e2e)', () => {
 
         const BODIES: Record<string, unknown> = {
             'POST commands': { command: 'Initialize' },
+            'POST functions/align-loaded-wafer': { wpProjectId: 1 },
             'POST session': {},
             'PUT loaded-wafer': { waferId: null, orientation: null },
             'PUT installed-probe-card': { probeCardId: null, orientation: null },
@@ -281,6 +317,10 @@ describe('WP agent (e2e)', () => {
             ['DELETE', 'session', undefined],
             ['PUT', 'loaded-wafer', BODIES['PUT loaded-wafer']],
             ['PUT', 'installed-probe-card', BODIES['PUT installed-probe-card']],
+            ...Object.values(EpicWpAgentFunction).map((fn): [string, string, unknown] => {
+                const path = functionRoute(fn)
+                return ['POST', path, BODIES[`POST ${path}`] ?? {}]
+            }),
         ]
 
         it('answers 401 without a session on every route, the stream too', async () => {
@@ -319,6 +359,18 @@ describe('WP agent (e2e)', () => {
             ['PUT', 'loaded-wafer', { waferId: 24, orientation: 3 }, 'orientation must be a string'],
             ['PUT', 'installed-probe-card', { probeCardId: 1.5, orientation: null }, 'probeCardId must be an integer number'],
             ['PUT', 'installed-probe-card', { probeCardId: null }, 'orientation must be a string'],
+            ['POST', 'functions/connect', { force: 'yes' }, 'force must be a boolean value'],
+            ['POST', 'functions/connect', { requestId: 'a request' }, 'requestId must be 1 to 64 characters'],
+            ['POST', 'functions/move-chuck-to-safe-position', { requestId: 5 }, 'requestId must be a string'],
+            ['POST', 'functions/align-loaded-wafer', {}, 'wpProjectId must be an integer number'],
+            ['POST', 'functions/align-loaded-wafer', { wpProjectId: '2' }, 'wpProjectId must be an integer number'],
+            ['POST', 'functions/align-loaded-wafer', { wpProjectId: 1.5 }, 'wpProjectId must be an integer number'],
+            ['POST', 'functions/move-to-die', { col: '1', row: 1 }, 'col must be an integer number'],
+            ['POST', 'functions/move-to-die', { col: 1, row: 0.5 }, 'row must be an integer number'],
+            ['POST', 'functions/move-to-die', { label: 5 }, 'label must be a string'],
+            ['POST', 'functions/connect', { force: null }, 'force must be a boolean value'],
+            ['POST', 'functions/move-to-die', { col: null, row: 1 }, 'col must be an integer number'],
+            ['POST', 'functions/move-to-die', { label: null }, 'label must be a string'],
         ])('answers 400 to %s %s with the body %j', async (method, path, body, message) => {
             const response = await setup.request(method, routeOf(MACHINE, path), body)
 
@@ -345,6 +397,17 @@ describe('WP agent (e2e)', () => {
             expectError(response, 503, 'The WP agent of Lonely WP is not online: it sent no state in the last 3 s')
             expect(Date.now() - started).toBeLessThan(500)
             await new Promise((resolve) => setTimeout(resolve, 500))
+            expect(agent.seen).toEqual([])
+        })
+
+        it.each(Object.values(EpicWpAgentFunction))('answers the route of %s 503 at once, and sends nothing', async (fn) => {
+            const body = fn === EpicWpAgentFunction.AlignLoadedWafer ? { wpProjectId: 1 } : {}
+
+            const response = await setup.post(routeOf(LONELY, functionRoute(fn)), body)
+
+            expectError(response, 503, 'The WP agent of Lonely WP is not online: it sent no state in the last 3 s. '
+                + 'Check that it runs, then send the function again')
+            await new Promise((resolve) => setTimeout(resolve, 300))
             expect(agent.seen).toEqual([])
         })
 
@@ -459,6 +522,73 @@ describe('WP agent (e2e)', () => {
             expect(agent.requests).toHaveLength(1)
             expect(response.body).toEqual({ requestId: agent.requests[0].data['requestId'], pending: true })
             expect(agent.requests[0].data['requestId']).toMatch(/^[0-9a-f-]{36}$/)
+        })
+
+        it.each([
+            [EpicWpAgentFunction.Connect, { force: true }, { force: true }],
+            [EpicWpAgentFunction.Disconnect, {}, {}],
+            [EpicWpAgentFunction.MoveChuckToSeparation, {}, {}],
+            [EpicWpAgentFunction.MoveChuckToOffAxis, {}, {}],
+            [EpicWpAgentFunction.MoveChuckToSafePosition, { requestId: 'e2e-safe' }, {}],
+            [EpicWpAgentFunction.AlignLoadedWafer, { wpProjectId: 1 }, { wpProjectId: 1 }],
+            [EpicWpAgentFunction.MoveChuckToProbingArea, {}, {}],
+            [EpicWpAgentFunction.MoveToDie, { col: -1, row: 1 }, { col: -1, row: 1 }],
+            [EpicWpAgentFunction.MoveToDie, { label: 'A1' }, { label: 'A1' }],
+            [EpicWpAgentFunction.Contact, {}, {}],
+        ])('answers the route of %s with %j 200 with its reply, sent as its own message with the user', async (fn, body, keys) => {
+            const response = await setup.post(routeOf(MACHINE, functionRoute(fn)), body)
+
+            expect(agent.requests).toHaveLength(1)
+            const [request] = agent.requests
+            const requestId = (body as { requestId?: string }).requestId ?? request.data['requestId']
+            expect(request).toEqual({ type: fn, data: { wpMachineName: MACHINE, ...keys, requestId }, userId: String(E2E_ADMIN.id) })
+            expect(requestId).toMatch(/^[A-Za-z0-9._-]{1,64}$/)
+            expect(response).toEqual({ status: 200, body: { requestId, pending: false, result: { message: `${fn} done` }, warnings: [] } })
+        })
+
+        it('sends connect, a move and two alignments in order; passes on the agent\'s success and its refusal of a project', async () => {
+            agent.answer = answeringByProjectId
+
+            const connected = await setup.post(routeOf(MACHINE, functionRoute(EpicWpAgentFunction.Connect)), {})
+            const moved = await setup.post(routeOf(MACHINE, functionRoute(EpicWpAgentFunction.MoveChuckToSafePosition)), {})
+            const aligned = await setup.post(routeOf(MACHINE, functionRoute(EpicWpAgentFunction.AlignLoadedWafer)), { wpProjectId: 1 })
+            const refused = await setup.post(routeOf(MACHINE, functionRoute(EpicWpAgentFunction.AlignLoadedWafer)), { wpProjectId: 3 })
+
+            expect([connected.status, moved.status, aligned.status]).toEqual([200, 200, 200])
+            expect(aligned.body).toEqual({
+                requestId: agent.requests[2].data['requestId'],
+                pending: false,
+                result: { message: 'AlignLoadedWafer done' },
+                warnings: [],
+            })
+            expect(refused).toEqual({ status: 409, body: { statusCode: 409, error: 'Conflict', message: REFUSED_PROJECT } })
+            expect(agent.requests.map((request) => [request.type, request.data['wpProjectId']])).toEqual([
+                [EpicWpAgentFunction.Connect, undefined],
+                [EpicWpAgentFunction.MoveChuckToSafePosition, undefined],
+                [EpicWpAgentFunction.AlignLoadedWafer, 1],
+                [EpicWpAgentFunction.AlignLoadedWafer, 3],
+            ])
+        })
+
+        it('passes a refusal of a function with its status and text, and sends no sessionId of the body', async () => {
+            const text = 'No project is open on the machine, so the heights of the chuck are not known. An Expert opens one by '
+                + 'aligning the wafer (AlignLoadedWafer)'
+            agent.answer = () => ({ status: EpicWpAgentReplyStatus.Conflict, message: text })
+
+            const response = await setup.post(routeOf(MACHINE, functionRoute(EpicWpAgentFunction.MoveChuckToSeparation)), { sessionId: 4 })
+
+            expect(response).toEqual({ status: 409, body: { statusCode: 409, error: 'Conflict', message: text } })
+            expect(agent.requests[0].data).toEqual({ wpMachineName: MACHINE, requestId: expect.any(String) })
+        })
+
+        it('answers a function 202 with the requestId that it sent when the agent does not reply in time', async () => {
+            agent.answer = () => null
+
+            const response = await setup.post(routeOf(MACHINE, functionRoute(EpicWpAgentFunction.AlignLoadedWafer)), { wpProjectId: 1 })
+
+            expect(response.status).toBe(202)
+            expect(agent.requests).toHaveLength(1)
+            expect(response.body).toEqual({ requestId: agent.requests[0].data['requestId'], pending: true })
         })
 
         it('streams the state now, every state event, a ping, and online: false when the states stop', async () => {

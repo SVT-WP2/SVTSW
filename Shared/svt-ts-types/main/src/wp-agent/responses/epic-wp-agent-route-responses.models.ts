@@ -32,6 +32,23 @@ export type EpicWpAgentExecuteCommandPending = {
 /** The answer of `POST .../commands` (`ExecuteCommand`): `pending` tells the two apart. */
 export type EpicWpAgentExecuteCommandResponse = EpicWpAgentExecuteCommandDone | EpicWpAgentExecuteCommandPending
 
+/** `POST .../functions/<route>` when the agent replied within 20 s (`200`): the reply of the function (#463). */
+export type EpicWpAgentFunctionDone = {
+    requestId: string
+    pending: false
+    /** The `data` of the tool's reply (with its `facts`). */
+    result: Record<string, unknown>
+    /** Empty when there are none. */
+    warnings: string[]
+}
+
+/**
+ * The answer of a route of a function (#463), as `POST .../commands` answers: `200` with the reply, or `202` when the
+ * agent did not reply within 20 s (the function may still run; its result arrives in `lastResult` of the state with the
+ * same `requestId`). `pending` tells the two apart.
+ */
+export type EpicWpAgentFunctionResponse = EpicWpAgentFunctionDone | EpicWpAgentExecuteCommandPending
+
 /** The answer of `POST .../session` (`OpenSession`, `TakeOverSession`) and `DELETE .../session` (`CloseSession`). */
 export type EpicWpAgentSessionResponse = {
     /** The open session; after `DELETE`, the session as it was closed. */

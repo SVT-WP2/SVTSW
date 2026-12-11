@@ -2,9 +2,13 @@ import { HttpClient } from '@angular/common/http'
 import { inject, Injectable } from '@angular/core'
 import { Observable } from 'rxjs'
 import {
+    EPIC_WP_AGENT_FUNCTION_ROUTES,
     EpicWpAgentCommandList,
     EpicWpAgentExecuteCommandRequest,
     EpicWpAgentExecuteCommandResponse,
+    EpicWpAgentFunction,
+    EpicWpAgentFunctionRequestOf,
+    EpicWpAgentFunctionResponse,
     EpicWpAgentMachineState,
     EpicWpAgentOpenSessionRequest,
     EpicWpAgentSessionResponse,
@@ -45,6 +49,20 @@ export class EpicWpAgentApiClient {
      */
     executeCommand(wpMachineName: string, request: EpicWpAgentExecuteCommandRequest): Observable<EpicWpAgentExecuteCommandResponse> {
         return this.httpClient.post<EpicWpAgentExecuteCommandResponse>(epicWpAgentMachineUrl(wpMachineName, 'commands'), request)
+    }
+
+    /**
+     * A function of the agent (#462, #463), `POST .../functions/<route>`: answered as `executeCommand` is, `pending:
+     * false` with the reply (`200`) or `pending: true` (`202`; the result arrives in `lastResult` of the state with the
+     * same `requestId`).
+     */
+    runFunction<TFunction extends EpicWpAgentFunction>(
+        wpMachineName: string,
+        fn: TFunction,
+        request: EpicWpAgentFunctionRequestOf<TFunction>,
+    ): Observable<EpicWpAgentFunctionResponse> {
+        const url = epicWpAgentMachineUrl(wpMachineName, `functions/${EPIC_WP_AGENT_FUNCTION_ROUTES[fn]}`)
+        return this.httpClient.post<EpicWpAgentFunctionResponse>(url, request)
     }
 
     /** `OpenSession` (take control), or `TakeOverSession` with `takeOver: true` (the role `Expert` or higher). */

@@ -13,7 +13,11 @@ import type {
     EpicSvtTestTypesListQuery,
     SvtUserUpdateRequest,
     EpicWaferUpdateRequest,
+    EpicWpAgentAlignLoadedWaferRequest,
+    EpicWpAgentConnectRequest,
     EpicWpAgentExecuteCommandRequest,
+    EpicWpAgentFunctionRequest,
+    EpicWpAgentMoveToDieRequest,
     EpicWpAgentOpenSessionRequest,
     EpicWpMachineUpdateInstalledProbeCardRequest,
     EpicWpProjectCreateRequest,
@@ -34,7 +38,14 @@ import type {
 import type { EpicUserUpdateRequestDto } from '../users'
 import type { EpicWaferUpdateRequestDto } from '../wafers'
 import type { EpicWpMachineUpdateInstalledProbeCardDto, EpicWpProjectCreateDto } from '../wp'
-import type { EpicWpAgentExecuteCommandRequestDto, EpicWpAgentOpenSessionRequestDto } from '../wp-agent'
+import type {
+    EpicWpAgentAlignLoadedWaferRequestDto,
+    EpicWpAgentConnectRequestDto,
+    EpicWpAgentExecuteCommandRequestDto,
+    EpicWpAgentFunctionRequestDto,
+    EpicWpAgentMoveToDieRequestDto,
+    EpicWpAgentOpenSessionRequestDto,
+} from '../wp-agent'
 
 
 type EpicKeysOnlyIn<TA, TB> = Exclude<keyof TA, keyof TB>
@@ -79,4 +90,8 @@ export type EpicApiContractChecks = EpicAllTrue<[
     EpicSameKeys<EpicWpProjectCreateDto, EpicWpProjectCreateRequest>,
     EpicSameKeys<EpicWpAgentExecuteCommandRequestDto, EpicWpAgentExecuteCommandRequest>,
     EpicSameKeys<EpicWpAgentOpenSessionRequestDto, EpicWpAgentOpenSessionRequest>,
+    EpicSameKeys<EpicWpAgentFunctionRequestDto, EpicWpAgentFunctionRequest>,
+    EpicSameKeys<EpicWpAgentConnectRequestDto, EpicWpAgentConnectRequest>,
+    EpicSameKeys<EpicWpAgentAlignLoadedWaferRequestDto, EpicWpAgentAlignLoadedWaferRequest>,
+    EpicSameKeys<EpicWpAgentMoveToDieRequestDto, EpicWpAgentMoveToDieRequest>,
 ]>

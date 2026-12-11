@@ -32,6 +32,8 @@ export namespace EpicWpMachineCommands {
                 'The chuck does not seem to be in separation. The machine decides: the command may be refused.',
             [EpicWpAgentHint.ProbingArea]:
                 'The chuck does not seem to be in the probing area. The machine decides: the command may be refused.',
+            [EpicWpAgentHint.OpenProject]:
+                'No project seems to be open on the machine. The agent reads it again before it moves, and refuses the move without one.',
         } as Readonly<Record<string, string>>,
         otherHint: (key: string) => `The machine may refuse the command (${key}). The machine decides.`,
         movesChuck: 'moves the chuck',
@@ -89,12 +91,15 @@ export namespace EpicWpMachineCommands {
      * The warnings of a command's hints: one for each key that is in `hints` of the command and in `hints` of the state
      * (the copy of the facts says the machine may refuse). A hint never disables a command.
      */
-    export function hintWarningsOf(command: Pick<EpicWpAgentCommand, 'hints'>, state: Pick<EpicWpAgentState, 'hints'> | null): string[] {
+    export function hintWarningsOf(
+        command: { hints: readonly EpicWpAgentHint[] },
+        state: Pick<EpicWpAgentState, 'hints'> | null,
+    ): string[] {
         if (!state) {
             return []
         }
         const now = state.hints as string[]
-        return (command.hints as string[])
+        return (command.hints as readonly string[])
             .filter((key) => now.includes(key))
             .map((key) => TEXT.hints[key] ?? TEXT.otherHint(key))
     }

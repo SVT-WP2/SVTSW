@@ -1,6 +1,7 @@
 export * from './wp-machine-agent-activity'
 export * from './wp-machine-agent-command-form'
 export * from './wp-machine-agent-commands'
+export * from './wp-machine-agent-functions'
 export * from './wp-machine-agent-header'
 export * from './wp-machine-agent-session'
 export * from './wp-machine-agent-state'

@@ -134,29 +134,34 @@ describe('EpicWpMachineAgentView: the header', () => {
         expect(View.exitText({ code: 1, signal: null, at: T0 })).toBe('exit code 1')
     })
 
-    it('connectionButtonsOf: Connect while not connected; Reconnect and Disconnect while connected', () => {
-        const commands = EpicWpAgentMock.getCommands()
-        const notConnected = View.connectionButtonsOf(commands, online(), ME)
+    it('connectionButtonsOf: Connect while not connected; Reconnect and Disconnect while connected (the functions, #463)', () => {
+        const notConnected = View.connectionButtonsOf(online(), ME)
         expect(notConnected.connect).toEqual({ visible: true, disabledReason: null })
         expect(notConnected.reconnect.visible).toBe(false)
         expect(notConnected.disconnect.visible).toBe(false)
 
-        const connected = View.connectionButtonsOf(commands, online({ connection: CONNECTED }), ME)
+        const connected = View.connectionButtonsOf(online({ connection: CONNECTED }), ME)
         expect(connected.connect.visible).toBe(false)
         expect(connected.reconnect).toEqual({ visible: true, disabledReason: null })
         expect(connected.disconnect).toEqual({ visible: true, disabledReason: null })
     })
 
-    it('connectionButtonsOf: disabled with the reason: offline, tool not running, a command runs, held by another user', () => {
-        const commands = EpicWpAgentMock.getCommands()
-        const reason = (agent: EpicWpAgentMachineState) => View.connectionButtonsOf(commands, agent, ME).connect.disabledReason
+    it('connectionButtonsOf: disabled with the reason: offline, tool not running, a command runs, held, an old WPAgent', () => {
+        const reason = (agent: EpicWpAgentMachineState) => View.connectionButtonsOf(agent, ME).connect.disabledReason
         expect(reason(offline())).toBe('The agent is not running')
         expect(reason(online({ tool: { ...state().tool, running: false } }))).toBe('The tool is not running')
         expect(reason(online({ operation: RUNNING }))).toBe('RunPTPA is running')
         expect(reason(online({ session: OTHERS }))).toBe('Held by Mock Operator')
-        expect(View.connectionButtonsOf(commands, online({ connection: CONNECTED, session: OTHERS }), ME).disconnect.disabledReason)
+        expect(reason(online({ session: MY_PROCESS }))).toBe('Held by your process Measurement 1')
+        expect(reason(online({ oldAgent: { active: true, seenAt: T0 } }))).toBe('An old WPAgent runs for this machine')
+        expect(View.connectionButtonsOf(online({ connection: CONNECTED, session: OTHERS }), ME).disconnect.disabledReason)
             .toBe('Held by Mock Operator')
-        expect(View.connectionButtonsOf(null, online(), ME).connect.disabledReason).toBe(EpicWpMachineAgent.TEXT.commandsUnknown)
+        expect(View.connectionButtonsOf(online({ connection: CONNECTED, oldAgent: { active: true, seenAt: T0 } }), ME).disconnect)
+            .toEqual({ visible: true, disabledReason: 'An old WPAgent runs for this machine' })
+    })
+
+    it('connectionButtonsOf: needs no command list, and no user is a reason of the role', () => {
+        expect(View.connectionButtonsOf(online(), null).connect.disabledReason).toBe('Needs the role User')
     })
 
 })
@@ -267,7 +272,7 @@ describe('EpicWpMachineAgentView: the state panel', () => {
         expect(View.probeCardOf({ wafer: null, probeCard: null }, null)).toBe('none recorded')
     })
 
-    it('alignmentOf: aligned at a time with a project and a die, or not aligned', () => {
+    it('alignmentOf: aligned at a time for a project, with its alignment project and a die, or not aligned', () => {
         const alignment = {
             loadId: 612,
             alignedAt: T0,
@@ -276,7 +281,8 @@ describe('EpicWpMachineAgentView: the state panel', () => {
             die: { col: -1, row: 1 },
             userId: 99,
         }
-        expect(View.alignmentOf(alignment)).toBe('aligned at 01.12.26 - 10:00:00 with Mock_align, die (-1, 1)')
+        expect(View.alignmentOf(alignment))
+            .toBe('aligned at 01.12.26 - 10:00:00 for the project Mock_project (alignment project Mock_align), die (-1, 1)')
         expect(View.alignmentOf(null)).toBe('not aligned')
     })
 

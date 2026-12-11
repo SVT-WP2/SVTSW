@@ -78,7 +78,6 @@ describe('the components of the page of a WP machine', () => {
         const header = (inputs: Record<string, unknown>) => render(EpicWpMachineAgentHeaderComponent, {
             machine: MACHINE,
             me: ME,
-            commands: COMMANDS,
             ...inputs,
         })
 
@@ -131,6 +130,32 @@ describe('the components of the page of a WP machine', () => {
             expect(button(fixture, 'disconnect')?.disabled).toBe(true)
         })
 
+        it('the buttons are the functions Connect and Disconnect (#463): they need no command list', () => {
+            const fixture = header({ agent: online() })
+            expect(button(fixture, 'connect')?.disabled).toBe(false)
+            expect(fixture.componentInstance.buttons().connect.disabledReason).toBeNull()
+            const running = header({ agent: online({ connection: CONNECTED, session: MINE, operation: {
+                requestId: 'r1', command: 'AlignLoadedWafer', userId: ME.id, startedAt: T0, progress: null,
+            } }) })
+            expect(running.componentInstance.buttons().reconnect.disabledReason).toBe('AlignLoadedWafer is running')
+            expect(running.componentInstance.buttons().disconnect.disabledReason).toBe('AlignLoadedWafer is running')
+            expect(button(running, 'reconnect')?.disabled).toBe(true)
+        })
+
+        it('a button is busy while its function is on its way: Connect for Connect and Reconnect, Disconnect for itself', () => {
+            const connecting = header({ agent: online(), sending: new Set(['Connect']) })
+            expect(button(connecting, 'connect')?.disabled).toBe(true)
+            expect(connecting.componentInstance.buttons().connect.disabledReason).toBeNull()
+
+            const connected = { agent: online({ session: MINE, connection: CONNECTED }) }
+            const reconnecting = header({ ...connected, sending: new Set(['Connect']) })
+            expect(button(reconnecting, 'reconnect')?.disabled).toBe(true)
+            expect(button(reconnecting, 'disconnect')?.disabled).toBe(false)
+            const disconnecting = header({ ...connected, sending: new Set(['Disconnect']) })
+            expect(button(disconnecting, 'reconnect')?.disabled).toBe(false)
+            expect(button(disconnecting, 'disconnect')?.disabled).toBe(true)
+        })
+
         it('the marks of what is wrong, the polling, and the failed command list', () => {
             const fixture = header({
                 agent: online({
@@ -139,7 +164,6 @@ describe('the components of the page of a WP machine', () => {
                     oldAgent: { active: true, seenAt: T0 },
                 }),
                 polling: true,
-                commands: null,
                 commandsError: 'The WP agent of CERN WP does not answer',
             })
             expect(text(fixture, 'mark-toolNotRunning')).toBe('The tool is not running (it ended: exit code 1 at 01.12.26 - 10:00:00)')
@@ -301,7 +325,8 @@ describe('the components of the page of a WP machine', () => {
             expect(text(fixture, 'last-copy-note')).toBeNull()
             expect(text(fixture, 'setup-0')).toBe('Wafer wafer-24, orientation West')
             expect(text(fixture, 'setup-1')).toBe('Probe card Probe Card #3, orientation North')
-            expect(text(fixture, 'setup-2')).toBe('Alignment aligned at 01.12.26 - 10:00:00 with A, die (-1, 1)')
+            expect(text(fixture, 'setup-2'))
+                .toBe('Alignment aligned at 01.12.26 - 10:00:00 for the project P (alignment project A), die (-1, 1)')
             expect(text(fixture, 'operation')).toBe('RunPTPA since 01.12.26 - 10:00:00 step 2 of 5: Step 2')
             expect(text(fixture, 'last-result')).toBe('MoveChuckWide: Success Moved 01.12.26 - 10:00:00')
         })

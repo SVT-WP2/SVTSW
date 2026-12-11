@@ -43,6 +43,7 @@ export class EpicWpMachineAgentActivityComponent {
     /** The entries that are open. */
     readonly opened = signal<ReadonlySet<string>>(new Set())
     readonly emptyText = ActivityView.TEXT.empty
+    readonly TEXT = ActivityView.TEXT
 
     isOpen(requestId: string): boolean {
         return this.opened().has(requestId)

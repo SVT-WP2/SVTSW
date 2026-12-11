@@ -24,6 +24,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#459](https://github.com/SVT-WP2/SVTSW/issues/459) | in review | [#460](https://github.com/SVT-WP2/SVTSW/pull/460) | `sessionId` in four requests; the check `session` by manual and exclusive sessions; the new tables of `OpenSession`, `TakeOverSession` (`Expert` only for another user's session) and `CloseSession`; the same in the mock agent, the page and its mock twin |
 | [#461](https://github.com/SVT-WP2/SVTSW/issues/461) | built | not opened yet (branch `461-db-wp-project-alignment`) | `WaferProbeProject.alignmentProjectName` (migration 8); the die rule `col,row` of `svt-ts-types`; `UpdateWaferProbeProject`; `PUT /api/wp-projects/:id` (Expert); the field, the column and the Edit action of the projects page |
 | [#462](https://github.com/SVT-WP2/SVTSW/issues/462) | built | not opened yet (branch `462-wp-agent-next-functions`, on `461-db-wp-project-alignment`) | the nine functions, each its own message type; their table in `svt-ts-types`; the second way into the pipeline (`runPrepared`); the read of the open project before a move; `AlignLoadedWafer` from a WP project of the DB; the hint `openProject`; the same in the mock agent (its WP projects, `_Mock closeProject`) |
+| [#463](https://github.com/SVT-WP2/SVTSW/issues/463) | built | not opened yet (branch `463-ui-wp-agent-next-functions`, on `462-wp-agent-next-functions`) | the nine routes of the functions in the BFF (`POST .../functions/<route>`), their types and DTOs; the header's Connect, Reconnect and Disconnect as the functions; the functions panel with the warning of the open project; the dialog of the alignment; the functions of the UI's mock twin (`_CloseProject`) |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
 ## Changes to the tickets
@@ -684,6 +685,55 @@ Where the code differs from the text, or the text left a choice:
 - **The checks by hand** of "Done when" (the mock agent with the Kafka UI) were not done in this run: they are left to
   a person. The mock's spec (`svt-wp-agent-next-mock-functions.spec.ts`) sends the same requests through the
   dispatcher.
+
+**#463 (UI :: WPAgentNext :: Function Routes and Machine Page).** Built as the ticket says. Where the code differs from
+the text, or the text left a choice:
+
+- **The BFF e2e plays the agent with the fake of #435** (`E2eFakeWpAgent`), not with the mock agent of #441: the ticket
+  says "against the mock agent as the specs of #435 do", and the specs of #435 use the fake (the mock needs its own app,
+  `test-e2e/README.md`). The fake answers `AlignLoadedWafer` by the project id (`answeringByProjectId`: 1 a success, 3 a
+  refusal with a text of the agent): the spec checks what the BFF sends and passes on, not the agent's rule of a fit.
+- **The route names** are one map in `svt-ts-types`, `EPIC_WP_AGENT_FUNCTION_ROUTES` (`connect`, `disconnect`,
+  `move-chuck-to-separation`, `move-chuck-to-off-axis`, `move-chuck-to-safe-position`, `align-loaded-wafer`,
+  `move-chuck-to-probing-area`, `move-to-die`, `contact`), used by the controller and the API client. The bodies are
+  `EpicWpAgentFunctionRequest` (`requestId?`), `EpicWpAgentConnectRequest`, `EpicWpAgentAlignLoadedWaferRequest` and
+  `EpicWpAgentMoveToDieRequest` (`col?`, `row?`, `label?`: a union does not fit a DTO class; the agent checks that the
+  body is one of the two), with `EpicWpAgentFunctionRequestOf<F>`; the answer is `EpicWpAgentFunctionResponse`
+  (`EpicWpAgentFunctionDone | EpicWpAgentExecuteCommandPending`).
+- **The BFF sends the keys of the function that the body has** (the table's `params`), never with `null`: the DTOs
+  answer `400` for `force`, `col`, `row` or `label` with `null` (the contract has no `null` for them; changed by the
+  review). A `sessionId` of a body is dropped by the global pipe (the DTO has none).
+- **The header's buttons need no command list any more**: they are the functions `Connect` and `Disconnect`, known from
+  the table, so "The command list of the agent is being read" is no longer a reason for them. What they show and the
+  other reasons are as before (`connectionButtonsOf(agent, me)`; the header lost its inputs `commands` and
+  `commandsLoading`).
+- **The texts of the reasons are those of the commands** (one rule, `whyCommandCannotRun`, with the function's row): the
+  reason of `aligned` is still `The wafer is not aligned: run InitProbing`, as the agent's own text still names
+  `InitProbing` (#464 changes both).
+- **The panel shows marks** (the level, "moves the chuck", "takes long") as the commands panel does, and an empty panel
+  says `Your role has no function of the machine` (no user). **To a die** has a toggle "Column and row" / "Label" and
+  **Move**; a label is sent as it was typed.
+- **The dialog of the alignment closes when Align is pressed**, before the answer: the answer is usually the `202` after
+  20 s, and a refusal comes as a toast and in the activity panel, as for every function. It reads the projects and the
+  loaded wafer itself (`fetchWpMachineProjects`, `GET /api/wafers/:id`). A wafer with no orientation fits no project; the
+  dialog says so. A project with a problem says `Missing: a valid alignment die ("1.1"), an alignment project. Correct the
+  project on the projects page`.
+- **The state panel's alignment** reads `aligned at <time> for the project <projectName> (alignment project
+  <alignmentProject>), die (<col>, <row>)` (it named only the alignment project before).
+- **The mock twin**: the "DB" of its `AlignLoadedWafer` is the projects client and the wafers client of the mode with no
+  backend (taken through the injector when an alignment asks), so a project corrected on the projects page counts at
+  once (a read that fails is the agent's `503`); `_CloseProject` (group `Testing`, level `Expert`) is the way to have no
+  open project (as `_Mock closeProject`); `Initialize` keeps
+  the open project of the machine now (it reset the facts before); a label of `MoveToDie` is refused as by the agent's
+  mock (no die maps). The UI's mock projects did not change: `CERN WP` has `Project #1` (North) and `#2` (South), so a
+  wafer recorded `North` there lists one project and picks it; `Prague WP` has `#3` (South, aligns on itself) and `#4`
+  (East, old die `1.1`, no alignment project), which shows a row that cannot be picked.
+- **Not changed**: the agent and its contract (`WPAgentNext/`), the raw commands on the page (#464), the projects pages,
+  `DbAgentNext/`, `WPTool/`, `WPAgent/`.
+- **The checks by hand** of "Done when" (the mock agent, the BFF and the page on a laptop) were not done in this run: they
+  are left to a person. Note for them: on the mock agent a machine has no open project after `Connect` (`""`), so a
+  `User`'s move to the safe position is refused (`409 No project is open ...`) until an alignment (or the raw
+  `OpenProject`) opens one: align first as an `Expert`, then try the `User`'s moves.
 
 ## Notes for later tickets
 
@@ -1426,7 +1476,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     with `EpicWpAgentFunction` (the names), `EpicWpAgentFunctionProject` (`any`, `alignment`), `epicWpAgentFunctionRule(name)`
     and, per row, `params` (the keys besides `wpMachineName`, `requestId`, `sessionId`). The hint is
     `EpicWpAgentHint.OpenProject` (`openProject`); the UI's `EpicWpMachineCommands.TEXT.hints` has no text for it yet
-    (it falls back to `otherHint`), and its mock twin knows no function: #463.
+    (it falls back to `otherHint`), and its mock twin knows no function: #463. (Done in #463.)
   - **Kafka**: `SvtWpAgentNextKafka.MessageType.<Function>` and `<Function>Reply`, `FUNCTION_TYPES` (the nine, in the order
     of the table), `FunctionMessageType`, `FunctionRequestData`, `FunctionReplyMessageData` (`{ requestId, result,
     warnings }`), `<Function>Message` and `<Function>ReplyMessage`. `REQUEST_TYPES` has 17 types.
@@ -1465,6 +1515,48 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   of the exclusive session opens a project itself (it runs alone); the contract lists the 503 of data that cannot be read
   and names the `requires` rows without "the same" twice; a record of the machine that a read of the DB took away between
   the checks and the reads of `AlignLoadedWafer` has its own 404 text (it named a missing wafer before).
+- **#463: the routes of the functions and the page.** Where things are: `UI/docs/ARCHITECTURE.md` §11 ("The routes",
+  "The functions panel"), the controller and `EpicWpAgentService.runFunction` (one `sendCommand` for commands and
+  functions) in `UI/apps/epic-measure-api/src/modules/wp-agent/`, the types in `Shared/svt-ts-types/main/src/wp-agent/`
+  (`requests/epic-wp-agent-function-requests.models.ts`, `EPIC_WP_AGENT_FUNCTION_ROUTES` next to the table), the DTOs
+  `EpicWpAgent{Function,Connect,AlignLoadedWafer,MoveToDie}RequestDto` and `EpicWpAgentFunctionDoneDto`.
+  - **The page**: `facade.runFunction(fn, body)` (as `execute`: takes control first, the activity by `requestId` with the
+    name of the function) and `facade.whyFunctionCannotRun(fn)`; the rules `EpicWpMachineAgent.whyFunctionCannotRun`,
+    `EpicWpMachineFunctions` (`GROUPS`, `groupRowsOf`, `dieRequestOf`, `confirmReasonsOf`) and `EpicWpMachineAlignDialog`
+    (`rowsOf`, `fits`, `initialPickOf`, `emptyReasonOf`, `canAlign`); the component `epic-wp-machine-agent-functions`, the
+    dialog `EpicWpMachineAlignDialogComponent` and its service. The API client has `runFunction(name, fn, body)`.
+  - **#464 (the raw commands by role)**: the header no longer sends `Initialize` or `Disconnect` of `ExecuteCommand`, and
+    nothing of the page needs the command list but the commands panel and **Read now** (`ShowStatus`). Change the texts
+    of `whyCommandCannotRun` for `aligned` (`run InitProbing`) with the agent's. The hint `openProject` has its text in
+    `EpicWpMachineCommands.TEXT.hints` now.
+  - **The UI's mock twin**: `EpicWpAgentMockAgent.runFunction` and `EpicWpAgentMock.functionParamsRefusal`,
+    `alignmentOf`, `isSameProject` copy the agent's rules and texts (the UI cannot import `WPAgentNext/`); a change of the
+    agent's texts of the functions changes them there too. `EpicWpAgentMockDb` is its "DB" (`EPIC_WP_AGENT_MOCK_DB` for a
+    spec: the mock projects, wafer type 1).
+  - **Tests**: `epic-wp-machine-functions.models.spec.ts` walks every function through every reason in the agent's order
+    (a cause it does not check passes to the next); `dialogs/epic-wp-machine-align-dialog.spec.ts`;
+    `components/epic-wp-machine-agent-functions.component.spec.ts`; the facade's `runFunction (#463)`; the mock twin's
+    `the functions (#463)`; the BFF's `POST functions/<route> (#463)` and the e2e cases of the functions.
+  - **Not done**: the checks by hand (see "Changes to the tickets", with the order the mock agent needs).
+- **#463 review.** No must-fix in the code: the reviewer's must-fix was the checks by hand, which stay the owner's in this
+  run (the pull request text gives the order: an `Expert` aligns first). The fixes:
+  - **Sent once**: the facade keeps the requests of the page from the click to their answer (`inFlight`, by
+    `Agent.inFlightKey(kind, name)`), so a function is busy also while the page takes control first, and a second
+    request of the same one meanwhile is not sent (`<name> is on its way: it is sent once`). Before, a double click with
+    no session open sent the function twice. `facade.sending()` (commands) and `facade.sendingFunctions()` are apart, so
+    the function `Disconnect` no longer makes the raw `Disconnect` row busy; the activity marks an entry sent as a
+    function (`Activity.isFunction`). The header's buttons are busy while their function is on its way (input
+    `sending`). **Align** of the dialog sends once (`sent`).
+  - **No `null` to Kafka**: `force`, `col`, `row`, `label` with `null` are `400` in the DTOs (`ValidateIf` "when given"),
+    and the service never sends a key with `null`; a spec of the four DTOs (`epic-wp-agent-function-request.dtos.spec.ts`).
+  - The `503` of a function says "send the function again" (`notOnlineMessage(name, ms, what)`).
+  - The e2e stub is named for what it is (`answeringByProjectId`), and its test for what it checks.
+  - The mock twin: `_CloseProject` is `Expert` (a raw command needs at least `Expert`; #464 sets the levels of the list);
+    a failed read of its "DB" is the agent's `503 The DB agent does not answer: <reason>`; the hint `openProject` trims
+    the name as the agent does; the read of the open project is one pure function (`EpicWpAgentMock.openProjectRefusal`)
+    with a spec of its three refusals and of the `.trex` rule.
+  - Left: `EPIC_WP_AGENT_FUNCTION_ROUTES` stays next to the table of the functions (a `Record` of the function names: a
+    new function fails the compile there).
 
 ## Facts
 

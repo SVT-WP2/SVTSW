@@ -3,7 +3,7 @@ import { HttpException, MessageEvent } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ClientKafka } from '@nestjs/microservices'
 import { Observable, Subscription } from 'rxjs'
-import { EpicWpAgentMachineState, EpicWpAgentReplyStatus } from 'svt-ts-types'
+import { EpicWpAgentFunction, EpicWpAgentMachineState, EpicWpAgentReplyStatus } from 'svt-ts-types'
 import { SvtKafkaHeader } from 'svt-ts-types/kafka'
 
 import { EpicKafkaRecord, EpicRequestContext } from '../../../common'
@@ -310,6 +310,110 @@ describe('EpicWpAgentService', () => {
 
             expect(await statusOf(() => service.executeCommand(MACHINE, { command: 'MoveChuckWide' })))
                 .toEqual({ status: 423, message: 'Open a session first' })
+        })
+
+    })
+
+    describe('POST functions/<route> (#463)', () => {
+
+        const F = EpicWpAgentFunction
+
+        beforeEach(() => {
+            states.store(epicWpAgentTestState(MACHINE))
+        })
+
+        /** A fake agent that replies to a function with its requestId, a result and a warning. */
+        function replyDone(): (request: SentRequest) => unknown {
+            return (request) => epicWpAgentTestReply(
+                request.type,
+                EpicWpAgentReplyStatus.Success,
+                { requestId: request.data['requestId'], result: { message: `${request.type} done` }, warnings: ['a warning'] },
+            )
+        }
+
+        it.each([
+            [F.Connect, {}, {}],
+            [F.Connect, { force: true }, { force: true }],
+            [F.Disconnect, {}, {}],
+            [F.MoveChuckToSeparation, {}, {}],
+            [F.MoveChuckToOffAxis, {}, {}],
+            [F.MoveChuckToSafePosition, {}, {}],
+            [F.AlignLoadedWafer, { wpProjectId: 2 }, { wpProjectId: 2 }],
+            [F.MoveChuckToProbingArea, {}, {}],
+            [F.MoveToDie, { col: -1, row: 1 }, { col: -1, row: 1 }],
+            [F.MoveToDie, { label: 'A1' }, { label: 'A1' }],
+            [F.Contact, {}, {}],
+        ])('%s with %j sends its own message with %j, a new UUID and the user, and answers the reply', async (fn, body, keys) => {
+            client.answer = replyDone()
+
+            const answer = await settle(() => service.runFunction(MACHINE, fn, body as never))
+
+            const [request] = client.sent
+            expect(client.sent).toEqual([{
+                topic: 'svt.wp-agent-next.request',
+                type: fn,
+                data: { wpMachineName: MACHINE, ...keys, requestId: expect.any(String) },
+                headers: { [SvtKafkaHeader.UserId]: String(USER_ID) },
+            }])
+            expect(request.data['requestId']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+            expect(answer).toEqual({
+                requestId: request.data['requestId'],
+                pending: false,
+                result: { message: `${fn} done` },
+                warnings: ['a warning'],
+            })
+        })
+
+        it('passes the requestId of the body on, and no key with null (the contract has none) nor of another function', async () => {
+            client.answer = replyDone()
+            const body = { col: null, row: 1, label: 'A1', requestId: 'fixed-id', force: true, sessionId: 3 }
+
+            await settle(() => service.runFunction(MACHINE, F.MoveToDie, body as never))
+            await settle(() => service.runFunction(MACHINE, F.Connect, { force: null }))
+
+            expect(client.sent.map((request) => request.data)).toEqual([
+                { wpMachineName: MACHINE, row: 1, label: 'A1', requestId: 'fixed-id' },
+                { wpMachineName: MACHINE, requestId: expect.any(String) },
+            ])
+        })
+
+        it('answers pending with the requestId that it sent when no reply came within 20 s, and drops the pending request', async () => {
+            const result = asUser(() => service.runFunction(MACHINE, F.AlignLoadedWafer, { wpProjectId: 1 }))
+
+            await vi.advanceTimersByTimeAsync(19_999)
+            expect(client.pending).toBe(1)
+            await vi.advanceTimersByTimeAsync(1)
+
+            expect(await result).toEqual({ requestId: client.sent[0].data['requestId'], pending: true })
+            expect(client.pending).toBe(0)
+        })
+
+        it('answers 503 at once and sends nothing while the agent is not online', async () => {
+            vi.advanceTimersByTime(15_000)
+
+            const failure = await statusOf(() => service.runFunction(MACHINE, F.Connect, {}))
+
+            expect(failure).toEqual({
+                status: 503,
+                message: 'The WP agent of CERN WP is not online: it sent no state in the last 15 s. '
+                    + 'Check that it runs, then send the function again',
+            })
+            expect(client.sent).toEqual([])
+        })
+
+        it.each([
+            [EpicWpAgentReplyStatus.BadRequest, 400],
+            [EpicWpAgentReplyStatus.Forbidden, 403],
+            [EpicWpAgentReplyStatus.NotFound, 404],
+            [EpicWpAgentReplyStatus.Conflict, 409],
+            [EpicWpAgentReplyStatus.Locked, 423],
+            [EpicWpAgentReplyStatus.Unavailable, 503],
+        ])('gives the refusal %s of the agent its HTTP status %i and its text', async (status, code) => {
+            const text = 'The project P1 is for another wafer type than the loaded wafer: pick a project of its wafer type'
+            client.answer = (request) => epicWpAgentTestReply(request.type, status, null, text)
+
+            expect(await statusOf(() => service.runFunction(MACHINE, F.AlignLoadedWafer, { wpProjectId: 3 })))
+                .toEqual({ status: code, message: text })
         })
 
     })

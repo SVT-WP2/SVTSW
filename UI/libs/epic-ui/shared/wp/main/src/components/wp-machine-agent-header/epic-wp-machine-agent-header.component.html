@@ -21,7 +21,7 @@
                         <button color="primary"
                                 mat-flat-button
                                 data-test="connect"
-                                [disabled]="!!buttons().connect.disabledReason"
+                                [disabled]="!!buttons().connect.disabledReason || busy().connect"
                                 (click)="connect.emit()">
                             <epic-icon name="link" matButtonIcon/>
                             Connect
@@ -32,7 +32,7 @@
                     <span [matTooltip]="buttons().reconnect.disabledReason ?? ''">
                         <button mat-stroked-button
                                 data-test="reconnect"
-                                [disabled]="!!buttons().reconnect.disabledReason"
+                                [disabled]="!!buttons().reconnect.disabledReason || busy().connect"
                                 (click)="reconnect.emit()">
                             <epic-icon name="sync" matButtonIcon/>
                             Reconnect
@@ -43,7 +43,7 @@
                     <span [matTooltip]="buttons().disconnect.disabledReason ?? ''">
                         <button mat-stroked-button
                                 data-test="disconnect"
-                                [disabled]="!!buttons().disconnect.disabledReason"
+                                [disabled]="!!buttons().disconnect.disabledReason || busy().disconnect"
                                 (click)="disconnect.emit()">
                             <epic-icon name="link_off" matButtonIcon/>
                             Disconnect

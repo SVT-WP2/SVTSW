@@ -48,9 +48,10 @@ export namespace EpicWpAgentSvc {
         return `The WP agent of ${wpMachineName} does not answer`
     }
 
-    export function notOnlineMessage(wpMachineName: string, onlineMs: number): string {
+    /** The `503` of a command or a function (#463) while the agent is not online: nothing was sent. */
+    export function notOnlineMessage(wpMachineName: string, onlineMs: number, what: 'command' | 'function' = 'command'): string {
         return `The WP agent of ${wpMachineName} is not online: it sent no state in the last ${Math.round(onlineMs / 1000)} s. `
-            + 'Check that it runs, then send the command again'
+            + `Check that it runs, then send the ${what} again`
     }
 
     export function unreadableReplyMessage(wpMachineName: string): string {

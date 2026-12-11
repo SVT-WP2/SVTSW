@@ -1,3 +1,4 @@
+export * from './wp-machine-align'
 export * from './wp-machine-command-confirm'
 export * from './wp-machine-setup'
 export * from './wp-machine-take-over'

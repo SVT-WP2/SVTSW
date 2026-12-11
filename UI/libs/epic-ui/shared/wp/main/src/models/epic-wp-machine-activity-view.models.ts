@@ -25,6 +25,7 @@ export namespace EpicWpMachineActivityView {
         unknown: Agent.TEXT.resultNotKnown,
         failed: 'failed',
         empty: 'No command was sent or ended while this page is open',
+        function: 'function',
     } as const
 
     /** The command that runs now. */
@@ -41,12 +42,16 @@ export namespace EpicWpMachineActivityView {
         percent: number | null
         /** This page sent it. */
         sentHere: boolean
+        /** This page sent it as a function of the agent (#463), not as a command of the list. */
+        isFunction: boolean
     }
 
     /** A command of this visit. */
     export type EntryRow = {
         requestId: string
         command: string
+        /** This page sent it as a function of the agent (#463), not as a command of the list (`Disconnect` is both). */
+        isFunction: boolean
         /** The time it ended, or when it was sent while it has no outcome yet. */
         time: string
         /** The status (`Success`, `Conflict`, …), "sent …", "still running …", "result not known". */
@@ -85,11 +90,13 @@ export namespace EpicWpMachineActivityView {
         if (!operation) {
             return null
         }
-        const sentHere = activity.some((item) => item.sentHere && item.requestId === operation.requestId)
+        const mine = activity.find((item) => item.sentHere && item.requestId === operation.requestId)
+        const sentHere = !!mine
         const progress = operation.progress
         return {
             requestId: operation.requestId,
             command: operation.command,
+            isFunction: !!mine?.isFunction,
             who: sentHere ? TEXT.you : whoOf(operation.userId, state, me),
             since: TEXT.since(View.formatTime(operation.startedAt)),
             progress: View.operationOf(operation).progress,
@@ -113,6 +120,7 @@ export namespace EpicWpMachineActivityView {
         return {
             requestId: item.requestId,
             command: item.command,
+            isFunction: !!item.isFunction,
             time: View.formatTime(item.finishedAt ?? item.startedAt),
             ...outcomeOf(item),
             code: item.outcome === 'failed' ? item.code : null,

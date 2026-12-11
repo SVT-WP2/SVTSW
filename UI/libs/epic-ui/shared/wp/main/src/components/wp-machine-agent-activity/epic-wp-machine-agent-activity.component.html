@@ -7,6 +7,9 @@
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <epic-label class="epic-wp-machine-agent__mark--info">running</epic-label>
                     <span class="epic-font-label" data-test="running-command">{{ running.command }}</span>
+                    @if (running.isFunction) {
+                        <epic-label class="epic-wp-machine-agent__mark--neutral" data-test="running-function">{{ TEXT.function }}</epic-label>
+                    }
                 </div>
                 <div class="epic-font-body-sm epic-color-neutral-300" data-test="running-who">
                     by {{ running.who }}, {{ running.since }}
@@ -29,6 +32,9 @@
                         <div class="d-flex flex-wrap align-items-center gap-2">
                             <span class="epic-font-body-sm epic-color-neutral-300" data-test="entry-time">{{ entry.time }}</span>
                             <span class="epic-font-label" data-test="entry-command">{{ entry.command }}</span>
+                            @if (entry.isFunction) {
+                                <epic-label class="epic-wp-machine-agent__mark--neutral" data-test="entry-function">{{ TEXT.function }}</epic-label>
+                            }
                             <epic-label data-test="entry-outcome" [class]="'epic-wp-machine-agent__mark--' + entry.severity">
                                 {{ entry.outcome }}{{ entry.code ? ' (' + entry.code + ')' : '' }}
                             </epic-label>

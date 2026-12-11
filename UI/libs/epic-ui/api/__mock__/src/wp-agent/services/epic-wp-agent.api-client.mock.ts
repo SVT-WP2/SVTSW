@@ -5,6 +5,9 @@ import {
     EpicWpAgentCommandList,
     EpicWpAgentExecuteCommandRequest,
     EpicWpAgentExecuteCommandResponse,
+    EpicWpAgentFunction,
+    EpicWpAgentFunctionRequestOf,
+    EpicWpAgentFunctionResponse,
     EpicWpAgentMachineState,
     EpicWpAgentOpenSessionRequest,
     EpicWpAgentSessionResponse,
@@ -49,6 +52,14 @@ export class EpicWpAgentApiClientMock extends EpicWpAgentApiClient {
         request: EpicWpAgentExecuteCommandRequest,
     ): Observable<EpicWpAgentExecuteCommandResponse> {
         return defer(() => this.agents.get(wpMachineName).execute(EpicAuthMock.getCurrentUser(), request))
+    }
+
+    override runFunction<TFunction extends EpicWpAgentFunction>(
+        wpMachineName: string,
+        fn: TFunction,
+        request: EpicWpAgentFunctionRequestOf<TFunction>,
+    ): Observable<EpicWpAgentFunctionResponse> {
+        return defer(() => this.agents.get(wpMachineName).runFunction(EpicAuthMock.getCurrentUser(), fn, request))
     }
 
     override openSession(wpMachineName: string, request: EpicWpAgentOpenSessionRequest = {}): Observable<EpicWpAgentSessionResponse> {
