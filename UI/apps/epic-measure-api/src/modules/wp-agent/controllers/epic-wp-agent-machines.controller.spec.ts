@@ -34,11 +34,11 @@ describe('EpicWpAgentMachinesController', () => {
 
     it('leaves POST commands at its 200 when the agent replied in time', async () => {
         const status = vi.fn()
-        const done = { requestId: 'r-1', pending: false as const, command: 'Initialize', result: {}, warnings: [] }
+        const done = { requestId: 'r-1', pending: false as const, command: 'ShowStatus', result: {}, warnings: [] }
 
         const response = { status } as unknown as Response
 
-        const answer = await controllerAnswering(done).executeCommand('CERN WP', { command: 'Initialize' }, response)
+        const answer = await controllerAnswering(done).executeCommand('CERN WP', { command: 'ShowStatus' }, response)
 
         expect(answer).toBe(done)
         expect(status).not.toHaveBeenCalled()

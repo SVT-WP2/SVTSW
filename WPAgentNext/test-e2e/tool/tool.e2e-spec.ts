@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
-import { EpicWpAgentCommand } from 'svt-ts-types'
+import { EpicWpAgentCommand, SvtUserRole } from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { svtWpAgentNextToolCommandWords } from '../../src/config'
@@ -132,9 +132,9 @@ describeWithTool('the agent with the real tool (e2e: wptool serve --mock, a real
         const expected = testing.describe.commands.map(({ name }) => name)
             .filter((name) => !['Shutdown', 'Initialize', 'Disconnect'].includes(name))
         expect(list.commands.filter(({ origin }) => origin === 'tool').map(({ name }) => name).sort()).toEqual(expected.sort())
-        expect(list.commands.filter(({ origin }) => origin === 'agent').map(({ name }) => name).sort()).toEqual(
-            ['Disconnect', 'Initialize', 'RestartTool'],
-        )
+        expect(list.commands.filter(({ origin }) => origin === 'agent').map(({ name }) => name)).toEqual(['RestartTool'])
+        // The real tool's levels: a raw command needs at least Expert in the list (#464).
+        expect(list.commands.filter(({ origin, level }) => origin === 'tool' && level === SvtUserRole.User)).toEqual([])
         const testCommands = list.commands.filter(({ name }) => name.startsWith('_'))
         expect(testCommands.map(({ name }) => name)).toEqual(expect.arrayContaining(['_Sim', '_Wait']))
         expect(new Set(testCommands.map(({ group }: EpicWpAgentCommand) => group))).toEqual(new Set(['Testing']))

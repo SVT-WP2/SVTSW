@@ -3,8 +3,8 @@ import { EpicWpAgentReplyStatus } from 'svt-ts-types'
 
 /**
  * The texts of `ExecuteCommand` and of its checks (#430; the user, the role and the session: #432; the setup and the
- * alignment: #433; `sessionId` and exclusive sessions: #459), word for word as the tickets give them where they do; the
- * mock agent (#441) has the same ones. Every refusal says what to do next.
+ * alignment: #433; `sessionId` and exclusive sessions: #459; the texts that name a function: #464), word for word as the
+ * tickets give them where they do; the mock agent (#441) has the same ones. Every refusal says what to do next.
  */
 export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     // The data of the request (400)
@@ -26,7 +26,7 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     userNotChecked: (id: number) => `The DB agent does not answer: the user ${id} cannot be checked`,
     switchedOff: (id: number) => `User ${id} is switched off`,
     needsRole: (what: string, level: string, id: number, role: string) =>
-        `${what} needs the role ${level}; user ${id} has the role ${role}`,
+        `${what} needs the role ${level}; user ${id} has the role ${role}: ask a user with the role ${level} or higher`,
     needsSession: (what: string) => `${what} needs a session: take control first (OpenSession)`,
     heldBy: (name: string, process: string, since: string) => `The machine is held by ${name} (${process}) since ${since}`,
     notOpenSession: (id: number, name: string, process: string, since: string) =>
@@ -40,18 +40,20 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     noRecord: (name: string) => `The DB has no WP machine named ${name}`,
     dbDoesNotAnswer: (reason: string) => `The DB agent does not answer: ${reason}`,
     noAddress: (name: string) => `The record of ${name} has no address`,
-    notConnected: 'Not connected to the machine: run Initialize first',
+    // The texts of `connected` and `aligned` name the function, not a raw command (#464; the owner's decision of 2026-12-11).
+    notConnected: 'Not connected to the machine: connect first (Connect)',
     noWafer: (name: string) => `No wafer is recorded as loaded on ${name}: record it first (SetLoadedWafer)`,
     noLoadRecord: (name: string) => `The loaded wafer of ${name} has no load record: record it again (SetLoadedWafer)`,
     setupUnknown: (name: string) => `The setup of ${name} is not known: the DB agent does not answer`,
-    notAligned: 'The loaded wafer is not aligned: run InitProbing first',
+    notAligned: 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)',
     // The run
     notActive: (name: string) => `This agent instance does not serve ${name} at this moment: send the command again in a few seconds`,
     machineDoesNotAnswer: (since: string) => `The machine does not answer (a read waits since ${since}): wait, or send RestartTool`,
+    // `GetState`, not `ShowStatus`: every role may read the state, and a raw command needs `Expert` (#464 review).
     toolEnded: (command: string) =>
-        `The tool ended during ${command}: the machine may have carried it out. Read the state (ShowStatus) before you send it again.`,
+        `The tool ended during ${command}: the machine may have carried it out. Read the state (GetState) before you send it again.`,
     toolRestarted: (command: string) =>
-        `The tool was restarted during ${command}: the machine may have carried it out. Read the state (ShowStatus) before you send it `
+        `The tool was restarted during ${command}: the machine may have carried it out. Read the state (GetState) before you send it `
         + 'again.',
     unexpected: (type: string) => `Unexpected error while processing ${type}`,
     // RestartTool
@@ -67,7 +69,7 @@ export const SVT_WP_AGENT_NEXT_COMMAND_TEXT = {
     noOrientationInName: 'the project name names no orientation',
     alignmentNotRecorded: (reason: string) => `The alignment was not recorded: ${reason.replace(/\.+$/, '')}.`,
     notAlignedAfterAll: 'The wafer counts as not aligned: run the alignment again.',
-    noProjectReported: 'The alignment was not recorded: SENTIO did not report the open project. Run InitProbing.',
+    noProjectReported: 'The alignment was not recorded: SENTIO did not report the open project. Align the wafer again (AlignLoadedWafer).',
     // The state
     noAnswerSince: (since: string) => `The machine does not answer since ${since}`,
 } as const

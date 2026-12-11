@@ -1,7 +1,9 @@
-import { signal } from '@angular/core'
+import { NO_ERRORS_SCHEMA, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
 import { ActivatedRoute } from '@angular/router'
 import { EpicWpAgentMock } from 'epic-ui/api/__mock__'
+import { EpicAuthHasRolePipe, EpicAuthService } from 'epic-ui/common/auth'
+import { EpicContentErrorMessagePipe } from 'epic-ui/common/components'
 import {
     EpicWpMachineAgentFacade,
     EpicWpMachineAlignDialog,
@@ -13,7 +15,7 @@ import {
     EpicWpMachineTakeOverDialogService,
 } from 'epic-ui/shared/wp'
 import { of } from 'rxjs'
-import { EpicWpAgentCommand, EpicWpAgentFunction, EpicWpAgentState } from 'svt-ts-types'
+import { EpicWpAgentCommand, EpicWpAgentFunction, EpicWpAgentState, SvtUserRole } from 'svt-ts-types'
 
 import { EpicWpMachineDetailsPageComponent } from './epic-wp-machine-details-page.component'
 
@@ -45,7 +47,7 @@ describe('EpicWpMachineDetailsPageComponent', () => {
         whyFunctionCannotRun: vi.fn(() => null),
         recordSetup: vi.fn(() => Promise.resolve({ ok: true, value: null })),
         whyCannotRun: vi.fn(() => null),
-        whySetupCannotRun: vi.fn((kind: string) => (kind === 'probeCard' ? 'Needs the role Expert' : null)),
+        whySetupCannotRun: vi.fn((kind: string) => (kind === 'probeCard' ? 'Held by Mock Operator' : null)),
     }
     const confirmDialog = {
         openDialog: vi.fn((data: EpicWpMachineCommandConfirmDialog.Data) => {
@@ -199,11 +201,110 @@ describe('EpicWpMachineDetailsPageComponent', () => {
             page.onChangeSetup('probeCard')
             const [data] = setupData
             expect(data).toMatchObject({ kind: 'probeCard', current: null })
-            expect(data.disabledReason()).toBe('Needs the role Expert')
+            expect(data.disabledReason()).toBe('Held by Mock Operator')
             await data.record({ id: null, orientation: null })
             expect(facade.recordSetup).toHaveBeenCalledWith('probeCard', { id: null, orientation: null })
         })
 
+    })
+
+})
+
+/**
+ * The panels of the page by the role of the user (#464): the template of the page with the real pipe `epicHasRole`; the
+ * panels themselves are not rendered (each has its own spec).
+ */
+describe('EpicWpMachineDetailsPageComponent: the panels by role', () => {
+
+    const ALL_PANELS = [
+        'epic-wp-machine-agent-header',
+        'epic-wp-machine-agent-session',
+        'epic-wp-machine-agent-state',
+        'epic-wp-machine-agent-functions',
+        'epic-wp-machine-agent-commands',
+        'epic-wp-machine-agent-activity',
+    ]
+    const NO_COMMANDS = ALL_PANELS.filter((panel) => panel !== 'epic-wp-machine-agent-commands')
+
+    /** The page rendered for a user of the role (`null`: nobody logged in). */
+    function pageFor(role: SvtUserRole | null): HTMLElement {
+        const facade = {
+            machineProcessing: signal({ processing: false, processingError: null }),
+            machine: signal({ id: 1, name: 'CERN WP' }),
+            agent: signal(null),
+            me: signal(null),
+            state: signal(null),
+            commands: signal(null),
+            commandsError: signal(null),
+            commandsLoading: signal(false),
+            polling: signal(false),
+            lastActivity: signal(null),
+            sessionNotice: signal(null),
+            now: signal(0),
+            wafer: signal(null),
+            probeCard: signal(null),
+            activity: signal([]),
+            sending: signal(new Set<string>()),
+            sendingFunctions: signal(new Set<string>()),
+            start: vi.fn(),
+            whyCannotRun: vi.fn(() => null),
+            whySetupCannotRun: vi.fn(() => null),
+            whyFunctionCannotRun: vi.fn(() => null),
+        }
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: ActivatedRoute, useValue: { snapshot: { params: { wpMachineId: '1' } } } },
+                { provide: EpicAuthService, useValue: { user$: of(role ? { id: 4, login: 'someone', name: 'Someone', role } : null) } },
+                { provide: EpicWpMachineCommandConfirmDialogService, useValue: { openDialog: vi.fn() } },
+                { provide: EpicWpMachineSetupDialogService, useValue: { openDialog: vi.fn() } },
+                { provide: EpicWpMachineAlignDialogService, useValue: { openDialog: vi.fn() } },
+                { provide: EpicWpMachineTakeOverDialogService, useValue: { openDialog: vi.fn() } },
+            ],
+        })
+        TestBed.overrideComponent(EpicWpMachineDetailsPageComponent, {
+            set: {
+                imports: [EpicAuthHasRolePipe, EpicContentErrorMessagePipe],
+                providers: [{ provide: EpicWpMachineAgentFacade, useValue: facade }],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
+        })
+        const fixture = TestBed.createComponent(EpicWpMachineDetailsPageComponent)
+        fixture.detectChanges()
+        return fixture.nativeElement as HTMLElement
+    }
+
+    /** The panels that the page shows to a user of the role. */
+    function panelsShownTo(role: SvtUserRole | null): string[] {
+        const page = pageFor(role)
+        return ALL_PANELS.filter((panel) => page.querySelector(panel) !== null)
+    }
+
+    /** What the page gives the state panel for **Read now** (`showReadNow`; the panel is not rendered here). */
+    function readNowShownTo(role: SvtUserRole | null): unknown {
+        const statePanel = pageFor(role).querySelector('epic-wp-machine-agent-state') as unknown as { showReadNow?: unknown }
+        return statePanel.showReadNow
+    }
+
+    it('a User sees the header, the session, the state, the functions and the activity, and no commands panel', () => {
+        expect(panelsShownTo(SvtUserRole.User)).toEqual(NO_COMMANDS)
+    })
+
+    it.each([SvtUserRole.Expert, SvtUserRole.Developer, SvtUserRole.Admin])('an %s sees the commands panel too', (role) => {
+        expect(panelsShownTo(role)).toEqual(ALL_PANELS)
+    })
+
+    it('a page without a logged-in user shows no commands panel', () => {
+        expect(panelsShownTo(null)).toEqual(NO_COMMANDS)
+    })
+
+    it.each([
+        [SvtUserRole.User, false],
+        [null, false],
+        [SvtUserRole.Expert, true],
+        [SvtUserRole.Developer, true],
+        [SvtUserRole.Admin, true],
+    ])('Read now (ShowStatus, a raw command) for %s: shown %s (#464 review)', (role, shown) => {
+        expect(readNowShownTo(role)).toBe(shown)
     })
 
 })

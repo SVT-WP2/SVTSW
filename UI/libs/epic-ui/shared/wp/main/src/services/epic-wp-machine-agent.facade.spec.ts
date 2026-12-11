@@ -361,7 +361,7 @@ describe('EpicWpMachineAgentFacade', () => {
 
     describe('execute', () => {
 
-        const done = (requestId: string) => ({ requestId, pending: false, command: 'Initialize', result: { ok: 1 }, warnings: ['w1'] })
+        const done = (requestId: string) => ({ requestId, pending: false, command: 'MoveChuckZ', result: { ok: 1 }, warnings: ['w1'] })
 
         beforeEach(() => {
             agentApi.executeCommand.mockImplementation((_name: string, request: { requestId: string }) => {
@@ -373,16 +373,16 @@ describe('EpicWpMachineAgentFacade', () => {
         it('with no session: takes control first, then sends the command with a new requestId', async () => {
             start()
             calls = []
-            const answer = await facade.execute('Initialize', { force: true })
+            const answer = await facade.execute('MoveChuckZ', { z: 9800 })
 
             expect(calls).toEqual(['openSession', 'execute'])
             const [name, request] = agentApi.executeCommand.mock.calls[0]
             expect(name).toBe('CERN WP')
-            expect(request).toMatchObject({ command: 'Initialize', params: { force: true } })
+            expect(request).toMatchObject({ command: 'MoveChuckZ', params: { z: 9800 } })
             expect(request.requestId).toMatch(/^[0-9a-f-]{36}$/)
             expect(answer).toMatchObject({ ok: true, value: { requestId: request.requestId, outcome: 'done', warnings: ['w1'] } })
             expect(facade.lastActivity()).toMatchObject({
-                command: 'Initialize',
+                command: 'MoveChuckZ',
                 outcome: 'done',
                 status: EpicWpAgentReplyStatus.Success,
                 result: { ok: 1 },
@@ -393,7 +393,7 @@ describe('EpicWpMachineAgentFacade', () => {
         it('with my session: sends the command at once', async () => {
             start(online({ session: MINE }))
             calls = []
-            await facade.execute('Disconnect')
+            await facade.execute('MoveChuckSeparation')
             expect(calls).toEqual(['execute'])
         })
 
@@ -407,7 +407,7 @@ describe('EpicWpMachineAgentFacade', () => {
         it('with another user\'s session: stops with that reason, sends nothing, takes nothing over', async () => {
             start(online({ session: OTHERS }))
             calls = []
-            expect(await facade.execute('Initialize')).toEqual({ ok: false, message: 'Held by Mock Operator' })
+            expect(await facade.execute('MoveChuckSeparation')).toEqual({ ok: false, message: 'Held by Mock Operator' })
             expect(calls).toEqual([])
             expect(facade.activity()).toEqual([])
             expect(notifications.error).toHaveBeenCalledWith('Held by Mock Operator', 'CERN WP')
@@ -416,7 +416,7 @@ describe('EpicWpMachineAgentFacade', () => {
         it('with a session of my own process (#459): stops with that reason, sends nothing, takes nothing over', async () => {
             start(online({ session: MY_PROCESS }))
             calls = []
-            expect(await facade.execute('Initialize')).toEqual({ ok: false, message: 'Held by your process Measurement 1' })
+            expect(await facade.execute('MoveChuckSeparation')).toEqual({ ok: false, message: 'Held by your process Measurement 1' })
             expect(calls).toEqual([])
             expect(notifications.error).toHaveBeenCalledWith('Held by your process Measurement 1', 'CERN WP')
             // A command that needs no session is sent as it is.
@@ -427,25 +427,26 @@ describe('EpicWpMachineAgentFacade', () => {
         it('stops when taking control fails', async () => {
             start()
             agentApi.openSession.mockReturnValue(throwError(() => httpError(423, 'The machine is held by Mock Operator')))
-            expect(await facade.execute('Initialize')).toEqual({ ok: false, message: 'The machine is held by Mock Operator' })
+            expect(await facade.execute('MoveChuckSeparation')).toEqual({ ok: false, message: 'The machine is held by Mock Operator' })
             expect(agentApi.executeCommand).not.toHaveBeenCalled()
         })
 
         it('an error: the entry fails with the text of the BFF, shown as a toast', async () => {
             start(online({ session: MINE }))
-            agentApi.executeCommand.mockReturnValue(throwError(() => httpError(503, 'Not connected to the machine: run Initialize first')))
+            const notConnected = 'Not connected to the machine: connect first (Connect)'
+            agentApi.executeCommand.mockReturnValue(throwError(() => httpError(503, notConnected)))
             const answer = await facade.execute('MoveChuckWide')
-            expect(answer).toEqual({ ok: false, message: 'Not connected to the machine: run Initialize first' })
+            expect(answer).toEqual({ ok: false, message: 'Not connected to the machine: connect first (Connect)' })
             expect(facade.lastActivity()).toMatchObject({
                 outcome: 'failed',
                 status: EpicWpAgentReplyStatus.Unavailable,
                 code: 503,
-                message: 'Not connected to the machine: run Initialize first',
+                message: 'Not connected to the machine: connect first (Connect)',
                 sentHere: true,
                 userId: ME.id,
             })
             expect(facade.lastActivity()?.finishedAt).not.toBeNull()
-            expect(notifications.error).toHaveBeenCalledWith('Not connected to the machine: run Initialize first', 'CERN WP')
+            expect(notifications.error).toHaveBeenCalledWith('Not connected to the machine: connect first (Connect)', 'CERN WP')
         })
 
         it('200: takes the message of the lastResult of the same requestId when a state brings it', async () => {
@@ -708,7 +709,7 @@ describe('EpicWpMachineAgentFacade', () => {
             expect(notifications.error).not.toHaveBeenCalled()
         })
 
-        it('the function Disconnect and the command Disconnect are two: each is busy alone', async () => {
+        it('a function and a command of one name are two: each is busy alone (no command of the list has one since #464)', async () => {
             start(online({ session: MINE }))
             const answer$ = new Subject<ReturnType<typeof done>>()
             agentApi.runFunction.mockReturnValue(answer$)
@@ -848,10 +849,12 @@ describe('EpicWpMachineAgentFacade', () => {
             expect(calls).toEqual([])
         })
 
-        it('says why it cannot record: the role for the probe card, another user, a command that runs', () => {
+        it('says why it cannot record: no user (the probe card needs User since #464), another user, a command that runs', () => {
             start()
             expect(facade.whySetupCannotRun('wafer')).toBeNull()
-            expect(facade.whySetupCannotRun('probeCard')).toBe('Needs the role Expert')
+            expect(facade.whySetupCannotRun('probeCard')).toBeNull()
+            user$.next(null)
+            expect(facade.whySetupCannotRun('probeCard')).toBe('Needs the role User')
             user$.next(EXPERT)
             expect(facade.whySetupCannotRun('probeCard')).toBeNull()
             send(online({ session: OTHERS }))
@@ -918,7 +921,7 @@ describe('EpicWpMachineAgentFacade', () => {
             start(first)
             expect(facade.commands()).toBeNull()
             expect(facade.commandsError()).toBe('The WP agent of CERN WP does not answer')
-            expect(facade.whyCannotRun('Initialize'))
+            expect(facade.whyCannotRun('ShowStatus'))
                 .toBe('The command list of the agent could not be read: the page tries again with the next state')
             const callsBefore = agentApi.fetchCommands.mock.calls.length
 
@@ -930,7 +933,9 @@ describe('EpicWpMachineAgentFacade', () => {
             expect(agentApi.fetchCommands).toHaveBeenCalledTimes(callsBefore + 1)
             expect(facade.commands()).toBe(COMMANDS)
             expect(facade.commandsError()).toBeNull()
-            expect(facade.whyCannotRun('Initialize')).toBeNull()
+            expect(facade.whyCannotRun('ShowStatus')).toBe('Needs the role Expert')
+            user$.next(EXPERT)
+            expect(facade.whyCannotRun('ShowStatus')).toBeNull()
         })
 
     })

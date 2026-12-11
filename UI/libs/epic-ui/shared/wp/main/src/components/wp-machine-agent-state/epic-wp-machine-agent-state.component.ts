@@ -15,7 +15,8 @@ import View = EpicWpMachineAgentView
  * The state panel of the page of one WP machine: the machine facts of the last copy with its age, the setup (the loaded
  * wafer and the probe card), the alignment, the command in progress and the last result. **Read now** sends
  * `ShowStatus`, **Change** of the wafer and of the probe card opens the dialog that records them (#437); the page
- * decides whether they may (`readNowDisabledReason`, `waferChangeDisabledReason`, `probeCardChangeDisabledReason`).
+ * decides whether they may (`readNowDisabledReason`, `waferChangeDisabledReason`, `probeCardChangeDisabledReason`), and
+ * whether **Read now** is there at all (`showReadNow`: `ShowStatus` is a raw command, for `Expert` and higher, #464).
  */
 @Component({
     selector: 'epic-wp-machine-agent-state',
@@ -43,6 +44,8 @@ export class EpicWpMachineAgentStateComponent {
     readonly wafer = input<EpicWafer | null>(null)
     /** The installed probe card of the state, for its name; `null` while not read. */
     readonly probeCard = input<EpicWpProbeCard | null>(null)
+    /** **Read now** is shown: it sends `ShowStatus`, a raw command, which needs `Expert` (#464); the page hides it below. */
+    readonly showReadNow = input(true)
     /** Why **Read now** (`ShowStatus`) cannot run, or `null`. */
     readonly readNowDisabledReason = input<string | null>(null)
     /** Why the loaded wafer cannot be recorded now, or `null`. */

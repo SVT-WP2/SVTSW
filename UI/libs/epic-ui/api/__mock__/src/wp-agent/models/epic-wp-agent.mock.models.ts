@@ -57,7 +57,7 @@ export namespace EpicWpAgentMock {
     export const TEXT = {
         unknownCommand: (name: string) => `Unknown command: ${name}`,
         needsRole: (what: string, level: string, id: number, role: string) =>
-            `${what} needs the role ${level}; user ${id} has the role ${role}`,
+            `${what} needs the role ${level}; user ${id} has the role ${role}: ask a user with the role ${level} or higher`,
         needsSession: (what: string) => `${what} needs a session: take control first (OpenSession)`,
         heldBy: (name: string, process: string, since: string) => `The machine is held by ${name} (${process}) since ${since}`,
         needsSessionId: (name: string, process: string, since: string) =>
@@ -67,11 +67,11 @@ export namespace EpicWpAgentMock {
             `The machine is held by ${name} (${process}) since ${since}: wait until that session is closed, or take it over `
             + '(TakeOverSession)',
         running: (what: string, since: string) => `${what} is running since ${since}: wait for it to end`,
-        notConnected: 'Not connected to the machine: run Initialize first',
+        notConnected: 'Not connected to the machine: connect first (Connect)',
         noSessionOpen: 'No session is open',
         notLoggedIn: 'Unauthorized',
         noWafer: (name: string) => `No wafer is recorded as loaded on ${name}: record it first (SetLoadedWafer)`,
-        notAligned: 'The loaded wafer is not aligned: run InitProbing first',
+        notAligned: 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)',
         orientationRequired: 'orientation is required with a wafer: North, East, South or West',
         badOrientation: 'orientation must be a text (North, East, South or West), or null',
         unknownParam: (name: string, command: string) => `Unknown parameter '${name}' for ${command}`,
@@ -117,49 +117,29 @@ export namespace EpicWpAgentMock {
     } as const
 
     const requires = (...keys: EpicWpAgentRequirement[]) => [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role, ...keys]
-    const { Session, ToolRunning, Idle, MachineRecord, NoOldAgent, Connected, WaferLoaded, Aligned } = EpicWpAgentRequirement
+    const { Session, ToolRunning, Idle, NoOldAgent, Connected, WaferLoaded, Aligned } = EpicWpAgentRequirement
     /** The keys of a tool command that changes the machine and needs the connection. */
     const changes = (...more: EpicWpAgentRequirement[]) => requires(Session, ToolRunning, Idle, NoOldAgent, Connected, ...more)
 
     /**
-     * A part of the agent's list with the agent's rules (`requires`, `hints`): a command of each group and of each type
-     * of parameter, the two rules of the setup (a move to a die needs an alignment, which `InitProbing` records and a new
-     * wafer resets), two long commands with a progress, and `_Wait`, which answers `202` and ends later. `Echo` has an
-     * `object` parameter and one of a type that the page does not know (the tool has neither today).
+     * A part of the agent's list with the agent's rules (`requires`, `hints`, the level): a command of each group and of
+     * each type of parameter, the two rules of the setup (a move to a die needs an alignment, which `InitProbing` records
+     * and a new wafer resets), two long commands with a progress, and `_Wait`, which answers `202` and ends later. `Echo`
+     * has an `object` parameter and one of a type that the page does not know (the tool has neither today). As in the
+     * agent since #464: a command of the tool needs at least `Expert` (the higher of its own level and `Expert`), and the
+     * list has no `Initialize` and no `Disconnect` (the functions `Connect` and `Disconnect` do that); `RestartTool` is
+     * the one command of the agent.
      */
     export function getCommands(): EpicWpAgentCommand[] {
         const base = { params: {}, hints: [] as EpicWpAgentHint[], long: false, movesChuck: false }
         return [
             {
                 ...base,
-                name: 'Initialize',
-                origin: 'agent',
-                group: 'Connection',
-                summary: 'Connect to the machine, at the address of its record',
-                level: SvtUserRole.User,
-                changesMachine: true,
-                needsConnection: false,
-                params: { force: { type: 'boolean', required: false, default: false } },
-                requires: requires(Session, ToolRunning, Idle, MachineRecord, NoOldAgent),
-            },
-            {
-                ...base,
-                name: 'Disconnect',
-                origin: 'agent',
-                group: 'Connection',
-                summary: 'Give the machine back to its own screen',
-                level: SvtUserRole.User,
-                changesMachine: true,
-                needsConnection: false,
-                requires: requires(Session, ToolRunning, Idle),
-            },
-            {
-                ...base,
                 name: 'ShowStatus',
                 origin: 'tool',
                 group: 'Connection',
                 summary: 'Read the machine now',
-                level: SvtUserRole.User,
+                level: SvtUserRole.Expert,
                 changesMachine: false,
                 needsConnection: false,
                 params: { facts: { type: 'boolean', required: false, default: true } },
@@ -178,11 +158,25 @@ export namespace EpicWpAgentMock {
             },
             {
                 ...base,
+                name: 'OpenProject',
+                origin: 'tool',
+                group: 'Project and alignment',
+                summary: 'Open a SENTIO project (SENTIO restores its heights)',
+                level: SvtUserRole.Expert,
+                changesMachine: true,
+                movesChuck: true,
+                needsConnection: true,
+                params: { projectName: { type: 'string', required: true, description: 'the name of the SENTIO project' } },
+                requires: changes(),
+                hints: [EpicWpAgentHint.Separation],
+            },
+            {
+                ...base,
                 name: 'InitProbing',
                 origin: 'tool',
                 group: 'Project and alignment',
                 summary: 'Prepare the probing and align the wafer (takes five seconds here): records the alignment',
-                level: SvtUserRole.User,
+                level: SvtUserRole.Expert,
                 changesMachine: true,
                 long: true,
                 needsConnection: true,
@@ -232,7 +226,7 @@ export namespace EpicWpAgentMock {
                 origin: 'tool',
                 group: 'Chuck',
                 summary: 'Move the chuck up to contact; only in the probing area (run MoveChuckWide first)',
-                level: SvtUserRole.User,
+                level: SvtUserRole.Expert,
                 changesMachine: true,
                 needsConnection: true,
                 requires: changes(WaferLoaded),
@@ -244,7 +238,7 @@ export namespace EpicWpAgentMock {
                 origin: 'tool',
                 group: 'Chuck',
                 summary: 'Move the chuck to separation',
-                level: SvtUserRole.User,
+                level: SvtUserRole.Expert,
                 changesMachine: true,
                 needsConnection: true,
                 requires: changes(),
@@ -325,7 +319,7 @@ export namespace EpicWpAgentMock {
                 origin: 'tool',
                 group: 'Other',
                 summary: 'Give the parameters back (mock only): a JSON object, and a type that the page does not know',
-                level: SvtUserRole.User,
+                level: SvtUserRole.Expert,
                 changesMachine: false,
                 needsConnection: false,
                 params: {
@@ -341,7 +335,7 @@ export namespace EpicWpAgentMock {
                 origin: 'tool',
                 group: 'Testing',
                 summary: 'Close the project on the machine (mock only), as a person at the SENTIO screen may: a move is then refused',
-                // A raw command needs at least `Expert` (the owner's decision of 2026-12-11; #464 sets the levels of the list).
+                // A command of the tool needs at least `Expert`, the rule of the list (#464).
                 level: SvtUserRole.Expert,
                 changesMachine: false,
                 needsConnection: false,
@@ -353,7 +347,7 @@ export namespace EpicWpAgentMock {
                 origin: 'tool',
                 group: 'Testing',
                 summary: 'Wait (mock only): the answer is 202 after 2 s, the result comes with the state',
-                level: SvtUserRole.User,
+                level: SvtUserRole.Expert,
                 changesMachine: false,
                 long: true,
                 needsConnection: false,
@@ -576,7 +570,7 @@ export namespace EpicWpAgentMock {
         return { ...derived, unmet: change.unmet ?? derived.unmet, hints: change.hints ?? derived.hints }
     }
 
-    /** The facts after `Initialize`, as the agent's mock machine has them. */
+    /** The facts after a connect (the function `Connect`, the tool's `Initialize`), as the agent's mock machine has them. */
     export function initialFacts(readAt: string, after: string): EpicWpAgentStateFacts {
         return {
             readAt,

@@ -57,7 +57,7 @@ const TOOL_ENV = {
 /** A project whose name asks for a wafer and a probe card in West, and one that asks for East. */
 const PROJECT_WEST = 'ER2_babyMOSAIX_Vertical_V0_NotchW_ArrowW'
 const PROJECT_EAST = 'ER2_babyMOSAIX_Vertical_V0_NotchE_ArrowE'
-const NOT_ALIGNED = 'The loaded wafer is not aligned: run InitProbing first'
+const NOT_ALIGNED = 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -168,9 +168,9 @@ describeWithTool('the setup and the alignment with the real tool, through Kafka 
 
     it('the path of a wafer: no wafer, a recorded wafer, not aligned, aligned, a mismatch, a new wafer, a restart', { timeout: 240_000 },
         async () => {
-            // 1. A session; Initialize.
+            // 1. A session; Connect.
             await step(request('OpenSession'), { status: 'Success' }, (state) => state.session?.userId === USER)
-            await step(command('Initialize'), { status: 'Success' }, (state) => state.connection.connected)
+            await step(request('Connect'), { status: 'Success' }, (state) => state.connection.connected)
 
             // 2. No wafer is recorded: a move to a die is refused.
             const noWafer = await command('MoveChuckRowColumn', { col: 0, row: 1 })

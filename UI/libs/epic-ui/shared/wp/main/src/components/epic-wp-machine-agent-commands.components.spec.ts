@@ -21,7 +21,7 @@ import { EpicWpMachineAgentStateComponent } from './wp-machine-agent-state'
 // The specs run in UTC (vitest.config.ts).
 const T0 = '2026-12-01T10:00:00.000Z'
 const DEVELOPER: SvtAuthUser = { id: 2, login: 'developer', name: 'Mock Developer', role: SvtUserRole.Developer }
-const USER: SvtAuthUser = { id: 4, login: 'user', name: 'Mock User', role: SvtUserRole.User }
+const EXPERT: SvtAuthUser = { id: 3, login: 'expert', name: 'Mock Expert', role: SvtUserRole.Expert }
 const CONNECTED = { connected: true, address: '192.0.2.10', port: 35555, since: T0, addressChanged: false, lastError: null }
 const COMMANDS = EpicWpAgentMock.getCommands()
 
@@ -98,15 +98,22 @@ describe('the commands and the activity of the page of a WP machine', () => {
             const wide = row(fixture, 'MoveChuckWide')
             expect(textOf(element(fixture, '[data-test="command-reason"]', wide))).toBe('Not connected: press Connect')
             expect((element(fixture, '[data-test="command-run"]', wide) as HTMLButtonElement).disabled).toBe(true)
-            for (const name of ['ShowStatus', 'Initialize', 'Disconnect', 'RestartTool']) {
+            for (const name of ['ShowStatus', 'RestartTool', 'Echo']) {
                 expect([name, element(fixture, '[data-test="command-reason"]', row(fixture, name))]).toEqual([name, null])
             }
         })
 
-        it('a User: the Developer commands are disabled with "Needs the role Developer"', () => {
-            const fixture = panel({ agent: online({ connection: CONNECTED }), me: USER })
-            expect(textOf(element(fixture, '[data-test="command-reason"]', row(fixture, 'MoveChuckXY')))).toBe('Needs the role Developer')
-            expect(textOf(element(fixture, '[data-test="command-reason"]', row(fixture, 'RestartTool')))).toBe('Needs the role Developer')
+        it('an Expert sees every command; the Developer commands are disabled with "Needs the role Developer" (#464)', () => {
+            const fixture = panel({ agent: online({ connection: CONNECTED }), me: EXPERT })
+            const shown = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-test="command-name"]'))
+            expect(shown.map((name) => textOf(name))).toEqual(COMMANDS.map((command) => command.name))
+            for (const name of ['MoveChuckXY', 'RestartTool']) {
+                expect(textOf(element(fixture, '[data-test="command-reason"]', row(fixture, name)))).toBe('Needs the role Developer')
+                expect((element(fixture, '[data-test="command-run"]', row(fixture, name)) as HTMLButtonElement).disabled).toBe(true)
+            }
+            const separation = row(fixture, 'MoveChuckSeparation')
+            expect(element(fixture, '[data-test="command-reason"]', separation)).toBeNull()
+            expect((element(fixture, '[data-test="command-run"]', separation) as HTMLButtonElement).disabled).toBe(false)
         })
 
         it('a hint: a warning next to Run when the state has it too; the command stays enabled', () => {
@@ -120,8 +127,8 @@ describe('the commands and the activity of the page of a WP machine', () => {
 
         it('Run of a command without parameters sends it at once', () => {
             const fixture = panel({ agent: online() })
-            element(fixture, '[data-test="command-run"]', row(fixture, 'Disconnect'))!.click()
-            expect(runs.map((run) => [run.command.name, run.params])).toEqual([['Disconnect', {}]])
+            element(fixture, '[data-test="command-run"]', row(fixture, 'RestartTool'))!.click()
+            expect(runs.map((run) => [run.command.name, run.params])).toEqual([['RestartTool', {}]])
         })
 
         it('Run of a command with parameters opens its form; its Run sends them with the types of the schema', () => {
@@ -275,7 +282,7 @@ describe('the commands and the activity of the page of a WP machine', () => {
             const fixture = render(EpicWpMachineAgentStateComponent, {
                 state: state(),
                 waferChangeDisabledReason: null,
-                probeCardChangeDisabledReason: 'Needs the role Expert',
+                probeCardChangeDisabledReason: 'Held by Mock Operator',
             })
             const changes: string[] = []
             fixture.componentInstance.changeWafer.subscribe(() => changes.push('wafer'))
@@ -284,7 +291,7 @@ describe('the commands and the activity of the page of a WP machine', () => {
             const probeCard = element(fixture, '[data-test="change-probeCard"]') as HTMLButtonElement
             expect(wafer.disabled).toBe(false)
             expect(probeCard.disabled).toBe(true)
-            expect(textOf(element(fixture, '[data-test="change-reason-probeCard"]'))).toBe('Needs the role Expert')
+            expect(textOf(element(fixture, '[data-test="change-reason-probeCard"]'))).toBe('Held by Mock Operator')
             expect(element(fixture, '[data-test="change-reason-wafer"]')).toBeNull()
             wafer.click()
             expect(changes).toEqual(['wafer'])

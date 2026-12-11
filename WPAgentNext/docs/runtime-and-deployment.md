@@ -81,7 +81,7 @@ The variables of the agent are in the [README](../README.md#configuration). A se
 
 **The address of the machine is not a variable (A3).** The agent reads the machine record through the DB agent before
 every connect, so a changed record needs no restart and no deploy. A started agent never connects by itself: it
-connects when a person sends `Initialize` (A15).
+connects when a person sends `Connect` (A15).
 
 ## The services
 
@@ -134,7 +134,7 @@ LOG [SvtWpAgentNextToolProcess] The tool ended (exit code 0)
 
 A deploy recreates the container, so the agent stops as above: the command that runs gets its reply first when it ends
 within the stop, the session is closed (`AgentRestart`), and the tool gives the machine back. The new container is not
-connected and holds no session. **A person takes control and connects again** (`OpenSession`, `Initialize`), and opens
+connected and holds no session. **A person takes control and connects again** (`OpenSession`, `Connect`), and opens
 the project again; the setup and the alignment come back from the DB. Stop the measurements before a deploy. A request
 sent while the agent was down is never run later (A6).
 
@@ -215,7 +215,7 @@ The tool on its simulator (`SVT_WP_AGENT_NEXT_TOOL_MOCK=true`) takes no lock; th
 
 Tested on a laptop (Docker Desktop): a host folder made with `install -d -m 1777`, mounted into two agent containers
 (machines `LOCKA` and `LOCKB`, both records with the same host name and port, a TCP listener there,
-`SVT_WP_AGENT_NEXT_TOOL_TESTING=true` and `WPTOOL_TEST_MACHINE=sim-over-tcp`). The first `Initialize` connected;
+`SVT_WP_AGENT_NEXT_TOOL_TESTING=true` and `WPTOOL_TEST_MACHINE=sim-over-tcp`). The first `Initialize` (then an agent command; the function `Connect` since #464) connected;
 the second answered `409 The machine at <host>:35555 (<its address>) is used by another wptool (process 20)`; after a
 stop of the first agent, the second one connected.
 
@@ -225,7 +225,7 @@ Two rules that the software does not see. Follow them by hand.
 
 - **Two environments, one host, one prober.** Dev and prod run on one host with one broker each. The agent's check for
   the old WPAgent (A16) sees the heartbeats of its own broker only, and two agents of one machine on two brokers do not
-  see each other. The shared lock folder makes the second `Initialize` of the same machine refuse with `409` on this
+  see each other. The shared lock folder makes the second connect (`Connect`, the tool's `Initialize`) of the same machine refuse with `409` on this
   host, but a real machine gets **one agent service on the host: in dev or in prod, never in both**, and its old
   WPAgent (the system service on the machine's side, and every listener) is stopped first. An agent on a laptop of the
   PoC run (#438) is on another computer: no lock and no broker sees it, so every agent of the servers for that machine

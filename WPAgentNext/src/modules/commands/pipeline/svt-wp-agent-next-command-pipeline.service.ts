@@ -6,6 +6,7 @@ import {
     EPIC_WP_AGENT_REPLY_CODE,
     SvtUserRole,
     EpicWpAgentCommand,
+    EpicWpAgentFunction,
     EpicWpAgentFunctionProject,
     EpicWpAgentReplyStatus,
     EpicWpAgentRequirement,
@@ -16,10 +17,10 @@ import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import {
     SVT_WP_AGENT_NEXT_FUNCTION_TEXT as FUNCTION_TEXT,
+    SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS,
     SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP,
     SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT,
     SvtWpAgentNextAgentCommand,
-    svtWpAgentNextForceOf,
     svtWpAgentNextOpenProjectRefusal,
     svtWpAgentNextSessionIdOf,
 } from '..'
@@ -63,6 +64,10 @@ export type SvtWpAgentNextCommandSource = Pick<SvtWpAgentNextToolCommands, 'ever
 /** A `requestId` of `ExecuteCommand`: 1 to 64 characters of `A-Z a-z 0-9 . _ -` (the contract). */
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/
 
+/** The tool's commands of the connection: the functions `Connect` and `Disconnect` send them (#462, #464). */
+const TOOL_CONNECT = SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS[EpicWpAgentFunction.Connect]
+const TOOL_DISCONNECT = SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS[EpicWpAgentFunction.Disconnect]
+
 /** The connection after `Disconnect` (`lastError` aside). */
 const NOT_CONNECTED: EpicWpAgentStateConnection = {
     connected: false,
@@ -76,7 +81,7 @@ const NOT_CONNECTED: EpicWpAgentStateConnection = {
 /** The codes of a failed command after which the agent reads the facts (step 8): the machine may have moved. */
 const READ_AFTER_CODES: readonly number[] = [409, 500, 503]
 
-/** Accepted and ignored in every request of the tool (D13 of the tool plan), so in the agent's commands too. */
+/** Accepted and ignored in every request of the tool (D13 of the tool plan), so in the agent's command too. */
 const IGNORED_PARAMS: readonly string[] = ['user', 'waferAgentName']
 /** The two orientations of `OpenProject` and `InitProbing` that come from the setup of the machine record (A13). */
 const WAFER_ORIENTATION = 'waferOrientation'
@@ -90,9 +95,10 @@ type Operation = Pick<EpicWpAgentStateOperation, 'requestId' | 'command' | 'user
 export type SvtWpAgentNextToolRequest = { command: string; params: Record<string, unknown> }
 
 /**
- * What a run sends the tool. `connect` and `disconnect` are the one implementation of the agent commands `Initialize`
- * and `Disconnect` and of the functions `Connect` and `Disconnect` (#462): `connect` sends the tool `Initialize` with the
- * address and the port of the record that `machineRecord` read now (A3), and both change `connection` of the state.
+ * What a run sends the tool. `connect` and `disconnect` are the code of the functions `Connect` and `Disconnect` (#462;
+ * the agent commands `Initialize` and `Disconnect` shared it until #464 took them out of `ExecuteCommand`): `connect`
+ * sends the tool `Initialize` with the address and the port of the record that `machineRecord` read now (A3), and both
+ * change `connection` of the state.
  */
 export type SvtWpAgentNextRunTool =
     | { kind: 'connect'; force: boolean }
@@ -152,8 +158,9 @@ function badRequest(message: string): SvtWpAgentNextRequestError {
  *
  * 1. The data: `command` a text that is not empty, `params` an object, `requestId` of 1 to 64 characters of
  *    `A-Z a-z 0-9 . _ -` (400); a `requestId` taken in the last 10 minutes (409); a name that is not in the command list
- *    (404, never passed to the tool); a tool command while the list of the tool is not known (503); an orientation that
- *    comes from the machine record, sent by the caller (400; #433).
+ *    (404, never passed to the tool: also `Initialize` and `Disconnect`, which are the functions `Connect` and `Disconnect`
+ *    since #464); a tool command while the list of the tool is not known (503); an orientation that comes from the
+ *    machine record, sent by the caller (400; #433).
  * 2. The checks of `requires` ({@link SvtWpAgentNextRequirements}); `idle` takes the slot.
  * 3. The run of a command that holds the slot: `operation`, a wait for a read of the agent's own (at most until it is
  *    30 s old), the request to the tool with its `progress` (with the orientations of the setup for `OpenProject` and
@@ -161,12 +168,12 @@ function badRequest(message: string): SvtWpAgentNextRequestError {
  *    the slot freed with `operation` null and `lastResult` (with the warnings) in one change, the reply, and after a
  *    failure (409, 500, 503) of a command that needs the connection, one read of the facts that the reply does not wait
  *    for.
- * 4. The agent's commands: `Initialize` connects to the address of the record that `machineRecord` read now; `Disconnect`;
- *    `RestartTool` ends the tool and starts it again, without the slot.
+ * 4. The agent's command `RestartTool` ends the tool and starts it again, without the slot.
  *
  * The functions (#462) come in by a second way, {@link runPrepared}: a run that the module of the functions prepared (its
  * name, level and `requires`, the tool command, a step with the slot held, the open project to read before the move),
- * and from the checks on the same run. `Connect` and `Disconnect` are the code of `Initialize` and `Disconnect`.
+ * and from the checks on the same run. `Connect` connects to the address of the record that `machineRecord` read now;
+ * `Disconnect` gives the machine back.
  *
  * Nothing is retried. While the instance is not active, nothing runs: a command that passed its checks then is refused
  * (503) and never sent. When the instance gives the machine up while connected (standby, the stop, or not active again
@@ -262,7 +269,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
             what: entry.name,
             needsConnection: entry.needsConnection,
             openProject: null,
-            tool: () => commandTool(entry, params),
+            tool: () => ({ kind: 'command', command: entry.name, params }),
         }
         const { result, warnings } = await this.run(run, requestId, checked)
         return { requestId, command: entry.name, result, warnings }
@@ -320,8 +327,9 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
 
     /**
      * The entry of the command list. A name that is not in it is unknown (404); while the list of the tool is not known
-     * yet, only the agent's commands are known, and any other name may be a tool command (503). A name that the list
-     * always leaves out (`Shutdown`) is unknown either way.
+     * yet, only the agent's command is known, and any other name may be a tool command (503). A name that the list
+     * always leaves out (`Shutdown`, and `Initialize` and `Disconnect`, which are the functions `Connect` and `Disconnect`
+     * since #464) is unknown either way.
      */
     private find(name: string): EpicWpAgentCommand {
         const entry = this.commands.commands().commands.find((command) => command.name === name)
@@ -526,16 +534,16 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
                     force: false,
                 }
             case 'disconnect':
-                return { command: SvtWpAgentNextAgentCommand.Disconnect, params: {}, connection: 'disconnect', force: false }
+                return { command: TOOL_DISCONNECT, params: {}, connection: 'disconnect', force: false }
             case 'connect': {
                 const record = checked.record
                 if (!record) {
-                    // `machineRecord` is in the requires of Initialize and Connect: without its read there is no address.
-                    throw new Error('Initialize ran without the read of the record (machineRecord)')
+                    // `machineRecord` is in the requires of Connect: without its read there is no address.
+                    throw new Error('Connect ran without the read of the record (machineRecord)')
                 }
                 const { force } = tool
                 return {
-                    command: SvtWpAgentNextAgentCommand.Initialize,
+                    command: TOOL_CONNECT,
                     params: { address: record.address.trim(), port: record.port, force },
                     connection: 'connect',
                     force,
@@ -739,7 +747,7 @@ export class SvtWpAgentNextCommandPipeline implements OnModuleInit {
         }
         this.givingBack = true
         this.logger.warn(`This instance does not serve ${this.machineName} any more: Disconnect, so that the machine is given back`)
-        this.tool.request(SvtWpAgentNextAgentCommand.Disconnect)
+        this.tool.request(TOOL_DISCONNECT)
             .then((reply) => {
                 if (reply.status === 'Error') {
                     this.logger.warn(`Disconnect: ${reply.error.code} ${reply.error.message}`)
@@ -772,36 +780,13 @@ function orientationWarnings(command: string, sent: Record<string, unknown>, dat
 }
 
 /**
- * The parameters of an agent command (the plan: `Initialize` takes only `force`, a boolean; `Disconnect` and
- * `RestartTool` none), with the texts of the tool's own check (`WPTool/wptool/params.py`): an unknown key, a wrong type
- * (400). `force` is false when it is not given (`svtWpAgentNextForceOf`, the rule of the function `Connect` too).
+ * The parameters of the agent's command (the plan: `RestartTool` takes none), with the text of the tool's own check
+ * (`WPTool/wptool/params.py`): an unknown key is a 400. `user` and `waferAgentName` are accepted and ignored.
  */
-function agentParams(command: string, params: Record<string, unknown>): { force: boolean } {
-    let force = false
-    for (const [key, value] of Object.entries(params)) {
-        if (IGNORED_PARAMS.includes(key)) {
-            continue
-        }
-        if (command !== SvtWpAgentNextAgentCommand.Initialize || key !== 'force') {
+function agentParams(command: string, params: Record<string, unknown>): void {
+    for (const key of Object.keys(params)) {
+        if (!IGNORED_PARAMS.includes(key)) {
             throw badRequest(TEXT.unknownParam(key, command))
         }
-        const read = svtWpAgentNextForceOf(value)
-        if (read === undefined) {
-            throw badRequest(TEXT.wrongType(key, 'boolean'))
-        }
-        force = read
     }
-    return { force }
-}
-
-/**
- * What a command of the list sends the tool: a tool command with its parameters as they came, or the agent's `Initialize`
- * (`connect`, with `force`) and `Disconnect` (`disconnect`), whose parameters are checked here (400).
- */
-function commandTool(entry: EpicWpAgentCommand, params: Record<string, unknown>): SvtWpAgentNextRunTool {
-    if (entry.origin !== 'agent') {
-        return { kind: 'command', command: entry.name, params }
-    }
-    const { force } = agentParams(entry.name, params)
-    return entry.name === SvtWpAgentNextAgentCommand.Initialize ? { kind: 'connect', force } : { kind: 'disconnect' }
 }

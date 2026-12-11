@@ -145,7 +145,7 @@ start, a crash, the stop) an instance is **joining**, and acts as standby.
   the stop of the consumer of requests), it **gives the machine up**: the listeners of `onRelease` run, with why
   (`standby`, `stop`, `not active again`). The pipeline of the commands then sends `Disconnect` when the tool is
   connected (#430), after the command in flight, so that the machine is given back; a command that was in the tool then
-  and connected after it (an `Initialize`) is followed by `Disconnect` at its end. The consumer of heartbeats stops.
+  and connected after it (the `Initialize` of a `Connect`) is followed by `Disconnect` at its end. The consumer of heartbeats stops.
   With a second instance of the same name (a mistake of configuration), the consumer that comes back claims no
   partition (it holds none after its crash), so the partition may go to the other instance: this one is then standby
   and gives the machine up.
@@ -274,7 +274,7 @@ the agent sends it no `Initialize` by itself (A15): after every start it is not 
   and Ctrl+C of the agent's terminal does not reach it. On Windows `windowsHide`: no window, and a console of its own.
 - `ready` sets `tool.running`, `tool.version`, `tool.startedAt`; `tool.restarts` counts the starts after the first.
 - A `status` event sets `connection.connected` (and `since` when it turns true). `address` and `port` come from the
-  event only while they are null: they say what the agent asked for (#430 sets them with `Initialize`); the simulator
+  event only while they are null: they say what the agent asked for (the function `Connect` sets them, #430, #464); the simulator
   reports `mock:0`. When the connection turns false and the event did not follow the reply of `Disconnect`,
   `lastError` is `The connection to the machine was lost` (the texts: [messages.md](messages.md#4-the-state-event)).
 - **An end that the agent did not ask for** (any exit code, any signal; also a start that failed): the request in
@@ -317,7 +317,9 @@ signal reaches a tool with a console of its own). `terminate()` is the way of `R
 **The command list** (`SvtWpAgentNextToolCommands`): `<SVT_WP_AGENT_NEXT_TOOL_COMMAND> describe` as a short process of
 its own, at most 10 s, at the start, after every later start of the tool, and at every tick of the state timer while
 it has never worked; one run at a time. `buildSvtWpAgentNextCommandList` of `modules/commands` makes the list
-([messages.md](messages.md#3-getcommands)).
+([messages.md](messages.md#3-getcommands)): the raw commands of the tool, each at least at the level `Expert`
+(`svtWpAgentNextRawCommandLevel` with the floor `SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR` and the table
+`SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS`, #464), and the agent's `RestartTool`.
 
 ## The run of a command
 
@@ -367,7 +369,8 @@ flowchart LR
   One at a time; never while the slot is held, the tool does not run, or the instance is not active. `waitFor()` lets
   a command wait for one, at most until it is 30 s old; a read without a reply after 30 s puts `The machine does not
   answer since <time>` into `connection.lastError` until its reply.
-- **Two ways in.** `execute(data, context)` is `ExecuteCommand`: a name of the command list. `runPrepared(data, run,
+- **Two ways in.** `execute(data, context)` is `ExecuteCommand`: a name of the command list, a raw command of the tool or
+  `RestartTool` (#464: `Initialize` and `Disconnect` are not in the list, so they are 404). `runPrepared(data, run,
   context)` (#462) takes a run that a caller prepared (`SvtWpAgentNextPreparedRun`): what it is called, its level and
   `requires`, what goes to the tool (`connect`, `disconnect` or a tool command, `SvtWpAgentNextRunTool`), an optional
   step with the slot held and `operation` set (`prepare`, the reads of `AlignLoadedWafer`; its refusal ends the
@@ -375,8 +378,8 @@ flowchart LR
   state and whose `projectName` decides). It checks `sessionId` and takes the `requestId` in the same store as
   `execute`. From the checks on both are one run (`run`): the slot, `operation`, the wait for a read of its own, the
   request, the facts, the record of an alignment by the tool command that was sent, `finish`, the read after a failure.
-  `connect` and `disconnect` are the one implementation of `Initialize` and `Disconnect` and of `Connect` and
-  `Disconnect`.
+  `connect` and `disconnect` are the code of the functions `Connect` and `Disconnect` (the agent commands `Initialize`
+  and `Disconnect` shared it until #464); they send the tool's `Initialize` and `Disconnect`.
 - **`SvtWpAgentNextCommandPipeline`**: `execute(data, context)`: the data, the `requestId` (`SvtWpAgentNextSeenRequests`
   of `modules/kafka`, the rule of the correlation ids), the entry of the list, the checks, then the run (`operation`,
   the wait, the request with its `progress`, the facts, `finish`: the slot freed, `operation` null and `lastResult` in
@@ -384,7 +387,7 @@ flowchart LR
   refuses an orientation that the caller sends; `OpenProject` and `InitProbing` go to the tool with the orientations of
   the `setup` of the state, and their warning follows `orientationChecked` of the result (#433). Before `finish` it awaits
   `SvtWpAgentNextAlignments.afterSuccess` (the record of an alignment), whose warnings go into the reply and
-  `lastResult` and whose alignment into the change of `finish`. `Initialize` takes the
+  `lastResult` and whose alignment into the change of `finish`. `Connect` takes the
   record that `machineRecord` read and keeps it only for that request (A3). `RestartTool` is `terminate()` and
   `start()` of the tool process, without the slot; a command cut by it gets its own text (the pipeline keeps the
   numbers of the starts of the tool that `RestartTool` ended). Once the stop of the agent began (`stopping` of the tool

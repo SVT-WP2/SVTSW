@@ -169,10 +169,11 @@ describe('SvtWpAgentNextFunctions (#462)', () => {
             ])
         })
 
-        it('gives Connect and Disconnect the requires of the agent commands Initialize and Disconnect', () => {
-            const requires = (name: string) => LIST.commands.find((command) => command.name === name)?.requires
-            expect(EPIC_WP_AGENT_FUNCTIONS[0].requires).toEqual(requires('Initialize'))
-            expect(EPIC_WP_AGENT_FUNCTIONS[1].requires).toEqual(requires('Disconnect'))
+        it('is the only way to connect and disconnect: the command list has no Initialize and no Disconnect (#464)', () => {
+            const names = LIST.commands.map(({ name }) => name)
+            expect(names).not.toContain('Initialize')
+            expect(names).not.toContain('Disconnect')
+            expect(EPIC_WP_AGENT_FUNCTIONS.slice(0, 2).map(({ name }) => name)).toEqual([Fn.Connect, Fn.Disconnect])
         })
 
         it('gives the hint openProject to every function that needs an open project, and only to them', () => {
@@ -303,7 +304,7 @@ describe('SvtWpAgentNextFunctions (#462)', () => {
                     expect(failure(reply)).toEqual({
                         status: 'Forbidden',
                         code: 403,
-                        message: `${fn.name} needs the role Expert; user 12 has the role User`,
+                        message: `${fn.name} needs the role Expert; user 12 has the role User: ask a user with the role Expert or higher`,
                     })
                 }
                 else {
@@ -371,59 +372,51 @@ describe('SvtWpAgentNextFunctions (#462)', () => {
         it('Contact needs the alignment; the raw MoveChuckContact needs only a recorded wafer', async () => {
             h.state.update({ alignment: null })
             expect(failure(await h.fn(Fn.Contact)))
-                .toEqual({ status: 'Conflict', code: 409, message: 'The loaded wafer is not aligned: run InitProbing first' })
+                .toEqual({ status: 'Conflict', code: 409, message: 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)' })
             expect((await h.send({ command: 'MoveChuckContact' })).status).toBe('Success')
             expect(h.tool.commands).toEqual(['MoveChuckContact'])
         })
 
     })
 
-    describe('Connect and Disconnect: the code of Initialize and Disconnect', () => {
+    describe('Connect and Disconnect: the code that the agent commands Initialize and Disconnect had until #464', () => {
 
-        /** How a case is sent: the agent command of ExecuteCommand, or the function; and its name in `lastResult`. */
-        type Way = { raw: string; fn: EpicWpAgentFunction; params?: Record<string, unknown> }
+        /** How a case is sent: the function and its keys. */
+        type Way = { fn: EpicWpAgentFunction; params?: Record<string, unknown> }
 
         /**
-         * One case through ExecuteCommand and through the function, each on a new harness: what the tool got, the reply,
-         * and what the state says after must be the same (the times and the name aside).
+         * One case through the function, on a new harness: the tool gets the tool's `Initialize` or `Disconnect`, and
+         * `lastResult` has the name of the function and the outcome of the reply.
          */
-        async function both(setup: (harness: SvtWpAgentNextPipelineHarness) => void, way: Way): Promise<void> {
-            const outcomes = []
-            for (const raw of [true, false]) {
-                make()
-                setup(h)
-                const params = way.params ?? {}
-                const reply = raw ? await h.send({ command: way.raw, params }) : await h.fn(way.fn, params)
-                const { connection, lastResult, facts } = h.state.current
-                expect(lastResult?.command).toBe(raw ? way.raw : way.fn)
-                outcomes.push({
-                    status: reply.status,
-                    error: reply.error,
-                    result: reply.status === EpicWpAgentReplyStatus.Success ? (reply.data as { result: unknown }).result : null,
-                    requests: h.tool.requests.map(({ command, params: sent }) => ({ command, params: sent })),
-                    connection: { ...connection, since: connection.since === null ? null : 'set' },
-                    lastResult: lastResult && { status: lastResult.status, code: lastResult.code, message: lastResult.message },
-                    facts: facts && { projectName: facts.projectName },
-                })
-            }
-            expect(outcomes[1]).toEqual(outcomes[0])
+        async function once(setup: (harness: SvtWpAgentNextPipelineHarness) => void, way: Way): Promise<SvtWpAgentNextReply> {
+            make()
+            setup(h)
+            const reply = await h.fn(way.fn, way.params ?? {})
+            const { lastResult } = h.state.current
+            expect(lastResult).toMatchObject({ command: way.fn, code: reply.error.code })
+            expect(h.tool.commands).toEqual([way.fn === Fn.Connect ? 'Initialize' : 'Disconnect'])
+            return reply
         }
 
-        const connect = (params: Record<string, unknown> = {}): Way => ({ raw: 'Initialize', fn: Fn.Connect, params })
-        const disconnect: Way = { raw: 'Disconnect', fn: Fn.Disconnect }
+        const connect = (params: Record<string, unknown> = {}): Way => ({ fn: Fn.Connect, params })
+        const disconnect: Way = { fn: Fn.Disconnect }
 
         it('connect from not connected, with the address of the record read now', async () => {
-            await both((harness) => {
+            const reply = await once((harness) => {
                 harness.state.update({ connection: NOT_CONNECTED })
                 harness.setRecord('192.0.2.20', 35556)
             }, connect())
+            expect(reply.status).toBe('Success')
             expect(h.tool.requests[0].params).toEqual({ address: '192.0.2.20', port: 35556, force: false })
             expect(h.state.current.connection).toMatchObject({ connected: true, address: '192.0.2.20', port: 35556, lastError: null })
         })
 
-        it('connect again with force, and without it (since kept)', async () => {
-            await both(() => undefined, connect({ force: true }))
-            await both(() => undefined, connect({ force: 'no' }))
+        it('connect again with force, and without it', async () => {
+            await once(() => undefined, connect({ force: true }))
+            expect(h.tool.requests[0].params).toMatchObject({ force: true })
+            await once(() => undefined, connect({ force: 'no' }))
+            expect(h.tool.requests[0].params).toMatchObject({ force: false })
+            expect(h.state.current.connection).toMatchObject({ connected: true })
         })
 
         it('a failed connect writes its reason, but keeps the warning about remote mode', async () => {
@@ -431,23 +424,27 @@ describe('SvtWpAgentNextFunctions (#462)', () => {
                 harness.state.update({ connection: { ...NOT_CONNECTED, lastError } })
                 harness.tool.answer = () => toolError(503, 'The machine at 192.0.2.10:35555 is not reachable')
             }
-            await both(fail(null), connect())
+            expect(failure(await once(fail(null), connect())))
+                .toEqual({ status: 'Unavailable', code: 503, message: 'The machine at 192.0.2.10:35555 is not reachable' })
             expect(h.state.current.connection.lastError).toBe('The machine at 192.0.2.10:35555 is not reachable')
-            await both(fail(REMOTE_MODE_WARNING), connect())
+            await once(fail(REMOTE_MODE_WARNING), connect())
             expect(h.state.current.connection.lastError).toBe(REMOTE_MODE_WARNING)
-            // While connected a failed Initialize changes nothing.
-            await both((harness) => {
+            // While connected a failed connect changes nothing.
+            await once((harness) => {
                 harness.tool.answer = () => toolError(500, 'SENTIO refused')
             }, connect())
             expect(h.state.current.connection.connected).toBe(true)
         })
 
-        it('disconnect keeps lastError, and a refused force is the same 400', async () => {
+        it('disconnect keeps lastError; a refused force is a 400, and the raw Initialize is unknown (#464)', async () => {
             const lastError = 'The machine does not answer since 2026-12-11T10:00:00.000Z'
-            await both((harness) => harness.connect({ lastError }), disconnect)
+            await once((harness) => harness.connect({ lastError }), disconnect)
             expect(h.state.current.connection).toEqual({ ...NOT_CONNECTED, lastError })
             expect(failure(await h.fn(Fn.Connect, { force: 5 })))
-                .toEqual(failure(await h.send({ command: 'Initialize', params: { force: 5 } })))
+                .toEqual({ status: 'BadRequest', code: 400, message: 'Invalid type for \'force\': expected boolean' })
+            expect(failure(await h.send({ command: 'Initialize', params: { force: 5 } })))
+                .toEqual({ status: 'NotFound', code: 404, message: 'Unknown command: Initialize' })
+            expect(h.tool.commands).toEqual(['Disconnect'])
         })
 
     })

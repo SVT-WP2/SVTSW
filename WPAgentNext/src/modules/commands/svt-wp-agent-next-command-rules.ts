@@ -1,4 +1,11 @@
-import { SvtUserRole, EpicWpAgentHint, EpicWpAgentRequirement, EpicWpAgentStateFacts } from 'svt-ts-types'
+import {
+    SvtUserRole,
+    EpicWpAgentCommandLevel,
+    EpicWpAgentHint,
+    EpicWpAgentRequirement,
+    EpicWpAgentStateFacts,
+    isSvtUserRoleAtLeast,
+} from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 
@@ -7,12 +14,26 @@ import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
  * changed in one place. The run on the machine (#438) may change the tables of `waferLoaded` and `aligned`.
  */
 
-/** The three commands of the agent: they are not the tool's, and always in the list. */
+/**
+ * The one command of the agent: it is not the tool's, and always in the list. `Initialize` and `Disconnect` left the list
+ * in #464: they are the functions `Connect` and `Disconnect`, and `ExecuteCommand` refuses them as unknown commands.
+ */
 export enum SvtWpAgentNextAgentCommand {
-    Initialize = 'Initialize',
-    Disconnect = 'Disconnect',
     RestartTool = 'RestartTool',
 }
+
+/**
+ * The lowest level of a raw command of the tool (#464; the owner's decision of 2026-12-11): a command of the list whose
+ * `origin` is `tool` needs at least this role, also when the tool reports a lower level. What a `User` does on the
+ * machine has its own function (#462).
+ */
+export const SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR: EpicWpAgentCommandLevel = SvtUserRole.Expert
+
+/**
+ * The raw commands that need more than the floor, by name. A raw command goes up to `Developer` when a function
+ * replaces it: one line here (`MoveChuckContact: SvtUserRole.Developer`). Empty for now.
+ */
+export const SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS: Readonly<Record<string, EpicWpAgentCommandLevel>> = {}
 
 /**
  * The levels of the messages that are not commands (the plan's message table; A9): the lowest role that may send them.
@@ -24,10 +45,14 @@ export const SVT_WP_AGENT_NEXT_MESSAGE_LEVELS = {
     [SvtWpAgentNextKafka.MessageType.CloseSession]: SvtUserRole.User,
     [SvtWpAgentNextKafka.MessageType.TakeOverSession]: SvtUserRole.User,
     [SvtWpAgentNextKafka.MessageType.SetLoadedWafer]: SvtUserRole.User,
-    [SvtWpAgentNextKafka.MessageType.SetInstalledProbeCard]: SvtUserRole.Expert,
+    // `User` since #464: a `User` loads and unloads the wafer and the probe card.
+    [SvtWpAgentNextKafka.MessageType.SetInstalledProbeCard]: SvtUserRole.User,
 } as const satisfies Readonly<Record<string, SvtUserRole>>
 
-/** The commands of `describe` that the list leaves out: the agent owns the life of the tool and replaces the other two. */
+/**
+ * The commands of `describe` that the list leaves out: the agent owns the life of the tool (`Shutdown`), and the
+ * connection is the functions `Connect` and `Disconnect`, which send the tool's `Initialize` and `Disconnect`.
+ */
 export const SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT: readonly string[] = ['Shutdown', 'Initialize', 'Disconnect']
 
 /** The parameters that the agent adds from the machine record (A13): a caller does not send them, the list leaves them out. */
@@ -38,7 +63,7 @@ export const SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP: Readonly<Record<string, readon
 
 /** The group of a command for the layout of the page, by name. A command that this table does not know is `Other`. */
 export const SVT_WP_AGENT_NEXT_COMMAND_GROUPS: readonly { group: string; commands: readonly string[] }[] = [
-    { group: 'Connection', commands: ['Initialize', 'Disconnect', 'ShowStatus', 'LocalMode', 'RestartTool'] },
+    { group: 'Connection', commands: ['ShowStatus', 'LocalMode', 'RestartTool'] },
     {
         group: 'Project and alignment',
         commands: ['OpenProject', 'InitProbing', 'AlignWafer', 'FindHome', 'AutoFocus', 'SetPTPA', 'RunPTPA'],
@@ -89,6 +114,24 @@ export function svtWpAgentNextGroupOf(name: string): string {
     return SVT_WP_AGENT_NEXT_COMMAND_GROUPS.find(({ commands }) => commands.includes(name))?.group ?? SVT_WP_AGENT_NEXT_OTHER_GROUP
 }
 
+/**
+ * The level of a command of the tool in the list (#464): the highest of the level that the tool reports, the floor
+ * (`Expert`), and the level of the command in `SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS`. The levels inside the tool
+ * (`wptool describe`) are for a person at the command line; the agent decides for its callers. `raised` is for a spec.
+ */
+export function svtWpAgentNextRawCommandLevel(
+    name: string,
+    toolLevel: EpicWpAgentCommandLevel,
+    raised: Readonly<Record<string, EpicWpAgentCommandLevel>> = SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS,
+): EpicWpAgentCommandLevel {
+    const levels: EpicWpAgentCommandLevel[] = [toolLevel, SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR]
+    const own = raised[name]
+    if (own !== undefined) {
+        levels.push(own)
+    }
+    return levels.reduce((highest, level) => isSvtUserRoleAtLeast(level, highest) ? level : highest)
+}
+
 /** What the requirements of a command depend on. */
 export type SvtWpAgentNextRequirementsInput = {
     name: string
@@ -101,31 +144,26 @@ export type SvtWpAgentNextRequirementsInput = {
  * The requirements of a command, in the order of the plan's table:
  *
  * - `user`, `role`: every command;
- * - `session`: `changesMachine`, and the agent's `Initialize` and `Disconnect`;
+ * - `session`: `changesMachine`;
  * - `toolRunning`, `idle`: every command but `RestartTool`;
- * - `machineRecord`: the agent's `Initialize`;
- * - `noOldAgent`: the agent's `Initialize`, and every command with `changesMachine`;
+ * - `noOldAgent`: every command with `changesMachine`;
  * - `connected`: a tool command with `needsConnection`;
  * - `waferLoaded`, `aligned`: by their tables.
  *
- * The mock's own test command `_Mock` does not come through here: it needs a user and nothing else.
+ * `machineRecord` is no command's since `Initialize` left the list (#464): the function `Connect` has it. The mock's own
+ * test command `_Mock` does not come through here: it needs a user and nothing else.
  */
 export function svtWpAgentNextRequiresOf(command: SvtWpAgentNextRequirementsInput): EpicWpAgentRequirement[] {
     const agent = command.origin === 'agent'
-    const initialize = agent && command.name === SvtWpAgentNextAgentCommand.Initialize
-    const disconnect = agent && command.name === SvtWpAgentNextAgentCommand.Disconnect
     const restartTool = agent && command.name === SvtWpAgentNextAgentCommand.RestartTool
     const requires: EpicWpAgentRequirement[] = [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role]
-    if (command.changesMachine || initialize || disconnect) {
+    if (command.changesMachine) {
         requires.push(EpicWpAgentRequirement.Session)
     }
     if (!restartTool) {
         requires.push(EpicWpAgentRequirement.ToolRunning, EpicWpAgentRequirement.Idle)
     }
-    if (initialize) {
-        requires.push(EpicWpAgentRequirement.MachineRecord)
-    }
-    if (initialize || command.changesMachine) {
+    if (command.changesMachine) {
         requires.push(EpicWpAgentRequirement.NoOldAgent)
     }
     if (!agent && command.needsConnection) {

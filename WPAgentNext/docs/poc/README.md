@@ -32,6 +32,7 @@ The start page for anyone, person or AI agent, who works on a ticket of the proo
 | [#461](https://github.com/SVT-WP2/SVTSW/issues/461) | DB :: WP Project :: Alignment Project, Alignment Die Format and Update | `425-wp-agent-next` | |
 | [#462](https://github.com/SVT-WP2/SVTSW/issues/462) | WPAgentNext :: Function Messages | `425-wp-agent-next` | [#459](https://github.com/SVT-WP2/SVTSW/issues/459), [#461](https://github.com/SVT-WP2/SVTSW/issues/461) |
 | [#463](https://github.com/SVT-WP2/SVTSW/issues/463) | UI :: WPAgentNext :: Function Routes and Machine Page | `425-wp-agent-next` | [#462](https://github.com/SVT-WP2/SVTSW/issues/462) |
+| [#464](https://github.com/SVT-WP2/SVTSW/issues/464) | WPAgentNext :: ExecuteCommand for Raw Commands Only | `425-wp-agent-next` | [#463](https://github.com/SVT-WP2/SVTSW/issues/463) |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) | P1: WPAgentNext :: PoC Run | (a run by a person) | all |
 
 They are done in the order of the table. After [#441](https://github.com/SVT-WP2/SVTSW/issues/441), two lines can run side by side: the agent ([#429](https://github.com/SVT-WP2/SVTSW/issues/429) to [#434](https://github.com/SVT-WP2/SVTSW/issues/434)) and the UI ([#435](https://github.com/SVT-WP2/SVTSW/issues/435) to [#437](https://github.com/SVT-WP2/SVTSW/issues/437)), which is built against the mock agent.

@@ -61,7 +61,7 @@ describe('SvtWpAgentNextOldAgentGuard', () => {
     beforeEach(() => {
         harness = new SvtWpAgentNextPipelineHarness(LIST)
         heartbeats = new FakeHeartbeats()
-        const configService = new ConfigService(harness.config) as ConfigService<SvtWpAgentNextConfig, true>
+        const configService = new ConfigService<SvtWpAgentNextConfig, true>(harness.config)
         guard = new SvtWpAgentNextOldAgentGuard(configService, harness.state, harness.requirements, harness.instance, heartbeats)
         guard.onModuleInit()
         changes = 0
@@ -189,14 +189,14 @@ describe('SvtWpAgentNextOldAgentGuard', () => {
             harness.tool.answer = (command) => toolSuccess({ message: `${command} done` })
         })
 
-        it('refuses Initialize and a command that changes the machine with every row of the table; ShowStatus is not touched', async () => {
+        it('refuses Connect and a command that changes the machine with every row of the table; ShowStatus is not touched', async () => {
             harness.connect()
 
             // An old listener runs: 409.
             heartbeats.listening()
             heartbeats.beat()
             const running = `An old WPAgent listener runs for ${MACHINE} (heartbeat 0 s ago): stop it first`
-            expect(failure(await harness.send({ command: 'Initialize' }))).toEqual({ status: 'Conflict', code: 409, message: running })
+            expect(failure(await harness.fn('Connect'))).toEqual({ status: 'Conflict', code: 409, message: running })
             expect(failure(await harness.send({ command: 'MoveChuckWide' }))).toEqual({ status: 'Conflict', code: 409, message: running })
             expect(harness.tool.requests).toEqual([])
             expect((await harness.send({ command: 'ShowStatus' })).status).toBe('Success')
@@ -208,7 +208,7 @@ describe('SvtWpAgentNextOldAgentGuard', () => {
             harness.state.update({ oldAgent: { active: false, seenAt: harness.state.current.oldAgent.seenAt } })
             heartbeats.listening(2000)
             const notYet = 'The agent cannot tell yet whether an old WPAgent runs: try again in 4 s'
-            expect(failure(await harness.send({ command: 'Initialize' }))).toEqual({ status: 'Unavailable', code: 503, message: notYet })
+            expect(failure(await harness.fn('Connect'))).toEqual({ status: 'Unavailable', code: 503, message: notYet })
             expect(failure(await harness.send({ command: 'MoveChuckWide' }))).toEqual({ status: 'Unavailable', code: 503, message: notYet })
             expect(harness.tool.commands).toEqual(['ShowStatus', 'GetChuckXY'])
 
@@ -220,17 +220,17 @@ describe('SvtWpAgentNextOldAgentGuard', () => {
             // In the group for 6 s, no heartbeat: met.
             heartbeats.topic = 'present'
             heartbeats.listening()
-            expect((await harness.send({ command: 'Initialize' })).status).toBe('Success')
+            expect((await harness.fn('Connect')).status).toBe('Success')
             expect(harness.tool.commands).toEqual(['ShowStatus', 'GetChuckXY', 'MoveChuckWide', 'Initialize'])
         })
 
-        it('comes after machineRecord for Initialize and before connected for a tool command', async () => {
+        it('comes after machineRecord for Connect and before connected for a tool command', async () => {
             heartbeats.listening()
             heartbeats.beat()
 
-            // Initialize: the read of the record comes first.
+            // Connect: the read of the record comes first.
             harness.db.setMachine(MACHINE, null)
-            expect(failure(await harness.send({ command: 'Initialize' }))).toMatchObject({ code: 404 })
+            expect(failure(await harness.fn('Connect'))).toMatchObject({ code: 404 })
             // Not connected: the old agent is the reply, not "Not connected" (the read of no record ended the session).
             harness.holdSession()
             expect(failure(await harness.send({ command: 'MoveChuckWide' }))).toMatchObject({ code: 409 })

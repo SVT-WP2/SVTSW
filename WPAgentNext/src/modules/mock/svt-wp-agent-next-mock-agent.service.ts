@@ -65,7 +65,7 @@ const TEXT = {
     userNotChecked: (id: number) => `The DB agent does not answer: the user ${id} cannot be checked`,
     switchedOff: (id: number) => `User ${id} is switched off`,
     needsRole: (what: string, level: string, id: number, role: string) =>
-        `${what} needs the role ${level}; user ${id} has the role ${role}`,
+        `${what} needs the role ${level}; user ${id} has the role ${role}: ask a user with the role ${level} or higher`,
     needsSession: (what: string) => `${what} needs a session: take control first (OpenSession)`,
     heldBy: (name: string, process: string, since: string) => `The machine is held by ${name} (${process}) since ${since}`,
     badSessionId: 'sessionId must be a positive integer: the id of the session that OpenSession gave',
@@ -83,18 +83,18 @@ const TEXT = {
     noRecord: (name: string) => `The DB has no WP machine named ${name}`,
     noAddress: (name: string) => `The record of ${name} has no address`,
     oldAgent: (name: string, seconds: number) => `An old WPAgent listener runs for ${name} (heartbeat ${seconds} s ago): stop it first`,
-    notConnected: 'Not connected to the machine: run Initialize first',
+    notConnected: 'Not connected to the machine: connect first (Connect)',
     noWafer: (name: string) => `No wafer is recorded as loaded on ${name}: record it first (SetLoadedWafer)`,
     noLoadRecord: (name: string) => `The loaded wafer of ${name} has no load record: record it again (SetLoadedWafer)`,
     setupUnknown: (name: string) => `The setup of ${name} is not known: the DB agent does not answer`,
-    notAligned: 'The loaded wafer is not aligned: run InitProbing first',
+    notAligned: 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)',
     unknownCommand: (name: string) => `Unknown command: ${name}`,
     takenBefore: (id: string) => `The request ${id} was taken before`,
     fromRecord: (parameter: string) => `${parameter} comes from the machine record: do not send it`,
     toolEnded: (command: string) =>
-        `The tool ended during ${command}: the machine may have carried it out. Read the state (ShowStatus) before you send it again.`,
+        `The tool ended during ${command}: the machine may have carried it out. Read the state (GetState) before you send it again.`,
     toolRestarted: (command: string) =>
-        `The tool was restarted during ${command}: the machine may have carried it out. Read the state (ShowStatus) before you send it `
+        `The tool was restarted during ${command}: the machine may have carried it out. Read the state (GetState) before you send it `
         + 'again.',
     endedWhileConnected: (exit: string) =>
         `The tool ended while connected (${exit}): SENTIO may be left in remote mode. Connect again, or give it back on its own screen.`,
@@ -105,7 +105,7 @@ const TEXT = {
     notChecked: (reason: string) => `The orientation was not checked: ${reason}`,
     notRecorded: (reason: string) => `The alignment was not recorded: ${reason}.`,
     notAlignedAfterAll: 'The wafer counts as not aligned: run the alignment again.',
-    noProjectReported: 'The alignment was not recorded: SENTIO did not report the open project. Run InitProbing.',
+    noProjectReported: 'The alignment was not recorded: SENTIO did not report the open project. Align the wafer again (AlignLoadedWafer).',
     restarted: 'The tool was restarted',
 } as const
 
@@ -299,10 +299,11 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             type,
             what: entry.name,
             command: entry.name,
-            params: () => this.toolParamsOf(entry, params),
+            params: () => this.withOrientations(entry.name, params),
             openProject: null,
             needsConnection: entry.needsConnection,
-            connection: entry.origin !== 'agent' ? null : entry.name === SvtWpAgentNextAgentCommand.Initialize ? 'connect' : 'disconnect',
+            // `Initialize` and `Disconnect` are not in the list since #464: they are the functions `Connect` and `Disconnect`.
+            connection: null,
         }
         const { result, warnings } = await this.runOperation(run, user, requestId)
         return { requestId, command: entry.name, result, warnings }
@@ -310,8 +311,8 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
 
     /**
      * A function (#462), by the table of `svt-ts-types` and the rules of `commands/` that the agent uses: its keys (400),
-     * `sessionId`, the `requestId`, the checks of its `requires`, then the run: `Connect` and `Disconnect` as `Initialize`
-     * and `Disconnect`; `AlignLoadedWafer` reads the project and the wafer from the "DB" with the slot held; a function that
+     * `sessionId`, the `requestId`, the checks of its `requires`, then the run: `Connect` and `Disconnect` send the tool's
+     * `Initialize` and `Disconnect`; `AlignLoadedWafer` reads the project and the wafer from the "DB" with the slot held; a function that
      * needs an open project reads the machine before the move (not `MoveToDie`: the machine checks `projectName`).
      */
     async runFunction(
@@ -899,19 +900,7 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         return { ...fit.params }
     }
 
-    /** What goes to the tool: the address of the record for `Initialize`, the orientations of the setup for two commands (A13). */
-    private toolParamsOf(entry: EpicWpAgentCommand, params: Record<string, unknown>): Record<string, unknown> {
-        if (entry.origin === 'agent') {
-            const checked = checkSvtWpAgentNextMockParams(entry.name, entry.params, params)
-            if (entry.name !== SvtWpAgentNextAgentCommand.Initialize) {
-                return {}
-            }
-            return this.connectParams(checked['force'] === true)
-        }
-        return this.withOrientations(entry.name, params)
-    }
-
-    /** `Initialize` of the tool: the address and the port of the record, read now (A3). */
+    /** `Initialize` of the tool, for the function `Connect`: the address and the port of the record, read now (A3). */
     private connectParams(force: boolean): Record<string, unknown> {
         const record = this.db.machine
         return { address: record.address.trim(), port: record.port, force }

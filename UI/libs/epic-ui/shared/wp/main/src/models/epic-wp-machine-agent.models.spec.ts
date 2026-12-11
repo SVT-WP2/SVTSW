@@ -95,7 +95,7 @@ describe('EpicWpMachineAgent.whyCommandCannotRun', () => {
     })
 
     it('9: the wafer is not aligned', () => {
-        expect(why(command([Key.Aligned]), online({ unmet: unmet(Key.Aligned) }), ME)).toBe('The wafer is not aligned: run InitProbing')
+        expect(why(command([Key.Aligned]), online({ unmet: unmet(Key.Aligned) }), ME)).toBe('The wafer is not aligned: align it first')
     })
 
     it('gives the first reason in the order of the agent when two apply', () => {
@@ -138,17 +138,21 @@ describe('EpicWpMachineAgent.whyCommandCannotRun', () => {
 
 describe('EpicWpMachineAgent.whyNamedCommandCannotRun', () => {
 
-    const list = [{ ...EpicWpAgentMock.getCommands()[0] }]
+    const list = EpicWpAgentMock.getCommands().filter((command) => command.name === 'ShowStatus')
 
     it('says that the agent is offline before anything else', () => {
-        expect(Agent.whyNamedCommandCannotRun('Initialize', null, { ...online(), online: false }, ME)).toBe('The agent is not running')
+        expect(Agent.whyNamedCommandCannotRun('ShowStatus', null, { ...online(), online: false }, ME)).toBe('The agent is not running')
     })
 
     it('says that the list is being read, or could not be read, or has no such command', () => {
-        expect(Agent.whyNamedCommandCannotRun('Initialize', null, online(), ME, true)).toBe('The command list of the agent is being read')
-        expect(Agent.whyNamedCommandCannotRun('Initialize', null, online(), ME)).toBe(Agent.TEXT.commandsUnknown)
-        expect(Agent.whyNamedCommandCannotRun('Disconnect', list, online(), ME)).toBe('The agent has no command Disconnect')
-        expect(Agent.whyNamedCommandCannotRun('Initialize', list, online(), ME)).toBeNull()
+        expect(Agent.whyNamedCommandCannotRun('ShowStatus', null, online(), ME, true)).toBe('The command list of the agent is being read')
+        expect(Agent.whyNamedCommandCannotRun('ShowStatus', null, online(), ME)).toBe(Agent.TEXT.commandsUnknown)
+        expect(Agent.whyNamedCommandCannotRun('Initialize', list, online(), EXPERT)).toBe('The agent has no command Initialize')
+        expect(Agent.whyNamedCommandCannotRun('ShowStatus', list, online(), EXPERT)).toBeNull()
+    })
+
+    it('Read now (ShowStatus) needs the role Expert since #464: a raw command', () => {
+        expect(Agent.whyNamedCommandCannotRun('ShowStatus', list, online(), ME)).toBe('Needs the role Expert')
     })
 
 })
@@ -347,10 +351,12 @@ describe('EpicWpMachineAgent.whySetupCannotRun', () => {
             .toBe('The setup is not known: the agent has not read the DB yet')
     })
 
-    it('the probe card needs the role Expert, before the other reasons', () => {
-        expect(Agent.whySetupCannotRun('probeCard', online({ setup, session: OTHERS }), ME)).toBe('Needs the role Expert')
+    it('the probe card needs the role User since #464, as the wafer: the same reasons in the same order', () => {
+        expect(Agent.SETUP_LEVELS).toEqual({ wafer: SvtUserRole.User, probeCard: SvtUserRole.User })
+        expect(Agent.whySetupCannotRun('probeCard', online({ setup }), ME)).toBeNull()
         expect(Agent.whySetupCannotRun('probeCard', online({ setup }), EXPERT)).toBeNull()
-        expect(Agent.whySetupCannotRun('probeCard', online({ setup }), null)).toBe('Needs the role Expert')
+        expect(Agent.whySetupCannotRun('probeCard', online({ setup, session: OTHERS }), ME)).toBe('Held by Mock Operator')
+        expect(Agent.whySetupCannotRun('probeCard', online({ setup }), null)).toBe('Needs the role User')
     })
 
 })

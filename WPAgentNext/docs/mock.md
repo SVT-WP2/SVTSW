@@ -28,7 +28,10 @@ agent and the prober, `src/modules/mock/`:
 - `GetCommands` gives the list that the real agent gives, from a copy of `wptool describe`
   (`src/modules/mock/data/wptool-describe.json`), built by `src/modules/commands/`, which the real agent feeds with the
   `describe` of its tool at run time ([#429](https://github.com/SVT-WP2/SVTSW/issues/429)), plus the mock's test
-  command `_Mock`.
+  command `_Mock`. As in the agent (#464), every raw command of the tool needs at least `Expert` (the seven commands
+  that `describe` gives `User` are `Expert` in the list), `RestartTool` is the one agent command, and `Initialize` and
+  `Disconnect` are not in the list: `ExecuteCommand` answers them `404 Unknown command: <name>`; a `User` connects and
+  disconnects with the functions `Connect` and `Disconnect`. `SetInstalledProbeCard` needs `User`.
 
 **It is not** the agent. It decides nothing about real machines, and it does not simulate what the plan leaves to the
 machine ([below](#what-it-does-not-simulate)).
@@ -117,8 +120,8 @@ with a message that names the entry. Use made-up names: the repository is public
 
 `SvtWpAgentNextMockMachine` (`src/modules/mock/`), after the tool's simulator (`WPTool/wptool/simulator.py`):
 
-- **Start:** not connected. After `Initialize`: x, y = 1000, −2000; the area `OffAxisCamera` (`currentWorkingArea`
-  `OffAxis`); the Z hint `In Default`; contact height 10000, separation gap 200, so z = 9800; no project (`""`); the die
+- **Start:** not connected. After `Connect` (the tool's `Initialize`): x, y = 1000, −2000; the area `OffAxisCamera`
+  (`currentWorkingArea` `OffAxis`); the Z hint `In Default`; contact height 10000, separation gap 200, so z = 9800; no project (`""`); the die
   (0, 0), index 46 of 180; PTPA off. The machine keeps its state while connections come and go (also across a crash of
   the tool), as a prober does.
 - **Facts:** every command that succeeds returns `facts` with the eleven keys of the state document; `Disconnect`,
@@ -140,22 +143,23 @@ with a message that names the entry. Use made-up names: the repository is public
 
 ## The test command `_Mock`
 
-`_Mock` is in the command list of the mock only (group `Testing`, level `User`, `changesMachine: false`). It needs a user
-and nothing else, so it works while a command runs; it sets neither `operation` nor `lastResult`. The real agent does not
+`_Mock` is in the command list of the mock only (group `Testing`, level `User`, `changesMachine: false`; a test command
+of the mock, not a raw command of the tool, so the floor `Expert` of #464 does not apply). It needs a user and nothing
+else, so it works while a command runs; it sets neither `operation` nor `lastResult`. The real agent does not
 know it: it answers `404 Unknown command: _Mock` ([#430](https://github.com/SVT-WP2/SVTSW/issues/430)), and nothing
 of the mock is in its bundle (`npm run lint` refuses an import of `modules/mock/` outside the mock). Its parameter
 `action`:
 
 | `action` | Other parameters | Does |
 |---|---|---|
-| `dropConnection` | | The machine is lost: `connection.connected` false with `The connection to the machine was lost`; `Initialize` answers `503 The machine at <address>:<port> is not reachable` until `restore`, and writes that text into `connection.lastError` (a warning about remote mode stays there, as with the agent). |
+| `dropConnection` | | The machine is lost: `connection.connected` false with `The connection to the machine was lost`; `Connect` answers `503 The machine at <address>:<port> is not reachable` until `restore`, and writes that text into `connection.lastError` (a warning about remote mode stays there, as with the agent). |
 | `toolCrash` | | The tool "ends": `tool.running` false with `lastExit` (`SIGKILL`), a command in flight gets `503 The tool ended during <command>: ...`, the connection is gone (`lastError`: the warning about remote mode when it was connected, which a later end does not replace until a new connection); after 3 s (times the speed) the tool runs again, `tool.restarts` + 1, not connected. |
-| `failNext` | `code` (400, 404, 409, 500 or 503; 500), `message` | The next tool command (also `Initialize` and `Disconnect`) fails with that code and message, after the checks of the tool. |
+| `failNext` | `code` (400, 404, 409, 500 or 503; 500), `message` | The next tool command (also the `Initialize` and `Disconnect` of the functions `Connect` and `Disconnect`) fails with that code and message, after the checks of the tool. |
 | `hangNext` | `seconds` (0 to 3600; 30) | The next tool command waits that long (not times the speed) before it runs: a command that runs, and the `202` path of the BFF (it waits 20 s). |
-| `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s: `seenAt` follows, and as in the agent only a change of `active` makes an event), and `Initialize` and every command that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |
-| `dbDown` | `on` (true) | `on`: `db.ok` false; the session and setup messages, `Initialize` and a user that the mock never checked answer `503 The DB agent does not answer: ...`; an alignment is not recorded (a warning); commands inside an open session keep running. `on: false`: back. |
-| `setAddress` | `address`, `port` | Changes the machine record: `connection.addressChanged` turns true while connected; the next `Initialize` uses it. An empty address makes `Initialize` answer `409 The record of <name> has no address`. |
-| `closeProject` | | SENTIO has no project open any more, as when a person closes it on its own screen (#462): a function that needs an open project gets `409 No project is open on the machine, ...` until `AlignLoadedWafer` (or the raw `OpenProject`) opens one. The copy of the facts shows it with the next read. |
+| `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s: `seenAt` follows, and as in the agent only a change of `active` makes an event), and `Connect` and every command or function that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |
+| `dbDown` | `on` (true) | `on`: `db.ok` false; the session and setup messages, `Connect` and a user that the mock never checked answer `503 The DB agent does not answer: ...`; an alignment is not recorded (a warning); commands inside an open session keep running. `on: false`: back. |
+| `setAddress` | `address`, `port` | Changes the machine record: `connection.addressChanged` turns true while connected; the next `Connect` uses it. An empty address makes `Connect` answer `409 The record of <name> has no address`. |
+| `closeProject` | | SENTIO has no project open any more, as when a person closes it on its own screen (#462): a function that needs an open project gets `409 No project is open on the machine, ...` until `AlignLoadedWafer` (or the raw `OpenProject` of an `Expert`) opens one. The copy of the facts shows it with the next read. |
 | `restore` | | Ends `dropConnection`, `oldAgent` and `dbDown`, and clears a pending `failNext` or `hangNext`. |
 
 For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCommand", "data": { "wpMachineName":
@@ -203,7 +207,7 @@ Kafka UI (or a script), with the header `svt_userId` of the user who is logged i
 
 1. `{ "type": "OpenSession", "data": { "wpMachineName": "CERN WP", "process": "Measurement 1" } }`: the reply has the
    session and its `id`; the page says "Your process Measurement 1 holds the machine" and offers Take over.
-2. `{ "type": "ExecuteCommand", "data": { "wpMachineName": "CERN WP", "command": "Initialize", "sessionId": <id> } }`
+2. `{ "type": "Connect", "data": { "wpMachineName": "CERN WP", "sessionId": <id> } }`
    runs; the same without `sessionId` (also from the page) gets `423 ... a request for that session carries its
    sessionId. To work by hand, take it over (TakeOverSession)`.
 3. Take over on the page (any role: it is the user's own session): a new manual session; the program's next request with

@@ -500,6 +500,9 @@ characters (`400`). The agent compares the name without case.
   takes longer than 20 s answers `202` with that `requestId`; its result arrives in `lastResult` of the state with the
   same `requestId` and its warnings. The body has `pending`, so the API client of the page can tell `200` and `202`
   apart without the status.
+- A raw command (`ExecuteCommand`) needs at least `Expert` (#464): the agent refuses it below its level (`403`), and
+  `Initialize` or `Disconnect` as any unknown command (`404 Unknown command: <name>`). Connecting is the function
+  `Connect` (below).
 - **The functions** (#463): one route per function of the agent (#462, `EPIC_WP_AGENT_FUNCTIONS` of `svt-ts-types`),
   `POST .../functions/<route>` (`EPIC_WP_AGENT_FUNCTION_ROUTES`), each sent as its own message type with the keys of the
   body that are the function's, `requestId` (of the body or a new UUID) and the user in `svt_userId`. No route carries a
@@ -624,7 +627,7 @@ would be a change of the guard, a ticket of its own.
 [#437](https://github.com/SVT-WP2/SVTSW/issues/437) and [#463](https://github.com/SVT-WP2/SVTSW/issues/463)), reached by
 the arrow "Details" of the card of a machine on `/wp-machines/list`, behind the same guard as the list. It shows the live
 state of the machine as its agent sees it, its session, the functions of the agent, every command of the agent with its
-form, the activity of this visit, and it records the loaded wafer and the installed probe card.
+form (for `Expert` and higher), the activity of this visit, and it records the loaded wafer and the installed probe card.
 
 | Piece | Where | What |
 |---|---|---|
@@ -724,8 +727,8 @@ table of the functions. The rules:
 - **Sent once**: a function (and a command) is on its way from the click to its answer, also while the page takes control
   first; meanwhile its button is busy (`facade.sendingFunctions()`, `facade.sending()` for the commands; the header's
   **Connect** and **Reconnect** while `Connect` is, **Disconnect** while `Disconnect` is), and a second request of the
-  same one is not sent. A function and a command of one name (`Disconnect`) are two; the activity marks an entry that
-  this page sent as a function. **Align** of the dialog sends once, also on a second click while it closes.
+  same one is not sent. A function and a command of one name are two (no command of the list has the name of a function
+  since #464); the activity marks an entry that this page sent as a function. **Align** of the dialog sends once, also on a second click while it closes.
 - **Align the wafer** opens `EpicWpMachineAlignDialogComponent`: it lists the WP projects of the machine
   (`fetchWpMachineProjects`) whose `waferTypeId` is that of the loaded wafer (`GET /api/wafers/:id` with
   `setup.wafer.id`) and whose `orientation` is `setup.wafer.orientation` (after trimming; no orientation fits nothing),
@@ -743,8 +746,18 @@ table of the functions. The rules:
 **The commands panel (#437) is built from the command list.** The page knows no single command: it shows what
 `GetCommands` lists, in its groups and its order, and decides from `requires`, `hints`, `level`, the state and the
 user's role; a new command of the tool appears with no change of the UI. Each row: the name, the summary, the marks
-(the level, "moves the chuck", "takes long"), why it cannot run (as text), the warnings of its hints, and **Run**. The
-rules are in `models/`:
+(the level, "moves the chuck", "takes long"), why it cannot run (as text), the warnings of its hints, and **Run**.
+
+**The panel is there for `Expert` and higher only** (#464): a raw command needs at least `Expert`. The level of a command
+of the tool is the higher of the tool's level and `Expert`; `RestartTool`, the one command of the agent, is `Developer`.
+The list has no `Initialize` and no `Disconnect`: the header sends the functions `Connect` and `Disconnect`. The page
+shows the panel through `'Expert' | epicHasRole`: a `User` sees the header, the session, the state, the functions, the
+setup and the activity, and no commands panel. An `Expert` sees every command; one of `Developer` is disabled with
+"Needs the role Developer". **Read now** of the state panel sends `ShowStatus`, a raw command: the page shows it to
+`Expert` and higher only (the input `showReadNow` of the state panel, `'Expert' | epicHasRole`), as the commands panel;
+a `User` reads the machine through the state that the agent sends.
+
+The rules of the panel are in `models/`:
 
 - **Hints** (`EpicWpMachineCommands.hintWarningsOf`) never disable: a key that is in `hints` of the command and in
   `hints` of the state is a warning next to **Run** (`separation`, `probingArea`, and a general text for a key the page
@@ -775,23 +788,27 @@ dialog service: a select of the wafers by serial number with a text filter (`GET
 (`GET /api/wp-probe-cards`), the orientation (`waferMapOrientation`, required with a wafer, optional for a probe card),
 **Record**, and **Record as unloaded** / **Record as removed**. It records only: the agent sends nothing to the
 machine. Like a command it takes control first; it is disabled with the reason (`EpicWpMachineAgent.whySetupCannotRun`)
-while another user holds the machine, a command runs, the setup is not known, or (the probe card) for a role below
-`Expert`. An error of the agent is shown in the dialog, which stays open. After a success the new setup comes with
+while another user holds the machine, a command runs, or the setup is not known. Both need the role `User`
+(`SETUP_LEVELS`, the agent's rule since #464). An error of the agent is shown in the dialog, which stays open. After a success the new setup comes with
 the stream, the dialog closes, and the facade dispatches `EpicWpMachinesActions.fetchAllRequestAction({ force: true })`
 so that the list page does not show the old wafer.
 
 **Mock mode.** The mock twins share one small agent per machine name: `CERN WP` starts free and not connected,
 `Prague WP` starts held by "Mock Operator" (a user of no mock log-in), connected, with a wafer and an alignment. Its
-commands (`EpicWpAgentMock.getCommands()`): one of each group and of each type of parameter, `InitProbing` (records an
-alignment for the loaded wafer), `MoveChuckRowColumn` (needs it; a new wafer resets it), `RunPTPA` and `InitProbing`
-(five seconds, with a progress), `_Wait` (answers `202` after 2 s and ends later), `Echo` (an `object` parameter and
-one of a type that the page does not know), `_CloseProject` (closes the project on the machine; level `Expert`, as
-every raw command should have), `RestartTool`; an event every 5 s. It checks the role, the session, a
-running command, the connection, `waferLoaded` and `aligned` with the texts of the agent's mock, and the parameters
-and the contact check with the tool's texts (`../WPAgentNext/docs/mock.md` is the reference, not this demo). It answers
-the nine functions (#463) by the table of the functions and the agent's rules and texts: the keys, the level, the
-session and the other checks, the read of the open project before a move (none is open after a connect until an
-alignment opens one; the mock-only command `_CloseProject` closes it again, as `_Mock closeProject` of the agent's mock),
+commands (`EpicWpAgentMock.getCommands()`): one of each group and of each type of parameter, `OpenProject` (opens a
+project), `InitProbing` (records an alignment for the loaded wafer), `MoveChuckRowColumn` (needs it; a new wafer resets
+it), `RunPTPA` and `InitProbing` (five seconds, with a progress), `_Wait` (answers `202` after 2 s and ends later), `Echo`
+(an `object` parameter and one of a type that the page does not know), `_CloseProject` (closes the project on the
+machine), `RestartTool`; an event every 5 s. The levels follow the agent's rule (#464): each command of the tool at least
+`Expert`, `RestartTool` `Developer`; the list has no `Initialize` and no `Disconnect`, and a raw one is
+`404 Unknown command: <name>`. It checks the role, the session, a running command, the connection (`Not connected to
+the machine: connect first (Connect)`), `waferLoaded` and `aligned` (`The loaded wafer is not aligned: align it first
+(AlignLoadedWafer)`) with the texts of the agent's mock, `SetInstalledProbeCard` with the role `User`, and the
+parameters and the contact check with the tool's texts (`../WPAgentNext/docs/mock.md` is the reference, not this demo).
+It answers the nine functions (#463) by the table of the functions and the agent's rules and texts: the keys, the level,
+the session and the other checks, the read of the open project before a move (none is open after a connect until an
+alignment or `OpenProject` opens one; the mock-only command `_CloseProject` closes it again, as `_Mock closeProject` of
+the agent's mock),
 the tool's check of the project for `MoveToDie` (a label is refused: the mock has no die maps), and `AlignLoadedWafer`
 with the WP projects of the mock projects client and the wafer type of the mock wafers client (a project corrected on the
 projects page counts at once): a project that does not fit is refused with the agent's text, a read that fails is the
@@ -806,5 +823,6 @@ and `svt_userId` (each function too), each status, the waits, the `202`, "online
 The page has Vitest specs only: the facade with fake clients and fake timers, the events client with a fake
 `EventSource`, the pure rules and texts (the hints, the form of each type of parameter, the activity, the setup, why each
 function cannot run in the agent's order, the projects of the alignment), the components in each state (the functions
-panel by role), the dialogs, and the mock twins. A whole state document for
+panel by role), the panels of the page by role (the commands panel for `Expert` and higher), the dialogs, and the mock
+twins. A whole state document for
 a spec is `EpicWpAgentMock.newState(change)` of `epic-ui/api/__mock__`.

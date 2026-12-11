@@ -81,7 +81,8 @@ function waferOf(item: Record<string, unknown>): SvtWpAgentNextFitWafer | null {
  * (`SvtWpAgentNextCommandPipeline.runPrepared`, the second way in): the tool command with what the agent takes from the DB
  * and from its state.
  *
- * - `Connect` and `Disconnect` are the code of the agent commands `Initialize` and `Disconnect`.
+ * - `Connect` and `Disconnect` send the tool's `Initialize` and `Disconnect` (the agent commands of the same names left
+ *   `ExecuteCommand` in #464; their code is this).
  * - The three moves away from the probes, `MoveChuckToProbingArea` and `Contact` send one tool command; the pipeline reads
  *   the open project before (decision 4).
  * - `AlignLoadedWafer { wpProjectId }`: with the slot held, the project and the loaded wafer from the DB agent, the fit

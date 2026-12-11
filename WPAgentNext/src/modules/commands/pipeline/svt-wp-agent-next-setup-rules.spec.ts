@@ -22,9 +22,10 @@ const ALIGN = 'ER2_example_align'
 const NO_WAFER = 'No wafer is recorded as loaded on WPSIM: record it first (SetLoadedWafer)'
 const NO_LOAD_RECORD = 'The loaded wafer of WPSIM has no load record: record it again (SetLoadedWafer)'
 const SETUP_UNKNOWN = 'The setup of WPSIM is not known: the DB agent does not answer'
-const NOT_ALIGNED = 'The loaded wafer is not aligned: run InitProbing first'
+const NOT_ALIGNED = 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)'
 const NOT_ALIGNED_AFTER_ALL = 'The wafer counts as not aligned: run the alignment again.'
-const NO_PROJECT_REPORTED = 'The alignment was not recorded: SENTIO did not report the open project. Run InitProbing.'
+const NO_PROJECT_REPORTED = 'The alignment was not recorded: SENTIO did not report the open project. Align the wafer again '
+    + '(AlignLoadedWafer).'
 
 /** The four commands of the table of `waferLoaded` (#429), with parameters that the tool takes. */
 const NEEDS_WAFER: [string, Record<string, unknown>][] = [
@@ -150,7 +151,7 @@ describe('the setup in the run of a command (#433: waferLoaded, aligned, the ori
             setSetup({ wafer: null, probeCard: null })
             harness.state.update({ connection: { ...harness.state.current.connection, connected: false } })
             expect(failure(await harness.send({ command: 'MoveChuckContact' })))
-                .toEqual({ status: 'Unavailable', code: 503, message: 'Not connected to the machine: run Initialize first' })
+                .toEqual({ status: 'Unavailable', code: 503, message: 'Not connected to the machine: connect first (Connect)' })
         })
 
     })

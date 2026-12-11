@@ -2,15 +2,17 @@
     <mat-card-content>
         <div class="d-flex justify-content-between align-items-center gap-3 mb-2">
             <h2 class="m-0">Machine</h2>
-            <span [matTooltip]="readNowDisabledReason() ?? ''">
-                <button mat-stroked-button
-                        data-test="read-now"
-                        [disabled]="!!readNowDisabledReason()"
-                        (click)="readNow.emit()">
-                    <epic-icon name="epic-refresh" matButtonIcon/>
-                    Read now
-                </button>
-            </span>
+            @if (showReadNow()) {
+                <span [matTooltip]="readNowDisabledReason() ?? ''">
+                    <button mat-stroked-button
+                            data-test="read-now"
+                            [disabled]="!!readNowDisabledReason()"
+                            (click)="readNow.emit()">
+                        <epic-icon name="epic-refresh" matButtonIcon/>
+                        Read now
+                    </button>
+                </span>
+            }
         </div>
 
         <div class="epic-font-body-sm epic-color-neutral-300 mb-2" data-test="facts-age">{{ factsAge() }}</div>

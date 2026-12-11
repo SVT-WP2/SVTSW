@@ -80,7 +80,7 @@ describe('EpicWpMachineAgent.whyFunctionCannotRun (#463)', () => {
         noOldAgent: 'An old WPAgent runs for this machine',
         connected: 'Not connected: press Connect',
         waferLoaded: 'No wafer is recorded as loaded',
-        aligned: 'The wafer is not aligned: run InitProbing',
+        aligned: 'The wafer is not aligned: align it first',
     }
 
     /** The causes that each function gives as its reason, in the order of the steps (the others pass to the next one). */

@@ -178,7 +178,8 @@ describe('the components of the page of a WP machine', () => {
         it('the last command of this visit, with its warnings', () => {
             const activity: EpicWpMachineAgent.Activity = {
                 requestId: 'r1',
-                command: 'Initialize',
+                command: 'Connect',
+                isFunction: true,
                 userId: 4,
                 sentHere: true,
                 startedAt: T0,
@@ -192,7 +193,7 @@ describe('the components of the page of a WP machine', () => {
             }
             const fixture = header({ agent: online(), lastActivity: activity })
             expect(text(fixture, 'last-activity'))
-                .toBe('Your last command: Initialize: Success: Initialized 192.0.2.10:35555 SENTIO may be left in remote mode')
+                .toBe('Your last command: Connect: Success: Initialized 192.0.2.10:35555 SENTIO may be left in remote mode')
         })
 
         it('sends connect, reconnect and disconnect', () => {
@@ -340,6 +341,12 @@ describe('the components of the page of a WP machine', () => {
             enabled.componentInstance.readNow.subscribe(readNow)
             button(enabled, 'read-now')?.click()
             expect(readNow).toHaveBeenCalledTimes(1)
+        })
+
+        it('Read now: not there when the page hides it (below Expert, #464)', () => {
+            const hidden = panel({ state: state(), showReadNow: false, readNowDisabledReason: null })
+            expect(button(hidden, 'read-now')).toBeNull()
+            expect(button(panel({ state: state() }), 'read-now')).not.toBeNull()
         })
 
     })

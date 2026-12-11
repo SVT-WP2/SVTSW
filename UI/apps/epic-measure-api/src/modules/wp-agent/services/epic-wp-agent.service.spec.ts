@@ -276,9 +276,9 @@ describe('EpicWpAgentService', () => {
         it('passes the requestId of the body on, and sends no params when the body has none', async () => {
             client.answer = replyOk(done)
 
-            await settle(() => service.executeCommand(MACHINE, { command: 'Initialize', requestId: 'fixed-id' }))
+            await settle(() => service.executeCommand(MACHINE, { command: 'ShowStatus', requestId: 'fixed-id' }))
 
-            expect(client.sent[0].data).toEqual({ wpMachineName: MACHINE, command: 'Initialize', requestId: 'fixed-id' })
+            expect(client.sent[0].data).toEqual({ wpMachineName: MACHINE, command: 'ShowStatus', requestId: 'fixed-id' })
         })
 
         it('answers pending with the requestId that it sent when no reply came within 20 s, and drops the pending request', async () => {
@@ -295,7 +295,7 @@ describe('EpicWpAgentService', () => {
         it('answers 503 at once and sends nothing while the agent is not online', async () => {
             vi.advanceTimersByTime(15_000)
 
-            const failure = await statusOf(() => service.executeCommand(MACHINE, { command: 'Initialize' }))
+            const failure = await statusOf(() => service.executeCommand(MACHINE, { command: 'ShowStatus' }))
 
             expect(failure).toEqual({
                 status: 503,

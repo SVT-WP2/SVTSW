@@ -1,12 +1,18 @@
 // @vitest-environment node
-import { EpicWpAgentCommand } from 'svt-ts-types'
+import { EpicWpAgentCommand, EpicWpAgentCommandLevel, SvtUserRole } from 'svt-ts-types'
 
 import { shapeOfCommand } from '../contract'
 import describeDocument from '../mock/data/wptool-describe.json'
 import { svtWpAgentNextMockCommandEntry } from '../mock/svt-wp-agent-next-mock-command'
 
 import { buildSvtWpAgentNextCommandList } from './svt-wp-agent-next-command-list'
-import { SVT_WP_AGENT_NEXT_GROUP_ORDER, svtWpAgentNextStateHints } from './svt-wp-agent-next-command-rules'
+import {
+    SVT_WP_AGENT_NEXT_GROUP_ORDER,
+    SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR,
+    SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS,
+    svtWpAgentNextRawCommandLevel,
+    svtWpAgentNextStateHints,
+} from './svt-wp-agent-next-command-rules'
 import { readSvtWpAgentNextToolDescribe, SvtWpAgentNextToolDescribe } from './svt-wp-agent-next-tool-describe.models'
 
 
@@ -33,40 +39,78 @@ describe('buildSvtWpAgentNextCommandList', () => {
         }
     })
 
-    it('leaves out Shutdown and the tool\'s Initialize and Disconnect, and adds the three commands of the agent', () => {
+    it('leaves out Shutdown, Initialize and Disconnect, and adds RestartTool, the one command of the agent (#464)', () => {
         expect(names).not.toContain('Shutdown')
-        expect(list.commands.filter(({ origin }) => origin === 'agent').map(({ name }) => name).sort()).toEqual(
-            ['Disconnect', 'Initialize', 'RestartTool'],
-        )
-        expect(names.filter((name) => name === 'Initialize')).toHaveLength(1)
-        expect(names.filter((name) => name === 'Disconnect')).toHaveLength(1)
-        expect(list.commands).toHaveLength(tool.commands.length - 3 + 3)
+        expect(names).not.toContain('Initialize')
+        expect(names).not.toContain('Disconnect')
+        expect(list.commands.filter(({ origin }) => origin === 'agent').map(({ name }) => name)).toEqual(['RestartTool'])
+        expect(list.commands).toHaveLength(tool.commands.length - 3 + 1)
     })
 
-    it('has the agent\'s Initialize with force only, Disconnect and RestartTool with no parameter, at their levels', () => {
-        expect(byName(list.commands, 'Initialize')).toMatchObject({
+    it('has the agent\'s RestartTool with no parameter, at the level Developer', () => {
+        expect(byName(list.commands, 'RestartTool')).toMatchObject({
             origin: 'agent',
             group: 'Connection',
-            level: 'User',
-            changesMachine: true,
-            needsConnection: false,
-            params: { force: { type: 'boolean', required: false, default: false } },
-            requires: ['user', 'role', 'session', 'toolRunning', 'idle', 'machineRecord', 'noOldAgent'],
-            hints: [],
-        })
-        expect(Object.keys(byName(list.commands, 'Initialize').params)).toEqual(['force'])
-        expect(byName(list.commands, 'Disconnect')).toMatchObject({
-            level: 'User',
-            changesMachine: true,
-            params: {},
-            requires: ['user', 'role', 'session', 'toolRunning', 'idle', 'noOldAgent'],
-        })
-        expect(byName(list.commands, 'RestartTool')).toMatchObject({
             level: 'Developer',
             changesMachine: false,
             params: {},
             requires: ['user', 'role'],
         })
+    })
+
+    it('gives every command of the tool at least the level Expert, the floor of a raw command (#464)', () => {
+        expect(SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR).toBe('Expert')
+        const toolCommands = list.commands.filter(({ origin }) => origin === 'tool')
+        expect(toolCommands.length).toBeGreaterThan(0)
+        for (const command of toolCommands) {
+            expect(['Expert', 'Developer']).toContain(command.level)
+        }
+        // The tool says User for these seven (`wptool describe`): Expert in the list.
+        const toolSaysUser = tool.commands
+            .filter(({ name, level }) => level === SvtUserRole.User && names.includes(name))
+            .map(({ name }) => name)
+            .sort()
+        expect(toolSaysUser).toEqual([
+            'InitProbing', 'MoveChuckContact', 'MoveChuckOffAxis', 'MoveChuckSafePosition', 'MoveChuckSeparation', 'OpenProject',
+            'ShowStatus',
+        ])
+        for (const name of toolSaysUser) {
+            expect(byName(list.commands, name).level).toBe('Expert')
+        }
+        // A command that needs more keeps it.
+        expect(byName(list.commands, 'MoveChuckWide').level).toBe('Expert')
+        expect(byName(list.commands, 'MoveChuckXY').level).toBe('Developer')
+        expect(byName(list.commands, 'AlignWafer').level).toBe('Developer')
+    })
+
+    it('takes the highest of the tool\'s level, the floor and the table of raised commands', () => {
+        expect(SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS).toEqual({})
+        expect(svtWpAgentNextRawCommandLevel('ShowStatus', SvtUserRole.User)).toBe('Expert')
+        expect(svtWpAgentNextRawCommandLevel('MoveChuckWide', SvtUserRole.Expert)).toBe('Expert')
+        expect(svtWpAgentNextRawCommandLevel('MoveChuckXY', SvtUserRole.Developer)).toBe('Developer')
+        // A later ticket raises a command by one line of the table: it is Developer then, whatever the tool says.
+        const raised = { MoveChuckContact: SvtUserRole.Developer } as const
+        expect(svtWpAgentNextRawCommandLevel('MoveChuckContact', SvtUserRole.User, raised)).toBe('Developer')
+        expect(svtWpAgentNextRawCommandLevel('MoveChuckSeparation', SvtUserRole.User, raised)).toBe('Expert')
+    })
+
+    it('builds the list with the table of raised commands: one line there raises a tool command in the list', () => {
+        // The table is empty today: a spec puts one line into it for a moment, as a later ticket would.
+        const table = SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS as Record<string, EpicWpAgentCommandLevel>
+        table['MoveChuckContact'] = SvtUserRole.Developer
+        try {
+            const raised = buildSvtWpAgentNextCommandList(tool, [svtWpAgentNextMockCommandEntry()]).commands
+            expect(byName(raised, 'MoveChuckContact').level).toBe('Developer')
+            expect(byName(raised, 'MoveChuckSeparation').level).toBe('Expert')
+            // The agent's command and the mock's test command are not raw commands of the tool: as they are.
+            expect(byName(raised, 'RestartTool').level).toBe('Developer')
+            expect(byName(raised, '_Mock').level).toBe('User')
+        }
+        finally {
+            delete table['MoveChuckContact']
+        }
+        expect(SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS).toEqual({})
+        expect(byName(buildSvtWpAgentNextCommandList(tool).commands, 'MoveChuckContact').level).toBe('Expert')
     })
 
     it('lists OpenProject and InitProbing without the two orientations, which the agent adds from the DB', () => {
@@ -174,17 +218,13 @@ describe('buildSvtWpAgentNextCommandList', () => {
             const inGroup = list.commands.filter((command) => command.group === group).map(({ name }) => name)
             expect(inGroup).toEqual([...inGroup].sort())
         }
-        expect(names.slice(0, 5)).toEqual(['Disconnect', 'Initialize', 'LocalMode', 'RestartTool', 'ShowStatus'])
+        expect(names.slice(0, 3)).toEqual(['LocalMode', 'RestartTool', 'ShowStatus'])
     })
 
-    it('has only the three agent commands and no version while describe has not worked', () => {
+    it('has only the agent\'s RestartTool and no version while describe has not worked', () => {
         expect(buildSvtWpAgentNextCommandList(null)).toEqual({
             toolVersion: null,
-            commands: [
-                expect.objectContaining({ name: 'Disconnect', origin: 'agent' }) as EpicWpAgentCommand,
-                expect.objectContaining({ name: 'Initialize', origin: 'agent' }) as EpicWpAgentCommand,
-                expect.objectContaining({ name: 'RestartTool', origin: 'agent' }) as EpicWpAgentCommand,
-            ],
+            commands: [expect.objectContaining({ name: 'RestartTool', origin: 'agent' }) as EpicWpAgentCommand],
         })
     })
 

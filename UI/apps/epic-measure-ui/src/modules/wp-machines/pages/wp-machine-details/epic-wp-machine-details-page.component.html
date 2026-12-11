@@ -42,6 +42,7 @@
                                                  [now]="facade.now()"
                                                  [wafer]="facade.wafer()"
                                                  [probeCard]="facade.probeCard()"
+                                                 [showReadNow]="'Expert' | epicHasRole"
                                                  [readNowDisabledReason]="readNowDisabledReason()"
                                                  [waferChangeDisabledReason]="waferChangeDisabledReason()"
                                                  [probeCardChangeDisabledReason]="probeCardChangeDisabledReason()"
@@ -55,13 +56,16 @@
                                                      [me]="facade.me()"
                                                      [sending]="facade.sendingFunctions()"
                                                      (run)="onRunFunction($event)"/>
-                    <epic-wp-machine-agent-commands [commands]="facade.commands()?.commands ?? null"
-                                                    [commandsLoading]="facade.commandsLoading()"
-                                                    [commandsError]="facade.commandsError()"
-                                                    [agent]="facade.agent()"
-                                                    [me]="facade.me()"
-                                                    [sending]="facade.sending()"
-                                                    (run)="onRun($event)"/>
+                    <!-- A raw command needs at least Expert (#464): a User gets no commands panel. -->
+                    @if ('Expert' | epicHasRole) {
+                        <epic-wp-machine-agent-commands [commands]="facade.commands()?.commands ?? null"
+                                                        [commandsLoading]="facade.commandsLoading()"
+                                                        [commandsError]="facade.commandsError()"
+                                                        [agent]="facade.agent()"
+                                                        [me]="facade.me()"
+                                                        [sending]="facade.sending()"
+                                                        (run)="onRun($event)"/>
+                    }
                 </div>
                 <div class="col-12 col-xl-5">
                     <epic-wp-machine-agent-activity class="epic-wp-machine-agent__sticky"

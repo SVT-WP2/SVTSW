@@ -397,7 +397,7 @@ describe('SvtWpAgentNextSessions', () => {
             expect(failure(await takeOver(USER))).toEqual({
                 status: 'Forbidden',
                 code: 403,
-                message: 'TakeOverSession needs the role Expert; user 13 has the role User',
+                message: 'TakeOverSession needs the role Expert; user 13 has the role User: ask a user with the role Expert or higher',
             })
             expect(harness.dbRequests(OPEN)).toHaveLength(1)
             expect(harness.slot.held).toBe(false)
@@ -410,7 +410,7 @@ describe('SvtWpAgentNextSessions', () => {
             const needsExpert = {
                 status: 'Forbidden',
                 code: 403,
-                message: 'TakeOverSession needs the role Expert; user 13 has the role User',
+                message: 'TakeOverSession needs the role Expert; user 13 has the role User: ask a user with the role Expert or higher',
             }
             sessionOf(await open(DEV))
             harness.connect()
@@ -674,7 +674,8 @@ describe('SvtWpAgentNextSessions', () => {
 
             expect((await command('ShowStatus', DEV)).status).toBe('Success')
             expect((await command('ShowStatus', DEV, 999)).status).toBe('Success')
-            expect((await command('ShowStatus', OTHER)).status).toBe('Success')
+            // Another user too (a raw command needs at least Expert: #464).
+            expect((await command('ShowStatus', EXPERT)).status).toBe('Success')
             // The form of sessionId is checked for every command.
             expect(failure(await command('ShowStatus', DEV, 0)).code).toBe(400)
         })
@@ -786,7 +787,7 @@ describe('SvtWpAgentNextSessions', () => {
             expect(failure(await taking)).toEqual({
                 status: 'Forbidden',
                 code: 403,
-                message: 'TakeOverSession needs the role Expert; user 13 has the role User',
+                message: 'TakeOverSession needs the role Expert; user 13 has the role User: ask a user with the role Expert or higher',
             })
             expect(harness.db.requests.filter(({ type }) => type === OPEN).map(({ data }) => data['takeOver'] ?? false))
                 .toEqual([false, false])

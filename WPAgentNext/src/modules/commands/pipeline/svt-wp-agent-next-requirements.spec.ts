@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { Logger } from '@nestjs/common'
-import { SvtUserRole, EpicWpAgentReplyStatus, EpicWpAgentRequirement } from 'svt-ts-types'
+import { EPIC_WP_AGENT_FUNCTIONS, SvtUserRole, EpicWpAgentReplyStatus, EpicWpAgentRequirement } from 'svt-ts-types'
 import { EpicKafkaReplyStatus } from 'svt-ts-types/kafka'
 
 import { buildSvtWpAgentNextCommandList, readSvtWpAgentNextToolDescribe, SVT_WP_AGENT_NEXT_MESSAGE_LEVELS } from '..'
@@ -16,7 +16,7 @@ import { svtWpAgentNextPipelineCommandList, SvtWpAgentNextPipelineHarness } from
 
 const { MACHINE } = SvtWpAgentNextPipelineHarness
 const R = EpicWpAgentRequirement
-const R_NOT_CONNECTED = 'Not connected to the machine: run Initialize first'
+const R_NOT_CONNECTED = 'Not connected to the machine: connect first (Connect)'
 
 function input(changes: Partial<SvtWpAgentNextCheckInput> = {}): SvtWpAgentNextCheckInput {
     return {
@@ -68,7 +68,7 @@ describe('SvtWpAgentNextRequirements', () => {
             expect(own().missing).toEqual([R.NoOldAgent])
         })
 
-        it('with the guard, every key of every requires list has a check: the tool commands, the agent commands, the messages', () => {
+        it('with the guard, every key of every requires list has a check: the commands, the functions, the messages', () => {
             const requirements = own()
             const heartbeats = {
                 topic: 'missing' as const,
@@ -80,11 +80,16 @@ describe('SvtWpAgentNextRequirements', () => {
             new SvtWpAgentNextOldAgentGuard(harness.configService, harness.state, requirements, harness.instance, heartbeats).onModuleInit()
             const list = buildSvtWpAgentNextCommandList(readSvtWpAgentNextToolDescribe(describe_))
             const messages = [[R.User, R.Role], [R.User, R.Role, R.Idle], [R.User, R.Role, R.Session, R.Idle]]
-            const keys = new Set([...list.commands.flatMap(({ requires }) => requires), ...messages.flat()])
+            const functions = EPIC_WP_AGENT_FUNCTIONS.flatMap(({ requires }) => requires)
+            const keys = new Set([...list.commands.flatMap(({ requires }) => requires), ...functions, ...messages.flat()])
 
             expect([...keys].filter((key) => !requirements.enforced.includes(key))).toEqual([])
             expect(requirements.missing).toEqual([])
-            expect(list.commands.length).toBeGreaterThan(30)
+            // The 32 commands of describe without the tool's three, with the agent's RestartTool (#464).
+            expect(list.commands).toHaveLength(30)
+            // `machineRecord` is the function Connect's since Initialize left the list (#464).
+            expect(list.commands.filter(({ requires }) => requires.includes(R.MachineRecord))).toEqual([])
+            expect(keys).toContain(R.MachineRecord)
         })
 
         it('never passes a key without a check: the request is an error of the agent (500), and the slot is free again', async () => {
@@ -217,36 +222,45 @@ describe('SvtWpAgentNextRequirements', () => {
                     else {
                         expect(result, `${role} for ${level}`).toEqual({
                             status: EpicWpAgentReplyStatus.Forbidden,
-                            message: `Something needs the role ${level}; user 12 has the role ${role}`,
+                            message: `Something needs the role ${level}; user 12 has the role ${role}: ask a user with the role ${level} `
+                                + 'or higher',
                         })
                     }
                 }
             }
         })
 
-        it('checks the level of each command of the list (User, Expert, Developer)', async () => {
+        it('checks the level of each command of the list: Expert or Developer, none for a User (#464)', async () => {
             const list = svtWpAgentNextPipelineCommandList(describe_).commands
             const levels = new Set(list.map(({ level }) => level))
-            expect([...levels].sort()).toEqual([SvtUserRole.Developer, SvtUserRole.Expert, SvtUserRole.User].sort())
-            harness.db.setUser(fakeUser({ role: SvtUserRole.User }))
-            for (const command of list) {
-                const checking = harness.requirements.check(input({ what: command.name, command, level: command.level }), [R.User, R.Role])
-                const refusal = {
-                    status: EpicWpAgentReplyStatus.Forbidden,
-                    message: `${command.name} needs the role ${command.level}; user 12 has the role User`,
+            expect([...levels].sort()).toEqual([SvtUserRole.Developer, SvtUserRole.Expert].sort())
+            for (const role of [SvtUserRole.User, SvtUserRole.Expert]) {
+                harness = new SvtWpAgentNextPipelineHarness(svtWpAgentNextPipelineCommandList(describe_))
+                harness.db.setUser(fakeUser({ role }))
+                for (const command of list) {
+                    const checking = harness.requirements.check(
+                        input({ what: command.name, command, level: command.level }),
+                        [R.User, R.Role],
+                    )
+                    const refusal = {
+                        status: EpicWpAgentReplyStatus.Forbidden,
+                        message: `${command.name} needs the role ${command.level}; user 12 has the role ${role}: ask a user with the role `
+                            + `${command.level} or higher`,
+                    }
+                    const passes = role === SvtUserRole.Expert && command.level === SvtUserRole.Expert
+                    expect(await outcome(checking), `${role}: ${command.name}`).toEqual(passes ? 'passed' : refusal)
                 }
-                expect(await outcome(checking), command.name).toEqual(command.level === SvtUserRole.User ? 'passed' : refusal)
             }
         })
 
-        it('has the levels of the plan for the other messages: SetInstalledProbeCard needs Expert; TakeOverSession User (#459)', () => {
+        it('has the levels of the other messages: SetInstalledProbeCard needs User (#464); TakeOverSession User (#459)', () => {
             // TakeOverSession needs Expert for the session of another user: its `levelOf` (the sessions service) decides.
             expect(SVT_WP_AGENT_NEXT_MESSAGE_LEVELS).toEqual({
                 OpenSession: SvtUserRole.User,
                 CloseSession: SvtUserRole.User,
                 TakeOverSession: SvtUserRole.User,
                 SetLoadedWafer: SvtUserRole.User,
-                SetInstalledProbeCard: SvtUserRole.Expert,
+                SetInstalledProbeCard: SvtUserRole.User,
             })
         })
 
@@ -262,7 +276,7 @@ describe('SvtWpAgentNextRequirements', () => {
             harness.holdSession(13, 89)
             await expect(checking()).resolves.toEqual({
                 status: EpicWpAgentReplyStatus.Forbidden,
-                message: 'TakeOverSession needs the role Expert; user 12 has the role User',
+                message: 'TakeOverSession needs the role Expert; user 12 has the role User: ask a user with the role Expert or higher',
             })
             harness.endSession()
             await expect(checking({ level: SvtUserRole.Admin })).resolves.toBe('passed')
@@ -482,7 +496,7 @@ describe('SvtWpAgentNextRequirements', () => {
     it('connected: 503 while the tool is not connected', async () => {
         await expect(outcome(harness.requirements.check(input(), [R.Connected]))).resolves.toEqual({
             status: EpicWpAgentReplyStatus.Unavailable,
-            message: 'Not connected to the machine: run Initialize first',
+            message: 'Not connected to the machine: connect first (Connect)',
         })
 
         harness.connect()
@@ -513,7 +527,7 @@ describe('SvtWpAgentNextRequirements', () => {
     it('frees the slot when a check after idle fails, so that the next request gets it', async () => {
         harness.db.setMachine(MACHINE, null)
 
-        await expect(outcome(harness.requirements.check(input({ what: 'Initialize' }), [R.Idle, R.MachineRecord])))
+        await expect(outcome(harness.requirements.check(input({ what: 'Connect' }), [R.Idle, R.MachineRecord])))
             .resolves.toMatchObject({ status: EpicWpAgentReplyStatus.NotFound })
 
         expect(harness.slot.held).toBe(false)

@@ -72,12 +72,22 @@ describe('SvtWpAgentNextMockAgent: the functions (#462)', () => {
             ok(await h.send('OpenSession', {}, USER))
             for (const rule of EPIC_WP_AGENT_FUNCTIONS.filter(({ level }) => level === SvtUserRole.Expert)) {
                 expect(failure(await fn(rule.name, keysOf(rule.name), USER)).message)
-                    .toBe(`${rule.name} needs the role Expert; user 4 has the role User`)
+                    .toBe(`${rule.name} needs the role Expert; user 4 has the role User: ask a user with the role Expert or higher`)
             }
             ok(await fn(Fn.Connect, {}, USER))
             // The machine of the mock starts with no project open.
             expect(failure(await fn(Fn.MoveChuckToSafePosition, {}, USER))).toEqual({ code: 409, message: NO_PROJECT })
-            ok(await h.command('OpenProject', USER, { projectName: 'MOCK_Fit_NotchW_ArrowW' }))
+            // A raw command needs an Expert (#464): the Expert opens the project in a session of their own.
+            expect(failure(await h.command('OpenProject', USER, { projectName: 'MOCK_Fit_NotchW_ArrowW' })))
+                .toEqual({
+                    code: 403,
+                    message: 'OpenProject needs the role Expert; user 4 has the role User: ask a user with the role Expert or higher',
+                })
+            ok(await h.send('CloseSession', {}, USER))
+            ok(await h.send('OpenSession', {}, EXPERT))
+            ok(await h.command('OpenProject', EXPERT, { projectName: 'MOCK_Fit_NotchW_ArrowW' }))
+            ok(await h.send('CloseSession', {}, EXPERT))
+            ok(await h.send('OpenSession', {}, USER))
             ok(await fn(Fn.MoveChuckToSafePosition, {}, USER))
             ok(await fn(Fn.MoveChuckToSeparation, {}, USER))
             ok(await fn(Fn.Disconnect, {}, USER))
@@ -87,12 +97,12 @@ describe('SvtWpAgentNextMockAgent: the functions (#462)', () => {
             expect(failure(await fn(Fn.Contact, {}, null)).message).toBe('Contact needs a user: send the header svt_userId')
             expect(failure(await fn(Fn.Contact)).message).toBe('Contact needs a session: take control first (OpenSession)')
             ok(await h.send('OpenSession', {}, EXPERT))
-            expect(failure(await fn(Fn.Contact)).message).toBe('Not connected to the machine: run Initialize first')
+            expect(failure(await fn(Fn.Contact)).message).toBe('Not connected to the machine: connect first (Connect)')
             ok(await fn(Fn.Connect))
             expect(failure(await fn(Fn.Contact)).message).toBe(`No wafer is recorded as loaded on ${SvtWpAgentNextMockHarness.MACHINE}: `
                 + 'record it first (SetLoadedWafer)')
             ok(await h.send('SetLoadedWafer', { waferId: 24, orientation: 'West' }, EXPERT))
-            expect(failure(await fn(Fn.Contact)).message).toBe('The loaded wafer is not aligned: run InitProbing first')
+            expect(failure(await fn(Fn.Contact)).message).toBe('The loaded wafer is not aligned: align it first (AlignLoadedWafer)')
             ok(await h.command('_Mock', EXPERT, { action: 'oldAgent' }))
             expect(failure(await fn(Fn.MoveChuckToSeparation)).message).toMatch(/^An old WPAgent listener runs for WPMOCK/)
             expect(failure(await fn(Fn.Disconnect)).message).toMatch(/^An old WPAgent listener runs for WPMOCK/)
@@ -112,17 +122,16 @@ describe('SvtWpAgentNextMockAgent: the functions (#462)', () => {
             })
         })
 
-        it('connects and disconnects as Initialize and Disconnect do', async () => {
+        it('connects to the address of the record and disconnects; the raw Initialize and Disconnect are unknown (#464)', async () => {
             ok(await h.send('OpenSession', {}, EXPERT))
             ok(await fn(Fn.Connect))
-            const byFunction = h.state.connection
+            expect(h.state.connection).toMatchObject({ connected: true, address: '192.0.2.10', port: 35555 })
+            expect(failure(await h.command('Initialize', EXPERT))).toEqual({ code: 404, message: 'Unknown command: Initialize' })
             ok(await fn(Fn.Disconnect))
-            const disconnected = h.state.connection
-            ok(await h.command('Initialize', EXPERT))
-            expect({ ...h.state.connection, since: null }).toEqual({ ...byFunction, since: null })
-            ok(await h.command('Disconnect', EXPERT))
-            expect(h.state.connection).toEqual(disconnected)
-            expect(failure(await fn(Fn.Connect, { force: 5 }))).toEqual(failure(await h.command('Initialize', EXPERT, { force: 5 })))
+            expect(h.state.connection).toMatchObject({ connected: false, address: null, port: null })
+            expect(failure(await h.command('Disconnect', EXPERT))).toEqual({ code: 404, message: 'Unknown command: Disconnect' })
+            expect(failure(await fn(Fn.Connect, { force: 5 })))
+                .toEqual({ code: 400, message: 'Invalid type for \'force\': expected boolean' })
         })
 
     })

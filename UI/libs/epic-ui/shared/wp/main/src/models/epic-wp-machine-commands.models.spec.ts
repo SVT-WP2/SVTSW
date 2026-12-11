@@ -16,6 +16,7 @@ import Commands = EpicWpMachineCommands
 
 const T0 = '2026-12-01T10:00:00.000Z'
 const DEVELOPER: SvtAuthUser = { id: 2, login: 'developer', name: 'Mock Developer', role: SvtUserRole.Developer }
+const EXPERT: SvtAuthUser = { id: 3, login: 'expert', name: 'Mock Expert', role: SvtUserRole.Expert }
 const USER: SvtAuthUser = { id: 4, login: 'user', name: 'Mock User', role: SvtUserRole.User }
 const CONNECTED = { connected: true, address: '192.0.2.10', port: 35555, since: T0, addressChanged: false, lastError: null }
 const COMMANDS = EpicWpAgentMock.getCommands()
@@ -105,22 +106,29 @@ describe('EpicWpMachineCommands', () => {
                 expect([row.command.name, row.disabledReason === 'Not connected: press Connect'])
                     .toEqual([row.command.name, needsConnection])
             }
-            const free = rows.filter((row) => ['ShowStatus', 'Initialize', 'Disconnect', 'RestartTool'].includes(row.command.name))
-            expect(free.map((row) => row.disabledReason)).toEqual([null, null, null, null])
+            const free = rows.filter((row) => ['ShowStatus', 'RestartTool', 'Echo'].includes(row.command.name))
+            expect(free.map((row) => row.disabledReason)).toEqual([null, null, null])
         })
 
-        it('a User: the Developer commands need the role Developer', () => {
-            const rows = Commands.groupRowsOf(COMMANDS, online({ connection: CONNECTED }), USER).flatMap((group) => group.rows)
+        it('an Expert: the Developer commands need the role Developer; the others do not', () => {
+            const rows = Commands.groupRowsOf(COMMANDS, online({ connection: CONNECTED }), EXPERT).flatMap((group) => group.rows)
             const developer = rows.filter((row) => row.command.level === SvtUserRole.Developer)
             expect(developer.length).toBeGreaterThan(0)
             expect(developer.map((row) => row.disabledReason)).toEqual(developer.map(() => 'Needs the role Developer'))
+            expect(rows.find((row) => row.command.name === 'MoveChuckSeparation')?.disabledReason).toBeNull()
+        })
+
+        it('a User: every command of the list needs Expert or Developer (#464; the page shows a User no panel)', () => {
+            const rows = Commands.groupRowsOf(COMMANDS, online({ connection: CONNECTED }), USER).flatMap((group) => group.rows)
+            expect(rows.map((row) => row.disabledReason)).toEqual(rows.map((row) => `Needs the role ${row.command.level}`))
+            expect(new Set(rows.map((row) => row.command.level))).toEqual(new Set([SvtUserRole.Expert, SvtUserRole.Developer]))
         })
 
         it('a move to a die before the alignment: "not aligned"', () => {
             const setup = { wafer: { id: 24, orientation: 'West', loadId: 700 }, probeCard: null }
             const rows = Commands.groupRowsOf(COMMANDS, online({ connection: CONNECTED, setup }), DEVELOPER).flatMap((group) => group.rows)
             expect(rows.find((row) => row.command.name === 'MoveChuckRowColumn')?.disabledReason)
-                .toBe('The wafer is not aligned: run InitProbing')
+                .toBe('The wafer is not aligned: align it first')
             expect(rows.find((row) => row.command.name === 'InitProbing')?.disabledReason).toBeNull()
         })
 

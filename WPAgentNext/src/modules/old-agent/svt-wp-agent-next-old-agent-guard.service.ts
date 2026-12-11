@@ -28,9 +28,10 @@ export type SvtWpAgentNextHeartbeatPort =
  * - **The state.** A heartbeat for this machine ({@link svtWpAgentNextIsHeartbeatOf}) sets `oldAgent.seenAt` (the time
  *   the agent got it) and `oldAgent.active`; `active` turns false 10 s after the last one. Only a change of `active`
  *   makes a state event (the state service does not count `seenAt` alone).
- * - **The check `noOldAgent`** (registered for `Initialize` and every command with `changesMachine: true` by the command
- *   list): a heartbeat in the last 10 s is 409; a broker without the topic of the heartbeats is met; a consumer that is
- *   not in its group, or has been for less than 6 s, is 503 ("cannot tell yet"); else met. It reads the state only.
+ * - **The check `noOldAgent`** (registered for every command with `changesMachine: true` by the command list, and for
+ *   the functions that change the machine by their table): a heartbeat in the last 10 s is 409; a broker without the
+ *   topic of the heartbeats is met; a consumer that is not in its group, or has been for less than 6 s, is 503 ("cannot
+ *   tell yet"); else met. It reads the state only.
  * - **The consumer of heartbeats** runs while the instance keeps its machine: it starts when the instance becomes active,
  *   and stops when it gives the machine up (standby, the stop, not active again within 30 s).
  *
@@ -91,7 +92,7 @@ export class SvtWpAgentNextOldAgentGuard implements OnModuleInit, OnApplicationS
         this.timer = setTimeout(() => this.silent(), SVT_WP_AGENT_NEXT_OLD_AGENT_ACTIVE_MS)
         this.timer.unref()
         if (!this.state.current.oldAgent.active) {
-            this.logger.warn(`An old WPAgent listener runs for ${this.machineName} (${String(heartbeat.waferAgentName)}): Initialize and `
+            this.logger.warn(`An old WPAgent listener runs for ${this.machineName} (${String(heartbeat.waferAgentName)}): Connect and `
                 + 'the commands that change the machine are refused until it stops')
         }
         this.state.update({ oldAgent: { active: true, seenAt: new Date().toISOString() } })

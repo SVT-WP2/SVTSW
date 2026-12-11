@@ -9,6 +9,7 @@ import { EpicWpAgentCommand } from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { createSvtWpAgentNextConfig, SvtWpAgentNextConfig } from '../../config'
+import { SvtWpAgentNextCommandPipeline } from '../commands/pipeline'
 import { shapeOfCommand } from '../contract'
 import { SvtWpAgentNextCommandsHandlers } from '../handlers/commands'
 import { SvtWpAgentNextStatePublisher } from '../state'
@@ -78,8 +79,8 @@ function byName(commands: EpicWpAgentCommand[], name: string): EpicWpAgentComman
     return command
 }
 
-/** The three commands of the agent, in the order of the list (one group, by name). */
-const AGENT_COMMANDS = ['Disconnect', 'Initialize', 'RestartTool']
+/** The command of the agent (#464: `Initialize` and `Disconnect` are the functions `Connect` and `Disconnect`). */
+const AGENT_COMMANDS = ['RestartTool']
 
 afterEach(() => {
     for (const key of Object.keys(process.env)) {
@@ -97,7 +98,7 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
     beforeAll(() => Logger.overrideLogger(false))
     afterAll(() => Logger.overrideLogger(['error', 'warn', 'log']))
 
-    it('has the three commands of the agent only, with toolVersion null, while describe has not worked', () => {
+    it('has the command of the agent only, with toolVersion null, while describe has not worked', () => {
         const { commands } = harness()
 
         expect(commands.everWorked).toBe(false)
@@ -122,15 +123,27 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
             }
         })
 
-        it('leaves out Shutdown and the tool\'s Initialize and Disconnect, and adds the three of the agent', () => {
+        it('leaves out Shutdown and the tool\'s Initialize and Disconnect, and adds the agent\'s RestartTool', () => {
             const names = list.commands.map(({ name }) => name)
             expect(names).not.toContain('Shutdown')
-            expect(list.commands.filter(({ origin }) => origin === 'agent').map(({ name }) => name).sort()).toEqual(
-                ['Disconnect', 'Initialize', 'RestartTool'],
-            )
-            expect(names.filter((name) => name === 'Initialize' || name === 'Disconnect')).toHaveLength(2)
-            // 15 in the fixture, without the three, with the three of the agent.
-            expect(list.commands).toHaveLength(15)
+            expect(names).not.toContain('Initialize')
+            expect(names).not.toContain('Disconnect')
+            expect(list.commands.filter(({ origin }) => origin === 'agent').map(({ name }) => name)).toEqual(['RestartTool'])
+            // 15 in the fixture, without the three, with the agent's one.
+            expect(list.commands).toHaveLength(13)
+        })
+
+        it('gives every command of the tool at least the level Expert (#464), a Developer command keeps Developer', () => {
+            const levels = Object.fromEntries(list.commands.map(({ name, level }) => [name, level]))
+            // The fake tool says User for these five.
+            for (const name of ['InitProbing', 'MoveChuckContact', 'MoveChuckSeparation', 'OpenProject', 'ShowStatus']) {
+                expect(levels[name]).toBe('Expert')
+            }
+            expect(levels['MoveChuckRowColumn']).toBe('Expert')
+            expect(levels['FlyToTheMoon']).toBe('Expert')
+            expect(levels['MoveChuckXY']).toBe('Developer')
+            expect(levels['_Echo']).toBe('Developer')
+            expect(levels['RestartTool']).toBe('Developer')
         })
 
         it('lists OpenProject and InitProbing without the two orientations', () => {
@@ -142,8 +155,6 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
 
         it('orders the commands by their groups, then by name; an unknown command is Other, a test command Testing', () => {
             expect(list.commands.map(({ name, group }) => `${group}: ${name}`)).toEqual([
-                'Connection: Disconnect',
-                'Connection: Initialize',
                 'Connection: LocalMode',
                 'Connection: RestartTool',
                 'Connection: ShowStatus',
@@ -179,7 +190,6 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
             )
             expect(of('GetChuckXY')).toEqual({ requires: ['user', 'role', 'toolRunning', 'idle', 'connected'], hints: [] })
             expect(of('ShowStatus')).toEqual({ requires: ['user', 'role', 'toolRunning', 'idle'], hints: [] })
-            expect(of('Initialize').requires).toEqual(['user', 'role', 'session', 'toolRunning', 'idle', 'machineRecord', 'noOldAgent'])
             expect(of('RestartTool')).toEqual({ requires: ['user', 'role'], hints: [] })
             expect(byName(list.commands, 'FlyToTheMoon')).toMatchObject({
                 origin: 'tool',
@@ -192,7 +202,9 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
         it('is the answer of GetCommands', async () => {
             const { commands } = harness()
             await commands.refresh()
-            const [definition] = new SvtWpAgentNextCommandsHandlers(commands).getHandlerDefinitions()
+            // GetCommands does not use the pipeline of ExecuteCommand.
+            const pipeline = {} as SvtWpAgentNextCommandPipeline
+            const [definition] = new SvtWpAgentNextCommandsHandlers(commands, pipeline).getHandlerDefinitions()
 
             expect(definition.type).toBe('GetCommands')
             expect(definition.replyType).toBe('GetCommandsReply')
@@ -208,7 +220,7 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
         await commands.refresh()
 
         expect(commands.commands().commands.map(({ name }) => name)).not.toContain('_Echo')
-        expect(commands.commands().commands).toHaveLength(13)
+        expect(commands.commands().commands).toHaveLength(11)
     })
 
     it('tries again at each tick while describe has never worked, and no more after', async () => {
@@ -243,7 +255,7 @@ describe('SvtWpAgentNextToolCommands', { timeout: 30_000 }, () => {
         await refresh.mock.results[0].value
 
         expect(commands.commands().toolVersion).toBe('9.9.9')
-        expect(commands.commands().commands).toHaveLength(13)
+        expect(commands.commands().commands).toHaveLength(11)
     })
 
     it('ends a describe that takes too long', async () => {

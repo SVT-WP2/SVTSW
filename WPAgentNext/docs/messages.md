@@ -34,8 +34,9 @@ filter: { ids: [id] } }`, **without** the header (the DB agent refuses a request
 not have, and the agent wants the answer "no such user"), and keeps each answer 30 s. No such user: 401. While the DB
 agent does not answer, a user read before counts as it was, however old; one never read is 503. It never logs a name or
 a login. **The roles** are `User` < `Expert` < `Developer` < `Admin` (`isSvtUserRoleAtLeast` of
-`Shared/svt-ts-types`): a command needs its `level` of the command list; `OpenSession`, `CloseSession` and
-`SetLoadedWafer` need `User`, `SetInstalledProbeCard` `Expert` (`SVT_WP_AGENT_NEXT_MESSAGE_LEVELS`); `TakeOverSession`
+`Shared/svt-ts-types`): a command needs its `level` of the command list, at least `Expert` for a raw command of the tool
+(#464, [§3](#3-getcommands)); `OpenSession`, `CloseSession`, `SetLoadedWafer` and `SetInstalledProbeCard` need `User`
+(`SVT_WP_AGENT_NEXT_MESSAGE_LEVELS`; `SetInstalledProbeCard` since #464, `Expert` before); `TakeOverSession`
 needs `User`, and `Expert` for the session of another user (#459, [§7](#7-the-sessions)); a function needs its `level`
 of the table of the functions (#462, [§9](#9-the-functions)).
 A request never carries a role. **The header is passed on**: the agent's writes to the DB agent for a user (the session
@@ -60,16 +61,26 @@ time (`src/modules/tool/`, `SvtWpAgentNextToolCommands`):
 - **When `describe` runs**: `<SVT_WP_AGENT_NEXT_TOOL_COMMAND> describe`, as a short process of its own (at most 10 s;
   it needs no machine), at the start of the agent, again after every later start of the tool, and at every tick of the
   state timer while it has never worked. One run at a time.
-- **Until it has worked once**: the three commands of the agent only, `toolVersion: null`. A later run that fails keeps
+- **Until it has worked once**: the agent's `RestartTool` only, `toolVersion: null`. A later run that fails keeps
   the last list (said once in the log).
-- **The entries**: the commands of `describe` without `Shutdown` and without the tool's `Initialize` and `Disconnect`;
+- **The entries**: the commands of `describe` without `Shutdown` and without the tool's `Initialize` and `Disconnect`
+  (the functions `Connect` and `Disconnect` send those, [§9](#9-the-functions));
   `OpenProject` and `InitProbing` without `waferOrientation` and `probeCardOrientation` (the agent adds them from the DB,
-  [§8](#8-the-setup-and-the-alignment)); plus the agent's `Initialize` (level `User`, one parameter `force`), `Disconnect` (level `User`) and
-  `RestartTool` (level `Developer`), `origin: "agent"`. Each with its `group`, `requires` and `hints`, by the tables of
-  `svt-wp-agent-next-command-rules.ts`; sorted by group (`Connection`, `Project and alignment`, `Chuck`, `Die`,
+  [§8](#8-the-setup-and-the-alignment)); plus the agent's one command, `RestartTool` (level `Developer`,
+  `origin: "agent"`). `Initialize` and `Disconnect` were agent commands until #464. Each with its `group`, `requires`
+  and `hints`, by the tables of `svt-wp-agent-next-command-rules.ts`; sorted by group (`Connection`, `Project and alignment`, `Chuck`, `Die`,
   `XY moves`, `Heights`, `Other`, `Testing`), then by name.
 - **The test commands of the tool** (their names start with `_`, group `Testing`) are in the list only when the agent
   runs with `SVT_WP_AGENT_NEXT_TOOL_TESTING=true`: the tool lists them only with `WPTOOL_TESTING=1`.
+- **The level of a raw command** (#464; the owner's decision of 2026-12-11): the `level` of a command of the tool is the
+  highest of the level that `describe` gives, the floor `SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR` (`Expert`), and its level
+  in `SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS` (`svtWpAgentNextRawCommandLevel`, `svt-wp-agent-next-command-rules.ts`). So a
+  raw command needs at least `Expert`: with the tool of today `ShowStatus`, `MoveChuckSeparation`, `MoveChuckOffAxis`,
+  `MoveChuckSafePosition`, `MoveChuckContact`, `OpenProject` and `InitProbing` go from `User` to `Expert`; a command that
+  needs `Developer` keeps it. A `User` moves the chuck away with the functions and watches with `GetState` and the
+  state events. The table `SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS` is empty: a later ticket raises a raw command to
+  `Developer` with one line there, when a function replaces it. The levels inside the tool (`wptool describe`) stay as
+  they are: they are for a person at the command line.
 
 ## 4. The state event
 
@@ -94,7 +105,7 @@ What the state holds today:
 | `session` | the open session (#432, [§7](#7-the-sessions)): what the DB says, from the last read that was answered or the agent's own last write; `userName` is the `name` of the owner, `null` while the agent cannot read it. `null` while the session of the last run is being closed |
 | `oldAgent` | the heartbeats of the old WPAgent for this machine (#431, [below](#6-executecommand), `noOldAgent`): `seenAt` the time the agent got the last one, `active` while it is less than 10 s old. Only a change of `active` makes an event |
 | `tool` | the tool process (#429): `running` once it sent `ready`, its `version` and `startedAt`, `restarts` (the starts after the first), `lastExit` `{ code, signal, at }` after it ended ([architecture](architecture.md#the-tool)) |
-| `connection` | from the `status` events of the tool (#429) and from `Initialize` and `Disconnect` (#430, [below](#6-executecommand)): `connected`, `since` when it turned true, `address` and `port` while connected (what the agent sent with `Initialize`; the simulator's tool reports `mock:0`), `addressChanged` (the record of the last read of the DB has another address, trimmed, or port than the connection), `lastError` (below). The agent sends no `Initialize` by itself |
+| `connection` | from the `status` events of the tool (#429) and from the functions `Connect` and `Disconnect` (the agent commands `Initialize` and `Disconnect` until #464; [§9](#9-the-functions)): `connected`, `since` when it turned true, `address` and `port` while connected (what the agent sent with the tool's `Initialize`; the simulator's tool reports `mock:0`), `addressChanged` (the record of the last read of the DB has another address, trimmed, or port than the connection), `lastError` (below). The agent sends no `Initialize` by itself |
 | `operation` | the command that runs (#430): set when every check passed, with the `progress` events of the tool; `null` when it ended |
 | `lastResult` | the last command of this run that passed its checks, and `RestartTool` (#430) |
 | `facts` | the copy of the machine facts (#430): the `data.facts` of a `Success` (`after` the command), or of a read of the agent's own (`after: ShowStatus`: after a failed command, during a session, when a session opens); a reply without facts keeps it |
@@ -111,15 +122,15 @@ every change, so every writer leaves them right.
 | a `status` event says not connected, and it did not follow the reply of `Disconnect` | `The connection to the machine was lost` |
 | the tool ended while connected, not by a clean end with exit code 0 (a crash, a kill, a signal) | `The tool ended while connected (<exit>): SENTIO may be left in remote mode. Connect again, or give it back on its own screen.` |
 | the tool ended otherwise (also at the stop of the agent: `exit code 0`) | `The tool ended (<exit>)` |
-| a failed `Initialize` while not connected (#430) | its message, for example `The machine at 192.0.2.10:35555 is not reachable` |
+| a failed `Connect` while not connected (#430, #464) | its message, for example `The machine at 192.0.2.10:35555 is not reachable` |
 | a read of the agent's own has no reply after 30 s, while connected (#430) | `The machine does not answer since <time>`; when the reply comes, the text that it replaced is back |
 | the tool did not start (no process, no `ready` within 30 s, an end before it) | `The tool did not start: <reason>`, the reason one of `the program <program> was not found: check SVT_WP_AGENT_NEXT_TOOL_COMMAND` (also `may not be run (no permission)`, `cannot be run (<why>)`), `it sent no ready event within 30 s`, `it ended before it was ready (<exit>): its lines in the log of the agent ([wptool]) say why` |
 
 `<exit>` is `exit code <n>` or `signal <name>`; `Disconnect` keeps the `lastError` that was there. **The warning that
 SENTIO may be left in remote mode stays until a new connection**: a later end of the tool, a start that fails, or a
-failed `Initialize` (#430) does not replace it (the owner's answers of 2026-11-30, on #447 and, for `Initialize`,
-on #448). Their texts go to the log, and `tool.running`, `tool.lastExit`, `tool.restarts` and the reply of
-`Initialize` show them. The mock agent does the same.
+failed `Connect` (#430; `Initialize` until #464) does not replace it (the owner's answers of 2026-11-30, on #447 and,
+for `Initialize`, on #448). Their texts go to the log, and `tool.running`, `tool.lastExit`, `tool.restarts` and the
+reply of `Connect` show them. The mock agent does the same.
 
 ## 5. The read of the machine's data
 
@@ -140,7 +151,7 @@ answered, answered after it was sent) puts only `db` and `machine` into the stat
 older than the write (#432, #433).
 `db.checkedAt` is the time of the last attempt. The agent also keeps whether the DB agent ever answered since the start
 (`dbEverRead`): later tickets answer "not read yet" (503) apart from "no record" (404). A changed `hostName` shows in the
-next state, with no restart; the address is kept nowhere else. The check `machineRecord` of `Initialize` (#430) reads
+next state, with no restart; the address is kept nowhere else. The check `machineRecord` of `Connect` (#430, #464) reads
 once more, at that moment, whether the instance is active or not ([below](#6-executecommand)).
 
 ## 6. ExecuteCommand
@@ -160,15 +171,14 @@ the agent's own for `RestartTool`), `warnings` a list of texts, empty when there
 | `sessionId` is given and is not a JSON integer from 1 to 2147483647 (`null` counts as none; `"1"`, `1.5`, `0` do not fit; #459) | 400 `sessionId must be a positive integer: the id of the session that OpenSession gave` |
 | `requestId` is given and is not 1 to 64 characters of `A-Z a-z 0-9 . _ -` | 400 `requestId must be 1 to 64 characters, each one of A-Z, a-z, 0-9, ".", "_" or "-" (a UUID fits)` |
 | `requestId` was taken in the last 10 minutes (at most 1000 kept; taken once it passed the rows above, also when the request was refused later) | 409 `The request <id> was taken before` |
-| the name is not in the command list (also `Shutdown`, `_Mock`, a command of the old agent) | 404 `Unknown command: <name>`; never passed to the tool |
-| the command list of the tool is not known yet (`describe` never worked) and the name is not an agent command | 503 `The command list of the tool is not known yet` |
+| the name is not in the command list (also `Shutdown`, `_Mock`, a command of the old agent, and `Initialize` and `Disconnect`: the functions `Connect` and `Disconnect` since #464) | 404 `Unknown command: <name>`; never passed to the tool |
+| the command list of the tool is not known yet (`describe` never worked) and the name is neither `RestartTool` nor one that the list always leaves out (`Shutdown`, `Initialize`, `Disconnect`) | 503 `The command list of the tool is not known yet` |
 | `params` of `OpenProject` or `InitProbing` has `waferOrientation` or `probeCardOrientation` (also `null`): the agent adds them (#433, [§8](#8-the-setup-and-the-alignment)) | 400 `<parameter> comes from the machine record: do not send it` |
 
 Without `requestId` the agent makes one (a UUID). The agent does not check the parameters of a tool command: the tool
-does, and its 400 comes back. The agent commands take only their own parameters, checked after the requirement checks
-with the tool's texts: `Initialize` takes `force` (a boolean, or `true`/`false`, `1`/`0`, `yes`/`no` as text, as the
-tool takes it; false when absent), `Disconnect` and `RestartTool` none: `400 Unknown parameter '<name>' for <command>`,
-`400 Invalid type for 'force': expected boolean`. `user` and `waferAgentName` are ignored, as the tool ignores them.
+does, and its 400 comes back. `RestartTool` takes no parameter, checked after the requirement checks with the tool's
+text: `400 Unknown parameter '<name>' for RestartTool`. `user` and `waferAgentName` are ignored, as the tool ignores
+them.
 
 **The requirement checks**: the `requires` of the command, in their order; the first that fails is the reply. A check
 that needs no `await` runs at once, so nothing changes between `session`, `toolRunning` and `idle`.
@@ -176,15 +186,15 @@ that needs no `await` runs at once, so nothing changes between `session`, `toolR
 | Key | Fails with |
 |---|---|
 | `user` | 401 `ExecuteCommand needs a user: send the header svt_userId` (no header; the session messages say their own type); 401 `The header svt_userId must be a positive integer` (not a positive integer in plain decimal form up to 2147483647, `^[1-9][0-9]{0,9}$`: an empty value, `0`, `-1`, `1.5`, `01`, `abc`); 401 `Unknown user: <id>` (the DB agent has no such user); 503 `The DB agent does not answer: the user <id> cannot be checked` (no reply, for a user that was never read; one read before counts as it was) |
-| `role` (#432) | 403 `User <id> is switched off` (`isActive` false, whatever the role); 403 `<what> needs the role <level>; user <id> has the role <role>` (`<what>` the command or the message type, `<level>` its level) |
+| `role` (#432) | 403 `User <id> is switched off` (`isActive` false, whatever the role); 403 `<what> needs the role <level>; user <id> has the role <role>: ask a user with the role <level> or higher` (`<what>` the command or the message type, `<level>` its level; the next step since the review of #464) |
 | `session` (#432, #459) | It reads nothing: the session of the state and the `sessionId` of the request, by the table of [§7](#7-the-sessions). 423 `<what> needs a session: take control first (OpenSession)` (none is open); 423 `The machine is held by <name> (<process>) since <time>` (another user's: `<name>` the owner's name, or `user <id>` while the agent cannot read it, `<time>` its `openedAt`); 423 `Session <id> is not the open session: the machine is held by <name> (<process>) since <time>` (the sender's own session, another id); 423 `The machine is held by <name> (<process>) since <time>: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)` (the sender's exclusive session, no id). After a take-over, the old owner's next command gets the second text when another user took over; when the same user took over, a request with the old id gets the third, and a manual request in the new exclusive session the fourth |
 | `toolRunning` | 503 `The tool is not running`; after an end of the tool `The tool is not running (it ended: <exit> at <time>): wait until it runs again` |
 | `idle` | 409 `<what> is running since <time>: wait for it to end`. It takes the operation slot in the same step; a check after it that fails frees it |
-| `machineRecord` (`Initialize`) | a read of the DB now (`GetWpMachineOperatingData`), not the copy of the state; its answer changes the state as the periodic read does. 404 `The DB has no WP machine named <name>`; 503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another status); 409 `The record of <name> has no address` (`hostName` empty after trimming, or a port that is not 1 to 65535) |
-| `noOldAgent` (`Initialize`, and every command with `changesMachine`; #431) | It sends nothing: it reads the state and what the consumer of heartbeats knows, in this order: 409 `An old WPAgent listener runs for <name> (heartbeat <n> s ago): stop it first` (`oldAgent.active`: a heartbeat for this machine in the last 10 s); met when the broker has no topic `svt.wp-agent.heartbeat`; 503 `The agent cannot tell yet whether an old WPAgent runs: try again in <n> s` while the consumer of heartbeats has been in its group for less than 6 s, or is not in it (`<n>` is the rest of the 6 s, or 6); else met. Which heartbeat is for this machine, and the consumer: [architecture](architecture.md#the-old-wpagent) |
-| `connected` | 503 `Not connected to the machine: run Initialize first` |
+| `machineRecord` (no command since #464; the function `Connect`, [§9](#9-the-functions)) | a read of the DB now (`GetWpMachineOperatingData`), not the copy of the state; its answer changes the state as the periodic read does. 404 `The DB has no WP machine named <name>`; 503 `The DB agent does not answer: <reason>` (no reply); 503 `The DB agent answered <status>: <message>` (another status); 409 `The record of <name> has no address` (`hostName` empty after trimming, or a port that is not 1 to 65535) |
+| `noOldAgent` (every command with `changesMachine`, and the functions; #431) | It sends nothing: it reads the state and what the consumer of heartbeats knows, in this order: 409 `An old WPAgent listener runs for <name> (heartbeat <n> s ago): stop it first` (`oldAgent.active`: a heartbeat for this machine in the last 10 s); met when the broker has no topic `svt.wp-agent.heartbeat`; 503 `The agent cannot tell yet whether an old WPAgent runs: try again in <n> s` while the consumer of heartbeats has been in its group for less than 6 s, or is not in it (`<n>` is the rest of the 6 s, or 6); else met. Which heartbeat is for this machine, and the consumer: [architecture](architecture.md#the-old-wpagent) |
+| `connected` | 503 `Not connected to the machine: connect first (Connect)` (#464: the text names the function) |
 | `waferLoaded` (`InitProbing`, `AlignWafer`, `MoveChuckRowColumn`, `MoveChuckContact`; #433) | It reads the `setup` of the state: 503 `The setup of <name> is not known: the DB agent does not answer` (`setup` null: the DB was never read); 409 `No wafer is recorded as loaded on <name>: record it first (SetLoadedWafer)`; 409 `The loaded wafer of <name> has no load record: record it again (SetLoadedWafer)` (`setup.wafer.loadId` null: a wafer put on the record by hand or by old data; an alignment cannot be recorded for it) |
-| `aligned` (`MoveChuckRowColumn`; #433) | 409 `The loaded wafer is not aligned: run InitProbing first` (`alignment` of the state null: no alignment recorded for the current load) |
+| `aligned` (`MoveChuckRowColumn`; #433) | 409 `The loaded wafer is not aligned: align it first (AlignLoadedWafer)` (`alignment` of the state null: no alignment recorded for the current load; #464: the text names the function) |
 
 So for one command the order is 401 before 403 before 423 before 503 (`toolRunning`) before 409 (`idle`). Which commands
 need `waferLoaded` and `aligned` is one table, `svt-wp-agent-next-command-rules.ts` (`SVT_WP_AGENT_NEXT_NEEDS_WAFER`,
@@ -214,22 +224,14 @@ agent says so at its start, as an error in its log.
    400 or 404 nothing ran: no read.
 
 Nothing is retried. A second command while one runs gets the 409 of `idle`; it is not queued. When the tool ends during
-the command: 503 `The tool ended during <command>: the machine may have carried it out. Read the state (ShowStatus)
+the command: 503 `The tool ended during <command>: the machine may have carried it out. Read the state (GetState)
 before you send it again.` (the slot is free, and the tool is started again by #429's schedule); when `RestartTool` ended
 it: 503 `The tool was restarted during <command>: ...` with the same end. An error that the agent did not expect is 500
 `Unexpected error while processing ExecuteCommand`, with `lastResult`.
 
-**The agent commands:**
+**The agent command** (one since #464: `Initialize` and `Disconnect` are the functions `Connect` and `Disconnect`,
+[§9](#9-the-functions), which keep their code):
 
-- **`Initialize { force }`** (`requires`: user, role, session, toolRunning, idle, machineRecord, noOldAgent): sends the
-  tool `Initialize { address, port, force }` with the `hostName` (trimmed) and `connectionPort` of the record that
-  `machineRecord` read now. After a `Success`: `connection` is `{ connected: true, address, port }` as sent (also on the
-  simulator, whose tool reports `mock:0`; `data.machine` of the reply is only logged when it differs), `since` now (kept
-  when the tool was connected to the same address and port and `force` is false: nothing changed), `addressChanged`
-  false, `lastError` null; the facts of the reply become the copy. The `status` event of the tool comes after the reply:
-  the state does not wait for it. After an `Error` while not connected: `lastError` is its message, except that a warning
-  that SENTIO may be left in remote mode stays.
-- **`Disconnect`**: sends the tool `Disconnect`. After a `Success`: not connected, `lastError` as it was. No facts.
 - **`RestartTool`** (`requires`: user, role): no slot, no `operation`. It ends the tool from the `SIGTERM` step of #429's
   stop on (`terminate()`: no wait for a command to end; on Windows `taskkill /T /F`), starts it again at once, and
   answers after the new `ready`: `{ result: { message: 'The tool was restarted', toolVersion }, warnings }`, `warnings`
@@ -266,8 +268,8 @@ consumer of requests leaves), and when it is not active again within 30 s of los
 requests that is back within 30 s keeps the connection** (a crash that kafkajs starts again, for example after a
 restart of the broker): the session and the connection go on, and so do the commands once it is active again (the
 owner's decision of 2026-12-01, on #448). The tool takes one request at a time: the `Disconnect` goes after the command
-in flight. A command that is in the tool then and connects after it (an `Initialize`) is followed by `Disconnect` at its
-end. One `Disconnect` at a time; none once the stop of the tool began (its `Shutdown`, or the end of its input after the
+in flight. A request that is in the tool then and connects after it (the `Initialize` of a `Connect`) is followed by
+`Disconnect` at its end. One `Disconnect` at a time; none once the stop of the tool began (its `Shutdown`, or the end of its input after the
 command in flight, gives the machine back).
 
 ## 7. The sessions
@@ -338,7 +340,7 @@ old owner ends first):
 | no open session | as `OpenSession` |
 | the sender's manual session, and `process` is `Manual` | reply `{ session }`, nothing is written |
 | the sender's session in any other case | a take-over, as below: a new session with a new id (the person takes the machine from their own program; the program's next request with the old id gets 423) |
-| another user's session (role `Expert` or higher; else 403 `TakeOverSession needs the role Expert; user <id> has the role <role>`) | `OpenWpAgentSession { wpMachineId, process, takeOver: true }` with the sender's header: the DB closes the old one (`TakenOver`, `closedByUserId` the sender) and opens the new one in one step; reply `{ session }`, the new one |
+| another user's session (role `Expert` or higher; else 403 `TakeOverSession needs the role Expert; user <id> has the role <role>: ask a user with the role Expert or higher`) | `OpenWpAgentSession { wpMachineId, process, takeOver: true }` with the sender's header: the DB closes the old one (`TakenOver`, `closedByUserId` the sender) and opens the new one in one step; reply `{ session }`, the new one |
 
 When the DB agent refuses the open and the second look finds the session of another user, the role `Expert` is checked
 again before anything is written (403 as above).
@@ -471,7 +473,7 @@ wpMachineId, sessionId, projectName, alignmentProject, alignDieCol, alignDieRow 
   parameters `align_die_col`, `align_die_row`) and `facts.projectName` of its reply. After the `FindHome`,
   `alignmentProject` is the remembered name and `projectName` is `facts.projectName` of the `FindHome` reply. When one of
   the two is null or empty, nothing is sent, and the reply gets the warning `The alignment was not recorded: SENTIO did
-  not report the open project. Run InitProbing.` The agent forgets the `AlignWafer` when the load changes (a
+  not report the open project. Align the wafer again (AlignLoadedWafer).` (#464: the text names the function). The agent forgets the `AlignWafer` when the load changes (a
   `SetLoadedWafer`, or another load id in the state at the `FindHome`), when an `AlignWafer` fails (an `Error` of the tool,
   or the end of the tool during it), after an `InitProbing` whatever its outcome (it aligns again with its own die and
   project, so a `FindHome` after it must not record those of the older `AlignWafer`), and when it restarts. Without it,
@@ -503,7 +505,8 @@ machine.
 Requests in the terms of the work (#462): "connect", "move the chuck away", "align the loaded wafer". Each is its own
 message type, also when it is one command of the tool. The caller gives only what a person must decide; the agent takes
 the rest from the DB and from its state, checks it, and sends the tool the right command with the right data.
-`ExecuteCommand` stays for raw commands. The code is `src/modules/functions/` and its handlers `handlers/functions/`;
+`ExecuteCommand` stays for raw commands, for an `Expert` and a `Developer` (#464, [§3](#3-getcommands)): what a `User`
+does is a function. The code is `src/modules/functions/` and its handlers `handlers/functions/`;
 the run is the pipeline of the commands, by its second way in
 ([architecture](architecture.md#the-run-of-a-command)). The mock agent answers the functions by the same table and
 the same rules ([mock.md](mock.md)).
@@ -528,8 +531,8 @@ hand; an `Expert` also aligns the wafer and moves the chuck on it. `user` and `r
 
 Hints: `separation` on `MoveChuckToOffAxis`, `MoveChuckToSafePosition`, `MoveChuckToProbingArea` and `MoveToDie` (the
 tool's separation check); `probingArea` on `Contact`; `openProject` on every function with an open project. `Disconnect`
-has `noOldAgent` as the agent command `Disconnect` has (A16), one implementation for both (#462 left it out of its
-table; [progress.md](poc/progress.md)). `Contact` needs the alignment; the raw `MoveChuckContact` only a recorded
+has `noOldAgent` (A16: it changes the machine), as the agent command `Disconnect` had it until #464 (#462 left it out of
+its table; [progress.md](poc/progress.md)). `Contact` needs the alignment; the raw `MoveChuckContact` only a recorded
 wafer.
 
 **The frame.** `data` has `wpMachineName`, optionally `requestId` and `sessionId`, and the keys of the function. In
@@ -550,8 +553,19 @@ The reply is `<Function>Reply` with `{ requestId, result, warnings }`: `result` 
 **The run** is that of a command of `ExecuteCommand` ([§6](#6-executecommand)): `operation` and `lastResult` with the
 name of the function as `command`, the wait for a read of the agent's own, the `progress` events, the facts of the reply
 (`after` the function), the read after a 409, 500 or 503 (every function but `Connect` and `Disconnect`), the record of
-an alignment, nothing while the instance is not active. `Connect` and `Disconnect` change `connection` exactly as
-`Initialize` and `Disconnect` do: one implementation.
+an alignment, nothing while the instance is not active.
+
+**`Connect` and `Disconnect`** are the only way to connect and to give the machine back since #464 (the agent commands
+`Initialize` and `Disconnect` of `ExecuteCommand` had this code; they are unknown commands now, 404):
+
+- **`Connect { force? }`**: sends the tool `Initialize { address, port, force }` with the `hostName` (trimmed) and
+  `connectionPort` of the record that `machineRecord` read now. After a `Success`: `connection` is `{ connected: true,
+  address, port }` as sent (also on the simulator, whose tool reports `mock:0`; `data.machine` of the reply is only
+  logged when it differs), `since` now (kept when the tool was connected to the same address and port and `force` is
+  false: nothing changed), `addressChanged` false, `lastError` null; the facts of the reply become the copy. The
+  `status` event of the tool comes after the reply: the state does not wait for it. After an `Error` while not
+  connected: `lastError` is its message, except that a warning that SENTIO may be left in remote mode stays.
+- **`Disconnect`**: sends the tool `Disconnect`. After a `Success`: not connected, `lastError` as it was. No facts.
 
 **The open project** (the owner's decision 4: no chuck move without an open project, because the project holds the
 heights of the chuck). A function with "any" or "alignment" moves nothing unless SENTIO has a project open at that
@@ -612,7 +626,7 @@ refuses (409) when SENTIO has another project open.
   machine on another broker (the production broker, seen from the dev stack or from a laptop) is not seen: that stays a
   rule for people (#434, #438).
 - For the first 6 s after its consumer of heartbeats joined its group (the first activation, a crash of that consumer,
-  a return after more than 30 s without the partition), `Initialize` and the commands that change the machine get the
+  a return after more than 30 s without the partition), `Connect` and the commands that change the machine get the
   503 of `noOldAgent` on a broker that has the topic of the heartbeats.
 - The correlation ids that the agent took live in the memory of its run: a second copy of a request (a sender's
   producer that sent again) that reaches the topic only after a restart of the agent, or after the partition went to

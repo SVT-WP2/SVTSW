@@ -1,4 +1,4 @@
-import { SvtUserRole, EpicWpAgentCommand, EpicWpAgentCommandParam } from 'svt-ts-types'
+import { SvtUserRole, EpicWpAgentCommand } from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import {
@@ -8,6 +8,7 @@ import {
     SvtWpAgentNextAgentCommand,
     svtWpAgentNextGroupOf,
     svtWpAgentNextHintsOf,
+    svtWpAgentNextRawCommandLevel,
     svtWpAgentNextRequiresOf,
 } from './svt-wp-agent-next-command-rules'
 import { SvtWpAgentNextToolCommand, SvtWpAgentNextToolDescribe } from './svt-wp-agent-next-tool-describe.models'
@@ -16,31 +17,13 @@ import { SvtWpAgentNextToolCommand, SvtWpAgentNextToolDescribe } from './svt-wp-
 /** The answer of `GetCommands`: the version of the tool whose `describe` made the list, and the list. */
 export type SvtWpAgentNextCommandList = SvtWpAgentNextKafka.GetCommandsReplyMessageData
 
-/** The one parameter of the agent's `Initialize`: the address comes from the DB (A3). */
-const FORCE_PARAM: EpicWpAgentCommandParam = {
-    type: 'boolean',
-    required: false,
-    default: false,
-    description: 'connect again also when connected (a restarted machine)',
-}
-
 type AgentCommandSpec = Pick<EpicWpAgentCommand, 'name' | 'summary' | 'level' | 'changesMachine' | 'params'>
 
+/**
+ * The commands of the agent: `RestartTool` only. `Initialize` and `Disconnect` left the list in #464: they are the
+ * functions `Connect` and `Disconnect` (`SvtWpAgentNextFunctions`), which keep their code in the pipeline.
+ */
 const AGENT_COMMANDS: readonly AgentCommandSpec[] = [
-    {
-        name: SvtWpAgentNextAgentCommand.Initialize,
-        summary: 'Connect to the machine at the address of its record in the DB, read at this moment',
-        level: SvtUserRole.User,
-        changesMachine: true,
-        params: { force: FORCE_PARAM },
-    },
-    {
-        name: SvtWpAgentNextAgentCommand.Disconnect,
-        summary: 'Give the machine back and close the connection (the tool keeps running)',
-        level: SvtUserRole.User,
-        changesMachine: true,
-        params: {},
-    },
     {
         name: SvtWpAgentNextAgentCommand.RestartTool,
         summary: 'End the tool process and start it again, also while a command runs: the way out when the tool hangs',
@@ -50,7 +33,7 @@ const AGENT_COMMANDS: readonly AgentCommandSpec[] = [
     },
 ]
 
-/** The three commands of the agent, as the list gives them: always there, also while `describe` has not worked. */
+/** The command of the agent (`RestartTool`), as the list gives it: always there, also while `describe` has not worked. */
 export function svtWpAgentNextAgentCommands(): EpicWpAgentCommand[] {
     return AGENT_COMMANDS.map((spec) => entry({
         ...spec,
@@ -62,7 +45,10 @@ export function svtWpAgentNextAgentCommands(): EpicWpAgentCommand[] {
     }))
 }
 
-/** The entry of one command of `describe`, by the rules of the list. */
+/**
+ * The entry of one command of `describe`, by the rules of the list. Its `level` is at least `Expert`, the floor of a raw
+ * command (`svtWpAgentNextRawCommandLevel`, #464).
+ */
 export function svtWpAgentNextToolCommandEntry(command: SvtWpAgentNextToolCommand): EpicWpAgentCommand {
     const fromSetup = SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP[command.name] ?? []
     const params = Object.fromEntries(Object.entries(command.params)
@@ -72,7 +58,7 @@ export function svtWpAgentNextToolCommandEntry(command: SvtWpAgentNextToolComman
         name: command.name,
         origin: 'tool',
         summary: command.summary,
-        level: command.level,
+        level: svtWpAgentNextRawCommandLevel(command.name, command.level),
         changesMachine: command.changesMachine,
         movesChuck: command.movesChuck,
         long: command.long,
@@ -83,10 +69,11 @@ export function svtWpAgentNextToolCommandEntry(command: SvtWpAgentNextToolComman
 
 /**
  * The command list (the plan, "The command list"): the commands of `describe` without `Shutdown` and without the tool's
- * `Initialize` and `Disconnect`, `OpenProject` and `InitProbing` without the two orientations (A13), plus the three
- * commands of the agent, each with its `group`, `requires` and `hints`. Sorted by the order of the groups, then by name.
+ * `Initialize` and `Disconnect`, each at least at the level `Expert` (#464), `OpenProject` and `InitProbing` without the two
+ * orientations (A13), plus the agent's `RestartTool`, each with its `group`, `requires` and `hints`. Sorted by the order of
+ * the groups, then by name.
  *
- * `describe` is `null` while the tool's `describe` has not worked: the list then has the agent's commands only, and
+ * `describe` is `null` while the tool's `describe` has not worked: the list then has the agent's command only, and
  * `toolVersion` is `null`. `extra` are entries that a caller adds as they are (the mock's `_Mock`); the real agent gives
  * none. The mock feeds this a copy of `describe` (`mock/data/wptool-describe.json`); the agent feeds it the `describe` of
  * the tool at run time (#429).
@@ -111,6 +98,7 @@ function entry(command: Omit<EpicWpAgentCommand, 'group' | 'requires' | 'hints'>
         origin: command.origin,
         group: svtWpAgentNextGroupOf(command.name),
         summary: command.summary,
+        // The floor of a raw command is applied once, in `svtWpAgentNextToolCommandEntry`: tool commands only (#464).
         level: command.level,
         changesMachine: command.changesMachine,
         movesChuck: command.movesChuck,

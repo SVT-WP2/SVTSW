@@ -50,7 +50,7 @@ export namespace EpicWpMachineActivityView {
     export type EntryRow = {
         requestId: string
         command: string
-        /** This page sent it as a function of the agent (#463), not as a command of the list (`Disconnect` is both). */
+        /** This page sent it as a function of the agent (#463), not as a command of the list (one name may be both). */
         isFunction: boolean
         /** The time it ended, or when it was sent while it has no outcome yet. */
         time: string

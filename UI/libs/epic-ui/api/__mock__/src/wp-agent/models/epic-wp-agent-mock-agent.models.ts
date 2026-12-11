@@ -56,7 +56,10 @@ import Mock = EpicWpAgentMock
 const USER_KEYS = [EpicWpAgentRequirement.User, EpicWpAgentRequirement.Role]
 
 
-/** The tool command that each function sends, as in the agent (`SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS`). */
+/**
+ * The tool command that each function sends, as in the agent (`SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS`). `Initialize`
+ * and `Disconnect` are not in the command list (#464): `apply` knows them for `Connect` and `Disconnect` only.
+ */
 const FUNCTION_TOOL_COMMANDS: Readonly<Record<EpicWpAgentFunction, string>> = {
     [EpicWpAgentFunction.Connect]: 'Initialize',
     [EpicWpAgentFunction.Disconnect]: 'Disconnect',
@@ -97,13 +100,14 @@ export type EpicWpAgentMockMachine = {
 /**
  * The small WP agent of one machine in the mock mode, in memory: a state that changes (an event every 5 s, the facts
  * read again every 5 s while a session holds the machine and it is connected), a session that can be taken, released
- * and taken over, `Initialize` and `Disconnect` that flip the connection, the setup (a new wafer resets the alignment),
- * the commands of `EpicWpAgentMock.getCommands()`: `InitProbing` records an alignment, a move to a die needs one,
- * `RunPTPA` and `InitProbing` take five seconds with a progress, `_Wait` answers `202`. It checks what the agent checks,
- * in its order, with the texts of the agent's mock, and the parameters as the tool does. A command runs to its end even
- * when the page that sent it is left. The nine functions (#462) follow the table of the functions and the rules of the
- * agent: the keys, the checks, the read of the open project before a move (none after `Initialize` and after
- * `_CloseProject`), `AlignLoadedWafer` with the WP projects of the "DB" (`202` after 2 s, then 7 or 9 steps).
+ * and taken over, the functions `Connect` and `Disconnect` that flip the connection, the setup (a new wafer resets the
+ * alignment), the commands of `EpicWpAgentMock.getCommands()` (each of the tool needs at least `Expert`, #464):
+ * `OpenProject` opens a project, `InitProbing` records an alignment, a move to a die needs one, `RunPTPA` and
+ * `InitProbing` take five seconds with a progress, `_Wait` answers `202`. It checks what the agent checks, in its order,
+ * with the texts of the agent's mock, and the parameters as the tool does. A command runs to its end even when the page
+ * that sent it is left. The nine functions (#462) follow the table of the functions and the rules of the agent: the
+ * keys, the checks, the read of the open project before a move (none after `Connect` and after `_CloseProject`),
+ * `AlignLoadedWafer` with the WP projects of the "DB" (`202` after 2 s, then 7 or 9 steps).
  */
 export class EpicWpAgentMockAgent {
 
@@ -150,7 +154,8 @@ export class EpicWpAgentMockAgent {
     }
 
     /**
-     * `POST commands`: the agent's checks, then the command takes its time (with a progress when it is long) and ends
+     * `POST commands`: a command that is not in the list is `404 Unknown command: <name>` (also `Initialize` and
+     * `Disconnect`, #464); then the agent's checks, then the command takes its time (with a progress when it is long) and ends
      * with a `lastResult`. A refusal of the tool (a wrong parameter, a die that is not on the map, contact outside the
      * probing area) ends it at once with the tool's code and text, as the agent passes them on. `_Wait` answers `202` after 2 s
      * and ends later, as the BFF does after 20 s.
@@ -359,7 +364,7 @@ export class EpicWpAgentMockAgent {
             return throwError(() => Mock.httpError(HttpStatusCode.BadRequest, Mock.TEXT.badOrientation))
         }
         const keys = [...USER_KEYS, EpicWpAgentRequirement.Session, EpicWpAgentRequirement.Idle]
-        const refusal = this.check(user, 'SetInstalledProbeCard', SvtUserRole.Expert, keys)
+        const refusal = this.check(user, 'SetInstalledProbeCard', SvtUserRole.User, keys)
         if (refusal) {
             return throwError(() => refusal)
         }
@@ -563,7 +568,10 @@ export class EpicWpAgentMockAgent {
         return Mock.httpError(HttpStatusCode.Locked, Mock.TEXT.heldBy(this.holderName(session), session.process, session.openedAt))
     }
 
-    /** What a command does to the simulated machine; its text for `lastResult`. */
+    /**
+     * What a command does to the simulated machine; its text for `lastResult`. `Initialize` and `Disconnect` are the
+     * functions `Connect` and `Disconnect` (no command of the list has their names, #464).
+     */
     protected apply(command: EpicWpAgentCommand['name'], params: Record<string, unknown>, userId: number, after = command): string {
         const now = new Date().toISOString()
         const { connection, facts, setup } = this.state
@@ -616,6 +624,11 @@ export class EpicWpAgentMockAgent {
                     cameraMountPoint: 'OffAxisCamera',
                 })
                 return 'Probe station is in safe position'
+            case 'OpenProject': {
+                const projectName = String(params['projectName'])
+                read({ projectName })
+                return `Opened the project ${projectName}`
+            }
             case Mock.CLOSE_PROJECT_COMMAND:
                 if (facts) {
                     read({ projectName: '' })

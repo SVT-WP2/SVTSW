@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { EpicWpAgentState } from 'svt-ts-types'
+import { EpicWpAgentCommand, EpicWpAgentState } from 'svt-ts-types'
 
 import { SvtWpAgentNextReply } from '../dispatch'
 
@@ -65,7 +65,7 @@ describe('SvtWpAgentNextMockAgent', () => {
     /** A session of the user and a connected tool. */
     async function connected(user = DEVELOPER): Promise<void> {
         ok(await h.send('OpenSession', {}, user))
-        ok(await h.command('Initialize', user))
+        ok(await h.send('Connect', {}, user))
     }
 
     /** A recorded wafer and probe card, both West. */
@@ -95,14 +95,64 @@ describe('SvtWpAgentNextMockAgent', () => {
             const list = ok<{ toolVersion: string; commands: { name: string; group: string }[] }>(await h.send('GetCommands'))
             expect(list.toolVersion).toBe('0.1.0')
             expect(list.commands.at(-1)).toMatchObject({ name: '_Mock', group: 'Testing' })
-            // The 32 commands of describe, without the tool's three and with the agent's three, and _Mock.
-            expect(list.commands).toHaveLength(33)
+            // The 32 commands of describe, without the tool's three, with the agent's RestartTool (#464), and _Mock.
+            expect(list.commands).toHaveLength(31)
         })
 
         it('takes the machine id from SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID', async () => {
             const other = await SvtWpAgentNextMockHarness.start({ env: { SVT_WP_AGENT_NEXT_MOCK_MACHINE_ID: '1' } })
             expect(other.state.machine).toEqual({ id: 1, address: '192.0.2.10', port: 35555 })
             await other.close()
+        })
+
+    })
+
+    describe('raw commands only for an Expert (#464)', () => {
+
+        function levelOf(commands: EpicWpAgentCommand[], name: string): string | undefined {
+            return commands.find((command) => command.name === name)?.level
+        }
+
+        it('lists the tool\'s commands at Expert or higher, RestartTool as the agent\'s command, no Initialize or Disconnect', async () => {
+            const { commands } = ok<{ commands: EpicWpAgentCommand[] }>(await h.send('GetCommands'))
+            const tool = commands.filter((command) => command.origin === 'tool')
+            expect(tool.length).toBeGreaterThan(0)
+            for (const command of tool) {
+                expect(['Expert', 'Developer']).toContain(command.level)
+            }
+            // The tool says User for these seven: the floor of a raw command makes them Expert.
+            for (const name of [
+                'ShowStatus', 'MoveChuckSeparation', 'MoveChuckOffAxis', 'MoveChuckSafePosition', 'MoveChuckContact', 'OpenProject',
+                'InitProbing',
+            ]) {
+                expect(levelOf(commands, name)).toBe('Expert')
+            }
+            expect(levelOf(commands, 'MoveChuckXY')).toBe('Developer')
+            expect(levelOf(commands, 'RestartTool')).toBe('Developer')
+            expect(commands.filter((command) => command.origin === 'agent').map(({ name }) => name)).toEqual(['RestartTool', '_Mock'])
+            expect(commands.map(({ name }) => name)).not.toContain('Initialize')
+            expect(commands.map(({ name }) => name)).not.toContain('Disconnect')
+            expect(commands.find(({ name }) => name === 'RestartTool')?.group).toBe('Connection')
+        })
+
+        it('refuses a User the raw commands (403), lets an Expert run OpenProject, answers Initialize and Disconnect 404', async () => {
+            refused(await h.command('MoveChuckSeparation', USER), 'Forbidden',
+                'MoveChuckSeparation needs the role Expert; user 4 has the role User: ask a user with the role Expert or higher')
+            refused(await h.command('ShowStatus', USER), 'Forbidden',
+                'ShowStatus needs the role Expert; user 4 has the role User: ask a user with the role Expert or higher')
+            await connected(EXPERT)
+            ok(await h.command('OpenProject', EXPERT, { projectName: PROJECT_WEST }))
+            for (const name of ['Initialize', 'Disconnect']) {
+                refused(await h.command(name, EXPERT), 'NotFound', `Unknown command: ${name}`)
+                refused(await h.command(name, DEVELOPER, { force: true }), 'NotFound', `Unknown command: ${name}`)
+            }
+            expect(h.state.connection.connected).toBe(true)
+        })
+
+        it('lets a User record the probe card (SetInstalledProbeCard needs User)', async () => {
+            ok(await h.send('OpenSession', {}, USER))
+            ok(await h.send('SetInstalledProbeCard', { probeCardId: 3, orientation: 'West' }, USER))
+            expect(h.state.setup?.probeCard).toMatchObject({ id: 3, orientation: 'West' })
         })
 
     })
@@ -116,30 +166,29 @@ describe('SvtWpAgentNextMockAgent', () => {
                 refused(await h.command('ShowStatus', header), 'Unauthorized', 'The header svt_userId must be a positive integer')
             }
             refused(await h.command('ShowStatus', 99), 'Unauthorized', 'Unknown user: 99')
-            ok(await h.command('ShowStatus', USER))
+            ok(await h.command('ShowStatus', EXPERT))
         })
 
         it('refuses a user that is switched off, and a role below the level', async () => {
             refused(await h.command('ShowStatus', INACTIVE), 'Forbidden', 'User 5 is switched off')
             refused(await h.command('MoveChuckXY', USER, { x: 0, y: 0, position: 'Zero' }), 'Forbidden',
-                'MoveChuckXY needs the role Developer; user 4 has the role User')
-            refused(await h.command('RestartTool', EXPERT), 'Forbidden', 'RestartTool needs the role Developer; user 3 has the role Expert')
+                'MoveChuckXY needs the role Developer; user 4 has the role User: ask a user with the role Developer or higher')
+            refused(await h.command('RestartTool', EXPERT), 'Forbidden',
+                'RestartTool needs the role Developer; user 3 has the role Expert: ask a user with the role Developer or higher')
             // #459: Expert only for the session of another user.
             ok(await h.send('OpenSession', {}, EXPERT))
             refused(
                 await h.send('TakeOverSession', {}, USER),
                 'Forbidden',
-                'TakeOverSession needs the role Expert; user 4 has the role User',
+                'TakeOverSession needs the role Expert; user 4 has the role User: ask a user with the role Expert or higher',
             )
-            refused(await h.send('SetInstalledProbeCard', { probeCardId: 1, orientation: null }, USER), 'Forbidden',
-                'SetInstalledProbeCard needs the role Expert; user 4 has the role User')
         })
 
         it('counts every id as an active Developer named User <id> without a users file', async () => {
             const other = await SvtWpAgentNextMockHarness.start()
             const session = ok<{ session: { userName: string } }>(await other.send('OpenSession', {}, 1234))
             expect(session.session.userName).toBe('User 1234')
-            ok(await other.command('Initialize', 1234))
+            ok(await other.send('Connect', {}, 1234))
             ok(await other.command('MoveChuckXY', 1234, { x: 0, y: 0, position: 'Zero' }))
             refused(await other.command('ShowStatus', '0'), 'Unauthorized', 'The header svt_userId must be a positive integer')
             expect(other.problems).toEqual([])
@@ -168,8 +217,8 @@ describe('SvtWpAgentNextMockAgent', () => {
             refused(await h.command('MoveChuckXY', DEVELOPER, move), 'Conflict', /^ShowStatus is running since \S+: wait for it to end$/)
             ok(await running)
             // 503: not connected, all else met.
-            refused(await h.command('MoveChuckXY', DEVELOPER, move), 'Unavailable', 'Not connected to the machine: run Initialize first')
-            ok(await h.command('Initialize', DEVELOPER))
+            refused(await h.command('MoveChuckXY', DEVELOPER, move), 'Unavailable', 'Not connected to the machine: connect first (Connect)')
+            ok(await h.send('Connect', {}, DEVELOPER))
             ok(await h.command('MoveChuckXY', DEVELOPER, move))
             // The 503 of toolRunning before the 409 of idle cannot meet in the mock: the end of the tool frees the slot in the
             // same step. Their order is that of `requires` (the spec of the command list).
@@ -371,7 +420,7 @@ describe('SvtWpAgentNextMockAgent', () => {
 
             await open(DEVELOPER, 'Measurement 1')
             refused(await h.send('TakeOverSession', {}, USER), 'Forbidden',
-                'TakeOverSession needs the role Expert; user 4 has the role User')
+                'TakeOverSession needs the role Expert; user 4 has the role User: ask a user with the role Expert or higher')
             refused(await h.send('TakeOverSession', {}, INACTIVE), 'Forbidden', 'User 5 is switched off')
             const byHand = ok<{ session: Session }>(await h.send('TakeOverSession', {}, DEVELOPER)).session
             expect(byHand).toMatchObject({ userId: DEVELOPER, process: 'Manual' })
@@ -490,7 +539,7 @@ describe('SvtWpAgentNextMockAgent', () => {
             refused(
                 await h.command('MoveChuckRowColumn', EXPERT, { col: 1, row: 2 }),
                 'Conflict',
-                'The loaded wafer is not aligned: run InitProbing first',
+                'The loaded wafer is not aligned: align it first (AlignLoadedWafer)',
             )
             // MoveChuckContact needs a wafer, not an alignment.
             ok(await h.command('MoveChuckWide', EXPERT))
@@ -610,7 +659,7 @@ describe('SvtWpAgentNextMockAgent', () => {
             ok(await h.command('_Mock', DEVELOPER, { action: 'toolCrash' }))
             refused(await cut, 'Unavailable', /^The tool ended during AlignWafer: /)
             await until(() => h.state.tool.running)
-            ok(await h.command('Initialize', DEVELOPER))
+            ok(await h.send('Connect', {}, DEVELOPER))
             ok(await h.command('OpenProject', DEVELOPER, { projectName: PROJECT_WEST }))
             ok(await h.command('FindHome', DEVELOPER))
             expect(h.state.alignment).toBeNull()
@@ -649,7 +698,9 @@ describe('SvtWpAgentNextMockAgent', () => {
             await loaded(DEVELOPER)
             ok(await h.command('AlignWafer', DEVELOPER, { align_die_col: 0, align_die_row: 0 }))
             expect(ok<{ warnings: string[] }>(await h.command('FindHome', DEVELOPER)).warnings)
-                .toEqual(['The alignment was not recorded: SENTIO did not report the open project. Run InitProbing.'])
+                .toEqual([
+                    'The alignment was not recorded: SENTIO did not report the open project. Align the wafer again (AlignLoadedWafer).',
+                ])
             expect(h.state.alignment).toBeNull()
         })
 
@@ -716,14 +767,14 @@ describe('SvtWpAgentNextMockAgent', () => {
             await connected()
             refused(await h.command('MoveChuckXY', DEVELOPER, { x: 1 }), 'BadRequest', 'Missing required parameter \'y\' for MoveChuckXY')
             refused(
-                await h.command('Initialize', DEVELOPER, { force: 'often' }),
+                await h.send('Connect', { force: 'often' }, DEVELOPER),
                 'BadRequest',
                 'Invalid type for \'force\': expected boolean',
             )
             refused(
-                await h.command('Initialize', DEVELOPER, { address: '192.0.2.99' }),
+                await h.send('Connect', { address: '192.0.2.99' }, DEVELOPER),
                 'BadRequest',
-                'Unknown parameter \'address\' for Initialize',
+                'Unknown parameter \'address\' for Connect',
             )
             refused(await h.command('MoveChuckContact', DEVELOPER), 'Conflict', /^No wafer is recorded/)
             await loaded(DEVELOPER)
@@ -769,7 +820,7 @@ describe('SvtWpAgentNextMockAgent', () => {
             expect(h.state.facts).toEqual(before)
         })
 
-        it('sets the connection with Initialize and Disconnect, and the hints follow the facts', async () => {
+        it('sets the connection with Connect and Disconnect, and the hints follow the facts', async () => {
             await connected()
             expect(h.state.connection).toEqual({
                 connected: true,
@@ -786,7 +837,7 @@ describe('SvtWpAgentNextMockAgent', () => {
             await loaded(DEVELOPER)
             ok(await h.command('MoveChuckContact', DEVELOPER))
             expect(h.state.hints).toEqual(['separation', 'openProject'])
-            const disconnected = ok<{ result: Record<string, unknown> }>(await h.command('Disconnect', DEVELOPER))
+            const disconnected = ok<{ result: Record<string, unknown> }>(await h.send('Disconnect', {}, DEVELOPER))
             expect(disconnected.result).toEqual({ message: 'Disconnected from 192.0.2.10:35555' })
             expect(h.state.connection).toEqual(
                 { connected: false, address: null, port: null, since: null, addressChanged: false, lastError: null },
@@ -800,7 +851,7 @@ describe('SvtWpAgentNextMockAgent', () => {
             try {
                 fast.publisher.start()
                 ok(await fast.send('OpenSession', {}, DEVELOPER))
-                ok(await fast.command('Initialize', DEVELOPER))
+                ok(await fast.send('Connect', {}, DEVELOPER))
                 const first = fast.state.facts?.readAt
                 await until(() => fast.state.facts?.readAt !== first, 3000)
                 expect(fast.state.facts?.after).toBe('ShowStatus')

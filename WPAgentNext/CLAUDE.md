@@ -76,8 +76,13 @@ File names:
   the rule of two project names, the read of the open project, the fit of a WP project) are pure functions of
   `src/modules/commands/svt-wp-agent-next-function-rules.ts`, for the agent and the mock. A function runs through the
   pipeline of the commands (`runPrepared`, the second way in), never past it: the checks, the slot, `operation`,
-  `lastResult` and the record of an alignment are those of a command. `Connect` and `Disconnect` are the code of the
-  agent commands `Initialize` and `Disconnect`.
+  `lastResult` and the record of an alignment are those of a command. `Connect` and `Disconnect` are the only way to
+  connect and disconnect: `ExecuteCommand` is for raw commands only (#464).
+- **The level of a raw command** (#464): a command of the tool needs at least `Expert`, also when `wptool describe`
+  says `User`. One constant holds the floor (`SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR` in
+  `src/modules/commands/svt-wp-agent-next-command-rules.ts`), and the table `SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS` next to
+  it raises a single command to `Developer` with one line. The agent and the mock agent build the list with the same
+  code. Never lower it for a test: what a `User` does is a function.
 - **Two entry points.** `src/main.ts` is the agent, `src/main.mock.ts` the mock agent; every build makes both. The
   agent imports nothing of `modules/mock/` (`npm run lint` refuses such an import outside the mock and the specs). The
   command list is built in one place, `src/modules/commands/`, for both.

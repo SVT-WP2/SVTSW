@@ -90,6 +90,19 @@ describeWithBroker('the guard against the old WPAgent (e2e, a real broker)', { t
         return reply
     }
 
+    /** A function (#462): since #464 the way to connect and to disconnect. */
+    async function fn(agent: SvtWpAgentNextTestAgent, type: string): Promise<SvtWpAgentNextReply> {
+        const reply = await agent.dispatcher.handle({
+            type,
+            data: { wpMachineName: agent.machineName },
+            userId: USER,
+            correlationId: null,
+            receivedAt: new Date(),
+        })
+        expect(svtWpAgentNextReplyProblems(type, reply)).toEqual([])
+        return reply
+    }
+
     /** One heartbeat as the old agent sends it (its name on the dev broker has `_DEV`). */
     async function beat(machineName: string): Promise<void> {
         await producer.send({
@@ -108,13 +121,13 @@ describeWithBroker('the guard against the old WPAgent (e2e, a real broker)', { t
         })
     }
 
-    it('never creates the topic of the heartbeats, and runs Initialize while the broker has none', async () => {
+    it('never creates the topic of the heartbeats, and runs Connect while the broker has none', async () => {
         const agent = await startAgent(`WPE2E-OLD-A-${RUN}`)
         const heartbeats = agent.app.get(SvtWpAgentNextHeartbeatConsumer)
         await vi.waitFor(() => expect(heartbeats.topic).toBe('missing'), { timeout: 10_000, interval: 100 })
 
-        expect((await command(agent, 'Initialize')).status).toBe('Success')
-        expect((await command(agent, 'Disconnect')).status).toBe('Success')
+        expect((await fn(agent, 'Connect')).status).toBe('Success')
+        expect((await fn(agent, 'Disconnect')).status).toBe('Success')
         await sleep(2000)
         expect(await topicExists()).toBe(false)
 
@@ -122,7 +135,7 @@ describeWithBroker('the guard against the old WPAgent (e2e, a real broker)', { t
         expect(await topicExists()).toBe(false)
     })
 
-    it('refuses Initialize and a move while an old listener sends heartbeats for the machine, and runs them 10 s after the last one',
+    it('refuses Connect and a move while an old listener sends heartbeats for the machine, and runs them 10 s after the last one',
         async () => {
             await admin.createTopics({ waitForLeaders: true, topics: [{ topic: TOPIC, numPartitions: 1 }] })
             const machineName = `WPE2E-OLD-B-${RUN}`
@@ -139,9 +152,9 @@ describeWithBroker('the guard against the old WPAgent (e2e, a real broker)', { t
                 await vi.waitFor(() => expect(agent.state.current.oldAgent.active).toBe(true), { timeout: 20_000, interval: 100 })
 
                 const running = new RegExp(`^An old WPAgent listener runs for ${machineName} \\(heartbeat \\d s ago\\): stop it first$`)
-                const initialize = failure(await command(agent, 'Initialize'))
-                expect(initialize).toMatchObject({ status: 'Conflict', code: 409 })
-                expect(initialize.message).toMatch(running)
+                const connect = failure(await fn(agent, 'Connect'))
+                expect(connect).toMatchObject({ status: 'Conflict', code: 409 })
+                expect(connect.message).toMatch(running)
                 const move = failure(await command(agent, 'MoveChuckXY'))
                 expect(move).toMatchObject({ status: 'Conflict', code: 409 })
                 expect(move.message).toMatch(running)
@@ -154,8 +167,8 @@ describeWithBroker('the guard against the old WPAgent (e2e, a real broker)', { t
 
             await vi.waitFor(() => expect(agent.state.current.oldAgent.active).toBe(false), { timeout: 20_000, interval: 100 })
             expect(Date.now() - last).toBeGreaterThanOrEqual(9500)
-            expect((await command(agent, 'Initialize')).status).toBe('Success')
-            expect((await command(agent, 'Disconnect')).status).toBe('Success')
+            expect((await fn(agent, 'Connect')).status).toBe('Success')
+            expect((await fn(agent, 'Disconnect')).status).toBe('Success')
         })
 
 })

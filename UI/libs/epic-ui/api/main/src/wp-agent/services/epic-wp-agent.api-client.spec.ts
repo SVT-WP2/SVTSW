@@ -29,10 +29,10 @@ describe('EpicWpAgentApiClient', () => {
         { name: 'fetchCommands', call: (api) => api.fetchCommands('CERN WP'), method: 'GET', route: 'commands', body: null },
         {
             name: 'executeCommand',
-            call: (api) => api.executeCommand('CERN WP', { command: 'Initialize', params: { force: true }, requestId: 'r-1' }),
+            call: (api) => api.executeCommand('CERN WP', { command: 'OpenProject', params: { projectName: 'P1' }, requestId: 'r-1' }),
             method: 'POST',
             route: 'commands',
-            body: { command: 'Initialize', params: { force: true }, requestId: 'r-1' },
+            body: { command: 'OpenProject', params: { projectName: 'P1' }, requestId: 'r-1' },
         },
         {
             name: 'runFunction Connect',

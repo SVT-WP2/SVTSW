@@ -1,6 +1,7 @@
 import { Component, computed, DestroyRef, inject } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute } from '@angular/router'
+import { EpicAuthHasRolePipe } from 'epic-ui/common/auth'
 import {
     EpicBreadcrumbs,
     EpicBreadcrumbsModule,
@@ -34,15 +35,17 @@ import { EpicWpAgentFunction, epicWpAgentFunctionRule } from 'svt-ts-types'
 /**
  * The page of one WP machine (`/wp-machines/details/:wpMachineId`, #436, #437, #463): the live state of the machine as
  * its agent (WPAgentNext) sees it, its session, the functions of the agent (connect and disconnect in the header, the
- * others in their panel, the alignment through its dialog), every command of the agent's list with its form, the
- * activity of this visit, and the recording of the loaded wafer and the installed probe card. Thin: the facade
- * (`EpicWpMachineAgentFacade`, one per page) owns the data; the components of `epic-ui/shared/wp` show it.
+ * others in their panel, the alignment through its dialog), every command of the agent's list with its form (for
+ * `Expert` and higher: a raw command needs at least `Expert`, #464), the activity of this visit, and the recording of
+ * the loaded wafer and the installed probe card. Thin: the facade (`EpicWpMachineAgentFacade`, one per page) owns the
+ * data; the components of `epic-ui/shared/wp` show it.
  */
 @Component({
     selector: 'epic-wp-machine-details-page',
     templateUrl: 'epic-wp-machine-details-page.component.html',
     providers: [EpicWpMachineAgentFacade],
     imports: [
+        EpicAuthHasRolePipe,
         EpicLayoutLightModule,
         EpicBreadcrumbsModule,
         EpicLoaderComponent,
@@ -72,7 +75,10 @@ export class EpicWpMachineDetailsPageComponent {
         },
     ])
 
-    /** **Read now** sends `ShowStatus`: disabled by the same rule as a command. */
+    /**
+     * **Read now** sends `ShowStatus`: disabled by the same rule as a command. It is a raw command, so the page shows it to
+     * `Expert` and higher only (`showReadNow`, #464 review), as the commands panel.
+     */
     readonly readNowDisabledReason = computed(() => this.facade.whyCannotRun('ShowStatus'))
     readonly waferChangeDisabledReason = computed(() => this.facade.whySetupCannotRun('wafer'))
     readonly probeCardChangeDisabledReason = computed(() => this.facade.whySetupCannotRun('probeCard'))

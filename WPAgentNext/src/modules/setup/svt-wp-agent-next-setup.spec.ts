@@ -357,13 +357,18 @@ describe('SvtWpAgentNextSetup (SetLoadedWafer, SetInstalledProbeCard)', () => {
                 .toEqual({ setup: { wafer: null, probeCard: null } })
         })
 
-        it('needs the role Expert (403 for a User), before the session', async () => {
-            expect(failure(await installProbeCard({ probeCardId: 3, orientation: 'West' }, USER))).toEqual({
-                status: 'Forbidden',
-                code: 403,
-                message: 'SetInstalledProbeCard needs the role Expert; user 13 has the role User',
+        it('needs the role User (#464): a User installs a probe card in a session of their own, not in another\'s', async () => {
+            // The session of the Expert: the role passes, the session check refuses.
+            expect(failure(await installProbeCard({ probeCardId: 3, orientation: 'West' }, USER))).toMatchObject({
+                status: 'Locked',
+                code: 423,
             })
             expect(dbRequests(INSTALL)).toEqual([])
+
+            await make(USER)
+            expect(success(await installProbeCard({ probeCardId: 3, orientation: 'West' }, USER)))
+                .toEqual({ setup: { wafer: null, probeCard: { id: 3, orientation: 'West' } } })
+            expect(dbRequests(INSTALL)).toEqual([expect.objectContaining({ userId: USER })])
         })
 
         it('leaves the wafer and its alignment as they are, also when the read after the write fails', async () => {

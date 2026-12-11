@@ -20,6 +20,9 @@ import { EpicWpAgentEventsClientMock } from './epic-wp-agent-events.api-client.m
 import { EpicWpAgentApiClientMock } from './epic-wp-agent.api-client.mock'
 
 
+/** The next step of a refusal of the role Expert (#464 review). */
+const ASK_EXPERT = 'ask a user with the role Expert or higher'
+
 describe('the WP agent of the mock mode', () => {
 
     let api: EpicWpAgentApiClientMock
@@ -37,6 +40,22 @@ describe('the WP agent of the mock mode', () => {
             .then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error }))
         await vi.advanceTimersByTimeAsync(10_000)
         return answer
+    }
+
+    const F = EpicWpAgentFunction
+
+    /** Runs a function of the mock with fake timers, to its first answer or its error. */
+    async function run(fn: EpicWpAgentFunction, request: Record<string, unknown> = {}, name = 'CERN WP') {
+        const answer = firstValueFrom(api.runFunction(name, fn, request as never))
+            .then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error }))
+        await vi.advanceTimersByTimeAsync(3_000)
+        return answer
+    }
+
+    const refusal = (status: number, message: string) => ({ value: null, error: { status, error: { message } } })
+
+    async function takeControl(): Promise<void> {
+        await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
     }
 
     beforeEach(() => {
@@ -74,25 +93,25 @@ describe('the WP agent of the mock mode', () => {
         await vi.advanceTimersByTimeAsync(1000)
         expect((await list).commands.map((command) => command.name))
             .toEqual([
-                'Initialize', 'Disconnect', 'ShowStatus', 'RestartTool',
-                'InitProbing', 'RunPTPA', 'SetPTPA',
+                'ShowStatus', 'RestartTool',
+                'OpenProject', 'InitProbing', 'RunPTPA', 'SetPTPA',
                 'MoveChuckContact', 'MoveChuckSeparation', 'MoveChuckWide',
                 'MoveChuckRowColumn', 'MoveChuckXY', 'MoveChuckZ', 'Echo', '_CloseProject', '_Wait',
             ])
     })
 
-    it('take control, Initialize, Disconnect, release', async () => {
+    it('take control, Connect, Disconnect (the functions), release', async () => {
         const opened = firstValueFrom(api.openSession('CERN WP', { process: 'Manual' }))
         await vi.advanceTimersByTimeAsync(1000)
         expect((await opened).session).toMatchObject({ userId: 4, userName: 'Mock User', process: 'Manual' })
 
-        expect(await execute('Initialize')).toMatchObject({ value: { pending: false, command: 'Initialize' }, error: null })
+        expect(await run(F.Connect)).toMatchObject({ value: { pending: false }, error: null })
         const connected = (await Promise.all([state(), vi.advanceTimersByTimeAsync(1000)]))[0]
         expect(connected.connection).toMatchObject({ connected: true, address: '127.0.0.1', port: 123 })
-        expect(connected.facts?.after).toBe('Initialize')
-        expect(connected.lastResult).toMatchObject({ command: 'Initialize', status: 'Success' })
+        expect(connected.facts?.after).toBe('Connect')
+        expect(connected.lastResult).toMatchObject({ command: 'Connect', status: 'Success' })
 
-        await execute('Disconnect')
+        expect(await run(F.Disconnect)).toMatchObject({ value: { pending: false }, error: null })
         const released = firstValueFrom(api.closeSession('CERN WP'))
         await vi.advanceTimersByTimeAsync(1000)
         await released
@@ -103,8 +122,8 @@ describe('the WP agent of the mock mode', () => {
 
     it('RunPTPA takes five seconds, with a progress in operation', async () => {
         logIn('expert')
-        await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
-        await execute('Initialize')
+        await takeControl()
+        await run(F.Connect)
         const answer = firstValueFrom(api.executeCommand('CERN WP', { command: 'RunPTPA' }))
         await vi.advanceTimersByTimeAsync(2000)
         const running = (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
@@ -123,7 +142,7 @@ describe('the WP agent of the mock mode', () => {
         })
         await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
         expect(await execute('MoveChuckWide')).toMatchObject({
-            error: { status: 503, error: { message: 'Not connected to the machine: run Initialize first' } },
+            error: { status: 503, error: { message: 'Not connected to the machine: connect first (Connect)' } },
         })
         logIn('user')
         await expect(firstValueFrom(api.openSession('CERN WP'))).rejects.toMatchObject({ status: 423 })
@@ -150,7 +169,7 @@ describe('the WP agent of the mock mode', () => {
         const held = `The machine is held by Mock User (Measurement 1) since ${session.openedAt}`
         const needsId = `${held}: a request for that session carries its sessionId. To work by hand, take it over (TakeOverSession)`
 
-        expect(await execute('Initialize')).toMatchObject({ value: null, error: { status: 423, error: { message: needsId } } })
+        expect(await run(F.Connect)).toMatchObject(refusal(423, needsId))
         await expect(firstValueFrom(api.closeSession('CERN WP'))).rejects.toMatchObject({ status: 423, error: { message: needsId } })
         await expect(firstValueFrom(api.setLoadedWafer('CERN WP', { waferId: 24, orientation: 'West' })))
             .rejects.toMatchObject({ status: 423, error: { message: needsId } })
@@ -158,8 +177,10 @@ describe('the WP agent of the mock mode', () => {
             status: 423,
             error: { message: `${held}: wait until that session is closed, or take it over (TakeOverSession)` },
         })
-        // A command that only reads needs no session.
+        // A command that only reads needs no session (an Expert's: a raw command needs at least Expert, #464).
+        logIn('expert')
         expect(await execute('ShowStatus')).toMatchObject({ error: null })
+        logIn('user')
 
         const taken = firstValueFrom(api.openSession('CERN WP', { process: 'Manual', takeOver: true }))
         await vi.advanceTimersByTimeAsync(1000)
@@ -169,7 +190,64 @@ describe('the WP agent of the mock mode', () => {
         const again = firstValueFrom(api.openSession('CERN WP', { process: 'Manual' }))
         await vi.advanceTimersByTimeAsync(1000)
         expect((await again).session).toEqual(manual)
-        expect(await execute('Initialize')).toMatchObject({ error: null })
+        expect(await run(F.Connect)).toMatchObject({ error: null })
+    })
+
+    describe('the raw commands (#464)', () => {
+
+        /** The state of `CERN WP` now (`GET state` of the mock answers after a short delay). */
+        const stateNow = async () => (await Promise.all([state(), vi.advanceTimersByTimeAsync(200)]))[0]
+
+        it('the list: no Initialize and no Disconnect, RestartTool of the agent at Developer, every tool command at least Expert', () => {
+            const commands = EpicWpAgentMock.getCommands()
+            const names = commands.map((command) => command.name)
+            expect(names).not.toContain('Initialize')
+            expect(names).not.toContain('Disconnect')
+            expect(commands.filter((command) => command.origin === 'agent').map((command) => [command.name, command.level]))
+                .toEqual([['RestartTool', SvtUserRole.Developer]])
+            const tool = commands.filter((command) => command.origin === 'tool')
+            expect(tool.filter((command) => ![SvtUserRole.Expert, SvtUserRole.Developer].includes(command.level))).toEqual([])
+            expect(tool.find((command) => command.name === 'MoveChuckXY')?.level).toBe(SvtUserRole.Developer)
+        })
+
+        it('a User gets 403 for MoveChuckSeparation and ShowStatus; an Expert runs OpenProject', async () => {
+            // The role is the agent's first check: before the session and the connection.
+            expect(await execute('MoveChuckSeparation'))
+                .toMatchObject(refusal(403, 'MoveChuckSeparation needs the role Expert; user 4 has the role User: ' + ASK_EXPERT))
+            expect(await execute('ShowStatus'))
+                .toMatchObject(refusal(403, 'ShowStatus needs the role Expert; user 4 has the role User: ' + ASK_EXPERT))
+            expect(await execute('OpenProject', { projectName: 'P1' })).toMatchObject({ error: { status: 403 } })
+
+            logIn('expert')
+            await takeControl()
+            await run(F.Connect)
+            expect(await execute('OpenProject', { projectName: 'P1' }))
+                .toMatchObject({ value: { pending: false, command: 'OpenProject', result: { message: 'Opened the project P1' } } })
+            const opened = await stateNow()
+            expect(opened.facts).toMatchObject({ projectName: 'P1', after: 'OpenProject' })
+            expect(opened.hints).not.toContain(EpicWpAgentHint.OpenProject)
+            expect(await execute('MoveChuckSeparation')).toMatchObject({ error: null })
+        })
+
+        it('Initialize and Disconnect are unknown commands (404) for every role; the functions Connect and Disconnect work', async () => {
+            logIn('developer')
+            await takeControl()
+            expect(await execute('Initialize')).toMatchObject(refusal(404, 'Unknown command: Initialize'))
+            expect(await execute('Disconnect')).toMatchObject(refusal(404, 'Unknown command: Disconnect'))
+            expect((await stateNow()).connection.connected).toBe(false)
+
+            expect(await run(F.Connect)).toMatchObject({ error: null })
+            expect(await execute('Disconnect')).toMatchObject(refusal(404, 'Unknown command: Disconnect'))
+            expect((await stateNow()).connection.connected).toBe(true)
+            expect(await run(F.Disconnect)).toMatchObject({ error: null })
+            expect((await stateNow()).connection.connected).toBe(false)
+        })
+
+        it('the refusals of connected and aligned name the functions', () => {
+            expect(EpicWpAgentMock.TEXT.notConnected).toBe('Not connected to the machine: connect first (Connect)')
+            expect(EpicWpAgentMock.TEXT.notAligned).toBe('The loaded wafer is not aligned: align it first (AlignLoadedWafer)')
+        })
+
     })
 
     describe('the setup and the alignment', () => {
@@ -177,8 +255,8 @@ describe('the WP agent of the mock mode', () => {
         /** An Expert with a session, connected. */
         async function ready(): Promise<void> {
             logIn('expert')
-            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
-            await execute('Initialize')
+            await takeControl()
+            await run(F.Connect)
         }
 
         async function loadWafer(waferId: number | null, orientation: string | null = 'West') {
@@ -195,7 +273,7 @@ describe('the WP agent of the mock mode', () => {
             })
             expect(await loadWafer(24)).toMatchObject({ value: { setup: { wafer: { id: 24, orientation: 'West' } }, alignment: null } })
             expect(await execute('MoveChuckRowColumn', { col: 0, row: 1 })).toMatchObject({
-                error: { status: 409, error: { message: 'The loaded wafer is not aligned: run InitProbing first' } },
+                error: { status: 409, error: { message: 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)' } },
             })
 
             expect(await execute('InitProbing', { projectName: 'P1', alignmentProject: 'P1_align', align_die_col: -1, align_die_row: 1 }))
@@ -235,10 +313,11 @@ describe('the WP agent of the mock mode', () => {
             expect(await recorded).toMatchObject({ setup: { probeCard: { id: 3, orientation: null } } })
         })
 
-        it('the probe card needs the role Expert', async () => {
-            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
-            await expect(firstValueFrom(api.setInstalledProbeCard('CERN WP', { probeCardId: 3, orientation: null })))
-                .rejects.toMatchObject({ status: 403 })
+        it('a User records the probe card (#464: the role User, as for the wafer)', async () => {
+            await takeControl()
+            const recorded = firstValueFrom(api.setInstalledProbeCard('CERN WP', { probeCardId: 3, orientation: 'North' }))
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(await recorded).toMatchObject({ setup: { probeCard: { id: 3, orientation: 'North' } } })
         })
 
     })
@@ -247,8 +326,8 @@ describe('the WP agent of the mock mode', () => {
 
         it('a wrong parameter: the tool\'s 400 with its text, in the answer and in lastResult', async () => {
             logIn('developer')
-            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
-            await execute('Initialize')
+            await takeControl()
+            await run(F.Connect)
             expect(await execute('MoveChuckXY', { x: 1, y: 2, position: 'Somewhere' })).toMatchObject({
                 error: { status: 400, error: { message: 'Invalid value for \'position\': Somewhere (allowed: Zero, Relative, Center)' } },
             })
@@ -268,8 +347,8 @@ describe('the WP agent of the mock mode', () => {
 
         it('the tool refuses at once, also a long command: no steps of progress first', async () => {
             logIn('expert')
-            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
-            await execute('Initialize')
+            await takeControl()
+            await run(F.Connect)
             const loaded = firstValueFrom(api.setLoadedWafer('CERN WP', { waferId: 24, orientation: 'West' }))
             await Promise.all([loaded, vi.advanceTimersByTimeAsync(1000)])
             const answer = firstValueFrom(api.executeCommand('CERN WP', { command: 'InitProbing', params: { projectName: 'P1' } }))
@@ -285,8 +364,8 @@ describe('the WP agent of the mock mode', () => {
 
         it('contact outside the probing area: the tool\'s 409', async () => {
             logIn('expert')
-            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
-            await execute('Initialize')
+            await takeControl()
+            await run(F.Connect)
             const loaded = firstValueFrom(api.setLoadedWafer('CERN WP', { waferId: 24, orientation: 'West' }))
             await Promise.all([loaded, vi.advanceTimersByTimeAsync(1000)])
             expect(await execute('MoveChuckContact')).toMatchObject({
@@ -303,22 +382,6 @@ describe('the WP agent of the mock mode', () => {
 
     describe('the functions (#463)', () => {
 
-        const F = EpicWpAgentFunction
-
-        /** Runs a function of the mock with fake timers, to its first answer or its error. */
-        async function run(fn: EpicWpAgentFunction, request: Record<string, unknown> = {}, name = 'CERN WP') {
-            const answer = firstValueFrom(api.runFunction(name, fn, request as never))
-                .then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error }))
-            await vi.advanceTimersByTimeAsync(3_000)
-            return answer
-        }
-
-        const refusal = (status: number, message: string) => ({ value: null, error: { status, error: { message } } })
-
-        async function takeControl(): Promise<void> {
-            await Promise.all([firstValueFrom(api.openSession('CERN WP')), vi.advanceTimersByTimeAsync(1000)])
-        }
-
         async function loadWafer(orientation: string): Promise<void> {
             const loaded = firstValueFrom(api.setLoadedWafer('CERN WP', { waferId: 24, orientation }))
             await Promise.all([loaded, vi.advanceTimersByTimeAsync(1000)])
@@ -334,11 +397,12 @@ describe('the WP agent of the mock mode', () => {
             expect(await run(F.Disconnect, { sessionId: 3 })).toMatchObject(refusal(400, 'Unknown parameter \'sessionId\' for Disconnect'))
 
             expect(await run(F.AlignLoadedWafer, { wpProjectId: 1 }))
-                .toMatchObject(refusal(403, 'AlignLoadedWafer needs the role Expert; user 4 has the role User'))
+                .toMatchObject(refusal(403, 'AlignLoadedWafer needs the role Expert; user 4 has the role User: ' + ASK_EXPERT))
             expect(await run(F.MoveChuckToSafePosition))
                 .toMatchObject(refusal(423, 'MoveChuckToSafePosition needs a session: take control first (OpenSession)'))
             await takeControl()
-            expect(await run(F.MoveChuckToSafePosition)).toMatchObject(refusal(503, 'Not connected to the machine: run Initialize first'))
+            expect(await run(F.MoveChuckToSafePosition))
+                .toMatchObject(refusal(503, 'Not connected to the machine: connect first (Connect)'))
         })
 
         it('a User connects, and a move is refused while no project is open: the hint says so, the refusal has the text', async () => {
@@ -429,7 +493,7 @@ describe('the WP agent of the mock mode', () => {
             expect(await run(F.AlignLoadedWafer, { wpProjectId: 1 }))
                 .toMatchObject(refusal(409, 'No wafer is recorded as loaded on CERN WP: record it first (SetLoadedWafer)'))
             await loadWafer('North')
-            expect(await run(F.Contact)).toMatchObject(refusal(409, 'The loaded wafer is not aligned: run InitProbing first'))
+            expect(await run(F.Contact)).toMatchObject(refusal(409, 'The loaded wafer is not aligned: align it first (AlignLoadedWafer)'))
         })
 
     })
@@ -532,6 +596,7 @@ describe('the WP agent of the mock mode', () => {
     })
 
     it('_Wait answers 202 after 2 s; its result comes with the state later', async () => {
+        logIn('expert')
         const answer = firstValueFrom(api.executeCommand('CERN WP', { command: '_Wait', params: { seconds: 4 }, requestId: 'w1' }))
         await vi.advanceTimersByTimeAsync(2100)
         expect(await answer).toEqual({ requestId: 'w1', pending: true })

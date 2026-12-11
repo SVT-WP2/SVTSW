@@ -135,9 +135,13 @@ describeWithBroker('the mock agent over Kafka (e2e, a real broker)', () => {
     it('runs the flow of the ticket through a NestJS ClientKafka, with a state event after each step', async () => {
         const list = await request('GetCommands')
         expect(list.status).toBe('Success')
-        expect((list.data as { commands: { name: string }[] }).commands.map(({ name }) => name)).toEqual(
-            expect.arrayContaining(['Initialize', '_Mock']),
-        )
+        const names = (list.data as { commands: { name: string }[] }).commands.map(({ name }) => name)
+        expect(names).toEqual(expect.arrayContaining(['RestartTool', '_Mock']))
+        // Initialize and Disconnect are the functions Connect and Disconnect since #464.
+        expect(names).not.toContain('Initialize')
+        expect(names).not.toContain('Disconnect')
+        expect(await request('ExecuteCommand', { command: 'Initialize' }, OWNER))
+            .toMatchObject({ status: 'NotFound', error: { code: 404, message: 'Unknown command: Initialize' } })
 
         await step(
             'OpenSession',
@@ -146,13 +150,7 @@ describeWithBroker('the mock agent over Kafka (e2e, a real broker)', () => {
             'Success',
             (state) => state.session?.userId === OWNER && state.session.userName === 'Developer Example',
         )
-        await step(
-            'ExecuteCommand',
-            { command: 'Initialize' },
-            OWNER,
-            'Success',
-            (state) => state.connection.connected && state.facts !== null,
-        )
+        await step('Connect', {}, OWNER, 'Success', (state) => state.connection.connected && state.facts !== null)
         await step('SetLoadedWafer', { waferId: 24, orientation: 'West' }, OWNER, 'Success', (state) => state.setup?.wafer?.loadId !== null)
         await step(
             'SetInstalledProbeCard',
@@ -215,20 +213,14 @@ describeWithBroker('the mock agent over Kafka (e2e, a real broker)', () => {
 
     it('shows each action of _Mock in the state', async () => {
         await step('OpenSession', {}, OWNER, 'Success', (state) => state.session?.userId === OWNER)
-        await step(
-            'ExecuteCommand',
-            { command: 'Initialize', params: { force: true } },
-            OWNER,
-            'Success',
-            (state) => state.connection.connected,
-        )
+        await step('Connect', { force: true }, OWNER, 'Success', (state) => state.connection.connected)
 
         await step('ExecuteCommand', { command: '_Mock', params: { action: 'dropConnection' } }, SECOND, 'Success',
             (state) => !state.connection.connected && state.connection.lastError === 'The connection to the machine was lost')
-        const unreachable = await request('ExecuteCommand', { command: 'Initialize' }, OWNER)
+        const unreachable = await request('Connect', {}, OWNER)
         expect(unreachable).toMatchObject({ status: 'Unavailable', error: { message: 'The machine at 192.0.2.10:35555 is not reachable' } })
         await request('ExecuteCommand', { command: '_Mock', params: { action: 'restore' } }, SECOND)
-        await step('ExecuteCommand', { command: 'Initialize' }, OWNER, 'Success', (state) => state.connection.connected)
+        await step('Connect', {}, OWNER, 'Success', (state) => state.connection.connected)
 
         await step(
             'ExecuteCommand',

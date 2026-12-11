@@ -57,7 +57,7 @@ describe('the test command _Mock and RestartTool', () => {
 
     async function connected(user = DEVELOPER): Promise<void> {
         ok(await h.send('OpenSession', {}, user))
-        ok(await h.command('Initialize', user))
+        ok(await h.send('Connect', {}, user))
     }
 
     function mock(params: Record<string, unknown>, user = USER): Promise<SvtWpAgentNextReply> {
@@ -94,7 +94,7 @@ describe('the test command _Mock and RestartTool', () => {
         expect(h.state.lastResult).toBeNull()
     })
 
-    it('dropConnection: the machine is lost, Initialize answers 503 until restore', async () => {
+    it('dropConnection: the machine is lost, Connect answers 503 until restore', async () => {
         await connected()
         ok(await mock({ action: 'dropConnection' }))
         expect(h.state.connection).toEqual({
@@ -105,11 +105,11 @@ describe('the test command _Mock and RestartTool', () => {
             addressChanged: false,
             lastError: 'The connection to the machine was lost',
         })
-        refused(await h.command('MoveChuckWide', DEVELOPER), 'Unavailable', 'Not connected to the machine: run Initialize first')
-        refused(await h.command('Initialize', DEVELOPER), 'Unavailable', 'The machine at 192.0.2.10:35555 is not reachable')
+        refused(await h.command('MoveChuckWide', DEVELOPER), 'Unavailable', 'Not connected to the machine: connect first (Connect)')
+        refused(await h.send('Connect', {}, DEVELOPER), 'Unavailable', 'The machine at 192.0.2.10:35555 is not reachable')
         expect(h.state.connection.lastError).toBe('The machine at 192.0.2.10:35555 is not reachable')
         ok(await mock({ action: 'restore' }))
-        ok(await h.command('Initialize', DEVELOPER))
+        ok(await h.send('Connect', {}, DEVELOPER))
         expect(h.state.connection).toMatchObject({ connected: true, lastError: null })
     })
 
@@ -120,7 +120,7 @@ describe('the test command _Mock and RestartTool', () => {
         await until(() => h.state.operation !== null)
         ok(await mock({ action: 'toolCrash' }))
         refused(await running, 'Unavailable',
-            'The tool ended during MoveChuckWide: the machine may have carried it out. Read the state (ShowStatus) before you send it '
+            'The tool ended during MoveChuckWide: the machine may have carried it out. Read the state (GetState) before you send it '
             + 'again.')
         expect(h.state).toMatchObject({
             tool: { running: false, restarts: 0, lastExit: { code: null, signal: 'SIGKILL', at: expect.any(String) as string } },
@@ -143,7 +143,7 @@ describe('the test command _Mock and RestartTool', () => {
         await until(() => h.state.tool.running)
         expect(h.state.tool.restarts).toBe(1)
         expect(h.state.connection.connected).toBe(false)
-        ok(await h.command('Initialize', DEVELOPER))
+        ok(await h.send('Connect', {}, DEVELOPER))
     })
 
     it('toolCrash of a tool that was not connected says only that it ended', async () => {
@@ -168,19 +168,19 @@ describe('the test command _Mock and RestartTool', () => {
         expect(h.state.tool).toMatchObject({ running: true, restarts: 3, lastExit: { signal: 'SIGTERM' } })
         expect(h.state.connection.lastError).toBe(warning)
 
-        // A failed Initialize keeps it too (#430): its reply says why it failed.
+        // A failed Connect keeps it too (#430): its reply says why it failed.
         ok(await mock({ action: 'dropConnection' }))
-        refused(await h.command('Initialize', DEVELOPER), 'Unavailable', 'The machine at 192.0.2.10:35555 is not reachable')
+        refused(await h.send('Connect', {}, DEVELOPER), 'Unavailable', 'The machine at 192.0.2.10:35555 is not reachable')
         expect(h.state.connection.lastError).toBe(warning)
         ok(await mock({ action: 'restore' }))
         // So does Disconnect while not connected (the tool answers `Not connected`): it is no new connection.
-        ok(await h.command('Disconnect', DEVELOPER))
+        ok(await h.send('Disconnect', {}, DEVELOPER))
         expect(h.state.connection.lastError).toBe(warning)
 
         // A new connection clears it; an end after Disconnect says only that the tool ended.
-        ok(await h.command('Initialize', DEVELOPER))
+        ok(await h.send('Connect', {}, DEVELOPER))
         expect(h.state.connection).toMatchObject({ connected: true, lastError: null })
-        ok(await h.command('Disconnect', DEVELOPER))
+        ok(await h.send('Disconnect', {}, DEVELOPER))
         ok(await mock({ action: 'toolCrash' }))
         expect(h.state.connection.lastError).toBe('The tool ended (signal SIGKILL)')
     })
@@ -212,12 +212,12 @@ describe('the test command _Mock and RestartTool', () => {
         expect(Date.now() - started).toBeGreaterThanOrEqual(290)
     })
 
-    it('oldAgent: on refuses Initialize and the commands that change the machine with the text of #431; off lets them run', async () => {
+    it('oldAgent: on refuses Connect and the commands that change the machine with the text of #431; off lets them run', async () => {
         await connected()
         ok(await mock({ action: 'oldAgent' }))
         expect(h.state.oldAgent).toEqual({ active: true, seenAt: expect.any(String) as string })
         refused(
-            await h.command('Initialize', DEVELOPER, { force: true }),
+            await h.send('Connect', { force: true }, DEVELOPER),
             'Conflict',
             `An old WPAgent listener runs for ${MACHINE} (heartbeat 0 s ago): stop it first`,
         )
@@ -229,14 +229,14 @@ describe('the test command _Mock and RestartTool', () => {
         ok(await h.command('MoveChuckWide', DEVELOPER))
     })
 
-    it('dbDown: db.ok false; sessions, setup, Initialize and an unchecked user answer 503; a session that runs keeps working', async () => {
+    it('dbDown: db.ok false; sessions, setup, Connect and an unchecked user answer 503; a session that runs keeps working', async () => {
         await connected()
         ok(await mock({ action: 'dbDown', on: true }))
         expect(h.state.db).toEqual(
             { ok: false, lastError: 'The DB agent did not answer within 5000 ms', checkedAt: expect.any(String) as string },
         )
         const noAnswer = 'The DB agent does not answer: The DB agent did not answer within 5000 ms'
-        refused(await h.command('Initialize', DEVELOPER, { force: true }), 'Unavailable', noAnswer)
+        refused(await h.send('Connect', { force: true }, DEVELOPER), 'Unavailable', noAnswer)
         refused(await h.send('SetLoadedWafer', { waferId: 1, orientation: 'West' }, DEVELOPER), 'Unavailable', noAnswer)
         refused(await h.send('CloseSession', {}, DEVELOPER), 'Unavailable', noAnswer)
         refused(await h.send('OpenSession', {}, EXPERT), 'Unavailable', 'The DB agent does not answer: the user 3 cannot be checked')
@@ -256,12 +256,12 @@ describe('the test command _Mock and RestartTool', () => {
         )
     })
 
-    it('setAddress: the record changes, addressChanged turns true while connected, and the next Initialize uses it', async () => {
+    it('setAddress: the record changes, addressChanged turns true while connected, and the next Connect uses it', async () => {
         await connected()
         ok(await mock({ action: 'setAddress', address: '192.0.2.11' }))
         expect(h.state.machine).toEqual({ id: 9001, address: '192.0.2.11', port: 35555 })
         expect(h.state.connection).toMatchObject({ connected: true, address: '192.0.2.10', addressChanged: true })
-        ok(await h.command('Initialize', DEVELOPER, { force: true }))
+        ok(await h.send('Connect', { force: true }, DEVELOPER))
         expect(h.state.connection).toMatchObject({ address: '192.0.2.11', port: 35555, addressChanged: false })
         ok(await mock({ action: 'setAddress', address: ' 192.0.2.11 ', port: 35556 }))
         expect(h.state.connection.addressChanged).toBe(true)
@@ -269,7 +269,7 @@ describe('the test command _Mock and RestartTool', () => {
         // Spaces around the host name are no change.
         expect(h.state.connection.addressChanged).toBe(false)
         ok(await mock({ action: 'setAddress', address: '' }))
-        refused(await h.command('Initialize', DEVELOPER), 'Conflict', `The record of ${MACHINE} has no address`)
+        refused(await h.send('Connect', {}, DEVELOPER), 'Conflict', `The record of ${MACHINE} has no address`)
         refused(await mock({ action: 'setAddress' }), 'BadRequest', 'setAddress needs address or port')
     })
 
@@ -283,7 +283,7 @@ describe('the test command _Mock and RestartTool', () => {
         ok(await mock({ action: 'restore' }))
         expect(h.state.oldAgent.active).toBe(false)
         expect(h.state.db.ok).toBe(true)
-        ok(await h.command('Initialize', DEVELOPER))
+        ok(await h.send('Connect', {}, DEVELOPER))
         ok(await h.command('MoveChuckWide', DEVELOPER))
     })
 
@@ -292,7 +292,8 @@ describe('the test command _Mock and RestartTool', () => {
         ok(await mock({ action: 'hangNext', seconds: 60 }))
         const running = h.command('MoveChuckWide', DEVELOPER)
         await until(() => h.state.operation !== null)
-        refused(await h.command('RestartTool', USER), 'Forbidden', 'RestartTool needs the role Developer; user 4 has the role User')
+        refused(await h.command('RestartTool', USER), 'Forbidden',
+            'RestartTool needs the role Developer; user 4 has the role User: ask a user with the role Developer or higher')
         // A wrong parameter is the 400 of the parameter check, and the tool keeps running.
         refused(await h.command('RestartTool', DEVELOPER, { force: true }), 'BadRequest', 'Unknown parameter \'force\' for RestartTool')
         expect(h.state.tool).toMatchObject({ running: true, restarts: 0 })
@@ -302,7 +303,7 @@ describe('the test command _Mock and RestartTool', () => {
             { command: 'RestartTool', result: { message: 'The tool was restarted', toolVersion: '0.1.0' }, warnings: [REMOTE_MODE] },
         )
         refused(await running, 'Unavailable',
-            'The tool was restarted during MoveChuckWide: the machine may have carried it out. Read the state (ShowStatus) before you '
+            'The tool was restarted during MoveChuckWide: the machine may have carried it out. Read the state (GetState) before you '
             + 'send it again.')
         expect(h.state.tool).toMatchObject({ running: true, restarts: 1, lastExit: { signal: 'SIGTERM' } })
         expect(h.state.connection.connected).toBe(false)

@@ -21,7 +21,7 @@ import {
  *
  * `<SVT_WP_AGENT_NEXT_TOOL_COMMAND> describe` runs as a short process of its own (10 s at most; it needs no machine): at
  * the start of the agent, again after every later start of the tool, and at every tick of the state timer while it has
- * never worked. Until it works the list has the three commands of the agent only, with `toolVersion: null`; after a run
+ * never worked. Until it works the list has the command of the agent only (`RestartTool`), with `toolVersion: null`; after a run
  * that fails, the last list that worked stays.
  */
 @Injectable()

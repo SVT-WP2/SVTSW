@@ -179,20 +179,29 @@ describeWithTool('users, roles and sessions with the real tool, through Kafka (e
             // A opens a session, connects and moves. Probing is exclusive (#459): A's requests carry its id.
             const probing = sessionIdOf(await step(request('OpenSession', { process: 'Probing' }, A), { status: 'Success' },
                 (state) => state.session?.userId === A && state.session.userName === 'Ann Example'))
-            await step(command('Initialize', A, undefined, probing), { status: 'Success' }, (state) => state.connection.connected)
+            await step(request('Connect', { sessionId: probing }, A), { status: 'Success' }, (state) => state.connection.connected)
             await step(command('MoveChuckWide', A, undefined, probing), { status: 'Success' },
                 (state) => state.lastResult?.command === 'MoveChuckWide' && state.lastResult.userId === A)
 
-            // B (role User): 423 for a move of its level (MoveChuckOffAxis: User) and for OpenSession, 403 for a move above its
-            // level (MoveChuckWide: Expert; role comes before session) and for TakeOverSession; nothing of it runs.
+            // B (role User): 423 for a function of its level (MoveChuckToOffAxis: User) and for OpenSession, 403 for a raw
+            // command (MoveChuckWide: Expert, and every raw command since #464; role comes before session) and for
+            // TakeOverSession; nothing of it runs.
             const heldByA = { code: 423, message: expect.stringMatching(HELD_BY('Ann Example', 'Probing')) as unknown }
-            expect((await command('MoveChuckOffAxis', B)).error).toMatchObject(heldByA)
+            expect((await request('MoveChuckToOffAxis', {}, B)).error).toMatchObject(heldByA)
+            expect((await command('MoveChuckOffAxis', B)).error)
+                .toEqual({
+                    code: 403,
+                    message: 'MoveChuckOffAxis needs the role Expert; user 22 has the role User: ask a user with the role Expert or higher',
+                })
             expect((await command('MoveChuckWide', B)).error)
-                .toEqual({ code: 403, message: 'MoveChuckWide needs the role Expert; user 22 has the role User' })
+                .toEqual({
+                    code: 403,
+                    message: 'MoveChuckWide needs the role Expert; user 22 has the role User: ask a user with the role Expert or higher',
+                })
             expect((await request('OpenSession', {}, B)).error).toMatchObject(heldByA)
             expect((await request('TakeOverSession', {}, B)).error).toEqual({
                 code: 403,
-                message: 'TakeOverSession needs the role Expert; user 22 has the role User',
+                message: 'TakeOverSession needs the role Expert; user 22 has the role User: ask a user with the role Expert or higher',
             })
             // No header: 401.
             expect((await request('ExecuteCommand', { command: 'MoveChuckWide' })).error)

@@ -25,6 +25,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#461](https://github.com/SVT-WP2/SVTSW/issues/461) | built | not opened yet (branch `461-db-wp-project-alignment`) | `WaferProbeProject.alignmentProjectName` (migration 8); the die rule `col,row` of `svt-ts-types`; `UpdateWaferProbeProject`; `PUT /api/wp-projects/:id` (Expert); the field, the column and the Edit action of the projects page |
 | [#462](https://github.com/SVT-WP2/SVTSW/issues/462) | built | not opened yet (branch `462-wp-agent-next-functions`, on `461-db-wp-project-alignment`) | the nine functions, each its own message type; their table in `svt-ts-types`; the second way into the pipeline (`runPrepared`); the read of the open project before a move; `AlignLoadedWafer` from a WP project of the DB; the hint `openProject`; the same in the mock agent (its WP projects, `_Mock closeProject`) |
 | [#463](https://github.com/SVT-WP2/SVTSW/issues/463) | built | not opened yet (branch `463-ui-wp-agent-next-functions`, on `462-wp-agent-next-functions`) | the nine routes of the functions in the BFF (`POST .../functions/<route>`), their types and DTOs; the header's Connect, Reconnect and Disconnect as the functions; the functions panel with the warning of the open project; the dialog of the alignment; the functions of the UI's mock twin (`_CloseProject`) |
+| [#464](https://github.com/SVT-WP2/SVTSW/issues/464) | built | not opened yet (branch `464-wp-agent-next-raw-commands`, on `463-ui-wp-agent-next-functions`) | `ExecuteCommand` for raw commands only: every raw command at least `Expert` (one floor constant, one table to raise a command), `Initialize` and `Disconnect` out of the list (404), `SetInstalledProbeCard` `User`, the texts of `connected` and `aligned` name the functions; the same in the mock agent, the page (no commands panel for a `User`) and its mock twin |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
 ## Changes to the tickets
@@ -734,6 +735,55 @@ the text, or the text left a choice:
   are left to a person. Note for them: on the mock agent a machine has no open project after `Connect` (`""`), so a
   `User`'s move to the safe position is refused (`409 No project is open ...`) until an alignment (or the raw
   `OpenProject`) opens one: align first as an `Expert`, then try the `User`'s moves.
+
+**#464 (WPAgentNext :: ExecuteCommand for Raw Commands Only).** Built as the ticket says, with the three proposed
+decisions as written (no comment of the owner on the issue). Where the code differs from the text, or the text left a
+choice:
+
+- **The rule of the level**: `svtWpAgentNextRawCommandLevel(name, toolLevel, raised?)` in
+  `src/modules/commands/svt-wp-agent-next-command-rules.ts` gives the highest of the tool's level, the floor
+  `SVT_WP_AGENT_NEXT_RAW_COMMAND_FLOOR` (`Expert`) and the level of the command in `SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS`
+  (empty: a later ticket adds `MoveChuckContact: SvtUserRole.Developer`, one line). `raised` is only for a spec.
+  `svtWpAgentNextToolCommandEntry` uses it, so the agent and the mock agent build the list with the same code.
+- **The agent command**: the enum `SvtWpAgentNextAgentCommand` has `RestartTool` only. The pipeline sends the tool's
+  `Initialize` and `Disconnect` (for `Connect`, `Disconnect`, and the give-back of an instance) by the names of
+  `SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS`. `RestartTool` takes no parameter (`Unknown parameter '<name>' for
+  RestartTool`, as before). `machineRecord` is in no `requires` of the command list now: only `Connect` has it.
+- **`Initialize` and `Disconnect` of `ExecuteCommand`** are `404 Unknown command: <name>` also while the list of the
+  tool is not known yet (they are in `SVT_WP_AGENT_NEXT_TOOL_COMMANDS_LEFT_OUT`), as `Shutdown`.
+- **One more text** names the function: the warning `The alignment was not recorded: SENTIO did not report the open
+  project. Align the wafer again (AlignLoadedWafer).` (it said `Run InitProbing.`), in the agent, the mock agent, the
+  contract and `messages.md` (the ticket asks to look for other texts that name `Initialize` or `InitProbing`). The UI
+  has no copy of it. The tool's own text in the mock machine (`SVT_WP_AGENT_NEXT_MOCK_NOT_CONNECTED`) is unchanged.
+- **`ShowStatus` in two texts** (the review, decided by the orchestrator): the tool ended or was restarted during a
+  request now ends with `Read the state (GetState) before you send it again.` (it named `ShowStatus`, which a `User`
+  cannot send now; every role may send `GetState`), in the agent, the mock agent, the contract, `messages.md` and the
+  plan. The UI's mock twin has no copy of it. `wait, or send RestartTool` stays (a `Developer`'s way out).
+- **The refusal of `role`** (the review) says what to do next: `<what> needs the role <level>; user <id> has the role
+  <role>: ask a user with the role <level> or higher`, in the agent, the mock agent, the UI's mock twin, the contract
+  and `messages.md`.
+- **`_Mock`** (the mock's test command) stays at `User`: it is not a raw command of the tool, and a tester with the
+  role `User` must be able to put the mock into a state. The page does not show it to a `User` (no commands panel).
+- **The page**: the commands panel is in `@if ('Expert' | epicHasRole)` in the template of the page (the rule of
+  `UI/CLAUDE.md`); the component did not change. **Read now** (`ShowStatus`) of the state panel is hidden below
+  `Expert` too (the review: decision 5 of the ticket): the state panel has the input `showReadNow`, which the page sets
+  with `'Expert' | epicHasRole`.
+- **The UI's mock twin**: its list has no `Initialize` and `Disconnect`; every tool command is at least `Expert` (also
+  the mock-only `Echo` and `_Wait`); it has `OpenProject` now (`Expert`), so that an `Expert` can open a project and the
+  spec "an `Expert` runs `OpenProject`" has something to run. `SetInstalledProbeCard` checks `User`.
+- **The BFF**: no change of code. Its specs used `Initialize` only as an example name of a raw command; they use
+  `ShowStatus` or `OpenProject` now (none of them was about connecting).
+- **The specs** that connected with `ExecuteCommand { command: 'Initialize' }` connect with `Connect`: the pipeline
+  harness `fn('Connect')`, the mock harness `send('Connect', {}, user)`, the e2e helpers `fn(...)` or
+  `request('Connect', ...)`. The specs of the pipeline that showed the connect code (the address of the record, `force`,
+  `addressChanged`, a failed connect, no record, `Disconnect`) run through `Connect` and `Disconnect` now, and the
+  functions spec no longer compares the two ways. The spec "runs no command while not active" holds a raw command at the
+  read of its user (`holdBack('GetAllUsers')`) instead of at `machineRecord`.
+- **Not changed**: the functions, the tool and its levels (`wptool describe`), `DbAgentNext/`, `WPAgent/`, the routes of
+  the BFF.
+- **The checks by hand** of "Done when" (the mock agent, the BFF and the page; a `User` and an `Expert`; a raw
+  `Initialize` through the Kafka UI) were not done in this run: they are left to a person. The e2e of the agent sends a
+  raw `Initialize` and `Disconnect` through Kafka and gets the 404 (`test-e2e/kafka`, `test-e2e/mock`).
 
 ## Notes for later tickets
 
@@ -1528,7 +1578,7 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   - **#464 (the raw commands by role)**: the header no longer sends `Initialize` or `Disconnect` of `ExecuteCommand`, and
     nothing of the page needs the command list but the commands panel and **Read now** (`ShowStatus`). Change the texts
     of `whyCommandCannotRun` for `aligned` (`run InitProbing`) with the agent's. The hint `openProject` has its text in
-    `EpicWpMachineCommands.TEXT.hints` now.
+    `EpicWpMachineCommands.TEXT.hints` now. (Done in #464.)
   - **The UI's mock twin**: `EpicWpAgentMockAgent.runFunction` and `EpicWpAgentMock.functionParamsRefusal`,
     `alignmentOf`, `isSameProject` copy the agent's rules and texts (the UI cannot import `WPAgentNext/`); a change of the
     agent's texts of the functions changes them there too. `EpicWpAgentMockDb` is its "DB" (`EPIC_WP_AGENT_MOCK_DB` for a
@@ -1557,6 +1607,30 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     with a spec of its three refusals and of the `.trex` rule.
   - Left: `EPIC_WP_AGENT_FUNCTION_ROUTES` stays next to the table of the functions (a `Record` of the function names: a
     new function fails the compile there).
+- **#464: raw commands only for an `Expert`.** The behaviour: `WPAgentNext/docs/messages.md` §3 (the level of a raw
+  command), §6, §9 (`Connect` and `Disconnect`); the contract's `GetCommands`, `ExecuteCommand` and "Requirements".
+  - **To raise a raw command to `Developer`** (when its function exists): one line in
+    `SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS` (`src/modules/commands/svt-wp-agent-next-command-rules.ts`). The UI's mock
+    twin has its levels written by hand (`EpicWpAgentMock.getCommands` in `UI/libs/epic-ui/api/__mock__/`): change it
+    there too, and the contract's `GetCommands`.
+  - **The levels**: every command of the tool is `Expert` or `Developer` in the list; `RestartTool` `Developer`; the
+    mock's `_Mock` `User`. `SVT_WP_AGENT_NEXT_MESSAGE_LEVELS` has `SetInstalledProbeCard: User`; the page's
+    `SETUP_LEVELS` and both mocks follow.
+  - **`Initialize` and `Disconnect`** are not commands of the list any more. `SvtWpAgentNextAgentCommand` is
+    `RestartTool` only; the tool's names come from `SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS`. To connect in a spec:
+    `harness.fn('Connect')` (pipeline harness), `h.send('Connect', {}, user)` (mock harness), `request('Connect', ...)`
+    or the `fn` helpers of the e2e specs. `harness.connect()` still only sets the state.
+  - **The texts** of `connected` and `aligned` are `Not connected to the machine: connect first (Connect)` and `The
+    loaded wafer is not aligned: align it first (AlignLoadedWafer)` in the agent, the mock agent and the UI's mock twin;
+    the page's short reason is `The wafer is not aligned: align it first`.
+  - **The page**: the commands panel and **Read now** (`ShowStatus`) are shown to `Expert` and higher only
+    (`epicHasRole` in the page's template; `showReadNow` of the state panel). A `User` reads the machine through the
+    state events.
+  - **The texts of the review**: `Read the state (GetState) before you send it again.` ends the 503 of a tool that ended
+    or was restarted during a request; the refusal of `role` ends with `: ask a user with the role <level> or higher`.
+  - **The level rule runs once**, in `svtWpAgentNextToolCommandEntry` (tool commands only); `entry()` takes the level as
+    it is. A spec puts one line into `SVT_WP_AGENT_NEXT_RAW_COMMAND_LEVELS` for a moment and checks the list.
+  - **Not done**: the checks by hand (see "Changes to the tickets").
 
 ## Facts
 

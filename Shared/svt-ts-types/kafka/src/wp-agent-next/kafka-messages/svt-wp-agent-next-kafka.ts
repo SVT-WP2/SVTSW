@@ -248,7 +248,10 @@ export namespace SvtWpAgentNextKafka {
     // EXECUTE COMMAND
 
     export type ExecuteCommandMessageData = MachineRequestData & {
-        /** The name of a command of `GetCommands`. */
+        /**
+         * The name of a command of `GetCommands`: a raw command of the tool (the role `Expert` or higher, #464), or the
+         * agent's `RestartTool`. `Initialize` and `Disconnect` are unknown commands (404): send `Connect` and `Disconnect`.
+         */
         command: string
         /** The parameters of the command; absent or `{}` for none. */
         params?: Record<string, unknown>
@@ -271,7 +274,7 @@ export namespace SvtWpAgentNextKafka {
     export type ExecuteCommandReplyMessageData = {
         requestId: string
         command: string
-        /** The `data` of the tool's reply, or the agent's own for an agent command. */
+        /** The `data` of the tool's reply, or the agent's own for its command `RestartTool`. */
         result: Record<string, unknown>
         /** Empty when there are none. */
         warnings: string[]
@@ -453,7 +456,7 @@ export namespace SvtWpAgentNextKafka {
     }
 
     export type ConnectMessageData = FunctionRequestData & {
-        /** Connect again also when connected (a restarted machine); `false` when absent. As `force` of the command `Initialize`. */
+        /** Connect again also when connected (a restarted machine); `false` when absent. Sent as `force` of the tool's `Initialize`. */
         force?: boolean
     }
 

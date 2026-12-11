@@ -43,10 +43,10 @@ export namespace EpicWpMachineAgent {
     /** The activity list of the page keeps at most this many entries, the newest (in memory only). */
     export const ACTIVITY_LIMIT = 100
 
-    /** The lowest role for each setup message (the agent checks it: `SetLoadedWafer` `User`, `SetInstalledProbeCard` `Expert`). */
+    /** The lowest role for each setup message (the agent checks it: `SetLoadedWafer` and `SetInstalledProbeCard` `User`, #464). */
     export const SETUP_LEVELS = {
         wafer: SvtUserRole.User,
-        probeCard: SvtUserRole.Expert,
+        probeCard: SvtUserRole.User,
     } as const
 
     /** What a setup dialog records: the loaded wafer or the installed probe card. */
@@ -68,8 +68,8 @@ export namespace EpicWpMachineAgent {
         /** The name of the command, or of the function (#463), as the agent names it in `operation` and `lastResult`. */
         command: string
         /**
-         * This page sent it as a function of the agent (#463), not as a command of the list: `Disconnect` is both. Absent
-         * for a command, and for the result of another client (the state does not say).
+         * This page sent it as a function of the agent (#463), not as a command of the list: a command and a function of
+         * one name are two. Absent for a command, and for the result of another client (the state does not say).
          */
         isFunction?: boolean
         /** The sender: my user for a command of this page; `userId` of the `lastResult` of another one. */
@@ -103,7 +103,7 @@ export namespace EpicWpMachineAgent {
         aCommandRuns: 'A command is running',
         notConnected: 'Not connected: press Connect',
         noWafer: 'No wafer is recorded as loaded',
-        notAligned: 'The wafer is not aligned: run InitProbing',
+        notAligned: 'The wafer is not aligned: align it first',
         resultNotKnown: 'Result not known: check the state',
         tookOver: (name: string) => `${name} took over the machine`,
         myProcessTookOver: (process: string) => `Your process ${process} took over the machine`,
@@ -121,7 +121,7 @@ export namespace EpicWpMachineAgent {
     /** What the page sends: a command of the list (`ExecuteCommand`) or a function of the agent (#463). */
     export type SendKind = 'command' | 'function'
 
-    /** The key of a request of the page that is on its way: a command and a function of one name (`Disconnect`) are two. */
+    /** The key of a request of the page that is on its way: a command and a function of one name are two. */
     export function inFlightKey(kind: SendKind, name: string): string {
         return `${kind}:${name}`
     }
@@ -183,8 +183,8 @@ export namespace EpicWpMachineAgent {
      * Why a command of the list cannot run now, or `null`: the first reason that applies, in the order of the agent's
      * checks (the contract, "Requirements": `session`, `toolRunning`, `idle`, `machineRecord`, `noOldAgent`,
      * `connected`, `waferLoaded`, `aligned`), so that the page and the agent agree. No open session is not a reason (the
-     * page takes control with the first command); `Initialize` is not blocked for `machineRecord` (the agent answers); a
-     * key of `requires` that the page does not know is ignored (the agent still checks it).
+     * page takes control with the first command); `machineRecord` is not a reason (the agent answers); a key of
+     * `requires` that the page does not know is ignored (the agent still checks it).
      */
     export function whyCommandCannotRun(
         command: { level: EpicWpAgentCommand['level']; requires: readonly EpicWpAgentRequirement[] },

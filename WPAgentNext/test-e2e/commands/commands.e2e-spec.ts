@@ -64,7 +64,7 @@ const WITH_WAFER = () => fakeWpMachineOperatingData({
     }),
     loadedWaferLoadId: 612,
 })
-const NOT_CONNECTED = 'Not connected to the machine: run Initialize first'
+const NOT_CONNECTED = 'Not connected to the machine: connect first (Connect)'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -109,6 +109,19 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         return reply
     }
 
+    /** A function (#462) through the dispatcher: since #464 the way to connect and to disconnect. */
+    async function fn(type: string, data: Record<string, unknown> = {}, on = agent): Promise<SvtWpAgentNextReply> {
+        const reply = await on.dispatcher.handle({
+            type,
+            data: { wpMachineName: on.machineName, ...data },
+            userId: USER,
+            correlationId: null,
+            receivedAt: new Date(),
+        })
+        expect(svtWpAgentNextReplyProblems(type, reply)).toEqual([])
+        return reply
+    }
+
     async function ready(on = agent): Promise<void> {
         await vi.waitFor(() => {
             expect(on.state.current.tool.running).toBe(true)
@@ -143,15 +156,30 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         await agent?.stop().catch(() => undefined)
     })
 
-    it('before Initialize: a command that needs the connection gets 503 Not connected, ShowStatus runs', async () => {
+    it('before Connect: a command that needs the connection gets 503 Not connected, ShowStatus runs', async () => {
         expect(failure(await command('MoveChuckWide'))).toEqual({ status: 'Unavailable', code: 503, message: NOT_CONNECTED })
         expect(result(await command('ShowStatus'))).toMatchObject({ proberConnected: false })
         expect(agent.state.current.lastResult).toMatchObject({ command: 'ShowStatus', status: 'Success' })
     })
 
+    it('answers Initialize and Disconnect of ExecuteCommand 404, and sends nothing to the tool (#464)', async () => {
+        const request = vi.spyOn(agent.tool, 'request')
+        try {
+            for (const name of ['Initialize', 'Disconnect']) {
+                expect(failure(await command(name, { force: true })))
+                    .toEqual({ status: 'NotFound', code: 404, message: `Unknown command: ${name}` })
+            }
+            expect(request.mock.calls.map(([name]) => name).filter((name) => name !== 'ShowStatus')).toEqual([])
+            expect(agent.state.current.connection.connected).toBe(false)
+        }
+        finally {
+            request.mockRestore()
+        }
+    })
+
     it('runs the flow: each step shows in lastResult and facts, InitProbing its progress in operation.progress', async () => {
-        expect(result(await command('Initialize'))).toMatchObject({ message: 'Initialized mock:0' })
-        expectStep('Initialize')
+        expect(result(await fn('Connect'))).toMatchObject({ message: 'Initialized mock:0' })
+        expectStep('Connect')
         expect(agent.state.current.connection).toMatchObject({
             connected: true,
             address: '192.0.2.10',
@@ -198,7 +226,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         expect(agent.state.current.facts?.chuckZPositionState).toBe('In Separation')
 
         const facts = agent.state.current.facts
-        expect(result(await command('Disconnect'))).toEqual({ message: 'Disconnected from mock:0' })
+        expect(result(await fn('Disconnect'))).toEqual({ message: 'Disconnected from mock:0' })
         expectStep('Disconnect', false)
         expect(agent.state.current.facts).toEqual(facts)
         expect(agent.state.current.connection).toMatchObject({ connected: false, address: null, port: null })
@@ -218,7 +246,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
     })
 
     it('passes a refusal of the tool on (a move at contact: 409), and reads the facts once after it', async () => {
-        await command('Initialize')
+        await fn('Connect')
         await command('MoveChuckWide')
         await command('MoveChuckContact')
         const request = vi.spyOn(agent.tool, 'request')
@@ -252,7 +280,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         expect(result(await command('ShowStatus'))).toMatchObject({ proberConnected: true })
     })
 
-    it('answers 503 when the tool process is killed during _Wait, shows it, and Initialize works after the restart', async () => {
+    it('answers 503 when the tool process is killed during _Wait, shows it, and Connect works after the restart', async () => {
         const restarts = agent.state.current.tool.restarts
         const waiting = command('_Wait', { seconds: 30 })
         await vi.waitFor(() => expect(agent.state.current.operation?.command).toBe('_Wait'), { timeout: 2000, interval: 10 })
@@ -263,7 +291,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         expect(failure(await waiting)).toEqual({
             status: 'Unavailable',
             code: 503,
-            message: 'The tool ended during _Wait: the machine may have carried it out. Read the state (ShowStatus) before you send it '
+            message: 'The tool ended during _Wait: the machine may have carried it out. Read the state (GetState) before you send it '
                 + 'again.',
         })
         expect(agent.state.current).toMatchObject({
@@ -280,7 +308,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
             timeout: 30_000,
             interval: 100,
         })
-        expect(result(await command('Initialize'))).toMatchObject({ message: 'Initialized mock:0' })
+        expect(result(await fn('Connect'))).toMatchObject({ message: 'Initialized mock:0' })
         expect(agent.state.current.connection).toMatchObject({ connected: true, lastError: null })
     })
 
@@ -295,7 +323,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         expect(agent.state.current.connection.lastError).toBe('The connection to the machine was lost')
         await agent.openSession()
 
-        expect(failure(await command('Initialize'))).toEqual({
+        expect(failure(await fn('Connect'))).toEqual({
             status: 'Unavailable',
             code: 503,
             message: 'The machine at mock:0 is not reachable',
@@ -303,7 +331,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
         expect(agent.state.current.connection).toMatchObject({ connected: false, lastError: 'The machine at mock:0 is not reachable' })
 
         await command('_Sim', { action: 'restore' })
-        result(await command('Initialize'))
+        result(await fn('Connect'))
         await connected(true)
     })
 
@@ -331,21 +359,21 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
             warnings: ['SENTIO may be left in remote mode: connect again, or give it back on its own screen.'],
         })
         expect(agent.state.current.tool.running).toBe(true)
-        result(await command('Initialize'))
+        result(await fn('Connect'))
         expect(agent.state.current.connection).toMatchObject({ connected: true, lastError: null })
     })
 
-    it('answers Initialize 503 when the DB client fails, and 404 without a record of the machine', async () => {
+    it('answers Connect 503 when the DB client fails, and 404 without a record of the machine', async () => {
         try {
             db.ready = false
-            expect(failure(await command('Initialize'))).toEqual({
+            expect(failure(await fn('Connect'))).toEqual({
                 status: 'Unavailable',
                 code: 503,
                 message: 'The DB agent does not answer: The DB client is not ready',
             })
             db.ready = true
             db.setMachine(machineName, null)
-            expect(failure(await command('Initialize'))).toEqual({
+            expect(failure(await fn('Connect'))).toEqual({
                 status: 'NotFound',
                 code: 404,
                 message: `The DB has no WP machine named ${machineName}`,
@@ -407,7 +435,7 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
 
         it('connects to the record, shows a changed record as addressChanged, and connects to it with force; no restart', async () => {
             const on = tcp!
-            expect(result(await command('Initialize', undefined, on)))
+            expect(result(await fn('Connect', {}, on)))
                 .toMatchObject({ machine: { address: '127.0.0.1', port: first.port } })
             expect(on.state.current.connection)
                 .toMatchObject({ connected: true, address: '127.0.0.1', port: first.port, addressChanged: false })
@@ -417,12 +445,12 @@ describeWithTool('the commands of the agent with the real tool (e2e: wptool serv
             expect(on.state.current.machine).toMatchObject({ address: '127.0.0.1', port: second.port })
             expect(on.state.current.connection.port).toBe(first.port)
 
-            expect(result(await command('Initialize', { force: true }, on)))
+            expect(result(await fn('Connect', { force: true }, on)))
                 .toMatchObject({ machine: { address: '127.0.0.1', port: second.port } })
             expect(on.state.current.connection)
                 .toMatchObject({ connected: true, address: '127.0.0.1', port: second.port, addressChanged: false })
             expect(on.state.current.tool.restarts).toBe(0)
-            await command('Disconnect', undefined, on)
+            await fn('Disconnect', {}, on)
         })
 
     })

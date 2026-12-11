@@ -14,7 +14,7 @@ export type EpicWpAgentExecuteCommandDone = {
     requestId: string
     pending: false
     command: string
-    /** The `data` of the tool's reply (with its `facts`), or the agent's own for an agent command. */
+    /** The `data` of the tool's reply (with its `facts`), or the agent's own for its command `RestartTool`. */
     result: Record<string, unknown>
     /** Empty when there are none. */
     warnings: string[]

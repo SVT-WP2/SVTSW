@@ -139,7 +139,7 @@ describe('EpicWpMachineActivityView', () => {
 
         it('a function that this page sent is marked as one (#463); a command and another client\'s result are not', () => {
             expect(ActivityView.entryOf(entry({ command: 'Disconnect', isFunction: true }), state(), ME).isFunction).toBe(true)
-            expect(ActivityView.entryOf(entry({ command: 'Disconnect' }), state(), ME).isFunction).toBe(false)
+            expect(ActivityView.entryOf(entry({ command: 'ShowStatus' }), state(), ME).isFunction).toBe(false)
             const operation = { requestId: 'f1', command: 'AlignLoadedWafer', userId: ME.id, startedAt: T0, progress: null }
             expect(ActivityView.runningOf(state({ operation }), [entry({ requestId: 'f1', isFunction: true })], ME))
                 .toMatchObject({ isFunction: true, sentHere: true })

@@ -302,7 +302,7 @@ describe('WP agent (e2e)', () => {
     describe('without an agent', () => {
 
         const BODIES: Record<string, unknown> = {
-            'POST commands': { command: 'Initialize' },
+            'POST commands': { command: 'ShowStatus' },
             'POST functions/align-loaded-wafer': { wpProjectId: 1 },
             'POST session': {},
             'PUT loaded-wafer': { waferId: null, orientation: null },
@@ -347,10 +347,10 @@ describe('WP agent (e2e)', () => {
             ['POST', 'commands', {}, 'command must be a string'],
             ['POST', 'commands', { command: '' }, 'command should not be empty'],
             ['POST', 'commands', { command: 5 }, 'command must be a string'],
-            ['POST', 'commands', { command: 'Initialize', params: [1] }, 'params must be an object'],
-            ['POST', 'commands', { command: 'Initialize', params: 'speed=1' }, 'params must be an object'],
-            ['POST', 'commands', { command: 'Initialize', requestId: 'a request' }, 'requestId must be 1 to 64 characters'],
-            ['POST', 'commands', { command: 'Initialize', requestId: 'x'.repeat(65) }, 'requestId must be 1 to 64 characters'],
+            ['POST', 'commands', { command: 'OpenProject', params: [1] }, 'params must be an object'],
+            ['POST', 'commands', { command: 'OpenProject', params: 'projectName=P1' }, 'params must be an object'],
+            ['POST', 'commands', { command: 'ShowStatus', requestId: 'a request' }, 'requestId must be 1 to 64 characters'],
+            ['POST', 'commands', { command: 'ShowStatus', requestId: 'x'.repeat(65) }, 'requestId must be 1 to 64 characters'],
             ['POST', 'session', { process: 5 }, 'process must be a string'],
             ['POST', 'session', { takeOver: 'true' }, 'takeOver must be a boolean value'],
             ['PUT', 'loaded-wafer', {}, 'waferId must be an integer number'],
@@ -392,7 +392,7 @@ describe('WP agent (e2e)', () => {
         it('answers POST commands 503 at once, and sends nothing', async () => {
             const started = Date.now()
 
-            const response = await setup.post(routeOf(LONELY, 'commands'), { command: 'Initialize' })
+            const response = await setup.post(routeOf(LONELY, 'commands'), { command: 'ShowStatus' })
 
             expectError(response, 503, 'The WP agent of Lonely WP is not online: it sent no state in the last 3 s')
             expect(Date.now() - started).toBeLessThan(500)

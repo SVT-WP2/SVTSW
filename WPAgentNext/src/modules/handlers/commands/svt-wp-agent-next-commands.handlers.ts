@@ -8,7 +8,7 @@ import { SvtWpAgentNextToolCommands } from '../../tool'
 
 /**
  * `GetCommands`: the commands that `ExecuteCommand` takes, built from the tool's `describe` (`SvtWpAgentNextToolCommands`).
- * While `describe` has never worked, the three commands of the agent with `toolVersion: null`. No user needed.
+ * While `describe` has never worked, the command of the agent (`RestartTool`) with `toolVersion: null`. No user needed.
  *
  * `ExecuteCommand` (#430): one command of that list, run by `SvtWpAgentNextCommandPipeline`.
  */

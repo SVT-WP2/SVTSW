@@ -82,7 +82,7 @@ export const EPIC_WP_AGENT_FUNCTIONS: readonly EpicWpAgentFunctionRule[] = [
         name: EpicWpAgentFunction.Disconnect,
         level: SvtUserRole.User,
         params: [],
-        // `noOldAgent` as the agent command `Disconnect` (A16: it changes the machine), one implementation for both.
+        // `noOldAgent` (A16: it changes the machine), as the agent command `Disconnect` had it until #464 took it out.
         requires: [R.User, R.Role, R.Session, R.ToolRunning, R.Idle, R.NoOldAgent],
         hints: [],
         openProject: null,

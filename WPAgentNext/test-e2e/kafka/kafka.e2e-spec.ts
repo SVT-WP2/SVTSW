@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { ClientKafka } from '@nestjs/microservices'
 import { ConfigResourceTypes, Consumer, EachMessagePayload, IHeaders, Kafka, logLevel, Partitioners, Producer } from 'kafkajs'
 import { firstValueFrom, timeout, toArray } from 'rxjs'
-import { EpicWpAgentState } from 'svt-ts-types'
+import { EpicWpAgentState, SvtUserRole } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtKafkaHeader, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { svtWpAgentNextReplyProblems } from '../../src/modules/contract'
@@ -284,9 +284,30 @@ describeWithBroker('the Kafka layer of WPAgentNext (e2e, a real broker)', () => 
         const data = record.reply.data as SvtWpAgentNextKafka.GetCommandsReplyMessageData
         expect(data.toolVersion).toBe('9.9.9')
         const names = data.commands.map(({ name }) => name)
-        expect(names).toEqual(expect.arrayContaining(['Initialize', 'Disconnect', 'RestartTool', 'ShowStatus', 'MoveChuckXY']))
-        expect(names).not.toContain('Shutdown')
+        expect(names).toEqual(expect.arrayContaining(['RestartTool', 'ShowStatus', 'MoveChuckXY']))
+        // Initialize and Disconnect are the functions Connect and Disconnect since #464.
+        for (const name of ['Shutdown', 'Initialize', 'Disconnect']) {
+            expect(names).not.toContain(name)
+        }
+        expect(data.commands.filter(({ origin, level }) => origin === 'tool' && level === SvtUserRole.User)).toEqual([])
         expect(svtWpAgentNextReplyProblems(SvtWpAgentNextKafka.MessageType.GetCommands, record.reply)).toEqual([])
+    })
+
+    it('answers a raw Initialize and Disconnect of ExecuteCommand 404 Unknown command (#464)', async () => {
+        for (const name of ['Initialize', 'Disconnect']) {
+            const correlationId = await send(SvtWpAgentNextKafka.MessageType.ExecuteCommand, MACHINE_A, {
+                data: { command: name, params: { force: true } },
+                userId: '12',
+            })
+            const [record] = await repliesWithin(correlationId)
+            expect(record.reply).toEqual({
+                type: 'ExecuteCommandReply',
+                status: 'NotFound',
+                data: null,
+                error: { code: 404, message: `Unknown command: ${name}` },
+            })
+            expect(svtWpAgentNextReplyProblems(SvtWpAgentNextKafka.MessageType.ExecuteCommand, record.reply)).toEqual([])
+        }
     })
 
     it('publishes its state on the state topic with the machine name as the key', async () => {

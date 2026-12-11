@@ -52,7 +52,7 @@ export const SVT_WP_AGENT_NEXT_FUNCTION_TEXT = {
     noAlignmentProject: (name: string) => `The project ${name} has no alignment project: set it in the project`,
 } as const
 
-/** The tool command that each function sends (`Connect` and `Disconnect` with the code of the agent commands). */
+/** The tool command that each function sends (`Connect` and `Disconnect`: the tool's `Initialize` and `Disconnect`). */
 export const SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS: Readonly<Record<EpicWpAgentFunction, string>> = {
     [EpicWpAgentFunction.Connect]: 'Initialize',
     [EpicWpAgentFunction.Disconnect]: 'Disconnect',
@@ -98,8 +98,8 @@ export function svtWpAgentNextSameProject(reported: string, given: string): bool
 }
 
 /**
- * `force` as the tool takes it (`WPTool/wptool/params.py`), the one rule of the command `Initialize` and the function
- * `Connect`: a boolean, or `true`/`false`, `1`/`0`, `yes`/`no` as a text (any case, spaces around); absent or `null` is
+ * `force` as the tool takes it (`WPTool/wptool/params.py`), the rule of the function `Connect` (it sends it as `force` of
+ * the tool's `Initialize`): a boolean, or `true`/`false`, `1`/`0`, `yes`/`no` as a text (any case, spaces around); absent or `null` is
  * `false`. `undefined` for any other value (a refusal: `Invalid type for 'force': expected boolean`).
  */
 export function svtWpAgentNextForceOf(value: unknown): boolean | undefined {
@@ -127,7 +127,7 @@ export type SvtWpAgentNextFunctionParams =
 /**
  * The keys of a function in `data` (#462), checked before `sessionId` and the `requestId`: a key that is not one of the
  * frame (`wpMachineName`, `requestId`, `sessionId`) nor of the function is `Unknown parameter '<name>' for <Function>`;
- * then the values. `Connect`: `force` as `Initialize` takes it. `AlignLoadedWafer`: `wpProjectId` a JSON integer from 1
+ * then the values. `Connect`: `force` as the tool's `Initialize` takes it. `AlignLoadedWafer`: `wpProjectId` a JSON integer from 1
  * to 2147483647. `MoveToDie`: `col` and `row` (both integers), or `label` (a text that is not empty), never both.
  */
 export function svtWpAgentNextFunctionParamsOf(

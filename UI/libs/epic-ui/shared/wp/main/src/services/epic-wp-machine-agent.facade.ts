@@ -234,7 +234,7 @@ export class EpicWpMachineAgentFacade implements OnDestroy {
         return Agent.whyFunctionCannotRun(fn, this.agent(), this.me())
     }
 
-    /** Why a command of the list cannot run now (the header's buttons, "Read now", the commands of #437), or `null`. */
+    /** Why a command of the list cannot run now ("Read now", the commands of #437), or `null`. */
     whyCannotRun(command: string): string | null {
         return Agent.whyNamedCommandCannotRun(command, this.commands()?.commands ?? null, this.agent(), this.me(), this.commandsLoading())
     }
