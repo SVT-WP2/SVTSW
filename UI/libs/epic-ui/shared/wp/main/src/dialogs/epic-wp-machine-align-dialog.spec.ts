@@ -70,6 +70,13 @@ describe('EpicWpMachineAlignDialog (#463)', () => {
         expect(Dialog.fits(project(1), 1, ' West ')).toBe(true)
     })
 
+    it('a project with a NULL orientation in the DB is left out, and the others are listed', () => {
+        const legacy = { ...project(8), orientation: null } as unknown as EpicWpProject
+
+        expect(Dialog.fits(legacy, 1, 'West')).toBe(false)
+        expect(Dialog.rowsOf([legacy, PROJECTS[0]], 1, 'West').map((row) => row.id)).toEqual([1])
+    })
+
     it('picks the one project that can be picked, and none when there are more or none', () => {
         expect(Dialog.initialPickOf(Dialog.rowsOf([PROJECTS[0], PROJECTS[2]], 1, 'West'))).toBe(1)
         expect(Dialog.initialPickOf(Dialog.rowsOf(PROJECTS, 1, 'West'))).toBeNull()
@@ -147,6 +154,15 @@ describe('EpicWpMachineAlignDialogComponent (#463)', () => {
         expect(listed()).toEqual(['Project #1', 'Project #2', 'Project #3', 'Project #4', 'Project #7'])
         expect(text('align-project-1')).toContain('ASIC family: BABYMOSS · Alignment die: -1,1 · Alignment project: Align Project A')
         expect(text('align-empty')).toBeNull()
+    })
+
+    it('a project with a NULL orientation in the DB does not stop the list', () => {
+        const legacy = { ...project(8), orientation: null } as unknown as EpicWpProject
+        projectsApi.fetchWpMachineProjects.mockReturnValueOnce(of([legacy, PROJECTS[0]]))
+        open()
+
+        expect(listed()).toEqual(['Project #1'])
+        expect(fixture.componentInstance.picked()).toBe(1)
     })
 
     it('a project that cannot be picked says what is missing, and its radio button is disabled', () => {

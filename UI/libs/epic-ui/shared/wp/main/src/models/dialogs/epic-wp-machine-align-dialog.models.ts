@@ -58,15 +58,16 @@ export namespace EpicWpMachineAlignDialog {
 
     /**
      * A project fits the loaded wafer: it is for the wafer type of the wafer, and for its recorded orientation (compared
-     * after trimming, as the agent does; a wafer or a project with no orientation never fits).
+     * after trimming, as the agent does; a wafer or a project with no orientation never fits). The column of the
+     * orientation of a project may be `NULL` in the DB although `EpicWpProject` says `string`: such a project never fits.
      */
     export function fits(
-        project: Pick<EpicWpProject, 'waferTypeId' | 'orientation'>,
+        project: { waferTypeId: number; orientation: string | null },
         waferTypeId: number,
         orientation: string | null,
     ): boolean {
         const wanted = orientation?.trim()
-        return project.waferTypeId === waferTypeId && !!wanted && project.orientation.trim() === wanted
+        return project.waferTypeId === waferTypeId && !!wanted && project.orientation?.trim() === wanted
     }
 
     /**

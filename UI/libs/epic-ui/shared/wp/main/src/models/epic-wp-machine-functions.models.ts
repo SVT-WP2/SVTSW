@@ -1,3 +1,4 @@
+import { EpicAuthRoles } from 'epic-ui/common/auth'
 import {
     SvtAuthUser,
     EpicWpAgentFunction,
@@ -5,7 +6,6 @@ import {
     EpicWpAgentFunctionRule,
     EpicWpAgentMachineState,
     EpicWpAgentMoveToDieRequest,
-    isSvtUserRoleAtLeast,
 } from 'svt-ts-types'
 
 import { EpicWpMachineAgent } from './epic-wp-machine-agent.models'
@@ -101,9 +101,9 @@ export namespace EpicWpMachineFunctions {
         rows: Row[]
     }
 
-    /** A function is shown to a user whose role is at least its level; with no user, none is. */
+    /** A function is shown to a user whose role is at least its level (`EpicAuthRoles.hasRole`); with no user, none is. */
     export function isVisible(rule: Pick<EpicWpAgentFunctionRule, 'level'>, me: SvtAuthUser | null): boolean {
-        return !!me && isSvtUserRoleAtLeast(me.role, rule.level)
+        return EpicAuthRoles.hasRole(me, rule.level)
     }
 
     /**

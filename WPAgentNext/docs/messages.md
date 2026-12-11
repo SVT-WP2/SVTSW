@@ -404,7 +404,7 @@ the record of the alignments; [architecture](architecture.md#the-setup-and-the-a
 
 **`SetLoadedWafer { waferId, orientation }`**, role `User`: records that a person loaded a wafer by hand (`waferId` an
 integer) or took it out (`null`; the orientation is then ignored). **`SetInstalledProbeCard { probeCardId,
-orientation }`**, role `Expert`: the same for the probe card; `null` removes it (also when none is installed: a
+orientation }`**, role `User`: the same for the probe card; `null` removes it (also when none is installed: a
 `Success`); its orientation may be `null`, also with a probe card. In both, the key `orientation` is required (its value
 may be `null`), as the contract and the types of `Shared/` say. Neither sends anything to the machine. Their checks, in
 this order:
