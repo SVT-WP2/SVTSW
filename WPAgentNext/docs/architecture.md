@@ -16,7 +16,8 @@ flowchart LR
     RW["reply writer"]
   end
   DIS["modules/dispatch<br/>dispatcher"]
-  H["modules/handlers<br/>GetState, GetCommands,<br/>ExecuteCommand, sessions, setup"]
+  H["modules/handlers<br/>GetState, GetCommands,<br/>ExecuteCommand, sessions, setup,<br/>functions"]
+  FN["modules/functions<br/>the nine functions"]
   CP["modules/commands/pipeline<br/>checks, slot, run,<br/>reads of its own, alignments"]
   SE["modules/sessions<br/>OpenSession, CloseSession,<br/>TakeOverSession"]
   SU["modules/setup<br/>SetLoadedWafer,<br/>SetInstalledProbeCard"]
@@ -41,6 +42,9 @@ flowchart LR
   DB -- "update(change)" --> ST
   H -- "the list" --> TO
   H -- "ExecuteCommand" --> CP
+  H -- "functions" --> FN
+  FN -- "a prepared run" --> CP
+  FN -- "the project, the wafer" --> DB
   H -- "sessions" --> SE
   SE -- "checks, slot, read at the start" --> CP
   SE -- "writes, view of the session" --> DB
@@ -68,7 +72,8 @@ flowchart LR
 | `config/` | The environment class (`class-validator`) and the typed configuration. A wrong value ends the start. |
 | `modules/kafka/` | `SvtWpAgentNextKafkaTopics` (creates the topics), `SvtWpAgentNextKafkaProducer` (the one producer), `SvtWpAgentNextRequestConsumer` (the consumer of requests, the routing and the checks), the reply writer, `SvtWpAgentNextInstanceService` (active or standby, and whether it keeps the machine), the partition assigner, the health indicator. |
 | `modules/dispatch/` | `SvtWpAgentNextDispatcher`: finds the handlers by their decorator and turns every outcome into a reply envelope. Free of Kafka. |
-| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`), `sessions/` (`OpenSession`, `CloseSession`, `TakeOverSession`), `setup/` (`SetLoadedWafer`, `SetInstalledProbeCard`). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
+| `modules/handlers/` | One folder and module per group of messages: `state/` (`GetState`), `commands/` (`GetCommands`, `ExecuteCommand`), `sessions/` (`OpenSession`, `CloseSession`, `TakeOverSession`), `setup/` (`SetLoadedWafer`, `SetInstalledProbeCard`), `functions/` (one handler per function, #462). `SvtWpAgentNextHandlersModule` imports them all; the mock imports `state/` only. |
+| `modules/functions/` | `SvtWpAgentNextFunctions` (#462, [below](#the-functions)): the nine functions. It checks the keys of a function and hands the pipeline a prepared run: the row of the table of `svt-ts-types`, the tool command, and for `AlignLoadedWafer` the reads of the project and the wafer from the DB agent. |
 | `modules/state/` | `SvtWpAgentNextStateService` (the one state document) and `SvtWpAgentNextStatePublisher` (the events and the timer). |
 | `modules/db/` | `SvtWpAgentNextDbClient` (the DI token; the real `SvtWpAgentNextKafkaDbClient`, a fake in `testing/` whose sessions, setup, loads, alignments and guard follow the rules of #427) and `SvtWpAgentNextDbReader` (the periodic read of the machine's data; the session of a read goes into the state as the sessions service shows it, and a read that crossed a write of a session is left out). |
 | `modules/health/` | `GET /health` with one indicator, `kafka`. |
@@ -76,7 +81,7 @@ flowchart LR
 | `modules/sessions/` | `SvtWpAgentNextSessions` (#432, [below](#the-sessions)): `OpenSession`, `CloseSession`, `TakeOverSession`, the session in the state, its close at the stop and after a crash. `testing/` has `SvtWpAgentNextSessionsHarness`. |
 | `modules/setup/` | `SvtWpAgentNextSetup` (#433, [below](#the-setup-and-the-alignment)): `SetLoadedWafer` and `SetInstalledProbeCard`, which write the machine record through the DB agent inside the session. `testing/` has `SvtWpAgentNextSetupHarness`. |
 | `modules/tool/` | The tool (#429, [below](#the-tool)): `SvtWpAgentNextToolProcess` (starts `wptool serve`, keeps it running, gives it the requests, stops it; the state's `tool` and `connection`), `SvtWpAgentNextToolClient` (one run of the tool and its JSON lines), `runSvtWpAgentNextToolDescribe` and `SvtWpAgentNextToolCommands` (the command list of `GetCommands`), and in `testing/` the path of the fake tool of the specs (`test/fake-tool/fake-tool.mjs`). |
-| `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own, the record of the alignments (#433) and `ExecuteCommand`. |
+| `modules/commands/` | The command list (#441; the agent feeds it the `describe` of its tool since #429): `buildSvtWpAgentNextCommandList(describe, extra?)` turns a `wptool describe` document into the entries of `GetCommands`, with the rules of the plan each in one table (`svt-wp-agent-next-command-rules.ts`: the groups, `requires`, `hints`, the commands that need a wafer or an alignment, the parameters that come from the setup, the `hints` of the state). `readSvtWpAgentNextToolDescribe` reads a `describe` document. The rules of the functions that the agent and the mock share (#462, `svt-wp-agent-next-function-rules.ts`: the keys, the tool command of each function, the rule of two project names, the read of the open project, the fit of a project) and those of the sessions (#459) are pure functions here too. Its folder `pipeline/` is the run of a command (#430, [below](#the-run-of-a-command)): the operation slot, the requirement checks, the reads of the agent's own, the record of the alignments (#433) and `ExecuteCommand`. |
 | `modules/contract/` | The types of the contract checked at run time (`shapeOfState`, `shapeOfCommand`, `svtWpAgentNextReplyProblems`), for the specs. Typed with the types they mirror: a key added to or removed from a type fails `npm run typecheck` until the shape follows. |
 | `modules/old-agent/` | The guard against the old WPAgent (#431, [below](#the-old-wpagent)): `SvtWpAgentNextHeartbeatConsumer` (the second consumer: the heartbeats on `svt.wp-agent.heartbeat`) and `SvtWpAgentNextOldAgentGuard` (`oldAgent` of the state and the check `noOldAgent`). The mock does not use it. |
 | `modules/mock/` | The mock agent (#441, [mock.md](mock.md)): the second entry point's module, its machine, its memory and its handlers. Not part of the agent's bundle. |
@@ -316,14 +321,17 @@ it has never worked; one run at a time. `buildSvtWpAgentNextCommandList` of `mod
 
 ## The run of a command
 
-`ExecuteCommand` (#430) runs in `src/modules/commands/pipeline/` (`SvtWpAgentNextCommandPipelineModule`); what it
-answers, word for word, is in [messages.md](messages.md#6-executecommand). The folder is apart from the pure parts of
+`ExecuteCommand` (#430) and the functions (#462) run in `src/modules/commands/pipeline/`
+(`SvtWpAgentNextCommandPipelineModule`); what they answer, word for word, is in
+[messages.md](messages.md#6-executecommand) and [messages.md](messages.md#9-the-functions). The folder is apart from the pure parts of
 `modules/commands` (the list and its rules), which the tool module and the mock import: its services import the tool,
 the DB and the state, and in the barrel of `modules/commands` they would make a cycle of imports with the tool.
 
 ```mermaid
 flowchart LR
-  H["handlers/commands<br/>ExecuteCommand"] --> P["SvtWpAgentNextCommandPipeline"]
+  H["handlers/commands<br/>ExecuteCommand"] -- "execute" --> P["SvtWpAgentNextCommandPipeline"]
+  HF["handlers/functions"] --> F["SvtWpAgentNextFunctions"] -- "runPrepared" --> P
+  P -- "the open project: ShowStatus" --> T
   P -- "1. data, requestId, the list" --> L["SvtWpAgentNextToolCommands"]
   P -- "2. requires" --> R["SvtWpAgentNextRequirements<br/>(the checks)"]
   R -- "idle" --> S["SvtWpAgentNextOperationSlot"]
@@ -359,6 +367,16 @@ flowchart LR
   One at a time; never while the slot is held, the tool does not run, or the instance is not active. `waitFor()` lets
   a command wait for one, at most until it is 30 s old; a read without a reply after 30 s puts `The machine does not
   answer since <time>` into `connection.lastError` until its reply.
+- **Two ways in.** `execute(data, context)` is `ExecuteCommand`: a name of the command list. `runPrepared(data, run,
+  context)` (#462) takes a run that a caller prepared (`SvtWpAgentNextPreparedRun`): what it is called, its level and
+  `requires`, what goes to the tool (`connect`, `disconnect` or a tool command, `SvtWpAgentNextRunTool`), an optional
+  step with the slot held and `operation` set (`prepare`, the reads of `AlignLoadedWafer`; its refusal ends the
+  operation), and the project that must be open (`openProject`: one `ShowStatus` before the move, whose facts go into the
+  state and whose `projectName` decides). It checks `sessionId` and takes the `requestId` in the same store as
+  `execute`. From the checks on both are one run (`run`): the slot, `operation`, the wait for a read of its own, the
+  request, the facts, the record of an alignment by the tool command that was sent, `finish`, the read after a failure.
+  `connect` and `disconnect` are the one implementation of `Initialize` and `Disconnect` and of `Connect` and
+  `Disconnect`.
 - **`SvtWpAgentNextCommandPipeline`**: `execute(data, context)`: the data, the `requestId` (`SvtWpAgentNextSeenRequests`
   of `modules/kafka`, the rule of the correlation ids), the entry of the list, the checks, then the run (`operation`,
   the wait, the request with its `progress`, the facts, `finish`: the slot freed, `operation` null and `lastResult` in
@@ -379,8 +397,8 @@ flowchart LR
   start) are the token `SVT_WP_AGENT_NEXT_COMMAND_SETTINGS`; a spec gives shorter ones.
 - **`SvtWpAgentNextAlignments`** (#433, [below](#the-setup-and-the-alignment)): the record of the alignments and the
   `AlignWafer` that a `FindHome` completes.
-- **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher, alignments
-  and pipeline with `SvtWpAgentNextFakeToolProcess` (`modules/tool/testing`: the members of the tool process that the
+- **Tests**: `testing/` has `SvtWpAgentNextPipelineHarness`: the real state, slot, checks, reads, publisher, alignments,
+  pipeline and functions (`fn(type, data)` sends a function) with `SvtWpAgentNextFakeToolProcess` (`modules/tool/testing`: the members of the tool process that the
   pipeline uses, requests that a spec answers, `end()`, `ready()`) and the fake client of the DB agent; the wafer 24
   (load 612) and the probe card 3 are recorded, both `West`, and aligned (`recordSetup`), and `noOldAgent` passes (the
   guard of #431 is not built there). `test-e2e/commands/` runs the real tool.
@@ -421,6 +439,25 @@ What is on the machine and whether the wafer is aligned (A11 to A13, #433); what
   every load, `loads`, `alignments`, the guard of the open session, `missingWafers`, `missingProbeCards`), and
   `answerByRules(type)` takes back an answer that a spec set. `test-e2e/setup/` runs the whole path of a wafer with the
   real tool through Kafka.
+
+## The functions
+
+The functions (#462; what each answers is in [messages.md](messages.md#9-the-functions)):
+
+- **The table** is `EPIC_WP_AGENT_FUNCTIONS` of `Shared/svt-ts-types` (`main/src/wp-agent/rules/`): level, keys,
+  `requires`, hints, the open project, whether it moves the chuck and takes long, a summary. The agent, the mock agent
+  and the page read it; the names are an enum (`EpicWpAgentFunction`), and `SvtWpAgentNextKafka.MessageType` has each
+  name and its `...Reply`.
+- **`SvtWpAgentNextFunctions`** (`src/modules/functions/`) has one builder per function (a spec checks them against the
+  table, and the handlers are made from them): the keys (`svtWpAgentNextFunctionParamsOf`), then `runPrepared` of the
+  pipeline with the row of the table and what goes to the tool. `Connect` and `Disconnect` are `connect` and
+  `disconnect`; the moves and `Contact` one tool command; `MoveToDie` `MoveChuckRowColumn` with `projectName` of the
+  alignment; `AlignLoadedWafer` reads the project and the wafer from the DB agent in `prepare` and gives `InitProbing`
+  (`svtWpAgentNextAlignmentFit`). It reads nothing that it keeps.
+- **The handlers** (`handlers/functions/`, `SvtWpAgentNextFunctionsHandlers`): one definition per function of the
+  service, `<Function>` with the reply `<Function>Reply`.
+- **The rules that the mock shares** are pure functions of `modules/commands/svt-wp-agent-next-function-rules.ts`, with
+  their texts (`SVT_WP_AGENT_NEXT_FUNCTION_TEXT`).
 
 ## The old WPAgent
 

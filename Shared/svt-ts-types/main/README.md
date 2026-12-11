@@ -44,7 +44,9 @@ its parts, named `EpicWpAgentState<Part>` so that they are not mixed up with the
 `EpicWpAgentWaferAlignment` of `wp/`), the command entry (`EpicWpAgentCommand`), the requirement and hint keys, and the
 nine reply statuses with their codes (`EpicWpAgentReplyStatus`, `EPIC_WP_AGENT_REPLY_CODE`); and the types of the routes:
 the bodies in `requests/`, the answers in `responses/` (`EpicWpAgentMachineState`, the data of the stream too, with
-`EPIC_WP_AGENT_EVENTS_PING`), and in `rules/` the length of a machine name and the rule of a `requestId`. The
+`EPIC_WP_AGENT_EVENTS_PING`), and in `rules/` the length of a machine name, the rule of a `requestId`, and the table of
+the functions of #462 (`EpicWpAgentFunction`, `EPIC_WP_AGENT_FUNCTIONS`: level, keys, `requires`, hints, the open
+project), the one place for the agent, its mock and the page. The
 authority is `Documentation/Kafka/svt.wp-agent-next.kafka.yaml`; a route exists only for a message of that contract.
 
 ## Adding a domain

@@ -23,6 +23,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | in review | [#455](https://github.com/SVT-WP2/SVTSW/pull/455) | the commands panel built from the command list (groups, reasons, hints, marks, the form of each command), the confirm dialog, the activity panel, the setup dialog (wafer, probe card), `recordSetup`, the mock twin's commands and rules |
 | [#459](https://github.com/SVT-WP2/SVTSW/issues/459) | in review | [#460](https://github.com/SVT-WP2/SVTSW/pull/460) | `sessionId` in four requests; the check `session` by manual and exclusive sessions; the new tables of `OpenSession`, `TakeOverSession` (`Expert` only for another user's session) and `CloseSession`; the same in the mock agent, the page and its mock twin |
 | [#461](https://github.com/SVT-WP2/SVTSW/issues/461) | built | not opened yet (branch `461-db-wp-project-alignment`) | `WaferProbeProject.alignmentProjectName` (migration 8); the die rule `col,row` of `svt-ts-types`; `UpdateWaferProbeProject`; `PUT /api/wp-projects/:id` (Expert); the field, the column and the Edit action of the projects page |
+| [#462](https://github.com/SVT-WP2/SVTSW/issues/462) | built | not opened yet (branch `462-wp-agent-next-functions`, on `461-db-wp-project-alignment`) | the nine functions, each its own message type; their table in `svt-ts-types`; the second way into the pipeline (`runPrepared`); the read of the open project before a move; `AlignLoadedWafer` from a WP project of the DB; the hint `openProject`; the same in the mock agent (its WP projects, `_Mock closeProject`) |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
 ## Changes to the tickets
@@ -638,6 +639,51 @@ the text left a choice:
 - **The check by hand** of "Done when" (a laptop with the DB agent, the BFF and the UI: an Expert changes a project and
   a `User` cannot) was not done: it is left to a person (the review of the pull request, or #438). The e2e of the BFF
   covers the routes (`200` for an Expert, `403` for a `User`), and the Vitest specs the form, the grid and the store.
+
+**#462 (WPAgentNext :: Function Messages).** Built as the ticket says, with its proposed decisions 6 to 9 as written.
+Where the code differs from the text, or the text left a choice:
+
+- **`Disconnect` has `noOldAgent`** in its `requires` (`user`, `role`, `session`, `toolRunning`, `idle`, `noOldAgent`).
+  The ticket's table left it out, but the agent command `Disconnect` has it (A16: it changes the machine, so the
+  command list gives it `noOldAgent`), the ticket asks for one implementation of both, and a `Disconnect` of this tool
+  while an old WPAgent drives the machine gives SENTIO back under the old agent. The safer and smaller choice; a question
+  for the owner. A spec checks that `Connect` and `Disconnect` have the `requires` of `Initialize` and `Disconnect`.
+- **The table has `params`** (the keys of each function besides the frame), so that the agent, the mock and the page
+  read the keys from one place. The rest of the row is as the ticket says (`level`, `requires` with `user` and `role`
+  first, `hints`, `openProject`, `movesChuck`, `long`, `summary`). `movesChuck` means "it moves the chuck" here
+  (`AlignLoadedWafer`, `MoveChuckToSeparation` and `Contact` too), not "the tool's separation check runs", which is what
+  `movesChuck` of a command entry means; the hint `separation` shows where the tool checks it.
+- **The run of `AlignLoadedWafer`**: `operation` is set when the checks have passed, then the two reads of the DB agent
+  (the project, then the wafer; both before the table), so a refusal of the table or of the DB agent ends the operation
+  with `lastResult`, as a refusal of the open project does. Texts the ticket does not give: data of the DB agent that
+  cannot be read is 503 `The DB agent sent data that the agent cannot read`; a missing orientation shows as `none` in
+  the orientation text; an `alignmentDie` of `null` as `("")`. The orientations are compared exactly after trimming
+  (both are values of the enum `waferMapOrientation`).
+- **The read of the open project** comes after the wait for a read of the agent's own and the checks that the instance
+  is active and the tool runs, and these two are looked at again after it. A failed read: the reason is the error of the
+  tool's reply, the text of the end of the tool, the error of the query `get_project` in `facts.errors` (or the first
+  error there: after a timeout the tool asks nothing more), `SENTIO did not report it`, or `the reply of ShowStatus has
+  no facts`. A trailing period of the reason is not doubled.
+- **The hint `openProject`** is set for an empty `projectName` only; `null` (the query failed) says nothing.
+- **`MoveToDie`**: a key that is there counts as given, also with `null` (`{ col: null, row: null }` is 400); a blank
+  label is no label. The label is sent as it came.
+- **The frame**: the keys of the frame are `wpMachineName`, `requestId` and `sessionId`; `user` and `waferAgentName`,
+  which the tool and the agent commands ignore, are unknown keys of a function. The `requestId` store is the one of
+  `ExecuteCommand`: an id taken by one is taken for the other.
+- **The record of the alignments** (`SvtWpAgentNextAlignments`) gets the tool command that was sent and its parameters
+  (`afterSuccess(request.command, request.params, ...)`); before, it got the name of the entry and the caller's
+  parameters, which are the same for every raw command.
+- **The e2e** (`test-e2e/functions/`) runs the three moves after the alignment: the simulator has no project open before
+  it, so a move before it is the 409 (the spec shows it, with nothing but the read sent to the tool).
+- **The mock**: two more projects than the ticket lists, one that aligns on itself (7 steps of `InitProbing`) and one of
+  another machine, so that every refusal of the table but one can be seen. `The loaded wafer <id> is not in the DB`
+  cannot happen in the mock: every wafer that can be recorded is in its "DB". `_Mock failNext` also fails the read of the
+  open project (the read is a tool command of the mock's machine), which shows the 503.
+- **Not changed**: `ExecuteCommand`, `GetCommands`, the command list and every level (#464); the BFF and the page
+  (#463); `DbAgentNext/`, `WPTool/`, `WPAgent/`.
+- **The checks by hand** of "Done when" (the mock agent with the Kafka UI) were not done in this run: they are left to
+  a person. The mock's spec (`svt-wp-agent-next-mock-functions.spec.ts`) sends the same requests through the
+  dispatcher.
 
 ## Notes for later tickets
 
@@ -1374,6 +1420,51 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
   the page (`epic-admin-wp-projects-list-page.component.spec.ts`, the real `epicHasRole` in the page's template), the
   update path of the dialog service, the real client's `PUT`, the mock DB agent's create and update, the grid's
   tooltip; the no-op of migration 8 compares every value.
+- **#462: the functions.** The behaviour: `WPAgentNext/docs/messages.md` §9, the contract's "Functions" and its nine
+  operations (tag `Functions`).
+  - **The table** is `EPIC_WP_AGENT_FUNCTIONS` of `svt-ts-types` (`main/src/wp-agent/rules/epic-wp-agent-functions.models.ts`),
+    with `EpicWpAgentFunction` (the names), `EpicWpAgentFunctionProject` (`any`, `alignment`), `epicWpAgentFunctionRule(name)`
+    and, per row, `params` (the keys besides `wpMachineName`, `requestId`, `sessionId`). The hint is
+    `EpicWpAgentHint.OpenProject` (`openProject`); the UI's `EpicWpMachineCommands.TEXT.hints` has no text for it yet
+    (it falls back to `otherHint`), and its mock twin knows no function: #463.
+  - **Kafka**: `SvtWpAgentNextKafka.MessageType.<Function>` and `<Function>Reply`, `FUNCTION_TYPES` (the nine, in the order
+    of the table), `FunctionMessageType`, `FunctionRequestData`, `FunctionReplyMessageData` (`{ requestId, result,
+    warnings }`), `<Function>Message` and `<Function>ReplyMessage`. `REQUEST_TYPES` has 17 types.
+  - **The agent**: `src/modules/functions/` (`SvtWpAgentNextFunctions`, one builder per function) and
+    `src/modules/handlers/functions/`. The pipeline's second way in is `SvtWpAgentNextCommandPipeline.runPrepared(data,
+    run, context)` with a `SvtWpAgentNextPreparedRun`; what goes to the tool is a `SvtWpAgentNextRunTool` (`connect`,
+    `disconnect`, or a tool command). #464, which takes `Initialize` and `Disconnect` out of `ExecuteCommand`, keeps
+    `connect` and `disconnect`: they are the code of the functions `Connect` and `Disconnect`.
+  - **The shared rules** (agent and mock): `src/modules/commands/svt-wp-agent-next-function-rules.ts`
+    (`SVT_WP_AGENT_NEXT_FUNCTION_TEXT`, `SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS`, `SVT_WP_AGENT_NEXT_PROJECT_CHECKED_BY_TOOL`,
+    `svtWpAgentNextSameProject`, `svtWpAgentNextForceOf`, `svtWpAgentNextFunctionParamsOf`,
+    `svtWpAgentNextOpenProjectRefusal`, `svtWpAgentNextAlignmentFit`). The mock's machine uses `svtWpAgentNextSameProject`
+    for its project check too.
+  - **`facts.after`** of a function's reply is the name of the function (`Contact`), as `operation.command` and
+    `lastResult.command`; the read of the open project writes `after: ShowStatus`.
+  - **Texts that still name raw commands**: `Not connected to the machine: run Initialize first` and `The loaded wafer is
+    not aligned: run InitProbing first` (the checks `connected` and `aligned`) also answer the functions; #464 changes them.
+  - **Tests**: the pipeline harness has `functions` and `fn(type, data, header)`; the fake DB client has `projects` (a
+    map by id), `waferTypes` (a wafer not there has the wafer type 1) and the fixtures `fakeWpProject` and `fakeWafer`.
+    The mock harness sends a function with `send('<Function>', data, user)`. The mock's projects are
+    `svtWpAgentNextMockProjects(machineId)` (`mock.md`).
+  - **The e2e with the real tool** also runs where `python` is not on the path: `SVT_WP_AGENT_NEXT_E2E_TOOL_COMMAND`
+    names `["python3", "-m", "wptool"]`, and `PYTHONPATH` names the folder `WPTool/` when the tool is not installed
+    with pip (the tool process inherits the environment of the agent).
+  - **Not done**: the checks by hand with the mock agent and the Kafka UI (each function answers; the three refusals of
+    the open project and each refusal of `AlignLoadedWafer` with the projects of the mock, `mock.md` "The functions").
+- **#462 review.** One must-fix: the commit failed `npm run typecheck` (TS18046 in
+  `svt-wp-agent-next-contract-shapes.ts`) although the checks had passed on the working tree: the pre-commit hook's
+  `eslint --fix` applied the fix of the warning `no-unnecessary-type-assertion` and removed the needed `as` of
+  `Object.entries(fields)`. Fixed with `Object.entries<SvtWpAgentNextShape<unknown>>(fields)`, which the rule leaves
+  alone; `WPAgentNext/CLAUDE.md` has the trap (run the checks again after the commit). The other fixes: a spec writes out
+  the ticket's table (levels, `requires`, open project, hints, tool commands, keys), so that a change of the shared table
+  fails it; specs for an instance that is not active after the checks of a function and during the read of the open
+  project, and for a tool that ended during that read (each fails when its check is taken out); the mock's spec checks
+  that a refused `AlignLoadedWafer` reaches its machine with nothing; the e2e shows that the read was sent, and its test
+  of the exclusive session opens a project itself (it runs alone); the contract lists the 503 of data that cannot be read
+  and names the `requires` rows without "the same" twice; a record of the machine that a read of the DB took away between
+  the checks and the reads of `AlignLoadedWafer` has its own 404 text (it named a missing wafer before).
 
 ## Facts
 

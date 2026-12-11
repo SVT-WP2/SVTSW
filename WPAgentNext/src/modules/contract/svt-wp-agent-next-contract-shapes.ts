@@ -31,9 +31,10 @@ import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 
 /**
- * The types of the contract (`svt-ts-types`: the state document, the command entry, the replies of the eight messages),
- * checked at run time: the keys and the types of their values. The specs of the agent and of its mock check every reply
- * and every state with them, so that a change of the types that the code missed fails a test.
+ * The types of the contract (`svt-ts-types`: the state document, the command entry, the replies of the eight messages
+ * and of the functions of #462), checked at run time: the keys and the types of their values. The specs of the agent and
+ * of its mock check every reply and every state with them, so that a change of the types that the code missed fails a
+ * test.
  *
  * Each shape is typed with the type it mirrors: a shape of an object lists every key of its type (a key that is added to
  * or removed from the type fails `npm run typecheck` here), and a value's shape must fit the type of its key. Only
@@ -105,7 +106,7 @@ export function shapeOfRecord<T>(item: SvtWpAgentNextShape<T>): SvtWpAgentNextSh
  * fields, as the contract says for the reply envelope and the state document.
  */
 export function shapeOfObject<T>(fields: SvtWpAgentNextFields<T>, ordered = false): SvtWpAgentNextShape<T> {
-    const entries = Object.entries(fields) as [string, SvtWpAgentNextShape<unknown>][]
+    const entries = Object.entries<SvtWpAgentNextShape<unknown>>(fields)
     return {
         problems: (value, path) => {
             if (!isObject(value)) {
@@ -289,6 +290,12 @@ export const shapeOfCommand = shapeOfObject<EpicWpAgentCommand>({
 // THE REPLIES
 
 const sessionReplyShape = shapeOfObject<SvtWpAgentNextKafka.SessionReplyMessageData>({ session: shapeOfSession })
+/** The reply of every function (#462). */
+const functionReplyShape = shapeOfObject<SvtWpAgentNextKafka.FunctionReplyMessageData>({
+    requestId: shapeOfText,
+    result: shapeOfRecord(shapeOfAnything),
+    warnings: shapeOfList(shapeOfText),
+})
 
 /** The `data` of a `Success` of each request type. */
 export const SVT_WP_AGENT_NEXT_REPLY_DATA_SHAPES: Readonly<Record<string, SvtWpAgentNextShape<unknown>>> = {
@@ -313,6 +320,7 @@ export const SVT_WP_AGENT_NEXT_REPLY_DATA_SHAPES: Readonly<Record<string, SvtWpA
     [SvtWpAgentNextKafka.MessageType.SetInstalledProbeCard]: shapeOfObject<SvtWpAgentNextKafka.SetInstalledProbeCardReplyMessageData>({
         setup: shapeOfSetup,
     }),
+    ...Object.fromEntries(SvtWpAgentNextKafka.FUNCTION_TYPES.map((type) => [type, functionReplyShape])),
 }
 
 /** The value of a state event. */

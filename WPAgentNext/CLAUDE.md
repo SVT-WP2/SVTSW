@@ -70,6 +70,14 @@ File names:
   types. The rules of the sessions (manual and exclusive, `sessionId`, the tables of `OpenSession` and
   `TakeOverSession`, #459) are one file of pure functions for the agent and the mock agent,
   `src/modules/commands/svt-wp-agent-next-session-rules.ts`: change them there, never in one of the two.
+- **The table of the functions is one place** (#462): `EPIC_WP_AGENT_FUNCTIONS` of
+  `../Shared/svt-ts-types/main/src/wp-agent/rules/` (level, keys, `requires`, hints, the open project, moves the chuck,
+  long, summary) for the agent, the mock agent and the page. Their rules (the keys, the tool command of each function,
+  the rule of two project names, the read of the open project, the fit of a WP project) are pure functions of
+  `src/modules/commands/svt-wp-agent-next-function-rules.ts`, for the agent and the mock. A function runs through the
+  pipeline of the commands (`runPrepared`, the second way in), never past it: the checks, the slot, `operation`,
+  `lastResult` and the record of an alignment are those of a command. `Connect` and `Disconnect` are the code of the
+  agent commands `Initialize` and `Disconnect`.
 - **Two entry points.** `src/main.ts` is the agent, `src/main.mock.ts` the mock agent; every build makes both. The
   agent imports nothing of `modules/mock/` (`npm run lint` refuses such an import outside the mock and the specs). The
   command list is built in one place, `src/modules/commands/`, for both.
@@ -128,6 +136,10 @@ File names:
   with `taskkill /T /F` after its 20 s.
 - `.env.development`, `.env.test` and `.env.production` **are committed**; no secrets there. The app reads
   `.env.<NODE_ENV>` from the working directory, so run it from this folder.
+- **The pre-commit hook changes what it commits**: its lint-staged runs `eslint --fix`, which also applies the fix of a
+  rule that is only a warning (`npm run lint` is `--quiet` and does not show it). `no-unnecessary-type-assertion` there
+  wrongly removed a needed `as` in #462, and `npm run typecheck` failed on the commit only. Write such a type another
+  way (`Object.entries<T>(...)`), and run the checks again after the commit.
 - The pre-commit hook (`../UI/.husky/pre-commit`) runs this folder's lint-staged for staged `.ts` files here; it fails
   when this folder has no `node_modules`. It lints the checkout being committed, a worktree too
   ([`../UI/README.md`](../UI/README.md#git-hook-pre-commit)).

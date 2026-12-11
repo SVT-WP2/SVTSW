@@ -14,7 +14,8 @@ info:
     real agent answers `GetState` since #428, `GetCommands` since #429, `ExecuteCommand` since #430, `OpenSession`,
     `CloseSession` and `TakeOverSession` since #432, and `SetLoadedWafer` and `SetInstalledProbeCard` since #433: the
     whole contract. A later change of the behaviour changes this file in the same pull request. #459 made sessions with
-    another process than `Manual` exclusive: their requests carry `sessionId` (see "Sessions").
+    another process than `Manual` exclusive: their requests carry `sessionId` (see "Sessions"). #462 added nine
+    functions, each its own message type (see "Functions"), answered by the agent and the mock agent.
 
     ### The mock agent
     The mock agent (#441, `WPAgentNext/docs/mock.md`) answers this whole contract with a simulated machine, and its
@@ -123,14 +124,17 @@ info:
     |---|---|---|---|
     | `user` | `svt_userId` is the id of a user | 401 | everything but `GetState`, `GetCommands` |
     | `role` | the user is switched on, and its role is at least the level | 403 | the same |
-    | `session` | the sender owns the open session of the machine, and the request is for it: no `sessionId` in a manual session, or the session's id (#459) | 423 | every command with `changesMachine: true`, `Initialize`, `Disconnect`, `SetLoadedWafer`, `SetInstalledProbeCard` |
-    | `toolRunning` | the tool process runs and has sent `ready` | 503 | `ExecuteCommand`, but not `RestartTool` |
-    | `idle` | the operation slot is free; this check takes it | 409 | `ExecuteCommand` (but not `RestartTool`), `CloseSession`, `TakeOverSession`, `SetLoadedWafer`, `SetInstalledProbeCard` |
-    | `machineRecord` | the DB has the record of the machine | 404, or 503 when the DB agent does not answer | `Initialize` |
-    | `noOldAgent` | no heartbeat of the old WPAgent for this machine in the last 10 s, and the agent has listened for at least 6 s | 409, or 503 while it cannot tell yet | `Initialize`, every command with `changesMachine: true` |
-    | `connected` | the tool is connected to the machine | 503 | every tool command that the tool lists with `needsConnection: true` |
-    | `waferLoaded` | the machine record has a loaded wafer with a load record (`setup.wafer.loadId`) | 409 | `InitProbing`, `AlignWafer`, `MoveChuckRowColumn`, `MoveChuckContact` |
-    | `aligned` | the loaded wafer has an alignment for its current load | 409 | `MoveChuckRowColumn` |
+    | `session` | the sender owns the open session of the machine, and the request is for it: no `sessionId` in a manual session, or the session's id (#459) | 423 | every command with `changesMachine: true`, `Initialize`, `Disconnect`, `SetLoadedWafer`, `SetInstalledProbeCard`, every function |
+    | `toolRunning` | the tool process runs and has sent `ready` | 503 | `ExecuteCommand`, but not `RestartTool`; every function |
+    | `idle` | the operation slot is free; this check takes it | 409 | `ExecuteCommand` (but not `RestartTool`), `CloseSession`, `TakeOverSession`, `SetLoadedWafer`, `SetInstalledProbeCard`, every function |
+    | `machineRecord` | the DB has the record of the machine | 404, or 503 when the DB agent does not answer | `Initialize`, `Connect` |
+    | `noOldAgent` | no heartbeat of the old WPAgent for this machine in the last 10 s, and the agent has listened for at least 6 s | 409, or 503 while it cannot tell yet | `Initialize`, every command with `changesMachine: true`, every function |
+    | `connected` | the tool is connected to the machine | 503 | every tool command that the tool lists with `needsConnection: true`; every function but `Connect` and `Disconnect` |
+    | `waferLoaded` | the machine record has a loaded wafer with a load record (`setup.wafer.loadId`) | 409 | `InitProbing`, `AlignWafer`, `MoveChuckRowColumn`, `MoveChuckContact`; `AlignLoadedWafer`, `MoveChuckToProbingArea`, `MoveToDie`, `Contact` |
+    | `aligned` | the loaded wafer has an alignment for its current load | 409 | `MoveChuckRowColumn`; `MoveChuckToProbingArea`, `MoveToDie`, `Contact` |
+
+    A function (#462) uses the same keys with the same checks and texts, `<what>` and `<type>` being the name of the
+    function; its `requires` are in the table of the functions (see "Functions").
 
     A command that only reads (`ShowStatus`, `GetChuckPosition`, `GetChuckXY`) needs a user but no session. Which
     commands need `waferLoaded` and `aligned` is one table in one file of the agent; the run on the machine (#438) may
@@ -147,8 +151,9 @@ info:
       the role <role>` (`<what>` is the command, or the message type). The level of a command is its `level`; of the
       other messages: `OpenSession`, `CloseSession`, `SetLoadedWafer` `User`; `SetInstalledProbeCard` `Expert`;
       `TakeOverSession` `Expert` for the session of another user, else `User` (#459: the sender's own session, or none
-      open; the level follows the session of the state, checked in one step with `idle`). The roles in their order:
-      `User` < `Expert` < `Developer` < `Admin`.
+      open; the level follows the session of the state, checked in one step with `idle`); of a function its `level` in
+      the table of the functions (#462: `Connect`, `Disconnect` and the three moves away `User`, the others `Expert`).
+      The roles in their order: `User` < `Expert` < `Developer` < `Admin`.
     - `session` (#432, #459): the table of the check `session` in "Sessions", each refusal 423. It uses the session of
       the state, so the commands of an open session keep running while the DB agent does not answer. After a take-over
       the old owner's next command gets `The machine is held by <name> (<process>) since <time>`; after a take-over of
@@ -286,7 +291,56 @@ info:
 
     Hints are never enforced by the agent: `separation` on every command with `movesChuck: true` (the tool refuses
     unless the chuck is in separation), `probingArea` on `MoveChuckContact`. The state lists the hints that its copy of
-    the machine facts says are not met (`hints`).
+    the machine facts says are not met (`hints`). `openProject` (#462) is on the functions that need an open project:
+    the agent reads the machine itself before such a move and refuses it without a project (see "Functions"); the state
+    has it while the copy says that no project is open.
+
+    ### Functions
+    Requests in the terms of the work (#462): each function is its own message type, also when it is one command of the
+    tool. The caller gives only what a person must decide; the agent takes the rest from the DB and from its state,
+    checks it, and sends the tool the right command. `ExecuteCommand` stays for raw commands. The names are not names of
+    raw commands, so that a line of the log or of `lastResult` cannot be misread. The table of the functions is
+    `EPIC_WP_AGENT_FUNCTIONS` of `svt-ts-types` (the one place for the agent, the mock agent and the page); the owner's
+    roles of 2026-12-11: a `User` connects and disconnects, and moves the chuck away to load or unload by hand; an
+    `Expert` also aligns the wafer and moves the chuck on it.
+
+    | Function | Level | `requires` after `user`, `role` | Open project | Hints | The tool gets |
+    |---|---|---|---|---|---|
+    | `Connect { force? }` | `User` | `session`, `toolRunning`, `idle`, `machineRecord`, `noOldAgent` | | | `Initialize { address, port, force }`, the address and the port of the record read now |
+    | `Disconnect` | `User` | `session`, `toolRunning`, `idle`, `noOldAgent` | | | `Disconnect` |
+    | `MoveChuckToSeparation` | `User` | `session`, `toolRunning`, `idle`, `noOldAgent`, `connected` | any | `openProject` | `MoveChuckSeparation` |
+    | `MoveChuckToOffAxis` | `User` | the same | any | `separation`, `openProject` | `MoveChuckOffAxis` |
+    | `MoveChuckToSafePosition` | `User` | the same | any | `separation`, `openProject` | `MoveChuckSafePosition` |
+    | `AlignLoadedWafer { wpProjectId }` | `Expert` | those of the moves, then `waferLoaded` | | | `InitProbing` with everything filled in |
+    | `MoveChuckToProbingArea` | `Expert` | those of the moves, then `waferLoaded`, `aligned` | alignment | `separation`, `openProject` | `MoveChuckWide` |
+    | `MoveToDie { col, row }` or `{ label }` | `Expert` | the same | alignment | `separation`, `openProject` | `MoveChuckRowColumn` with `projectName` of the alignment |
+    | `Contact` | `Expert` | the same | alignment | `probingArea`, `openProject` | `MoveChuckContact` |
+
+    - **The frame.** `data` has `wpMachineName`, optionally `requestId` (the rule of `ExecuteCommand`: 1 to 64
+      characters, never used twice, in one store with `ExecuteCommand`) and `sessionId` (#459), and the keys of the
+      function. Any other key is `BadRequest`, `Unknown parameter '<name>' for <Function>`. The checks of `data` in the
+      order of `ExecuteCommand`: the keys of the function, `sessionId`, then the `requestId` is taken; then the
+      `requires` in their order. The reply is `<Function>Reply` with `{ requestId, result, warnings }`.
+    - **The run** is that of a command: `operation` and `lastResult` with the name of the function as `command`, the
+      `progress` events, the facts of the reply, the read after a 409, 500 or 503, the record of an alignment, nothing
+      while the agent is not active. `Connect` and `Disconnect` change `connection` exactly as `Initialize` and
+      `Disconnect` do. `Disconnect` has `noOldAgent` as the agent command `Disconnect` (A16).
+    - **The open project** (decision 4: no chuck move without an open project, because the project holds the heights of
+      the chuck). A function with "any" or "alignment" moves nothing unless SENTIO has a project open at that moment:
+      when the checks have passed and `operation` is set, the agent sends the tool one `ShowStatus`; its facts go into
+      the state, and their `projectName` decides. `Unavailable`, `The open project could not be read from the machine:
+      <reason>. Nothing was moved` (the read failed, or the project could not be read); `Conflict`, `No project is open
+      on the machine, so the heights of the chuck are not known. An Expert opens one by aligning the wafer
+      (AlignLoadedWafer)`; "alignment" only: `Conflict`, `The machine has the project <open> open, not <aligned>, the
+      project of the recorded alignment: align the wafer again (AlignLoadedWafer)`. The names are compared as the tool
+      compares them (trimmed, without case, a `.trex` at the end of SENTIO's answer dropped). Each refusal ends the
+      operation with `lastResult`. `MoveToDie` sends `projectName`, and the tool compares it itself right before it moves
+      (its `Conflict` passes through); `AlignLoadedWafer` needs no open project (`InitProbing` opens it).
+    - **Proposed, the owner may change them** (#462): a function on the aligned wafer needs the open project to be the
+      project of the recorded alignment, not just any project (decision 6); a project that does not fit the loaded wafer
+      is `Conflict` (the request is well formed; the state disagrees), an unknown project id `NotFound` (decision 7).
+      `Contact` needs an aligned wafer, the raw `MoveChuckContact` only a recorded one (decision 8). The check of the open
+      project is a read of the machine by the agent at that moment, not a change of the tool (decision 9).
 
     ### State events
     The agent publishes its whole state document (`WpAgentState`) on `svt.wp-agent-next.state` after every change, when
@@ -309,6 +363,8 @@ tags:
     description: The session that holds the machine.
   - name: Setup
     description: The loaded wafer and the installed probe card of the machine record.
+  - name: Functions
+    description: The functions (#462) - requests in the terms of the work, each its own message type.
   - name: Events
     description: The records that the agent publishes without a request.
 #
@@ -725,6 +781,356 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/Connect:
+    post:
+      tags:
+        - Functions
+      summary: Connect to the machine at the address of its record in the DB, read at this moment
+      description: >-
+        Role `User`. The code of the agent command `Initialize` of `ExecuteCommand`: `requires` `user`, `role`, `session`,
+        `toolRunning`, `idle`, `machineRecord`, `noOldAgent`; the tool gets `Initialize { address, port, force }` with the
+        `hostName` (trimmed) and `connectionPort` of the record that `machineRecord` read now, and `connection` of the state
+        changes as after `Initialize`. `force` as `Initialize` takes it (a boolean, or `true`/`false`, `1`/`0`, `yes`/`no` as
+        text; false when absent); another value is `BadRequest`, `Invalid type for 'force': expected boolean`. The frame (see
+        "Functions"): an unknown key is `BadRequest`, `Unknown parameter '<name>' for Connect`; `sessionId` and `requestId` as
+        in `ExecuteCommand`; then the `requires` of the function in their order, with `Connect` as `<what>` (see
+        "Requirements"). The reply: `{ requestId, result, warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/ConnectMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/ConnectReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/Disconnect:
+    post:
+      tags:
+        - Functions
+      summary: Give the machine back and close the connection
+      description: >-
+        Role `User`. The code of the agent command `Disconnect`: `requires` `user`, `role`, `session`, `toolRunning`, `idle`,
+        `noOldAgent`; the tool gets `Disconnect`; after it `connection` says not connected, `lastError` as it was. The frame
+        (see "Functions"): an unknown key is `BadRequest`, `Unknown parameter '<name>' for Disconnect`; `sessionId` and
+        `requestId` as in `ExecuteCommand`; then the `requires` of the function in their order, with `Disconnect` as `<what>`
+        (see "Requirements"). The reply: `{ requestId, result, warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/DisconnectMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/DisconnectReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/MoveChuckToSeparation:
+    post:
+      tags:
+        - Functions
+      summary: Move the chuck down to separation, away from the probes
+      description: >-
+        Role `User`. `requires` `user`, `role`, `session`, `toolRunning`, `idle`, `noOldAgent`, `connected`. Any project must be
+        open (the read of the open project, see "Functions"); then the tool gets `MoveChuckSeparation`. The frame (see
+        "Functions"): an unknown key is `BadRequest`, `Unknown parameter '<name>' for MoveChuckToSeparation`; `sessionId` and
+        `requestId` as in `ExecuteCommand`; then the `requires` of the function in their order, with `MoveChuckToSeparation` as
+        `<what>` (see "Requirements"). The reply: `{ requestId, result, warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/MoveChuckToSeparationMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/MoveChuckToSeparationReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/MoveChuckToOffAxis:
+    post:
+      tags:
+        - Functions
+      summary: Move the chuck to the off-axis camera, away from the probes
+      description: >-
+        Role `User`. The `requires` of `MoveChuckToSeparation`. Any project must be open; then the tool gets `MoveChuckOffAxis`
+        (its separation check may refuse it). The frame (see "Functions"): an unknown key is `BadRequest`, `Unknown parameter
+        '<name>' for MoveChuckToOffAxis`; `sessionId` and `requestId` as in `ExecuteCommand`; then the `requires` of the
+        function in their order, with `MoveChuckToOffAxis` as `<what>` (see "Requirements"). The reply: `{ requestId, result,
+        warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/MoveChuckToOffAxisMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/MoveChuckToOffAxisReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/MoveChuckToSafePosition:
+    post:
+      tags:
+        - Functions
+      summary: Move the chuck to the safe position, to load or unload a wafer by hand
+      description: >-
+        Role `User`. The `requires` of `MoveChuckToSeparation`. Any project must be open; then the tool gets
+        `MoveChuckSafePosition` (its separation check may refuse it). The frame (see "Functions"): an unknown key is
+        `BadRequest`, `Unknown parameter '<name>' for MoveChuckToSafePosition`; `sessionId` and `requestId` as in
+        `ExecuteCommand`; then the `requires` of the function in their order, with `MoveChuckToSafePosition` as `<what>` (see
+        "Requirements"). The reply: `{ requestId, result, warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/MoveChuckToSafePositionMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/MoveChuckToSafePositionReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/AlignLoadedWafer:
+    post:
+      tags:
+        - Functions
+      summary: Align the loaded wafer with a WP project of the DB
+      description: >-
+        Role `Expert`. `requires` `user`, `role`, `session`, `toolRunning`, `idle`, `noOldAgent`, `connected`, `waferLoaded`.
+        `wpProjectId` is a JSON integer from 1 to 2147483647, else `BadRequest`, `wpProjectId must be a positive integer: the id
+        of a WP project`. After the checks, with the slot held and `operation` set, the agent reads from the DB agent, without a
+        header, each with the wait of `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`: the project (`GetAllWaferProbeProjects`, filter `ids:
+        [wpProjectId]`) and the loaded wafer (`GetAllWafers`, filter `ids: [setup.wafer.id]`). No answer: `Unavailable`, `The DB
+        agent does not answer: <reason>`; data that it cannot read: `Unavailable`, `The DB agent sent data that the agent cannot
+        read`; another status: `Unavailable`, `The DB agent answered <status>: <message>`; the record of the machine gone since
+        the checks (a read of the DB): `NotFound`, `The DB has no record of the WP machine <name> any more: nothing was sent.
+        Check the machine in the DB, then align again`. Then the
+        first of these that applies: `NotFound`, `The DB has no WP project <id>`; `Conflict`, `The project <name> is of another
+        machine: pick a project of <machine>`; `Conflict`, `The loaded wafer <id> is not in the DB: record the wafer again
+        (SetLoadedWafer)`; `Conflict`, `The project <name> is for another wafer type than the loaded wafer: pick a project of
+        its wafer type`; `Conflict`, `The project <name> is for the orientation <a>; the loaded wafer is recorded with <b>: pick
+        a project of that orientation, or record the wafer again (SetLoadedWafer)` (a project or a wafer without an orientation
+        never fits: `none`); `Conflict`, `The project <name> has no valid alignment die ("<value>"): correct the project
+        (col,row)` (the die rule of #461); `Conflict`, `The project <name> has no alignment project: set it in the project`.
+        Each ends the operation with `lastResult`. Then the tool gets `InitProbing { projectName, alignmentProject,
+        align_die_col, align_die_row }` from the project, with the orientations of the setup added as for the raw `InitProbing`;
+        its `progress` passes through. After a `Success` the alignment is recorded as after the raw `InitProbing`, with the same
+        warnings. Neither read is kept: a corrected project counts at the next call. The frame (see "Functions"): an unknown key
+        is `BadRequest`, `Unknown parameter '<name>' for AlignLoadedWafer`; `sessionId` and `requestId` as in `ExecuteCommand`;
+        then the `requires` of the function in their order, with `AlignLoadedWafer` as `<what>` (see "Requirements"). The reply:
+        `{ requestId, result, warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/AlignLoadedWaferMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/AlignLoadedWaferReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/MoveChuckToProbingArea:
+    post:
+      tags:
+        - Functions
+      summary: Move the chuck under the probes (the probing area)
+      description: >-
+        Role `Expert`. `requires` `user`, `role`, `session`, `toolRunning`, `idle`, `noOldAgent`, `connected`, `waferLoaded`,
+        `aligned`. The project of the recorded alignment must be open (see "Functions"); then the tool gets `MoveChuckWide`. The
+        frame (see "Functions"): an unknown key is `BadRequest`, `Unknown parameter '<name>' for MoveChuckToProbingArea`;
+        `sessionId` and `requestId` as in `ExecuteCommand`; then the `requires` of the function in their order, with
+        `MoveChuckToProbingArea` as `<what>` (see "Requirements"). The reply: `{ requestId, result, warnings }`, `result` the
+        `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/MoveChuckToProbingAreaMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/MoveChuckToProbingAreaReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/MoveToDie:
+    post:
+      tags:
+        - Functions
+      summary: Move to a die of the aligned wafer, by col and row or by its label
+      description: >-
+        Role `Expert`. The `requires` of `MoveChuckToProbingArea`. `data` has `col` and `row` (both integers) or `label` (a text
+        that is not empty), never both: else `BadRequest`, `MoveToDie takes col and row, or a label`. The tool gets
+        `MoveChuckRowColumn` with the same keys and `projectName: alignment.projectName` of the state: it turns a label into a
+        die with the map of that project, and refuses (`Conflict`) when SENTIO has another project open, right before it moves.
+        The agent does not read the open project itself for this function. The frame (see "Functions"): an unknown key is
+        `BadRequest`, `Unknown parameter '<name>' for MoveToDie`; `sessionId` and `requestId` as in `ExecuteCommand`; then the
+        `requires` of the function in their order, with `MoveToDie` as `<what>` (see "Requirements"). The reply: `{ requestId,
+        result, warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/MoveToDieMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/MoveToDieReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.wp-agent-next.request/Contact:
+    post:
+      tags:
+        - Functions
+      summary: Move the chuck up to contact with the probes
+      description: >-
+        Role `Expert`. The `requires` of `MoveChuckToProbingArea` (`Contact` needs the alignment; the raw `MoveChuckContact`
+        only a recorded wafer). The project of the recorded alignment must be open (see "Functions"); then the tool gets
+        `MoveChuckContact` (its contact check may refuse it outside the probing area). The frame (see "Functions"): an unknown
+        key is `BadRequest`, `Unknown parameter '<name>' for Contact`; `sessionId` and `requestId` as in `ExecuteCommand`; then
+        the `requires` of the function in their order, with `Contact` as `<what>` (see "Requirements"). The reply: `{ requestId,
+        result, warnings }`, `result` the `data` of the tool's reply.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/ContactMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/ContactReplyMessage"
+        default:
+          description: A refusal or a failure (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
   /svt.wp-agent-next.state:
     post:
       tags:
@@ -1107,6 +1513,294 @@ components:
               $ref: "#/components/schemas/WpAgentStateSetup"
 
     # THE STATE EVENT
+    # FUNCTIONS (#462)
+    FunctionReplyData:
+      type: object
+      required:
+        - requestId
+        - result
+        - warnings
+      properties:
+        requestId:
+          type: string
+          description: The `requestId` of the request, or the one that the agent made.
+        result:
+          type: object
+          description: The `data` of the tool's reply (with its `facts`).
+        warnings:
+          type: array
+          items:
+            type: string
+          description: Empty when there are none (as for `ExecuteCommand`); the same as `warnings` of `lastResult`.
+    ConnectMessage:
+      properties:
+        type:
+          type: string
+          default: "Connect"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            force:
+              type: boolean
+              description: Connect again also when connected (a restarted machine); `false` when absent.
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    ConnectReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "ConnectReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    DisconnectMessage:
+      properties:
+        type:
+          type: string
+          default: "Disconnect"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    DisconnectReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "DisconnectReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    MoveChuckToSeparationMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToSeparation"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    MoveChuckToSeparationReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToSeparationReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    MoveChuckToOffAxisMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToOffAxis"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    MoveChuckToOffAxisReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToOffAxisReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    MoveChuckToSafePositionMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToSafePosition"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    MoveChuckToSafePositionReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToSafePositionReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    AlignLoadedWaferMessage:
+      properties:
+        type:
+          type: string
+          default: "AlignLoadedWafer"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+            - wpProjectId
+          properties:
+            wpMachineName:
+              type: string
+            wpProjectId:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
+              description: The id of a `WaferProbeProject` of this machine, for the wafer type and the orientation of the loaded wafer.
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    AlignLoadedWaferReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "AlignLoadedWaferReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    MoveChuckToProbingAreaMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToProbingArea"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    MoveChuckToProbingAreaReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveChuckToProbingAreaReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    MoveToDieMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveToDie"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            col:
+              type: integer
+            row:
+              type: integer
+            label:
+              type: string
+              minLength: 1
+              description: A label, an alias or an SVT serial number of the die map of the project.
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    MoveToDieReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "MoveToDieReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
+    ContactMessage:
+      properties:
+        type:
+          type: string
+          default: "Contact"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - wpMachineName
+          properties:
+            wpMachineName:
+              type: string
+            requestId:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[A-Za-z0-9._-]+$"
+              description: As `requestId` of `ExecuteCommand`; never used twice.
+            sessionId:
+              $ref: "#/components/schemas/SessionId"
+    ContactReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "ContactReply"
+        data:
+          $ref: "#/components/schemas/FunctionReplyData"
     WpMachineStateEvent:
       type: object
       required:
@@ -1452,7 +2146,8 @@ components:
           type: array
           description: >-
             What the copy of the facts says about the hints: `separation` when the chuck is not in separation,
-            `probingArea` when it is not in the probing area. Never a refusal of the agent. Empty while there are no facts.
+            `probingArea` when it is not in the probing area, `openProject` when `projectName` is an empty text (no
+            project is open; #462). Never a refusal of the agent. Empty while there are no facts or not connected.
           items:
             $ref: "#/components/schemas/Hint"
       example:
@@ -1682,7 +2377,8 @@ components:
         - aligned
     Hint:
       type: string
-      description: "`separation`: the tool refuses unless the chuck is in separation; `probingArea`: the tool refuses contact outside the probing area."
+      description: "`separation`: the tool refuses unless the chuck is in separation; `probingArea`: the tool refuses contact outside the probing area; `openProject` (#462): the agent reads the machine before the move and refuses it while SENTIO has no project open."
       enum:
         - separation
         - probingArea
+        - openProject

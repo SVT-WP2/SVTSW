@@ -97,6 +97,25 @@ export namespace SvtWpAgentNextKafka {
         SetLoadedWaferReply = 'SetLoadedWaferReply',
         SetInstalledProbeCard = 'SetInstalledProbeCard',
         SetInstalledProbeCardReply = 'SetInstalledProbeCardReply',
+        // The functions (#462): the names of `EpicWpAgentFunction` of `svt-ts-types`.
+        Connect = 'Connect',
+        ConnectReply = 'ConnectReply',
+        Disconnect = 'Disconnect',
+        DisconnectReply = 'DisconnectReply',
+        MoveChuckToSeparation = 'MoveChuckToSeparation',
+        MoveChuckToSeparationReply = 'MoveChuckToSeparationReply',
+        MoveChuckToOffAxis = 'MoveChuckToOffAxis',
+        MoveChuckToOffAxisReply = 'MoveChuckToOffAxisReply',
+        MoveChuckToSafePosition = 'MoveChuckToSafePosition',
+        MoveChuckToSafePositionReply = 'MoveChuckToSafePositionReply',
+        AlignLoadedWafer = 'AlignLoadedWafer',
+        AlignLoadedWaferReply = 'AlignLoadedWaferReply',
+        MoveChuckToProbingArea = 'MoveChuckToProbingArea',
+        MoveChuckToProbingAreaReply = 'MoveChuckToProbingAreaReply',
+        MoveToDie = 'MoveToDie',
+        MoveToDieReply = 'MoveToDieReply',
+        Contact = 'Contact',
+        ContactReply = 'ContactReply',
     }
 
     /** The event type of a record on the state topic. */
@@ -104,7 +123,23 @@ export namespace SvtWpAgentNextKafka {
         WpMachineState = 'WpMachineState',
     }
 
-    /** The eight request types, in the order of the contract. */
+    /** The nine functions (#462), in the order of `EPIC_WP_AGENT_FUNCTIONS` of `svt-ts-types`. */
+    export const FUNCTION_TYPES = [
+        MessageType.Connect,
+        MessageType.Disconnect,
+        MessageType.MoveChuckToSeparation,
+        MessageType.MoveChuckToOffAxis,
+        MessageType.MoveChuckToSafePosition,
+        MessageType.AlignLoadedWafer,
+        MessageType.MoveChuckToProbingArea,
+        MessageType.MoveToDie,
+        MessageType.Contact,
+    ] as const
+
+    /** The message type of a function. */
+    export type FunctionMessageType = typeof FUNCTION_TYPES[number]
+
+    /** The seventeen request types, in the order of the contract: the eight messages, then the nine functions. */
     export const REQUEST_TYPES: readonly MessageType[] = [
         MessageType.GetState,
         MessageType.GetCommands,
@@ -114,6 +149,7 @@ export namespace SvtWpAgentNextKafka {
         MessageType.TakeOverSession,
         MessageType.SetLoadedWafer,
         MessageType.SetInstalledProbeCard,
+        ...FUNCTION_TYPES,
     ]
 
     /** The `process` of a session when a request does not name one. */
@@ -390,6 +426,208 @@ export namespace SvtWpAgentNextKafka {
 
     }
 
+    // FUNCTIONS (#462)
+
+    /**
+     * What every function takes besides its own keys: `requestId` (as in `ExecuteCommand`: 1 to 64 characters of
+     * `A-Z a-z 0-9 . _ -`, never used twice; without it the agent makes one) and `sessionId` (#459). Any other key is
+     * `BadRequest`, `Unknown parameter '<name>' for <Function>`.
+     */
+    export type FunctionRequestData = MachineRequestData & {
+        requestId?: string
+        /**
+         * The session that the request is for (#459): the `id` of the session that `OpenSession` or `TakeOverSession` gave, an
+         * integer from 1 to 2147483647. Absent or `null`: a manual request, which passes only in the sender's own `Manual`
+         * session; a request for an exclusive session (any other process) carries its id. Not a secret: the state shows it.
+         */
+        sessionId?: number | null
+    }
+
+    /** The reply of every function. */
+    export type FunctionReplyMessageData = {
+        requestId: string
+        /** The `data` of the tool's reply (with its `facts`). */
+        result: Record<string, unknown>
+        /** Empty when there are none. The same as `warnings` of `lastResult`. */
+        warnings: string[]
+    }
+
+    export type ConnectMessageData = FunctionRequestData & {
+        /** Connect again also when connected (a restarted machine); `false` when absent. As `force` of the command `Initialize`. */
+        force?: boolean
+    }
+
+    export class ConnectMessage extends EpicKafkaMessageClass<ConnectMessageData> {
+
+        readonly type = MessageType.Connect
+
+    }
+
+    export type ConnectReplyMessageData = FunctionReplyMessageData
+
+    export class ConnectReplyMessage extends ReplyMessageClass<ConnectReplyMessageData, MessageType.ConnectReply> {
+
+        constructor(data: ConnectReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.ConnectReply, data, status, error)
+        }
+
+    }
+
+    export type DisconnectMessageData = FunctionRequestData
+
+    export class DisconnectMessage extends EpicKafkaMessageClass<DisconnectMessageData> {
+
+        readonly type = MessageType.Disconnect
+
+    }
+
+    export type DisconnectReplyMessageData = FunctionReplyMessageData
+
+    export class DisconnectReplyMessage extends ReplyMessageClass<DisconnectReplyMessageData, MessageType.DisconnectReply> {
+
+        constructor(data: DisconnectReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.DisconnectReply, data, status, error)
+        }
+
+    }
+
+    export type MoveChuckToSeparationMessageData = FunctionRequestData
+
+    export class MoveChuckToSeparationMessage extends EpicKafkaMessageClass<MoveChuckToSeparationMessageData> {
+
+        readonly type = MessageType.MoveChuckToSeparation
+
+    }
+
+    export type MoveChuckToSeparationReplyMessageData = FunctionReplyMessageData
+
+    export class MoveChuckToSeparationReplyMessage
+        extends ReplyMessageClass<MoveChuckToSeparationReplyMessageData, MessageType.MoveChuckToSeparationReply> {
+
+        constructor(data: MoveChuckToSeparationReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.MoveChuckToSeparationReply, data, status, error)
+        }
+
+    }
+
+    export type MoveChuckToOffAxisMessageData = FunctionRequestData
+
+    export class MoveChuckToOffAxisMessage extends EpicKafkaMessageClass<MoveChuckToOffAxisMessageData> {
+
+        readonly type = MessageType.MoveChuckToOffAxis
+
+    }
+
+    export type MoveChuckToOffAxisReplyMessageData = FunctionReplyMessageData
+
+    export class MoveChuckToOffAxisReplyMessage
+        extends ReplyMessageClass<MoveChuckToOffAxisReplyMessageData, MessageType.MoveChuckToOffAxisReply> {
+
+        constructor(data: MoveChuckToOffAxisReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.MoveChuckToOffAxisReply, data, status, error)
+        }
+
+    }
+
+    export type MoveChuckToSafePositionMessageData = FunctionRequestData
+
+    export class MoveChuckToSafePositionMessage extends EpicKafkaMessageClass<MoveChuckToSafePositionMessageData> {
+
+        readonly type = MessageType.MoveChuckToSafePosition
+
+    }
+
+    export type MoveChuckToSafePositionReplyMessageData = FunctionReplyMessageData
+
+    export class MoveChuckToSafePositionReplyMessage
+        extends ReplyMessageClass<MoveChuckToSafePositionReplyMessageData, MessageType.MoveChuckToSafePositionReply> {
+
+        constructor(data: MoveChuckToSafePositionReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.MoveChuckToSafePositionReply, data, status, error)
+        }
+
+    }
+
+    export type AlignLoadedWaferMessageData = FunctionRequestData & {
+        /** The id of a `WaferProbeProject` of this machine, for the wafer type and the orientation of the loaded wafer. */
+        wpProjectId: number
+    }
+
+    export class AlignLoadedWaferMessage extends EpicKafkaMessageClass<AlignLoadedWaferMessageData> {
+
+        readonly type = MessageType.AlignLoadedWafer
+
+    }
+
+    export type AlignLoadedWaferReplyMessageData = FunctionReplyMessageData
+
+    export class AlignLoadedWaferReplyMessage
+        extends ReplyMessageClass<AlignLoadedWaferReplyMessageData, MessageType.AlignLoadedWaferReply> {
+
+        constructor(data: AlignLoadedWaferReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.AlignLoadedWaferReply, data, status, error)
+        }
+
+    }
+
+    export type MoveChuckToProbingAreaMessageData = FunctionRequestData
+
+    export class MoveChuckToProbingAreaMessage extends EpicKafkaMessageClass<MoveChuckToProbingAreaMessageData> {
+
+        readonly type = MessageType.MoveChuckToProbingArea
+
+    }
+
+    export type MoveChuckToProbingAreaReplyMessageData = FunctionReplyMessageData
+
+    export class MoveChuckToProbingAreaReplyMessage
+        extends ReplyMessageClass<MoveChuckToProbingAreaReplyMessageData, MessageType.MoveChuckToProbingAreaReply> {
+
+        constructor(data: MoveChuckToProbingAreaReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.MoveChuckToProbingAreaReply, data, status, error)
+        }
+
+    }
+
+    export type MoveToDieMessageData = FunctionRequestData & (
+        | { col: number; row: number; label?: never }
+        | { label: string; col?: never; row?: never }
+    )
+
+    export class MoveToDieMessage extends EpicKafkaMessageClass<MoveToDieMessageData> {
+
+        readonly type = MessageType.MoveToDie
+
+    }
+
+    export type MoveToDieReplyMessageData = FunctionReplyMessageData
+
+    export class MoveToDieReplyMessage extends ReplyMessageClass<MoveToDieReplyMessageData, MessageType.MoveToDieReply> {
+
+        constructor(data: MoveToDieReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.MoveToDieReply, data, status, error)
+        }
+
+    }
+
+    export type ContactMessageData = FunctionRequestData
+
+    export class ContactMessage extends EpicKafkaMessageClass<ContactMessageData> {
+
+        readonly type = MessageType.Contact
+
+    }
+
+    export type ContactReplyMessageData = FunctionReplyMessageData
+
+    export class ContactReplyMessage extends ReplyMessageClass<ContactReplyMessageData, MessageType.ContactReply> {
+
+        constructor(data: ContactReplyMessageData | null, status?: EpicWpAgentReplyStatus, error?: ReplyError) {
+            super(MessageType.ContactReply, data, status, error)
+        }
+
+    }
+
     // THE STATE EVENT
 
     export type WpMachineStateEventData = {
@@ -418,6 +656,15 @@ export namespace SvtWpAgentNextKafka {
         | TakeOverSessionMessage
         | SetLoadedWaferMessage
         | SetInstalledProbeCardMessage
+        | ConnectMessage
+        | DisconnectMessage
+        | MoveChuckToSeparationMessage
+        | MoveChuckToOffAxisMessage
+        | MoveChuckToSafePositionMessage
+        | AlignLoadedWaferMessage
+        | MoveChuckToProbingAreaMessage
+        | MoveToDieMessage
+        | ContactMessage
 
     export type AnyReplyMessage =
         | GetStateReplyMessage
@@ -428,5 +675,14 @@ export namespace SvtWpAgentNextKafka {
         | TakeOverSessionReplyMessage
         | SetLoadedWaferReplyMessage
         | SetInstalledProbeCardReplyMessage
+        | ConnectReplyMessage
+        | DisconnectReplyMessage
+        | MoveChuckToSeparationReplyMessage
+        | MoveChuckToOffAxisReplyMessage
+        | MoveChuckToSafePositionReplyMessage
+        | AlignLoadedWaferReplyMessage
+        | MoveChuckToProbingAreaReplyMessage
+        | MoveToDieReplyMessage
+        | ContactReplyMessage
 
 }

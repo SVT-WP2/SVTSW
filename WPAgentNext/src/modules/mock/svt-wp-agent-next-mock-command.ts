@@ -17,6 +17,8 @@ export enum SvtWpAgentNextMockAction {
     OldAgent = 'oldAgent',
     DbDown = 'dbDown',
     SetAddress = 'setAddress',
+    /** SENTIO has no project open any more, as when a person closes it on its own screen (#462). */
+    CloseProject = 'closeProject',
     Restore = 'restore',
 }
 

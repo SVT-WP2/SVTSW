@@ -1,6 +1,6 @@
 import { EpicWpAgentStateFacts, EpicWpAgentStateOperationProgress } from 'svt-ts-types'
 
-import { SvtWpAgentNextToolCommand, SvtWpAgentNextToolDescribe } from '../commands'
+import { SvtWpAgentNextToolCommand, SvtWpAgentNextToolDescribe, svtWpAgentNextSameProject } from '../commands'
 
 import {
     badRequest,
@@ -164,6 +164,11 @@ export class SvtWpAgentNextMockMachine {
     dropConnection(): void {
         this.gone = true
         this.connected = false
+    }
+
+    /** A person closed the project on SENTIO's own screen (`_Mock closeProject`, #462): no project is open. */
+    closeProject(): void {
+        this.project = ''
     }
 
     /** The machine is back (the connection stays closed: only a new one works), and a pending failure or hang is gone. */
@@ -542,7 +547,7 @@ export class SvtWpAgentNextMockMachine {
 
     private moveToDie(params: Record<string, unknown>): Record<string, unknown> {
         const { col, row, project } = dieRequest(params)
-        if (project !== null && !sameProject(this.project, project)) {
+        if (project !== null && !svtWpAgentNextSameProject(this.project, project)) {
             throw conflict(`projectName '${project}' is not the open project '${this.project}': open it first (OpenProject)`)
         }
         // Every die move starts on the off-axis side, as the tool's.
@@ -802,11 +807,6 @@ function given(value: unknown): string | null {
     return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-/** SENTIO's answer names the project (the tool's `same_project`): no case, no spaces around, no `.trex`. */
-function sameProject(reported: string, project: string): boolean {
-    const name = reported.trim().replace(/\.trex$/i, '').trim()
-    return name.toLowerCase() === project.trim().toLowerCase()
-}
 
 /** A float as Python writes it: 100 as `100.0`. */
 function pythonFloat(value: number): string {

@@ -6,6 +6,9 @@ import {
     EPIC_WP_AGENT_REPLY_CODE,
     SvtUserRole,
     EpicWpAgentCommand,
+    EpicWpAgentFunction,
+    EpicWpAgentFunctionProject,
+    epicWpAgentFunctionRule,
     EpicWpAgentReplyStatus,
     EpicWpAgentRequirement,
     EpicWpAgentState,
@@ -20,11 +23,17 @@ import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 import {
     buildSvtWpAgentNextCommandList,
     readSvtWpAgentNextToolDescribe,
+    SVT_WP_AGENT_NEXT_FUNCTION_TEXT as FUNCTION_TEXT,
+    SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS,
     SVT_WP_AGENT_NEXT_MESSAGE_LEVELS,
     SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP,
+    SVT_WP_AGENT_NEXT_PROJECT_CHECKED_BY_TOOL,
     SvtWpAgentNextAgentCommand,
+    svtWpAgentNextAlignmentFit,
     SvtWpAgentNextCommandList,
     svtWpAgentNextCheckSession,
+    svtWpAgentNextFunctionParamsOf,
+    svtWpAgentNextOpenProjectRefusal,
     svtWpAgentNextOpenOutcome,
     svtWpAgentNextSessionIdOf,
     svtWpAgentNextTakeOverLevel,
@@ -144,6 +153,24 @@ function locked(message: string): SvtWpAgentNextRequestError {
 
 function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** One run of a command or of a function (#462): what it is called, and what goes to the machine. */
+type MockRun = {
+    /** The message type: `ExecuteCommand`, or the function. */
+    type: string
+    /** `command` of `operation` and `lastResult`, and the name in the texts. */
+    what: string
+    /** The tool command that the machine runs. */
+    command: string
+    /** Its parameters, after the checks (a 400 of the tool's parameter check frees the slot; nothing else was set). */
+    params: () => Record<string, unknown>
+    /** With `operation` set: the parameters from the "DB" (`AlignLoadedWafer`); a refusal ends the operation. */
+    prepare?: () => Record<string, unknown>
+    /** The project that SENTIO must have open (read before the move), or `null` for no read. */
+    openProject: EpicWpAgentFunctionProject | null
+    needsConnection: boolean
+    connection: 'connect' | 'disconnect' | null
 }
 
 /**
@@ -268,7 +295,57 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             agentParams(entry, params)
             return this.restartTool(requestId, user)
         }
-        return this.runOperation(entry, params, user, requestId)
+        const run: MockRun = {
+            type,
+            what: entry.name,
+            command: entry.name,
+            params: () => this.toolParamsOf(entry, params),
+            openProject: null,
+            needsConnection: entry.needsConnection,
+            connection: entry.origin !== 'agent' ? null : entry.name === SvtWpAgentNextAgentCommand.Initialize ? 'connect' : 'disconnect',
+        }
+        const { result, warnings } = await this.runOperation(run, user, requestId)
+        return { requestId, command: entry.name, result, warnings }
+    }
+
+    /**
+     * A function (#462), by the table of `svt-ts-types` and the rules of `commands/` that the agent uses: its keys (400),
+     * `sessionId`, the `requestId`, the checks of its `requires`, then the run: `Connect` and `Disconnect` as `Initialize`
+     * and `Disconnect`; `AlignLoadedWafer` reads the project and the wafer from the "DB" with the slot held; a function that
+     * needs an open project reads the machine before the move (not `MoveToDie`: the machine checks `projectName`).
+     */
+    async runFunction(
+        name: EpicWpAgentFunction,
+        data: Record<string, unknown>,
+        context: SvtWpAgentNextRequestContext,
+    ): Promise<Kafka.FunctionReplyMessageData> {
+        const rule = epicWpAgentFunctionRule(name)
+        if (!rule) {
+            throw new Error(`${name} is not a function of the table`)
+        }
+        const keys = svtWpAgentNextFunctionParamsOf(rule, data)
+        if (!keys.ok) {
+            throw badRequest(keys.message)
+        }
+        const sessionId = sessionIdOf(data)
+        const requestId = this.takeRequestId(data['requestId'])
+        const user = this.check(name, name, rule.level, context.userId, rule.requires, sessionId)
+        const params = keys.params
+        const command = SVT_WP_AGENT_NEXT_FUNCTION_TOOL_COMMANDS[name]
+        const run: MockRun = {
+            type: name,
+            what: name,
+            command,
+            params: () => this.functionParamsOf(name, params),
+            openProject: SVT_WP_AGENT_NEXT_PROJECT_CHECKED_BY_TOOL.includes(name) ? null : rule.openProject,
+            needsConnection: rule.requires.includes(EpicWpAgentRequirement.Connected),
+            connection: name === EpicWpAgentFunction.Connect ? 'connect' : name === EpicWpAgentFunction.Disconnect ? 'disconnect' : null,
+        }
+        if (name === EpicWpAgentFunction.AlignLoadedWafer) {
+            run.prepare = () => this.withOrientations(command, this.alignmentParams(params['wpProjectId'] as number))
+        }
+        const { result, warnings } = await this.runOperation(run, user, requestId)
+        return { requestId, result, warnings }
     }
 
     openSession(data: Record<string, unknown>, context: SvtWpAgentNextRequestContext): Kafka.OpenSessionReplyMessageData {
@@ -644,25 +721,49 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
     // COMMANDS (#430, #433)
 
     /**
-     * One command that holds the operation slot (taken by `idle`): `operation` with its progress, the tool's reply, the
-     * facts, the alignment record, then `lastResult` and the reply. The slot is freed before the reply.
+     * One command or function that holds the operation slot (taken by `idle`): `operation` with its progress, the "DB"
+     * step of `AlignLoadedWafer`, the read of the open project, the tool's reply, the facts, the alignment record, then
+     * `lastResult` and the reply. The slot is freed before the reply.
      */
     private async runOperation(
-        entry: EpicWpAgentCommand,
-        params: Record<string, unknown>,
+        run: MockRun,
         user: SvtWpAgentNextMockUser,
         requestId: string,
-    ): Promise<Kafka.ExecuteCommandReplyMessageData> {
+    ): Promise<{ result: Record<string, unknown>; warnings: string[] }> {
         let toolParams: Record<string, unknown>
         try {
-            toolParams = this.toolParamsOf(entry, params)
+            toolParams = run.params()
         }
         catch (error) {
             this.freeSlot()
             throw error instanceof SvtWpAgentNextMockToolError ? refusal(error.code, error.message) : error
         }
-        const command = entry.name
-        this.update({ operation: { requestId, command, userId: user.id, startedAt: new Date().toISOString(), progress: null } })
+        const { what, command } = run
+        const operation = { requestId, command: what, userId: user.id }
+        this.update({ operation: { ...operation, startedAt: new Date().toISOString(), progress: null } })
+        if (run.prepare) {
+            try {
+                toolParams = run.prepare()
+            }
+            catch (error) {
+                const refused = error instanceof SvtWpAgentNextMockToolError ? refusal(error.code, error.message) : error
+                if (refused instanceof SvtWpAgentNextRequestError) {
+                    this.finish(operation, EPIC_WP_AGENT_REPLY_CODE[refused.status], refused.message, [], {})
+                    throw refused
+                }
+                const message = `Unexpected error while processing ${run.type}`
+                this.finish(operation, 500, message, [], {})
+                this.logger.error(`${what} failed in the mock`, error instanceof Error ? error.stack : String(error))
+                throw refusal(500, message)
+            }
+        }
+        if (run.openProject !== null) {
+            const refused = await this.openProjectRefusal(run.openProject)
+            if (refused) {
+                this.finish(operation, refused.code, refused.message, [], {})
+                throw refusal(refused.code, refused.message)
+            }
+        }
         let reply: Awaited<ReturnType<SvtWpAgentNextMockMachine['run']>>
         try {
             reply = await this.machine.run(command, toolParams, { onProgress: (progress) => this.progress(requestId, progress) })
@@ -671,21 +772,20 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             // An AlignWafer that the end of the tool cut short failed too (#433): no FindHome completes it.
             this.alignmentAfterFailure(command)
             const message = error instanceof SvtWpAgentNextMockToolEnded
-                ? (this.endReason === 'restart' ? TEXT.toolRestarted(command) : TEXT.toolEnded(command))
-                : `Unexpected error while processing ${Kafka.MessageType.ExecuteCommand}`
+                ? (this.endReason === 'restart' ? TEXT.toolRestarted(what) : TEXT.toolEnded(what))
+                : `Unexpected error while processing ${run.type}`
             const code = error instanceof SvtWpAgentNextMockToolEnded ? 503 : 500
-            this.finish({ requestId, command, userId: user.id }, code, message, [], {})
+            this.finish(operation, code, message, [], {})
             if (!(error instanceof SvtWpAgentNextMockToolEnded)) {
-                this.logger.error(`${command} failed in the mock`, error instanceof Error ? error.stack : String(error))
+                this.logger.error(`${what} failed in the mock`, error instanceof Error ? error.stack : String(error))
             }
             throw refusal(code, message)
         }
-        const operation = { requestId, command, userId: user.id }
         if (reply.status === 'Error') {
             this.alignmentAfterFailure(command)
             const change: SvtWpAgentNextStateChange = {}
             const connection = this.current.connection
-            if (command === SvtWpAgentNextAgentCommand.Initialize && !connection.connected) {
+            if (run.connection === 'connect' && !connection.connected) {
                 // A warning that SENTIO may be left in remote mode stays until a new connection (#430, the owner's rule).
                 const lastError = connection.lastError !== null && REMOTE_MODE_WARNING.test(connection.lastError)
                     ? connection.lastError
@@ -693,7 +793,7 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
                 change.connection = { ...connection, lastError }
             }
             this.finish(operation, reply.error.code, reply.error.message, [], change)
-            if ([409, 500, 503].includes(reply.error.code) && entry.needsConnection && this.current.connection.connected) {
+            if ([409, 500, 503].includes(reply.error.code) && run.needsConnection && this.current.connection.connected) {
                 this.ownReadSoon()
             }
             throw refusal(reply.error.code, reply.error.message)
@@ -702,9 +802,9 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
         const warnings: string[] = []
         const change: SvtWpAgentNextStateChange = {}
         if (isObject(data['facts'])) {
-            change.facts = this.factsOf(command, data['facts'] as EpicWpAgentStateFacts)
+            change.facts = this.factsOf(what, data['facts'] as EpicWpAgentStateFacts)
         }
-        if (command === SvtWpAgentNextAgentCommand.Initialize) {
+        if (run.connection === 'connect') {
             const connection = this.current.connection
             const target = toolParams as { address: string; port: number }
             const reconnected = !connection.connected || connection.address !== target.address || connection.port !== target.port
@@ -718,16 +818,85 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
                 lastError: null,
             }
         }
-        if (command === SvtWpAgentNextAgentCommand.Disconnect) {
+        if (run.connection === 'disconnect') {
             // `lastError` stays (as in the agent): it is `null` from a new connection on, and a warning about remote mode
             // stays until a new connection.
             change.connection = { ...NOT_CONNECTED, lastError: this.current.connection.lastError }
         }
         warnings.push(...this.orientationWarnings(command, data))
-        warnings.push(...this.recordAlignment(command, data, params, user))
+        warnings.push(...this.recordAlignment(command, data, toolParams, user))
         const message = typeof data['message'] === 'string' ? data['message'] : ''
         this.finish(operation, 0, message, warnings, change)
-        return { requestId, command, result: data, warnings }
+        return { result: data, warnings }
+    }
+
+    /**
+     * The open project (#462, decision 4): a read of the machine at that moment (`ShowStatus`, which `_Mock failNext` can
+     * fail), whose facts go into the state; then the rule of `commands/` (`svtWpAgentNextOpenProjectRefusal`).
+     */
+    private async openProjectRefusal(kind: EpicWpAgentFunctionProject): Promise<{ code: number; message: string } | null> {
+        let aligned: string | null = null
+        if (kind === EpicWpAgentFunctionProject.Alignment) {
+            const alignment = this.current.alignment
+            if (alignment === null) {
+                return { code: 409, message: TEXT.notAligned }
+            }
+            aligned = alignment.projectName
+        }
+        let reply: Awaited<ReturnType<SvtWpAgentNextMockMachine['run']>>
+        try {
+            reply = await this.machine.run('ShowStatus', {})
+        }
+        catch (error) {
+            return { code: 503, message: FUNCTION_TEXT.projectNotRead(error instanceof Error ? error.message : String(error)) }
+        }
+        if (reply.status === 'Error') {
+            return { code: 503, message: FUNCTION_TEXT.projectNotRead(reply.error.message) }
+        }
+        if (isObject(reply.data['facts'])) {
+            this.update({ facts: this.factsOf('ShowStatus', reply.data['facts'] as EpicWpAgentStateFacts) })
+        }
+        return svtWpAgentNextOpenProjectRefusal(reply.data, aligned)
+    }
+
+    /** The tool parameters of a function: `Connect` the address of the record, `MoveToDie` the project of the alignment. */
+    private functionParamsOf(name: EpicWpAgentFunction, params: Record<string, unknown>): Record<string, unknown> {
+        switch (name) {
+            case EpicWpAgentFunction.Connect:
+                return this.connectParams(params['force'] === true)
+            case EpicWpAgentFunction.MoveToDie: {
+                const alignment = this.current.alignment
+                if (alignment === null) {
+                    throw new SvtWpAgentNextMockToolError(409, TEXT.notAligned)
+                }
+                return { ...params, projectName: alignment.projectName }
+            }
+            default:
+                return {}
+        }
+    }
+
+    /**
+     * `AlignLoadedWafer` (#462): the project and the loaded wafer from the "DB" (503 while `_Mock dbDown` is on), the rule
+     * of the fit of `commands/`, and the parameters of `InitProbing`.
+     */
+    private alignmentParams(wpProjectId: number): Record<string, unknown> {
+        const loaded = this.current.setup?.wafer ?? null
+        if (loaded === null) {
+            throw refusal(409, TEXT.noWafer(this.machineName))
+        }
+        this.requireDb()
+        const fit = svtWpAgentNextAlignmentFit({
+            wpProjectId,
+            project: this.db.project(wpProjectId),
+            wafer: this.db.waferOf(loaded.id),
+            machine: { id: this.db.machine.id, name: this.machineName },
+            loaded: { id: loaded.id, orientation: loaded.orientation },
+        })
+        if (!fit.ok) {
+            throw refusal(fit.code, fit.message)
+        }
+        return { ...fit.params }
     }
 
     /** What goes to the tool: the address of the record for `Initialize`, the orientations of the setup for two commands (A13). */
@@ -737,10 +906,20 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
             if (entry.name !== SvtWpAgentNextAgentCommand.Initialize) {
                 return {}
             }
-            const record = this.db.machine
-            return { address: record.address.trim(), port: record.port, force: checked['force'] === true }
+            return this.connectParams(checked['force'] === true)
         }
-        if (!SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP[entry.name]) {
+        return this.withOrientations(entry.name, params)
+    }
+
+    /** `Initialize` of the tool: the address and the port of the record, read now (A3). */
+    private connectParams(force: boolean): Record<string, unknown> {
+        const record = this.db.machine
+        return { address: record.address.trim(), port: record.port, force }
+    }
+
+    /** `OpenProject` and `InitProbing` with the orientations of the setup (A13); other commands as they are. */
+    private withOrientations(command: string, params: Record<string, unknown>): Record<string, unknown> {
+        if (!SVT_WP_AGENT_NEXT_PARAMS_FROM_SETUP[command]) {
             return params
         }
         const setup = this.current.setup
@@ -1006,6 +1185,12 @@ export class SvtWpAgentNextMockAgent implements OnModuleInit, OnApplicationShutd
                 this.readDb()
                 return { message: `The machine record says ${this.db.machine.address}:${this.db.machine.port}` }
             }
+            case SvtWpAgentNextMockAction.CloseProject:
+                this.machine.closeProject()
+                return {
+                    message: 'SENTIO has no project open: a function that moves the chuck is refused until AlignLoadedWafer (or the raw '
+                        + 'OpenProject) opens one',
+                }
             case SvtWpAgentNextMockAction.Restore:
                 this.machine.restore()
                 this.setOldAgent(false)

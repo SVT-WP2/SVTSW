@@ -36,7 +36,8 @@ agent does not answer, a user read before counts as it was, however old; one nev
 a login. **The roles** are `User` < `Expert` < `Developer` < `Admin` (`isSvtUserRoleAtLeast` of
 `Shared/svt-ts-types`): a command needs its `level` of the command list; `OpenSession`, `CloseSession` and
 `SetLoadedWafer` need `User`, `SetInstalledProbeCard` `Expert` (`SVT_WP_AGENT_NEXT_MESSAGE_LEVELS`); `TakeOverSession`
-needs `User`, and `Expert` for the session of another user (#459, [§7](#7-the-sessions)).
+needs `User`, and `Expert` for the session of another user (#459, [§7](#7-the-sessions)); a function needs its `level`
+of the table of the functions (#462, [§9](#9-the-functions)).
 A request never carries a role. **The header is passed on**: the agent's writes to the DB agent for a user (the session
 messages, the setup messages and the alignment record, #433) carry the same `svt_userId`; its own requests (the periodic
 read, the reads of users, the close of a session at a stop or after a crash) carry none.
@@ -98,7 +99,7 @@ What the state holds today:
 | `lastResult` | the last command of this run that passed its checks, and `RestartTool` (#430) |
 | `facts` | the copy of the machine facts (#430): the `data.facts` of a `Success` (`after` the command), or of a read of the agent's own (`after: ShowStatus`: after a failed command, during a session, when a session opens); a reply without facts keeps it |
 | `unmet` | `toolRunning` while the tool does not run; `connected` while it is not connected; `idle` while the operation slot is held (#430); `waferLoaded` while the record has no wafer with a load record; `aligned` while there is no alignment |
-| `hints` | while connected and with facts (#430): `separation` when the copy says the chuck is not in separation (in separation: `In Separation`, or `In Default` with `cameraMountPoint` `OffAxisCamera`, the rule of the tool); `probingArea` when `currentWorkingArea` is not `Probing` |
+| `hints` | while connected and with facts (#430): `separation` when the copy says the chuck is not in separation (in separation: `In Separation`, or `In Default` with `cameraMountPoint` `OffAxisCamera`, the rule of the tool); `probingArea` when `currentWorkingArea` is not `Probing`; `openProject` when `projectName` is an empty text (SENTIO has no project open, #462; a `projectName` that could not be read, `null`, makes no hint) |
 
 `unmet`, `hints` and `connection.addressChanged` follow from the rest of the document: the state service works them out at
 every change, so every writer leaves them right.
@@ -494,9 +495,115 @@ agent shows (state decision 9). The agent does not try to find out whether SENTI
 path the project names are in SENTIO's form (`facts.projectName`); on the `InitProbing` path as the caller wrote them
 (the tool takes the spaces around them away).
 
-The mock agent (#441, [mock.md](mock.md)) answers all eight messages the same way, with a simulated machine.
+The mock agent (#441, [mock.md](mock.md)) answers all eight messages and the functions the same way, with a simulated
+machine.
 
-## 9. Known limits
+## 9. The functions
+
+Requests in the terms of the work (#462): "connect", "move the chuck away", "align the loaded wafer". Each is its own
+message type, also when it is one command of the tool. The caller gives only what a person must decide; the agent takes
+the rest from the DB and from its state, checks it, and sends the tool the right command with the right data.
+`ExecuteCommand` stays for raw commands. The code is `src/modules/functions/` and its handlers `handlers/functions/`;
+the run is the pipeline of the commands, by its second way in
+([architecture](architecture.md#the-run-of-a-command)). The mock agent answers the functions by the same table and
+the same rules ([mock.md](mock.md)).
+
+**The table** is `EPIC_WP_AGENT_FUNCTIONS` of `Shared/svt-ts-types` (`main/src/wp-agent/rules/`): for each function its
+level, its keys, its `requires` in their order, its hints, which project must be open, whether it moves the chuck and
+whether it takes long, and a one-line summary. It is the one place for the agent, the mock agent and the page. The
+roles are the owner's of 2026-12-11: a `User` connects and disconnects, and moves the chuck away to load or unload by
+hand; an `Expert` also aligns the wafer and moves the chuck on it. `user` and `role` come first in every `requires`.
+
+| Function | Level | `requires` after `user`, `role` | Open project | The tool gets |
+|---|---|---|---|---|
+| `Connect { force? }` | `User` | `session`, `toolRunning`, `idle`, `machineRecord`, `noOldAgent` | | `Initialize { address, port, force }`, with the address and the port of the record read now |
+| `Disconnect` | `User` | `session`, `toolRunning`, `idle`, `noOldAgent` | | `Disconnect` |
+| `MoveChuckToSeparation` | `User` | `session`, `toolRunning`, `idle`, `noOldAgent`, `connected` | any | `MoveChuckSeparation` |
+| `MoveChuckToOffAxis` | `User` | the same | any | `MoveChuckOffAxis` |
+| `MoveChuckToSafePosition` | `User` | the same | any | `MoveChuckSafePosition` |
+| `AlignLoadedWafer { wpProjectId }` | `Expert` | the same, and `waferLoaded` | | `InitProbing` with everything filled in (below) |
+| `MoveChuckToProbingArea` | `Expert` | the same as the moves, and `waferLoaded`, `aligned` | alignment | `MoveChuckWide` |
+| `MoveToDie { col, row }` or `{ label }` | `Expert` | the same | alignment (the tool checks it) | `MoveChuckRowColumn` with `projectName` of the alignment |
+| `Contact` | `Expert` | the same | alignment | `MoveChuckContact` |
+
+Hints: `separation` on `MoveChuckToOffAxis`, `MoveChuckToSafePosition`, `MoveChuckToProbingArea` and `MoveToDie` (the
+tool's separation check); `probingArea` on `Contact`; `openProject` on every function with an open project. `Disconnect`
+has `noOldAgent` as the agent command `Disconnect` has (A16), one implementation for both (#462 left it out of its
+table; [progress.md](poc/progress.md)). `Contact` needs the alignment; the raw `MoveChuckContact` only a recorded
+wafer.
+
+**The frame.** `data` has `wpMachineName`, optionally `requestId` and `sessionId`, and the keys of the function. In
+this order:
+
+| What | Reply |
+|---|---|
+| a key that is not one of these (also `user`, which the tool ignores) | 400 `Unknown parameter '<name>' for <Function>` (the first one) |
+| `Connect`: `force` is not a boolean, nor `true`/`false`, `1`/`0`, `yes`/`no` as text (`null` or absent: false) | 400 `Invalid type for 'force': expected boolean` |
+| `AlignLoadedWafer`: `wpProjectId` is not a JSON integer from 1 to 2147483647 (also absent) | 400 `wpProjectId must be a positive integer: the id of a WP project` |
+| `MoveToDie`: not `col` and `row` (both integers) without `label`, nor a `label` (a text that is not blank) without `col` and `row` | 400 `MoveToDie takes col and row, or a label` |
+| `sessionId`, `requestId` | the rows of [§6](#6-executecommand); the `requestId` is taken here, in one store with `ExecuteCommand` |
+| the `requires` of the function | the texts of [§6](#6-executecommand), with the name of the function as `<what>` and `<type>` |
+
+The reply is `<Function>Reply` with `{ requestId, result, warnings }`: `result` is the `data` of the tool's reply,
+`warnings` a list of texts.
+
+**The run** is that of a command of `ExecuteCommand` ([§6](#6-executecommand)): `operation` and `lastResult` with the
+name of the function as `command`, the wait for a read of the agent's own, the `progress` events, the facts of the reply
+(`after` the function), the read after a 409, 500 or 503 (every function but `Connect` and `Disconnect`), the record of
+an alignment, nothing while the instance is not active. `Connect` and `Disconnect` change `connection` exactly as
+`Initialize` and `Disconnect` do: one implementation.
+
+**The open project** (the owner's decision 4: no chuck move without an open project, because the project holds the
+heights of the chuck). A function with "any" or "alignment" moves nothing unless SENTIO has a project open at that
+moment. The tool does not check this, so the agent reads the machine itself: when the checks have passed, the slot is
+held and `operation` is set, it sends the tool one `ShowStatus`; the facts of its reply go into the state (`after:
+ShowStatus`), and `projectName` of those facts decides, never an older copy:
+
+| The read says | Reply |
+|---|---|
+| the read failed (an `Error` of the tool, or the tool ended), or `projectName` is not a text (its query failed: the reason is its error in `facts.errors`, or an earlier one; without one `SENTIO did not report it`) | 503 `The open project could not be read from the machine: <reason>. Nothing was moved` |
+| `projectName` is empty: no project is open | 409 `No project is open on the machine, so the heights of the chuck are not known. An Expert opens one by aligning the wafer (AlignLoadedWafer)` |
+| "alignment": another project than `alignment.projectName` of the state | 409 `The machine has the project <open> open, not <aligned>, the project of the recorded alignment: align the wafer again (AlignLoadedWafer)` |
+| else | the move is sent |
+
+Two names are the same project by the rule of the tool (`WPTool/wptool/checks/project.py`): trimmed, without case,
+and a `.trex` at the end of SENTIO's answer dropped (`svtWpAgentNextSameProject`). Each refusal ends the operation: the
+slot is free and `lastResult` is set. `MoveToDie` needs no read of the agent's: it sends `projectName`, and the tool
+compares it with the open project right before it moves (its 409 passes through). `AlignLoadedWafer` needs no open
+project: `InitProbing` opens it. This is the first refusal of the agent on a fact of the machine; it reads the machine
+at that moment, so the reason of A8 (a copy can be stale) holds.
+
+**`AlignLoadedWafer { wpProjectId }`.** After the checks, with the slot held and `operation` set, the agent reads from
+the DB agent, without a header, each with the wait of `SVT_WP_AGENT_NEXT_DB_TIMEOUT_MS`: the project
+(`GetAllWaferProbeProjects` with the filter `ids: [wpProjectId]`), then the loaded wafer (`GetAllWafers` with the filter
+`ids: [setup.wafer.id]`). No answer: 503 `The DB agent does not answer: <reason>`; another status: 503 `The DB agent
+answered <status>: <message>`; data that cannot be read: 503 `The DB agent sent data that the agent cannot read`. (A
+record of the machine that a read of the DB took away since the checks: 404 `The DB has no record of the WP machine
+<name> any more: nothing was sent. Check the machine in the DB, then align again`, before the reads.) Then the first of
+these that applies (`svtWpAgentNextAlignmentFit`):
+
+| What | Reply |
+|---|---|
+| the DB has no such project | 404 `The DB has no WP project <id>` |
+| the project is of another machine (`wpMachineId` is not `machine.id` of the state) | 409 `The project <name> is of another machine: pick a project of <machine>` |
+| the DB has no such wafer | 409 `The loaded wafer <id> is not in the DB: record the wafer again (SetLoadedWafer)` |
+| `waferTypeId` of the project is not that of the wafer | 409 `The project <name> is for another wafer type than the loaded wafer: pick a project of its wafer type` |
+| `orientation` of the project is not `setup.wafer.orientation` (compared exactly; a project or a wafer with none never fits, and shows as `none`) | 409 `The project <name> is for the orientation <a>; the loaded wafer is recorded with <b>: pick a project of that orientation, or record the wafer again (SetLoadedWafer)` |
+| `alignmentDie` is not a die (`parseEpicWpDie` of #461; `null` shows as `""`) | 409 `The project <name> has no valid alignment die ("<value>"): correct the project (col,row)` |
+| `alignmentProjectName` is empty | 409 `The project <name> has no alignment project: set it in the project` |
+
+Each of these ends the operation with `lastResult`. Then the tool gets `InitProbing { projectName: <name of the
+project>, alignmentProject: <alignmentProjectName>, align_die_col, align_die_row }` with the two orientations of the
+setup added as for the raw `InitProbing` ([§8](#8-the-setup-and-the-alignment)); its `progress` events pass through.
+After a `Success` the alignment is recorded as for the raw `InitProbing`, with the same warnings: the record knows a run
+by the tool command that it sent. Neither read is kept: the next call reads again, so a corrected project counts at
+once.
+
+**`MoveToDie`.** The tool gets `MoveChuckRowColumn` with the keys of the request (`col` and `row`, or `label`) and
+`projectName: alignment.projectName` of the state. The tool turns a label into a die with the map of that project, and
+refuses (409) when SENTIO has another project open.
+
+## 10. Known limits
 
 - A request produced while no agent of its machine runs, or in the moment of a restart or of a change of the group
   (a second instance joining or leaving), gets no reply: its sender times out.
@@ -520,6 +627,9 @@ The mock agent (#441, [mock.md](mock.md)) answers all eight messages the same wa
   program's command meanwhile gets the 409 of `idle`.
 - "Aligned" is what the DB recorded for the load ([§8](#8-the-setup-and-the-alignment)), not what SENTIO has now; and the
   `AlignWafer` that a `FindHome` completes lives in the memory of one run (a restart between the two records nothing).
+- The read of the open project before a move (#462, [§9](#9-the-functions)) is one more `ShowStatus` before each such
+  function: SENTIO goes into remote mode for it, and the function waits for its reply as long as the tool waits for
+  SENTIO.
 - The first read of the DB at the start: the consumer of requests and the client of the DB agent join their groups at
   the same time. When the instance becomes active before the client can send, that read fails with
   `The DB client is not ready` (one state event says so), and the agent reads again as soon as the client can send.

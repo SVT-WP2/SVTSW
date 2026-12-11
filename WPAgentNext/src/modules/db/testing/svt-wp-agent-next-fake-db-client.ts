@@ -1,12 +1,21 @@
 import {
     SvtUser,
     SvtUserRole,
+    EpicWafer,
     EpicWpAgentSession,
     EpicWpAgentWaferAlignment,
     EpicWpMachine,
     EpicWpMachineOperatingData,
+    EpicWpProject,
 } from 'svt-ts-types'
-import { EpicKafkaReplyStatus, SvtDbAgentKafkaUsers, SvtDbAgentKafkaWpAgent, SvtDbAgentKafkaWpMachines } from 'svt-ts-types/kafka'
+import {
+    EpicKafkaReplyStatus,
+    SvtDbAgentKafkaUsers,
+    SvtDbAgentKafkaWafers,
+    SvtDbAgentKafkaWpAgent,
+    SvtDbAgentKafkaWpMachines,
+    SvtDbAgentKafkaWpProjects,
+} from 'svt-ts-types/kafka'
 
 import {
     SVT_WP_AGENT_NEXT_DB_NOT_READY,
@@ -59,6 +68,10 @@ export type SvtWpAgentNextFakeDbAnswer = (request: SvtWpAgentNextFakeDbRequest) 
  * `AddWpAgentWaferAlignment` records an alignment of the current load; all three behind the guard of the open session.
  * Every positive id is a wafer and a probe card, but those in {@link missingWafers} and {@link missingProbeCards}. The
  * loads are in {@link loads}, the alignments in {@link alignments}.
+ *
+ * The functions (#462) read a WP project and a wafer by id: `GetAllWaferProbeProjects` gives the projects of
+ * {@link projects}, `GetAllWafers` every wafer that exists, of the wafer type of {@link waferTypes} (1 when it has none
+ * there); both by the filter `ids`, as the DB agent.
  */
 export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
 
@@ -72,6 +85,10 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
     /** Wafers and probe cards that do not exist in this DB. */
     readonly missingWafers = new Set<number>()
     readonly missingProbeCards = new Set<number>()
+    /** The WP projects of this DB, by id (#462). */
+    readonly projects = new Map<number, EpicWpProject>()
+    /** The wafer type of a wafer by its id (#462); a wafer that is not here has the wafer type 1. */
+    readonly waferTypes = new Map<number, number>()
     private nextSessionId = 100
     private nextLoadId = 700
     private nextAlignmentId = 50
@@ -217,6 +234,17 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         if (type === SvtDbAgentKafkaWpAgent.MessageType.AddWpAgentWaferAlignment) {
             return Promise.resolve(this.addAlignment(request))
         }
+        if (type === SvtDbAgentKafkaWpProjects.MessageType.GetAllWpProjects) {
+            const ids = idsOf(data)
+            const items = [...this.projects.values()].filter(({ id }) => !ids || ids.includes(id)).sort((a, b) => a.id - b.id)
+            const page = { items: structuredClone(items), totalCount: items.length }
+            return Promise.resolve(dbReply(`${type}Reply`, EpicKafkaReplyStatus.Success, page))
+        }
+        if (type === SvtDbAgentKafkaWafers.MessageType.GetAllWafers) {
+            const items = (idsOf(data) ?? []).filter((id) => exists(id, this.missingWafers)).sort((a, b) => a - b)
+                .map((id) => fakeWafer({ id, waferTypeId: this.waferTypes.get(id) ?? 1 }))
+            return Promise.resolve(dbReply(`${type}Reply`, EpicKafkaReplyStatus.Success, { items, totalCount: items.length }))
+        }
         if (type === SvtDbAgentKafkaUsers.MessageType.GetAllUsers) {
             const ids = (data['filter'] as { ids?: number[] } | undefined)?.ids
             const items = [...this.users.values()].filter(({ id }) => !ids || ids.includes(id)).sort((a, b) => a.id - b.id)
@@ -313,7 +341,7 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         if (waferId !== null) {
             const refused = orientation === null
                 ? 'data.loadedWaferOrientation is required to load a wafer'
-                : !ORIENTATIONS.includes(orientation as string)
+                : !ORIENTATIONS.includes(orientation)
                     ? `${String(orientation)} is not a value of the waferMapOrientation enum`
                     : !exists(waferId as number, this.missingWafers) ? `Wafer ${String(waferId)} does not exist` : null
             if (refused) {
@@ -373,7 +401,7 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
             return dbReply(replyType, EpicKafkaReplyStatus.NotFound, null, `Wafer probe machine ${String(id)} not found`)
         }
         if (probeCardId !== null) {
-            const refused = orientation !== null && !ORIENTATIONS.includes(orientation as string)
+            const refused = orientation !== null && !ORIENTATIONS.includes(orientation)
                 ? `${String(orientation)} is not a value of the waferMapOrientation enum`
                 : !exists(probeCardId as number, this.missingProbeCards) ? `Probe card ${String(probeCardId)} does not exist` : null
             if (refused) {
@@ -386,7 +414,7 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
         }
         const machine = operating.machine
         machine.installedProbeCardId = probeCardId as number | null
-        machine.installedProbeCardOrientation = probeCardId === null ? null : orientation as string | null
+        machine.installedProbeCardOrientation = probeCardId === null ? null : orientation
         return dbReply(replyType, EpicKafkaReplyStatus.Success, { entity: { ...machine } })
     }
 
@@ -450,6 +478,11 @@ export class SvtWpAgentNextFakeDbClient extends SvtWpAgentNextDbClient {
 
 function optionalInteger(value: unknown): boolean {
     return value === null || Number.isInteger(value)
+}
+
+/** The filter `ids` of a list request, or `undefined` for none. */
+function idsOf(data: Record<string, unknown>): number[] | undefined {
+    return (data['filter'] as { ids?: number[] } | undefined)?.ids
 }
 
 function exists(id: number, missing: ReadonlySet<number>): boolean {
@@ -554,6 +587,41 @@ export function fakeWpMachineOperatingData(changes: Partial<EpicWpMachineOperati
         loadedWaferLoadId: null,
         session: null,
         alignment: null,
+        ...changes,
+    }
+}
+
+/** A wafer as the DB agent gives it (`GetAllWafers`), with made-up values. */
+export function fakeWafer(changes: Partial<EpicWafer> = {}): EpicWafer {
+    return {
+        id: 24,
+        serialNumber: 'W-0024',
+        batchNumber: 1,
+        thinningDate: null,
+        dicingDate: null,
+        productionDate: null,
+        waferTypeId: 1,
+        generalLocation: null,
+        ...changes,
+    }
+}
+
+/**
+ * A WP project as the DB agent gives it (`GetAllWaferProbeProjects`, with the fields of #461), with made-up values: of the
+ * machine 1 and the wafer type 1, `West`, the alignment die `-1,1`, and an alignment project.
+ */
+export function fakeWpProject(changes: Partial<EpicWpProject> = {}): EpicWpProject {
+    return {
+        id: 7,
+        wpMachineId: 1,
+        waferTypeId: 1,
+        name: 'ER2_example_NotchW_ArrowW',
+        asicFamilyType: 'MOSAIX',
+        orientation: 'West',
+        alignmentDie: '-1,1',
+        homeDie: '0,0',
+        alignmentProjectName: 'ER2_example_align',
+        local2GlobalMap: '{}',
         ...changes,
     }
 }

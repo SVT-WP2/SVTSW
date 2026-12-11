@@ -29,6 +29,8 @@ import {
     SvtWpAgentNextFakeDbClient,
 } from '../../../db/testing'
 import { SvtWpAgentNextDispatcher, SvtWpAgentNextReply } from '../../../dispatch'
+import { SvtWpAgentNextFunctions } from '../../../functions'
+import { SvtWpAgentNextFunctionsHandlers } from '../../../handlers/functions'
 import { SvtWpAgentNextInstanceService, SvtWpAgentNextKafkaProducer } from '../../../kafka'
 import { SvtWpAgentNextStatePublisher, SvtWpAgentNextStateService } from '../../../state'
 import { SvtWpAgentNextToolProcess } from '../../../tool'
@@ -136,6 +138,8 @@ export class SvtWpAgentNextPipelineHarness {
     readonly alignments: SvtWpAgentNextAlignments
     readonly publisher: SvtWpAgentNextStatePublisher
     readonly pipeline: SvtWpAgentNextCommandPipeline
+    /** The functions (#462), on the same pipeline; {@link fn} sends one. */
+    readonly functions: SvtWpAgentNextFunctions
     readonly dispatcher: SvtWpAgentNextDispatcher
     /** Every state event that the fake producer got. */
     readonly sent: ProducerRecord[] = []
@@ -214,6 +218,10 @@ export class SvtWpAgentNextPipelineHarness {
             replyType: SvtWpAgentNextKafka.MessageType.ExecuteCommandReply,
             handle: (data: Record<string, unknown>, context) => this.pipeline.execute(data, context),
         })
+        this.functions = new SvtWpAgentNextFunctions(configService, this.state, this.pipeline, this.db)
+        for (const definition of new SvtWpAgentNextFunctionsHandlers(this.functions).getHandlerDefinitions()) {
+            this.dispatcher.register(definition)
+        }
         if (options.active ?? true) {
             this.instance.assigned([0])
         }
@@ -242,6 +250,23 @@ export class SvtWpAgentNextPipelineHarness {
             receivedAt: new Date(),
         })
         this.problems.push(...svtWpAgentNextReplyProblems(SvtWpAgentNextKafka.MessageType.ExecuteCommand, reply))
+        return reply
+    }
+
+    /**
+     * A function (#462) through the dispatcher, with the header `svt_userId` (12 by default; `userId: undefined`: none). The
+     * reply is checked against the contract.
+     */
+    async fn(type: string, data: Record<string, unknown> = {}, header: { userId?: string | null } = {}): Promise<SvtWpAgentNextReply> {
+        const userId = 'userId' in header ? header.userId : '12'
+        const reply = await this.dispatcher.handle({
+            type,
+            data: { wpMachineName: SvtWpAgentNextPipelineHarness.MACHINE, ...data },
+            userId,
+            correlationId: null,
+            receivedAt: new Date(),
+        })
+        this.problems.push(...svtWpAgentNextReplyProblems(type, reply))
         return reply
     }
 

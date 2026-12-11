@@ -15,10 +15,11 @@ it. It plays the part that [`UI/apps/epic-db-agent`](../../UI/apps/epic-db-agent
 `GET /health`, all of [#428](https://github.com/SVT-WP2/SVTSW/issues/428) as they are, and in place of the tool, the DB
 agent and the prober, `src/modules/mock/`:
 
-- It answers all eight messages in the shapes and with the texts of the contract and of the tickets that build them for
-  the real agent ([#429](https://github.com/SVT-WP2/SVTSW/issues/429) to
-  [#433](https://github.com/SVT-WP2/SVTSW/issues/433)): the users and the roles, the session, the tool, the operation
-  slot, the old agent, the connection, the setup and the alignment, in the order of the plan's requirements.
+- It answers all eight messages and the nine functions in the shapes and with the texts of the contract and of the
+  tickets that build them for the real agent ([#429](https://github.com/SVT-WP2/SVTSW/issues/429) to
+  [#433](https://github.com/SVT-WP2/SVTSW/issues/433), [#462](https://github.com/SVT-WP2/SVTSW/issues/462)): the users
+  and the roles, the session, the tool, the operation slot, the old agent, the connection, the setup and the alignment,
+  the open project and the WP projects of its "DB" ([below](#the-functions)), in the order of the plan's requirements.
 - It sends a state event after every change and every period, with `agent.mock: true` (the page shows "SIMULATOR").
 - It keeps sessions, the setup (each load with a new load id), the alignment and the users in memory. All is lost at a
   restart, as the real agent closes its session at a restart.
@@ -154,10 +155,45 @@ of the mock is in its bundle (`npm run lint` refuses an import of `modules/mock/
 | `oldAgent` | `on` (true) | `on`: `oldAgent.active` true (a heartbeat every 2 s: `seenAt` follows, and as in the agent only a change of `active` makes an event), and `Initialize` and every command that changes the machine get `409 An old WPAgent listener runs for <name> ...`; `on: false`: back. |
 | `dbDown` | `on` (true) | `on`: `db.ok` false; the session and setup messages, `Initialize` and a user that the mock never checked answer `503 The DB agent does not answer: ...`; an alignment is not recorded (a warning); commands inside an open session keep running. `on: false`: back. |
 | `setAddress` | `address`, `port` | Changes the machine record: `connection.addressChanged` turns true while connected; the next `Initialize` uses it. An empty address makes `Initialize` answer `409 The record of <name> has no address`. |
+| `closeProject` | | SENTIO has no project open any more, as when a person closes it on its own screen (#462): a function that needs an open project gets `409 No project is open on the machine, ...` until `AlignLoadedWafer` (or the raw `OpenProject`) opens one. The copy of the facts shows it with the next read. |
 | `restore` | | Ends `dropConnection`, `oldAgent` and `dbDown`, and clears a pending `failNext` or `hangNext`. |
 
 For example, with the ClientKafka of the BFF or a script: `{ "type": "ExecuteCommand", "data": { "wpMachineName":
 "CERN WP", "command": "_Mock", "params": { "action": "hangNext", "seconds": 25 } } }` with the header `svt_userId`.
+
+## The functions
+
+The mock answers the nine functions of #462 ([messages.md §9](messages.md#9-the-functions)) by the table of
+`Shared/svt-ts-types` (`EPIC_WP_AGENT_FUNCTIONS`) and the rules of `src/modules/commands/svt-wp-agent-next-function-rules.ts`
+that the agent uses, with the same texts. A function that needs an open project reads the machine first (`ShowStatus`;
+`_Mock failNext` fails that read, and the function gets `503 The open project could not be read from the machine: ...`).
+The machine of the mock has an open project: none at the start (`""`), the one that `InitProbing` (so
+`AlignLoadedWafer`) and `OpenProject` open, none again after `_Mock closeProject`.
+
+**Its "DB"** has one wafer type for all its wafers (1), and these made-up WP projects, of the machine of the mock unless
+said, each `West`, with the alignment die `-1,1` and the alignment project `MOCK_Align_NotchW_ArrowW` unless said. With
+a wafer recorded `West`, `AlignLoadedWafer { "wpProjectId": <id> }` answers:
+
+| `wpProjectId` | Project | `AlignLoadedWafer` |
+|---|---|---|
+| 1 | `MOCK_Fit_NotchW_ArrowW` | fits: `InitProbing` with 9 steps (the alignment project is another one) |
+| 2 | `MOCK_Self_NotchW_ArrowW`, die `0,1`, aligns on itself | fits: `InitProbing` with 7 steps |
+| 3 | `MOCK_OtherWaferType_NotchW_ArrowW`, wafer type 2 | `409 ... is for another wafer type than the loaded wafer ...` |
+| 4 | `MOCK_North_NotchN_ArrowN`, `North` | `409 ... is for the orientation North; the loaded wafer is recorded with West ...` |
+| 5 | `MOCK_NoAlignmentProject_NotchW_ArrowW`, no alignment project | `409 ... has no alignment project: set it in the project` |
+| 6 | `MOCK_BadDie_NotchW_ArrowW`, die `1.1` | `409 ... has no valid alignment die ("1.1") ...` |
+| 7 | `MOCK_OtherMachine_NotchW_ArrowW`, of another machine | `409 ... is of another machine: pick a project of <name>` |
+| any other | | `404 The DB has no WP project <id>` |
+
+`_Mock dbDown` makes it `503 The DB agent does not answer: ...`. Every wafer that can be recorded is in the "DB", so `409
+The loaded wafer <id> is not in the DB` does not happen in the mock.
+
+**To try the refusals of the open project** (with the Kafka UI, the header `svt_userId` of an `Expert`, in a session):
+`Connect`, then `MoveChuckToOffAxis` (`409 No project is open ...`); record a wafer and a probe card `West`;
+`AlignLoadedWafer { "wpProjectId": 2 }`; the raw `OpenProject { "projectName": "MOCK_Fit_NotchW_ArrowW" }`, then
+`Contact` (`409 The machine has the project MOCK_Fit_NotchW_ArrowW open, not MOCK_Self_NotchW_ArrowW ...`); `_Mock
+failNext` with `code: 503`, then `MoveChuckToSeparation` (`503 The open project could not be read ...`); `_Mock
+closeProject`, then `MoveChuckToSeparation` (`409 No project is open ...`).
 
 ## An exclusive session
 
@@ -231,7 +267,8 @@ The mock is useful only while it behaves like the contract (A22):
 ## Tests
 
 - Unit (`npm test`): the command list (`src/modules/commands/`), the machine, the users and the config, every message
-  with its checks and texts, sessions, setup and alignment, each `_Mock` action and `RestartTool`
+  with its checks and texts, sessions, setup and alignment, each `_Mock` action and `RestartTool`, the functions with its
+  projects and the refusals of the open project (`svt-wp-agent-next-mock-functions.spec.ts`)
   (`src/modules/mock/*.spec.ts`, with `SvtWpAgentNextMockHarness` of `src/modules/mock/testing/`: the mock in the
   process with a fake producer), and the shapes (`src/modules/contract/`).
 - With a broker (`SVT_WP_AGENT_NEXT_E2E_KAFKA=1 npm run e2e`): `test-e2e/mock/mock.e2e-spec.ts` drives the mock with a

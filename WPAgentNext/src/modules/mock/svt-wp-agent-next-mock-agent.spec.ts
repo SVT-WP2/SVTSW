@@ -779,12 +779,13 @@ describe('SvtWpAgentNextMockAgent', () => {
                 addressChanged: false,
                 lastError: null,
             })
-            expect(h.state.hints).toEqual(['probingArea'])
+            // The machine of the mock starts with no project open (#462: the hint openProject).
+            expect(h.state.hints).toEqual(['probingArea', 'openProject'])
             ok(await h.command('MoveChuckWide', DEVELOPER))
-            expect(h.state.hints).toEqual([])
+            expect(h.state.hints).toEqual(['openProject'])
             await loaded(DEVELOPER)
             ok(await h.command('MoveChuckContact', DEVELOPER))
-            expect(h.state.hints).toEqual(['separation'])
+            expect(h.state.hints).toEqual(['separation', 'openProject'])
             const disconnected = ok<{ result: Record<string, unknown> }>(await h.command('Disconnect', DEVELOPER))
             expect(disconnected.result).toEqual({ message: 'Disconnected from 192.0.2.10:35555' })
             expect(h.state.connection).toEqual(

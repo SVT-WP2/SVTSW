@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { EPIC_WP_AGENT_FUNCTIONS } from 'svt-ts-types'
 import { SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { SvtWpAgentNextHandlerDefinition, SvtWpAgentNextHandlers, SvtWpAgentNextMessageHandlers } from '../dispatch'
@@ -9,8 +10,9 @@ import { SvtWpAgentNextMockAgent } from './svt-wp-agent-next-mock-agent.service'
 import MessageType = SvtWpAgentNextKafka.MessageType
 
 /**
- * The seven messages of the contract besides `GetState` (which the mock answers with the handler of #428), answered by
- * the mock agent. The real agent's tickets add their own handlers (#429 to #433); the mock never runs next to them.
+ * The messages of the contract besides `GetState` (which the mock answers with the handler of #428), answered by the mock
+ * agent: the seven messages and the nine functions of #462, one per row of the table of the functions. The real agent's
+ * tickets add their own handlers (#429 to #433, #462); the mock never runs next to them.
  */
 @Injectable()
 @SvtWpAgentNextHandlers()
@@ -56,6 +58,11 @@ export class SvtWpAgentNextMockHandlers implements SvtWpAgentNextMessageHandlers
                 replyType: MessageType.SetInstalledProbeCardReply,
                 handle: (data, context) => Promise.resolve().then(() => this.agent.setInstalledProbeCard(data, context)),
             },
+            ...EPIC_WP_AGENT_FUNCTIONS.map(({ name }): SvtWpAgentNextHandlerDefinition => ({
+                type: name,
+                replyType: `${name}Reply`,
+                handle: (data, context) => this.agent.runFunction(name, data, context),
+            })),
         ]
         return definitions
     }

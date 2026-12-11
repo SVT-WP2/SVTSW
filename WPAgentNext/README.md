@@ -5,8 +5,10 @@ The new agent of one wafer prober: a NestJS service that runs for one WP machine
 ([the plan](../Documentation/decisions/2026-11-wp-agent-next-poc.md), [start page](docs/poc/README.md),
 [progress](docs/poc/progress.md)).
 
-Today (#433) the agent has its own Kafka layer, answers the eight messages of its contract (`GetState`, `GetCommands`,
-`ExecuteCommand`, `OpenSession`, `CloseSession`, `TakeOverSession`, `SetLoadedWafer`, `SetInstalledProbeCard`),
+Today (#462) the agent has its own Kafka layer, answers the eight messages of its contract (`GetState`, `GetCommands`,
+`ExecuteCommand`, `OpenSession`, `CloseSession`, `TakeOverSession`, `SetLoadedWafer`, `SetInstalledProbeCard`) and its
+nine functions (`Connect`, `Disconnect`, the moves, `AlignLoadedWafer`, `MoveToDie`, `Contact`;
+[docs/messages.md](docs/messages.md#9-the-functions)),
 publishes its state document on `svt.wp-agent-next.state` every 5 s and after every change, and reads the machine's data
 from the DB agent. It runs the WP tool ([`WPTool/`](../WPTool/README.md))
 as a child process, `wptool serve`: it keeps it running, builds the command list from `wptool describe`, and stops it

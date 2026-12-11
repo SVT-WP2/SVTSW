@@ -53,4 +53,9 @@ export enum EpicWpAgentHint {
     Separation = 'separation',
     /** The command goes to contact: the tool refuses outside the probing area. */
     ProbingArea = 'probingArea',
+    /**
+     * The function moves the chuck with the heights of the open project (#462): the agent reads the machine before the
+     * move and refuses it while no project is open. In the state: the copy of the facts says that no project is open.
+     */
+    OpenProject = 'openProject',
 }

@@ -161,7 +161,8 @@ const PROBING = 'Probing'
 /**
  * `hints` of the state: what the copy of the facts says, only while connected and with facts (#430). `separation`: the
  * chuck is not in separation (in separation: `In Separation`, or `In Default` with `cameraMountPoint` `OffAxisCamera`);
- * `probingArea`: `currentWorkingArea` is not `Probing`. Never a refusal of the agent.
+ * `probingArea`: `currentWorkingArea` is not `Probing`; `openProject` (#462): `projectName` is an empty text (SENTIO has
+ * no project open; a `projectName` that could not be read, `null`, says nothing). Never a refusal of the agent.
  */
 export function svtWpAgentNextStateHints(facts: EpicWpAgentStateFacts | null, connected: boolean): EpicWpAgentHint[] {
     if (!connected || facts === null) {
@@ -175,6 +176,9 @@ export function svtWpAgentNextStateHints(facts: EpicWpAgentStateFacts | null, co
     }
     if (facts.currentWorkingArea !== PROBING) {
         hints.push(EpicWpAgentHint.ProbingArea)
+    }
+    if (facts.projectName !== null && facts.projectName.trim() === '') {
+        hints.push(EpicWpAgentHint.OpenProject)
     }
     return hints
 }

@@ -244,7 +244,7 @@ describe('svtWpAgentNextStateHints', () => {
         waferMapDiePosition: { colIndex: 0, rowIndex: 0 },
         dieIndex: 46,
         totalDiesNumber: 180,
-        projectName: '',
+        projectName: 'ER2_example_NotchW_ArrowW',
         errors: [],
     }
 
@@ -259,6 +259,15 @@ describe('svtWpAgentNextStateHints', () => {
         const offAxis = { ...facts, chuckZPositionState: 'In Default', currentWorkingArea: 'OffAxis', cameraMountPoint: 'OffAxisCamera' }
         expect(svtWpAgentNextStateHints(offAxis, true)).toEqual(['probingArea'])
         expect(svtWpAgentNextStateHints({ ...facts, chuckZPositionState: 'In Default' }, true)).toEqual(['separation'])
+    })
+
+    it('says openProject when SENTIO has no project open (#462), not when the project could not be read', () => {
+        expect(svtWpAgentNextStateHints({ ...facts, projectName: '' }, true)).toEqual(['openProject'])
+        expect(svtWpAgentNextStateHints({ ...facts, projectName: '  ' }, true)).toEqual(['openProject'])
+        expect(svtWpAgentNextStateHints({ ...facts, projectName: null, errors: ['get_project: timed out'] }, true)).toEqual([])
+        expect(svtWpAgentNextStateHints({ ...facts, projectName: '', chuckZPositionState: 'In Contact' }, true))
+            .toEqual(['separation', 'openProject'])
+        expect(svtWpAgentNextStateHints({ ...facts, projectName: '' }, false)).toEqual([])
     })
 
 })
