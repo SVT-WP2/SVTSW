@@ -171,9 +171,10 @@ interval, and the family types that it can probe. Probe cards and their family t
 database; no service creates them.
 
 A **wafer probe project** is the definition of one probing job on the side of the prober: one family type, on one
-wafer type, on one machine. It has the orientation, the alignment die, the home die, and the map from the local
-coordinates of the prober to the global coordinates of the wafer map. Expert users write these values; no service
-validates them.
+wafer type, on one machine. It has the orientation, the alignment die, the home die, the alignment project (the SENTIO
+project that is open while the wafer is aligned), and the map from the local coordinates of the prober to the global
+coordinates of the wafer map. Expert users write these values and correct them; the DB agent checks that the alignment
+die is two integers `col,row` (#461), and validates nothing else of them.
 
 ```mermaid
 stateDiagram-v2

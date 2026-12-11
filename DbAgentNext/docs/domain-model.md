@@ -91,7 +91,7 @@ not change after creation. No message deletes an entity.
 | Chip block | `ChipBlock` | `serialNumber` | `CreateChip`, `CreateManyChips`, behind a feature switch | |
 | Wafer probe machine | `WaferProbeMachine`, `WaferLoadedInMachine`, `ProbeCardInstalledInMachine` | `serialNumber`; `name` | `CreateWaferProbeMachine` | `UpdateWaferProbeMachine`, `UpdateWpMachineLoadedWafer`, `UpdateWpMachineInstalledProbeCard` |
 | Probe card | `ProbeCard`, `ProbeCardFamilyType` | `serialNumber`; `name` | no message: entered in the database | |
-| Wafer probe project | `WaferProbeProject` | `name` | `CreateWaferProbeProject` | |
+| Wafer probe project | `WaferProbeProject` | `name` | `CreateWaferProbeProject` | `UpdateWaferProbeProject` (all but the machine and the wafer type) |
 | Equipment type | `EquipmentType` | `name` | `CreateEquipmentType` | |
 | Equipment | `Equipment`, `EquipmentLocation` | `name` | `CreateEquipment` | `UpdateEquipmentLocation` |
 | Test setup | `SvtTestSetup`, `SvtTestSetupDefaultConfig` | none: `name` is not unique | `CreateSvtTestSetup` | `UpdateSvtTestSetup` (the default configuration) |
@@ -199,8 +199,15 @@ stateDiagram-v2
   cannot hold a row without a probe card. **Open.**
 - `UpdateWaferProbeMachine` changes the address, the software and the location of a machine. It cannot change the
   loaded wafer or the installed probe card.
-- Probe cards and their family types are read-only for the agent. A wafer probe project is created once and does
-  not change.
+- Probe cards and their family types are read-only for the agent.
+- **A wafer probe project holds what the WP agent needs to align a wafer with it** (#461): its `name` (the project of
+  the work in SENTIO), the die of the alignment `alignmentDie`, and the project to align with `alignmentProjectName`.
+  The die is two integers written `col,row` (`-1,1`), checked when a project is created or changed, and stored in its
+  written form. A project that aligns on itself has its own name as `alignmentProjectName`; `NULL` means "not set". A
+  row written before the rule may hold another text as its die: the agent returns it as it is, and the UI asks to
+  correct it.
+- `UpdateWaferProbeProject` changes every value of a project but its machine and its wafer type, which never change.
+  It changes nothing but the row: an alignment that the WP agent recorded keeps its own copy of the names and the die.
 
 What the WP agent (WPAgentNext) keeps of a machine ([messages.md §3.19](messages.md#319-wp-agent-sessions-and-wafer-alignments)):
 

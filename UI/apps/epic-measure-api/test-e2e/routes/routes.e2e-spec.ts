@@ -85,6 +85,7 @@ const COVERED: Record<string, string> = {
     'GET /api/wp-projects': 'wp',
     'GET /api/wp-projects/:id': 'wp',
     'POST /api/wp-projects': 'wp',
+    'PUT /api/wp-projects/:id': 'wp',
 }
 
 /** Routes that do not go through the DB agent, out of this suite's scope: they talk TCP to an instrument. */

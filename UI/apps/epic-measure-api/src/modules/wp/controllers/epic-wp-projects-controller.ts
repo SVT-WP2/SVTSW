@@ -7,13 +7,16 @@ import {
     Param,
     ParseIntPipe,
     Post,
+    Put,
     SerializeOptions,
     UseInterceptors,
 } from '@nestjs/common'
 import { ApiBody, ApiResponse } from '@nestjs/swagger'
-import { EpicWpProjectCreateDto, EpicWpProjectDto, processKafkaReplyError } from 'epic/entities'
+import { EpicWpProjectCreateDto, EpicWpProjectDto, EpicWpProjectUpdateDto, processKafkaReplyError } from 'epic/entities'
 import { firstValueFrom } from 'rxjs'
+import { SvtUserRole } from 'svt-ts-types'
 
+import { EpicRoles } from '../../auth'
 import { EpicWpProjectsService } from '../services'
 
 
@@ -61,6 +64,22 @@ export class EpicWpProjectsController {
     async create(@Body() body: EpicWpProjectCreateDto): Promise<EpicWpProjectDto> {
         return processKafkaReplyError(() => (
             firstValueFrom(this.epicWpProjectsService.create(body))
+        ))
+    }
+
+    /**
+     * Changes a project (`UpdateWaferProbeProject`): every value but the machine and the wafer type. An `Expert` and the
+     * roles above it (`403` for a `User`); `404` for an unknown project, `400` with the DB agent's text for a refusal.
+     */
+    @Put('/:id')
+    @EpicRoles(SvtUserRole.Expert)
+    @ApiBody({ type: EpicWpProjectUpdateDto })
+    @ApiResponse({ type: EpicWpProjectDto })
+    @UseInterceptors(ClassSerializerInterceptor)
+    @SerializeOptions({ type: EpicWpProjectDto })
+    async update(@Param('id', ParseIntPipe) id: number, @Body() body: EpicWpProjectUpdateDto): Promise<EpicWpProjectDto> {
+        return processKafkaReplyError(() => (
+            firstValueFrom(this.epicWpProjectsService.update(id, body))
         ))
     }
 

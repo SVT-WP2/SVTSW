@@ -2,7 +2,7 @@ import { Inject, Injectable, OnModuleInit } from '@nestjs/common'
 import { ClientKafka } from '@nestjs/microservices'
 import { mapEpicKafkaMessageData, mapSvtDbAgentEntityReplyData, mapSvtDbAgentListReplyData } from 'epic/entities'
 import { Observable } from 'rxjs'
-import { EpicWpProject, EpicWpProjectCreateRequest } from 'svt-ts-types'
+import { EpicWpProject, EpicWpProjectCreateRequest, EpicWpProjectUpdateRequest } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtDbAgentKafkaWpProjects } from 'svt-ts-types/kafka'
 
 import { sendEpicDbAgentRequest } from '../../../common'
@@ -35,6 +35,15 @@ export class EpicWpProjectsService implements OnModuleInit {
             )
     }
 
+    update(id: number, update: EpicWpProjectUpdateRequest): Observable<EpicWpProject> {
+        const message = new SvtDbAgentKafkaWpProjects.UpdateWpProjectMessage({ id, update: toUpdateRequest(update) })
+        return this.sendMessageAndGetReply<SvtDbAgentKafkaWpProjects.UpdateWpProjectReplyMessage>(message)
+            .pipe(
+                mapEpicKafkaMessageData(),
+                mapSvtDbAgentEntityReplyData(),
+            )
+    }
+
     onModuleInit() {
         this.kafkaClient.subscribeToResponseOf(SvtDbAgentKafka.TopicName.Request)
     }
@@ -43,4 +52,17 @@ export class EpicWpProjectsService implements OnModuleInit {
         return sendEpicDbAgentRequest<TReplyMessage>(this.kafkaClient, message)
     }
 
+}
+
+/** The seven keys of `data.update`, and nothing else: the DB agent refuses any other key. */
+function toUpdateRequest(update: EpicWpProjectUpdateRequest): EpicWpProjectUpdateRequest {
+    return {
+        name: update.name,
+        asicFamilyType: update.asicFamilyType,
+        orientation: update.orientation,
+        alignmentDie: update.alignmentDie,
+        homeDie: update.homeDie,
+        alignmentProjectName: update.alignmentProjectName,
+        local2GlobalMap: update.local2GlobalMap,
+    }
 }

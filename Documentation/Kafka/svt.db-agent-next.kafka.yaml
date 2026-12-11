@@ -797,7 +797,9 @@ paths:
       tags:
         - Wafer Probe Projects
       summary: Get All WaferProbeProjects
-      description: Returns WaferProbeProjects list in the reply message. Optional filter by WaferProbeProject Ids can be applied to return exact set of WaferProbeProjects.
+      description: >-
+        Returns WaferProbeProjects list in the reply message. Optional filter by WaferProbeProject Ids can be applied to return exact set of WaferProbeProjects.
+        The stored values are returned as they are: an `alignmentDie` written before the rule `col,row` (#461) may be another text or `null`, and is not checked.
       requestBody:
         content:
           application/json:
@@ -831,6 +833,10 @@ paths:
       description: >-
         Returns the newly created WaferProbeProject in the reply message.
         `local2GlobalMap` must be a JSON string (R-7).
+        `alignmentDie` must be a die `col,row` (see `WaferProbeProjectCreateDto`), else `BadRequest` with
+        `data.create.alignmentDie must be two integers "col,row", for example "-1,1"`; it is stored in its written form.
+        `alignmentProjectName` is optional: 1 to 100 characters after trimming, or `null`; absent, `null`, an empty or a
+        blank text is stored as `NULL`. Unique: `name`.
       requestBody:
         content:
           application/json:
@@ -850,6 +856,47 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/ReplyMessage"
                   - $ref: "#/components/schemas/CreateWaferProbeProjectReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/UpdateWaferProbeProject:
+    post:
+      tags:
+        - Wafer Probe Projects
+      summary: Update WaferProbeProject
+      description: >-
+        Changes a WaferProbeProject and returns it, as it is stored now, in the reply message (#461). As
+        `UpdateWaferProbeMachine`: `data.id` must be an integer, and every key of `data.update` is required; no other key
+        is allowed, so `wpMachineId` and `waferTypeId` (which never change) are the `BadRequest` of an unknown key.
+        Checks, in order: the id; the validation of `data.update`; `alignmentDie` is a die (`BadRequest`,
+        `data.update.alignmentDie must be two integers "col,row", for example "-1,1"`); the enum values of
+        `asicFamilyType` and `orientation`; `local2GlobalMap` holds JSON (`BadRequest`,
+        `data.update.local2GlobalMap must be a string holding valid JSON`); the project exists (`NotFound`,
+        `Wafer probe project <id> not found`); the update (unique: `name`). The die is stored in its written form,
+        `alignmentProjectName` trimmed. Only the row changes: an alignment recorded by the WP agent keeps its own copy of
+        the names and the die. The TypeScript contract names it `UpdateWpProject`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/UpdateWaferProbeProjectMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/UpdateWaferProbeProjectReplyMessage"
         default:
           description: Unexpected error
           content:
@@ -2994,6 +3041,35 @@ components:
             entity:
               $ref: "#/components/schemas/WaferProbeProjectDto"
     #
+    # WAFER PROBE PROJECTS :: UPDATE
+    #
+    UpdateWaferProbeProjectMessage:
+      properties:
+        type:
+          type: string
+          default: "UpdateWaferProbeProject"
+        data:
+          type: object
+          required:
+            - id
+            - update
+          properties:
+            id:
+              type: number
+              description: WaferProbeProject Id
+            update:
+              $ref: "#/components/schemas/WaferProbeProjectUpdateDto"
+    UpdateWaferProbeProjectReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "UpdateWaferProbeProjectReply"
+        data:
+          type: object
+          properties:
+            entity:
+              $ref: "#/components/schemas/WaferProbeProjectDto"
+    #
     # WAFER PROBE CARDS :: LIST
     #
     GetAllProbeCardsMessage:
@@ -4337,6 +4413,7 @@ components:
         - orientation
         - alignmentDie
         - homeDie
+        - alignmentProjectName
         - local2GlobalMap
       properties:
         id:
@@ -4353,8 +4430,19 @@ components:
           type: string
         alignmentDie:
           type: string
+          nullable: true
+          description: >-
+            The die of the alignment, `col,row` with no spaces (`-1,1`), as the agent stores it. A row written before the
+            rule (#461) is returned as it is stored: it may be another text (`1.1`) or `null`. A create and an update
+            always store a die.
         homeDie:
           type: string
+        alignmentProjectName:
+          type: string
+          nullable: true
+          description: >-
+            The SENTIO project that is open while the wafer is aligned; a project that aligns on itself has its own
+            `name` here. `null`: not set.
         local2GlobalMap:
           type: string
           description: Stringified JSON in the correct format.
@@ -4381,12 +4469,61 @@ components:
         orientation:
           type: string
         alignmentDie:
-          type: string
+          $ref: "#/components/schemas/WaferProbeProjectDie"
         homeDie:
           type: string
+        alignmentProjectName:
+          type: string
+          nullable: true
+          description: >-
+            1 to 100 characters after trimming, stored trimmed (no `maxLength`: the limit applies to the trimmed text, so
+            a longer text with spaces around it passes). Absent, `null`, an empty or a blank text: not set (`NULL`).
         local2GlobalMap:
           type: string
           description: Stringified JSON in the correct format.
+    WaferProbeProjectUpdateDto:
+      type: object
+      description: Every key is required, no other key is allowed; `wpMachineId` and `waferTypeId` cannot change.
+      required:
+        - name
+        - asicFamilyType
+        - orientation
+        - alignmentDie
+        - homeDie
+        - alignmentProjectName
+        - local2GlobalMap
+      properties:
+        name:
+          type: string
+          description: Unique, as for the create.
+        asicFamilyType:
+          type: string
+          description: A value of the `asicFamilyType` enum.
+        orientation:
+          type: string
+          description: A value of the `waferMapOrientation` enum.
+        alignmentDie:
+          $ref: "#/components/schemas/WaferProbeProjectDie"
+        homeDie:
+          type: string
+        alignmentProjectName:
+          type: string
+          nullable: true
+          description: >-
+            1 to 100 characters after trimming (stored trimmed; no `maxLength`: the limit applies to the trimmed text), or
+            `null` (not set). An empty or a blank text is a `BadRequest`.
+        local2GlobalMap:
+          type: string
+          description: Stringified JSON in the correct format.
+    WaferProbeProjectDie:
+      type: string
+      pattern: '^ *(-?\d{1,9}) *, *(-?\d{1,9}) *$'
+      example: "-1,1"
+      description: >-
+        A die: `col,row`, two integers in plain decimal form, each an optional `-` and 1 to 9 digits, with a comma
+        between them; spaces are allowed around the comma and around the whole text. `-1,1`, `12, -3` and ` 0,0 ` are
+        dies; `1.1`, `1;1`, `1,`, `a,b` and an empty text are not. Stored in the written form, with no spaces (`12, -3`
+        as `12,-3`). The rule of `svt-ts-types`: `EPIC_WP_DIE_PATTERN`, `parseEpicWpDie`, `formatEpicWpDie`.
     ProbeCardDto:
       type: object
       required:

@@ -16,6 +16,7 @@ import type {
     EpicWpAgentExecuteCommandRequest,
     EpicWpAgentOpenSessionRequest,
     EpicWpMachineUpdateInstalledProbeCardRequest,
+    EpicWpProjectCreateRequest,
 } from 'svt-ts-types'
 
 import type { EpicAsicDto, EpicAsicsGetAllParamsDto } from '../asics'
@@ -32,7 +33,7 @@ import type {
 } from '../svt-tests'
 import type { EpicUserUpdateRequestDto } from '../users'
 import type { EpicWaferUpdateRequestDto } from '../wafers'
-import type { EpicWpMachineUpdateInstalledProbeCardDto } from '../wp'
+import type { EpicWpMachineUpdateInstalledProbeCardDto, EpicWpProjectCreateDto } from '../wp'
 import type { EpicWpAgentExecuteCommandRequestDto, EpicWpAgentOpenSessionRequestDto } from '../wp-agent'
 
 
@@ -75,6 +76,7 @@ export type EpicApiContractChecks = EpicAllTrue<[
     EpicSameKeys<EpicUserUpdateRequestDto, SvtUserUpdateRequest>,
     EpicSameKeys<EpicWaferUpdateRequestDto, EpicWaferUpdateRequest>,
     EpicSameKeys<EpicWpMachineUpdateInstalledProbeCardDto, EpicWpMachineUpdateInstalledProbeCardRequest>,
+    EpicSameKeys<EpicWpProjectCreateDto, EpicWpProjectCreateRequest>,
     EpicSameKeys<EpicWpAgentExecuteCommandRequestDto, EpicWpAgentExecuteCommandRequest>,
     EpicSameKeys<EpicWpAgentOpenSessionRequestDto, EpicWpAgentOpenSessionRequest>,
 ]>

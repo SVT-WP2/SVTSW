@@ -19,6 +19,14 @@ export function trimmedText({ value }: TransformFnParams): unknown {
     return typeof value === 'string' ? value.trim() : value
 }
 
+/**
+ * A `@Transform` of an optional DTO field that trims a string and turns an empty or a blank text into `null` ("not
+ * set"); any other value stays as it is, for the type check that follows.
+ */
+export function trimmedTextOrNull({ value }: TransformFnParams): unknown {
+    return typeof value === 'string' ? value.trim() || null : value
+}
+
 /** The reply text of a length check: `<path> must be <min> to <max> characters long`. */
 export function textLengthMessage(path: string, min: number, max: number): string {
     return `${path} must be ${min} to ${max} characters long`

@@ -39,6 +39,7 @@ export type E2eHttp = {
     get<T = any>(path: string): Promise<E2eResponse<T>>
     post<T = any>(path: string, body?: unknown): Promise<E2eResponse<T>>
     patch<T = any>(path: string, body?: unknown): Promise<E2eResponse<T>>
+    put<T = any>(path: string, body?: unknown): Promise<E2eResponse<T>>
     request<T = any>(method: string, path: string, body?: unknown): Promise<E2eResponse<T>>
 }
 
@@ -68,8 +69,8 @@ export function randomE2ePassword(): string {
  * Not booted: the `epic-ui` Kafka microservice of `main.ts` (it only logs the topics) and Swagger.
  *
  * The suite runs as a logged-in Admin (`E2E_ADMIN`), through the real `EpicAuthGuard`: `init` empties the database,
- * enters that user and logs it in, and `get` / `post` / `patch` / `request` send its session cookie. `as(null)` sends
- * no cookie; `loginAs(role)` logs in as a new user with that role.
+ * enters that user and logs it in, and `get` / `post` / `patch` / `put` / `request` send its session cookie.
+ * `as(null)` sends no cookie; `loginAs(role)` logs in as a new user with that role.
  */
 export class TestSetup {
 
@@ -121,7 +122,7 @@ export class TestSetup {
 
     // ── HTTP ────────────────────────────────────────────────────
 
-    /** The session of `E2E_ADMIN`, which `get` / `post` / `patch` / `request` send. */
+    /** The session of `E2E_ADMIN`, which `get` / `post` / `patch` / `put` / `request` send. */
     get admin(): E2eSession {
         return this.adminSession
     }
@@ -136,6 +137,10 @@ export class TestSetup {
 
     patch<T = any>(path: string, body?: unknown): Promise<E2eResponse<T>> {
         return this.request<T>('PATCH', path, body)
+    }
+
+    put<T = any>(path: string, body?: unknown): Promise<E2eResponse<T>> {
+        return this.request<T>('PUT', path, body)
     }
 
     /** One request of `E2E_ADMIN` against the BFF; `path` includes the `/api` prefix and the query string. */
@@ -154,6 +159,7 @@ export class TestSetup {
             get: (path) => request('GET', path),
             post: (path, body) => request('POST', path, body),
             patch: (path, body) => request('PATCH', path, body),
+            put: (path, body) => request('PUT', path, body),
             request,
         }
     }

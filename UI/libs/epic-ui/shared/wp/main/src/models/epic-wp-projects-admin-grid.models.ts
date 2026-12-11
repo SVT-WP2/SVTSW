@@ -1,6 +1,6 @@
-import { ColDef, GridOptions, ValueGetterParams } from 'ag-grid-community'
+import { CellClassParams, ColDef, GridOptions, ValueFormatterParams, ValueGetterParams } from 'ag-grid-community'
 import { AgIconActionsCell, AgIconActionsCellComponent, EpicAgGrid } from 'epic-ui/common/ag-grid'
-import { EpicWaferType, EpicWpMachine, EpicWpProject } from 'svt-ts-types'
+import { EpicWaferType, EpicWpMachine, EpicWpProject, isEpicWpDie } from 'svt-ts-types'
 
 
 export namespace EpicWpProjectsAdminGrid {
@@ -14,6 +14,7 @@ export namespace EpicWpProjectsAdminGrid {
         orientation = 'orientation',
         alignmentDie = 'alignmentDie',
         homeDie = 'homeDie',
+        alignmentProjectName = 'alignmentProjectName',
         actions = 'actions',
     }
 
@@ -25,12 +26,69 @@ export namespace EpicWpProjectsAdminGrid {
 
     export enum CellEventEvent {
         Details = 'Details',
-        // Edit = 'Edit',
+        Edit = 'Edit',
         Clone = 'Clone',
         // Delete = 'Delete',
     }
 
-    export function getColDefs(): ColDef[] {
+    export type ColDefsOptions = {
+        /** The user is an `Expert` or above (`epicHasRole`): the rows get the Edit action. */
+        canEdit: boolean
+    }
+
+    /** The class of an alignment die that is not a die (a row written before the die rule): the error colour. */
+    export const NOT_A_DIE_CLASS = 'epic-color-error-300'
+
+    /**
+     * The text of the alignment die. A row written before the die rule (#461) may hold another text (`1.1`) or none: it
+     * is shown as it is, with a mark, so that an Expert corrects it with the Edit action.
+     */
+    export function formatAlignmentDie(alignmentDie: string | null | undefined): string {
+        if (isEpicWpDie(alignmentDie)) {
+            return alignmentDie!
+        }
+        return alignmentDie ? `${alignmentDie} (not a die)` : '(not set)'
+    }
+
+    /** The actions of a row: Details always, Edit for an `Expert` and above, Clone in the menu. */
+    export function getRowActions(canEdit: boolean): AgIconActionsCell.Action[] {
+        return [
+            ...(canEdit
+                ? [{
+                    icon: 'epic-pencil',
+                    tooltip: 'Edit',
+                    onClick: () => ({
+                        eventName: CellEventEvent.Edit,
+                    }),
+                }]
+                : []),
+            {
+                icon: 'epic-eye-open',
+                tooltip: 'Details',
+                onClick: () => ({
+                    eventName: CellEventEvent.Details,
+                }),
+            },
+            AgIconActionsCell.getMoreAction([
+                {
+                    icon: 'epic-copy',
+                    title: 'Clone',
+                    onClick: () => ({
+                        eventName: CellEventEvent.Clone,
+                    }),
+                },
+                // {
+                //     icon: 'epic-delete',
+                //     title: 'Delete',
+                //     onClick: () => ({
+                //         eventName: CellEventEvent.Delete,
+                //     }),
+                // },
+            ]),
+        ]
+    }
+
+    export function getColDefs(options: ColDefsOptions = { canEdit: false }): ColDef[] {
         return [
             {
                 field: ColId.id,
@@ -69,7 +127,14 @@ export namespace EpicWpProjectsAdminGrid {
             {
                 field: ColId.alignmentDie,
                 headerName: 'Alignment Die',
-                width: 100,
+                width: 130,
+                valueFormatter: (params: ValueFormatterParams<RowEntity, string | null>) => formatAlignmentDie(params.value),
+                cellClass: (params: CellClassParams<RowEntity, string | null>) => (
+                    isEpicWpDie(params.value) ? undefined : NOT_A_DIE_CLASS
+                ),
+                tooltipValueGetter: (params) => (
+                    isEpicWpDie(params.value) ? undefined : 'Not a die: col,row, for example -1,1. Correct it with Edit.'
+                ),
             },
             {
                 field: ColId.homeDie,
@@ -77,56 +142,17 @@ export namespace EpicWpProjectsAdminGrid {
                 width: 100,
             },
             {
+                field: ColId.alignmentProjectName,
+                headerName: 'Alignment Project',
+                flex: 1,
+                minWidth: 160,
+            },
+            {
                 colId: ColId.actions,
                 ...AgIconActionsCell.getCellSchema<RowEntity>({
-                    actions: ({ rowData }) => [
-                        // {
-                        //     icon: 'epic-pencil',
-                        //     tooltip: 'Edit',
-                        //     onClick: () => ({
-                        //         eventName: CellEventEvent.Edit,
-                        //     }),
-                        // },
-                        // {
-                        //     icon: 'epic-copy',
-                        //     tooltip: 'Clone',
-                        //     onClick: () => ({
-                        //         eventName: CellEventEvent.Clone,
-                        //     }),
-                        // },
-                        {
-                            icon: 'epic-eye-open',
-                            tooltip: 'Details',
-                            onClick: () => ({
-                                eventName: CellEventEvent.Details,
-                            }),
-                        },
-                        AgIconActionsCell.getMoreAction([
-                            // {
-                            //     icon: 'epic-pencil',
-                            //     title: 'Edit',
-                            //     onClick: () => ({
-                            //         eventName: CellEventEvent.Edit,
-                            //     }),
-                            // },
-                            {
-                                icon: 'epic-copy',
-                                title: 'Clone',
-                                onClick: () => ({
-                                    eventName: CellEventEvent.Clone,
-                                }),
-                            },
-                            // {
-                            //     icon: 'epic-delete',
-                            //     title: 'Delete',
-                            //     onClick: () => ({
-                            //         eventName: CellEventEvent.Delete,
-                            //     }),
-                            // },
-                        ]),
-                    ],
+                    actions: () => getRowActions(options.canEdit),
                 }),
-                width: AgIconActionsCell.getCellWidth(2),
+                width: AgIconActionsCell.getCellWidth(options.canEdit ? 3 : 2),
                 cellRenderer: AgIconActionsCellComponent,
             },
         ]

@@ -22,6 +22,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | [#436](https://github.com/SVT-WP2/SVTSW/issues/436) U2 | in review | [#453](https://github.com/SVT-WP2/SVTSW/pull/453) | the page `/wp-machines/details/:wpMachineId`: the clients of the routes and of the stream (with the watch of silence), their mock twins, the page-scoped facade, the header, the session panel, the state panel, the take-over dialog, the Details link of the card |
 | [#437](https://github.com/SVT-WP2/SVTSW/issues/437) U3 | in review | [#455](https://github.com/SVT-WP2/SVTSW/pull/455) | the commands panel built from the command list (groups, reasons, hints, marks, the form of each command), the confirm dialog, the activity panel, the setup dialog (wafer, probe card), `recordSetup`, the mock twin's commands and rules |
 | [#459](https://github.com/SVT-WP2/SVTSW/issues/459) | in review | [#460](https://github.com/SVT-WP2/SVTSW/pull/460) | `sessionId` in four requests; the check `session` by manual and exclusive sessions; the new tables of `OpenSession`, `TakeOverSession` (`Expert` only for another user's session) and `CloseSession`; the same in the mock agent, the page and its mock twin |
+| [#461](https://github.com/SVT-WP2/SVTSW/issues/461) | built | not opened yet (branch `461-db-wp-project-alignment`) | `WaferProbeProject.alignmentProjectName` (migration 8); the die rule `col,row` of `svt-ts-types`; `UpdateWaferProbeProject`; `PUT /api/wp-projects/:id` (Expert); the field, the column and the Edit action of the projects page |
 | [#438](https://github.com/SVT-WP2/SVTSW/issues/438) P1 | not started | | a run by a person |
 
 ## Changes to the tickets
@@ -613,6 +614,30 @@ another process (a program of the user takes the machine from the page). Additio
   the 503 of a DB agent that does not answer; no spec failed when `levelOf` was left out), and the take-over of a
   measurement by hand with a held-back reply of the DB agent (the measurement's requests with its id get 409, then 423).
 - **Not changed**: the BFF, `DbAgentNext/`, `WPTool/`, `WPAgent/`, the state document, `GetCommands`.
+
+**#461 (DB :: WP Project :: alignment).** Built as the ticket says, with its proposed decisions 3 to 6 as written. Where
+the text left a choice:
+
+- **An empty or blank `alignmentProjectName` in `UpdateWaferProbeProject` is a `BadRequest`** (`data.update:
+  alignmentProjectName must be 1 to 100 characters long`): the table of the update says "1 to 100 characters after
+  trimming, or `null`". The create stores it as `NULL`, as its text says. The form sends `null` for an empty field.
+- **The order of the checks of the update**: the id, the validation of `data.update`, the die, the enums, the JSON of
+  the map, then `NotFound` (the write looks the row up). An unknown id with a wrong body gets the `BadRequest`.
+- **The unique name of the update** answers the general text of the agent, `Failed entry creation: an entry with the same
+  unique value already exists`, also for an update (`DbAgentNext/docs/messages.md` §1.4).
+- **The die rule**: spaces only (no tab) around the comma and the text; leading zeros and `-0` are dies, written as
+  `0,7`.
+- **The BFF drops `wpMachineId` and `waferTypeId`** of the body of `PUT /api/wp-projects/:id` (the `ValidationPipe` with
+  `whitelist`): through HTTP they are ignored (`200`, the machine stays). The DB agent refuses them as unknown keys.
+- **The shared rule is tested in `DbAgentNext`** (`svt-db-agent-next-wp-die.spec.ts`): `svt-ts-types` has no specs.
+- **The mocks**: the mock twin of the API client has a fourth project with the die `1.1` and no alignment project (the
+  mark of the grid), and its third project is `Project #3` (two were `Project #1`). The mock DB agent has dies `col,row`
+  only. Both refuse as the BFF and the DB agent do, in their order (a blank alignment project in an update is a `400`
+  there too).
+- **The Details dialog stays** read-only for every role; Edit is its own action.
+- **The check by hand** of "Done when" (a laptop with the DB agent, the BFF and the UI: an Expert changes a project and
+  a `User` cannot) was not done: it is left to a person (the review of the pull request, or #438). The e2e of the BFF
+  covers the routes (`200` for an Expert, `403` for a `User`), and the Vitest specs the form, the grid and the store.
 
 ## Notes for later tickets
 
@@ -1319,6 +1344,36 @@ What a ticket learned that a later one needs: a name that was chosen, a helper t
     cast of `new ConfigService(...) as ConfigService<SvtWpAgentNextConfig, true>` in the pipeline harness, which `tsc`
     needs. The harness now passes the type arguments (`new ConfigService<SvtWpAgentNextConfig, true>(...)`), which the
     rule leaves alone. After a commit that the hook changed, run `npm run typecheck` again.
+
+- **#461: the alignment fields of a WP project.** Where things are: `DbAgentNext/docs/messages.md` §3.8, the schema
+  §4.6, the contract's "Wafer Probe Projects" (`UpdateWaferProbeProject`, `WaferProbeProjectDie`).
+  - **The die rule** is `Shared/svt-ts-types/main/src/wp/rules/epic-wp-die.models.ts`: `EPIC_WP_DIE_PATTERN`,
+    `parseEpicWpDie(text)` (`{ col, row }` or `null`), `formatEpicWpDie(die)` (`col,row`, no spaces), `isEpicWpDie`,
+    `EPIC_WP_DIE_HINT` and `EPIC_WP_DIE_RULE_TEXT` (the end of the refusal text). The DB agent, the BFF, the form and
+    both mocks use it; #462 reads the die of a project with `parseEpicWpDie`.
+  - **#462 (the WP agent aligns with a project)**: an item of `GetAllWaferProbeProjects` has `alignmentProjectName:
+    string | null`. A row written before migration 8 keeps its `alignmentDie` as it was: it can be another text (`1.1`)
+    or `NULL` (`EpicWpProject.alignmentDie` is `string | null` since the review of #461). The agent must refuse to align
+    with a project whose die does not parse or whose `alignmentProjectName` is `null` (decision 3 of the ticket), and say
+    what to do: "correct the project on the projects page (an Expert)". A project that aligns on itself has its own
+    `name` there.
+  - **Migration 8** is `Migration20261211000008_wp_project_alignment` (adds the nullable column only). The DB agent
+    registers 60 message types.
+  - **The BFF**: `PUT /api/wp-projects/:id`, `@EpicRoles(SvtUserRole.Expert)`, body `EpicWpProjectUpdateDto` (every key
+    required, `alignmentProjectName` may be `null`). The e2e `TestSetup` has `put(path, body)` now.
+  - **The UI**: `EpicWpProjectAdminUpdateForm.FormMode` (`Create`, `Details`, `Edit`) and `applyFormMode`; the dialog
+    takes `isEdit`; the list takes `canEdit` from the page (`'Expert' | epicHasRole`, its first use in a template) and
+    emits `edit$`. The grid marks a die that is not a die (`NOT_A_DIE_CLASS`, `(not a die)`, `(not set)`); in Edit the
+    die is touched at once, so the error shows and Save stays disabled until it is corrected.
+  - **Not done**: the check by hand (see "Changes to the tickets"); the run of #438 can do it: on the projects page an
+    Expert edits a project with the die `1.1`, enters `-1,1` and an alignment project, saves, reloads; a `User` sees no
+    Edit, and `PUT` answers `403`.
+- **#461 review.** No must-fix. The fixes: both mocks refuse a blank alignment project in an update and check in the
+  order of the BFF and the DB agent; `EpicWpProject.alignmentDie` and the contract's reply say `null` is possible; the
+  contract has no `maxLength` for `alignmentProjectName` (the limit is after trimming); new specs: the role of Edit on
+  the page (`epic-admin-wp-projects-list-page.component.spec.ts`, the real `epicHasRole` in the page's template), the
+  update path of the dialog service, the real client's `PUT`, the mock DB agent's create and update, the grid's
+  tooltip; the no-op of migration 8 compares every value.
 
 ## Facts
 

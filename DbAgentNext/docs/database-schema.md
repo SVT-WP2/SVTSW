@@ -14,8 +14,8 @@ proposal for a schema change is a change of this page ([§8](#8-how-to-change-th
 | [wafer-map.md](wafer-map.md) | The JSON document in `WaferTypeMap.waferMap`, and how the `Asic` rows come from it. |
 | [02-database-migration.md](02-database-migration.md) | How a migration is made and run, and how a table maps onto a MikroORM entity. |
 
-**State.** This page describes the schema after the migration `Migration20261130000007_wp_agent_sessions`, the
-latest of 8 migrations. It was checked on 2026-11-30 against a database that the migrations built from an empty
+**State.** This page describes the schema after the migration `Migration20261211000008_wp_project_alignment`, the
+latest of 9 migrations. It was checked on 2026-12-11 against a database that the migrations built from an empty
 database (PostgreSQL 17.7): 36 tables of the domain, 23 enum types and 46 foreign keys
 ([§9](#9-how-to-check-this-page)).
 
@@ -444,19 +444,21 @@ The install history of a machine: one row for each install of a probe card.
 The definition of one probing job: one family type, on one wafer type, on one machine.
 
 - **Entity:** `SvtDbWpProjectEntity` ([`src/db/data/wp/svt-db-wp-project.entity.ts`](../src/db/data/wp/svt-db-wp-project.entity.ts)).
-- **Written by:** `CreateWaferProbeProject`. No message changes a row.
+- **Written by:** `CreateWaferProbeProject`; `UpdateWaferProbeProject` (every column but `id`, `wpMachineId` and
+  `waferTypeId`).
 
 | Column | Type | Null | Default | Key | Meaning |
 |---|---|---|---|---|---|
 | `id` | `integer` | no | identity | PK |  |
-| `wpMachineId` | `integer` | no |  | FK → `WaferProbeMachine.id` | The machine. |
-| `waferTypeId` | `integer` | no |  | FK → `WaferType.id` | The wafer type. |
+| `wpMachineId` | `integer` | no |  | FK → `WaferProbeMachine.id` | The machine. No message changes it. |
+| `waferTypeId` | `integer` | no |  | FK → `WaferType.id` | The wafer type. No message changes it. |
 | `asicFamilyType` | enum `asicFamilyType` | yes |  |  | The family type that the project probes. |
 | `orientation` | enum `waferMapOrientation` | yes |  |  | The orientation of the wafer for this project. |
-| `name` | `varchar(100)` | no |  | unique | The name of the project. |
-| `alignmentDie` | `varchar(100)` | yes |  |  | The reference die for the alignment. |
-| `homeDie` | `varchar(100)` | yes |  |  | The home die. |
+| `name` | `varchar(100)` | no |  | unique | The name of the project: the name of the project in SENTIO. |
+| `alignmentDie` | `varchar(100)` | yes |  |  | The die that the wafer is aligned on: `col,row`, two integers (for example `-1,1`). The agent stores the written form, with no spaces. A row written before migration 8 may hold another text (`1.1`): it stays as it is, and the agent returns it as it is stored. |
+| `homeDie` | `varchar(100)` | yes |  |  | The home die. Free text: nothing reads it yet. |
 | `local2GlobalMap` | `json` | yes |  |  | A JSON document: the map from the coordinates of the prober to the coordinates of the wafer map. Stored and returned as the text that the client sent. |
+| `alignmentProjectName` | `varchar(100)` | yes |  |  | The name of the SENTIO project that is open while the wafer is aligned. A project that aligns on itself has its own `name` here. `NULL`: not set (the WP agent refuses to align with such a project). Stored trimmed. Added by migration 8, which filled in no value. |
 
 ### 4.7 `WpAgentSession`
 

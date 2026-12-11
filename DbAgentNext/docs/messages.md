@@ -72,12 +72,12 @@ to answers `BadRequest`.
 | Cause | `status` | `error.message` |
 |---|---|---|
 | The handler rejects the request (validation, a check of §3). | `BadRequest` or `NotFound` | The text of the check. The fixed texts are in §2 and §3. |
-| An insert violates a unique constraint. | `BadRequest` | `Failed entry creation: an entry with the same unique value already exists` |
+| An insert or an update violates a unique constraint. | `BadRequest` | `Failed entry creation: an entry with the same unique value already exists` (also for an update) |
 | The database rejects a value because it is not a value of an enum type. | `BadRequest` | `Error: "<value>" is not a value of the <enum> enum` |
 | The database rejects a value that does not fit the type of its column, in another way. | `BadRequest` | `Error: a value does not fit the type of its column` |
 | Any other error. | `UnexpectedError` | `Unexpected error while processing <Type>` |
 
-- The unique-constraint text does not name the column. §3 names the unique columns of each create message.
+- The unique-constraint text does not name the column. §3 names the unique columns of each create and update message.
 - The two `Error: …` rows cover the PostgreSQL error code `22P02`. The usual case is an invalid enum value in a
   filter (§2.2).
 - For `UnexpectedError` the reply carries only the generic text. The agent writes the real error and its stack
@@ -172,7 +172,8 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
 - The agent rejects a key that the class does not declare.
 - The reply lists every violation of the object: `<path>: <violation>; <violation>`. The path is for example
   `data.create`. Each violation names its field. The violation texts come from the validation library, except the
-  length checks of the user messages (§3.18) and of the WP agent messages (§3.19).
+  length checks of the user messages (§3.18), of the WP agent messages (§3.19) and of `alignmentProjectName` of the
+  WP projects (§3.8).
 - When the value is not a JSON object, the text is `<path> must be an object`. A missing `data.create` gives
   `data.create must be an object`.
 
@@ -572,15 +573,28 @@ TypeScript contract names the type `GetAllWpProbeCards`.
 
 ### 3.8 Wafer probe projects
 
-Table: `WaferProbeProject`. The domain has no update message. The TypeScript contract names the types
-`GetAllWpProjects` and `CreateWpProject`.
+Table: `WaferProbeProject`. The TypeScript contract names the types `GetAllWpProjects`, `CreateWpProject` and
+`UpdateWpProject`. The wire values are in the table.
 
 | Message | What it does | Checks, in order | Writes |
 |---|---|---|---|
 | `GetAllWaferProbeProjects` | Lists the wafer probe projects. | Standard list. Filter key: `ids`. | Nothing. |
-| `CreateWaferProbeProject` | Creates a wafer probe project. | 1. Validation of `data.create`: `wpMachineId` and `waferTypeId` are required numbers. `name`, `asicFamilyType`, `orientation`, `alignmentDie`, `homeDie` and `local2GlobalMap` are required strings.<br>2. Enum checks: `asicFamilyType`, `orientation`.<br>3. The wafer probe machine exists. If not: `BadRequest`, `Wafer probe machine <id> does not exist`.<br>4. The wafer type exists. If not: `BadRequest`, `Wafer type <id> does not exist`.<br>5. `local2GlobalMap` holds JSON. If not: `BadRequest`, `data.create.local2GlobalMap must be a string holding valid JSON`.<br>6. The insert. Unique: `name`. | One `WaferProbeProject` row. |
+| `CreateWaferProbeProject` | Creates a wafer probe project. | 1. Validation of `data.create`: `wpMachineId` and `waferTypeId` are required numbers. `name`, `asicFamilyType`, `orientation`, `alignmentDie`, `homeDie` and `local2GlobalMap` are required strings. `alignmentProjectName` is optional: a string of 1 to 100 characters after trimming, or `null`; an empty or a blank text is the same as `null`.<br>2. `alignmentDie` is a die (below). If not: `BadRequest`, `data.create.alignmentDie must be two integers "col,row", for example "-1,1"`.<br>3. Enum checks: `asicFamilyType`, `orientation`.<br>4. The wafer probe machine exists. If not: `BadRequest`, `Wafer probe machine <id> does not exist`.<br>5. The wafer type exists. If not: `BadRequest`, `Wafer type <id> does not exist`.<br>6. `local2GlobalMap` holds JSON. If not: `BadRequest`, `data.create.local2GlobalMap must be a string holding valid JSON`.<br>7. The insert. Unique: `name`. | One `WaferProbeProject` row. |
+| `UpdateWaferProbeProject` | Changes a wafer probe project: every value but its machine and its wafer type. | 1. Id check.<br>2. Validation of `data.update`: `name`, `asicFamilyType`, `orientation`, `alignmentDie`, `homeDie` and `local2GlobalMap` are required strings; `alignmentProjectName` is required, a string of 1 to 100 characters after trimming, or `null`. No other key is allowed: `wpMachineId` and `waferTypeId` are unknown keys.<br>3. `alignmentDie` is a die. If not: `BadRequest`, `data.update.alignmentDie must be two integers "col,row", for example "-1,1"`.<br>4. Enum checks: `asicFamilyType`, `orientation`.<br>5. `local2GlobalMap` holds JSON. If not: `BadRequest`, `data.update.local2GlobalMap must be a string holding valid JSON`.<br>6. The wafer probe project exists. If not: `NotFound`, `Wafer probe project <id> not found`.<br>7. The update. Unique: `name`. | The seven columns of the `WaferProbeProject` row. |
 
-Item: `{ id, wpMachineId, waferTypeId, name, asicFamilyType, orientation, alignmentDie, homeDie, local2GlobalMap }`.
+- Item: `{ id, wpMachineId, waferTypeId, name, asicFamilyType, orientation, alignmentDie, homeDie, alignmentProjectName,
+  local2GlobalMap }`. `alignmentProjectName` is `null` when it is not set.
+- **A die** is the text `col,row`: two integers in plain decimal form, each an optional `-` and 1 to 9 digits, with a
+  comma between them; spaces are allowed around the comma and around the whole text. `-1,1`, `12, -3` and ` 0,0 ` are
+  dies; `1.1`, `1;1`, `1,`, `a,b` and an empty text are not. The rule is one pattern and two functions of
+  `svt-ts-types` (`EPIC_WP_DIE_PATTERN`, `parseEpicWpDie`, `formatEpicWpDie`), which the BFF, the UI and the WP agent use
+  too. The agent stores the written form, with no spaces: `12, -3` is stored and returned as `12,-3`.
+- The list does not check the dies that are stored. A row written before the rule (migration 8, #461) may hold another
+  text (`1.1`) or `NULL`: it is returned as it is stored. An update must send a die.
+- `alignmentProjectName` names the SENTIO project that is open while the wafer is aligned; a project that aligns on
+  itself has its own `name` there. The agent stores it trimmed, and does not compare it with the names of the projects.
+- `UpdateWaferProbeProject` writes the row only. An alignment that the WP agent recorded (§3.19) keeps its own copy of
+  the project names and of the die.
 
 ### 3.9 Equipment types
 
@@ -881,7 +895,7 @@ session. The lock is the only one these writes take before they write, so they c
 
 ## 4. Index
 
-The agent registers 59 message types. Every other type answers `Unknown request type` (§1.3). There is no message
+The agent registers 60 message types. Every other type answers `Unknown request type` (§1.3). There is no message
 for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEquipmentListForTestSetup`.
 
 | Message type (wire name) | Reply type | Handlers file | Section |
@@ -910,6 +924,7 @@ for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEq
 | `GetAllProbeCards` | `GetAllProbeCardsReply` | `src/modules/handlers/wp-probe-cards/svt-db-agent-next-wp-probe-cards.handlers.ts` | [3.7](#37-probe-cards) |
 | `GetAllWaferProbeProjects` | `GetAllWaferProbeProjectsReply` | `src/modules/handlers/wp-projects/svt-db-agent-next-wp-projects.handlers.ts` | [3.8](#38-wafer-probe-projects) |
 | `CreateWaferProbeProject` | `CreateWaferProbeProjectReply` | `src/modules/handlers/wp-projects/svt-db-agent-next-wp-projects.handlers.ts` | [3.8](#38-wafer-probe-projects) |
+| `UpdateWaferProbeProject` | `UpdateWaferProbeProjectReply` | `src/modules/handlers/wp-projects/svt-db-agent-next-wp-projects.handlers.ts` | [3.8](#38-wafer-probe-projects) |
 | `GetAllEquipmentTypes` | `GetAllEquipmentTypesReply` | `src/modules/handlers/equipment-types/svt-db-agent-next-equipment-types.handlers.ts` | [3.9](#39-equipment-types) |
 | `CreateEquipmentType` | `CreateEquipmentTypeReply` | `src/modules/handlers/equipment-types/svt-db-agent-next-equipment-types.handlers.ts` | [3.9](#39-equipment-types) |
 | `GetAllEquipment` | `GetAllEquipmentReply` | `src/modules/handlers/equipment/svt-db-agent-next-equipment.handlers.ts` | [3.10](#310-equipment) |

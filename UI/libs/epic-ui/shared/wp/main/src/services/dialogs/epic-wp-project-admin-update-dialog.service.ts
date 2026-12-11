@@ -4,7 +4,7 @@ import { Actions, ofType } from '@ngrx/effects'
 import { Store } from '@ngrx/store'
 import { EpicNotificationService } from 'epic-ui/common/components'
 import { MatDialogHelpers } from 'epic-ui/utils/material'
-import { first, from, map, merge, of, switchMap, takeUntil, tap, throwError } from 'rxjs'
+import { first, from, map, merge, of, switchMap, takeUntil, tap } from 'rxjs'
 
 import { EpicWpProjectAdminUpdateDialogComponent } from '../../dialogs'
 import { EpicWpProjectAdminUpdateDialog, EpicWpProjectAdminUpdateForm } from '../../models'
@@ -31,6 +31,7 @@ export class EpicWpProjectAdminUpdateDialogService {
     constructor() {
         merge(
             this.actions$.pipe(ofType(StoreAction.createSuccessAction)),
+            this.actions$.pipe(ofType(StoreAction.updateSuccessAction)),
         )
             .subscribe(() => {
                 this.dialogRef.componentInstance.isProcessing = false
@@ -40,6 +41,7 @@ export class EpicWpProjectAdminUpdateDialogService {
 
         merge(
             this.actions$.pipe(ofType(StoreAction.createErrorAction)),
+            this.actions$.pipe(ofType(StoreAction.updateErrorAction)),
         )
             .subscribe((error) => {
                 this.dialogRef.componentInstance.isProcessing = false
@@ -48,7 +50,11 @@ export class EpicWpProjectAdminUpdateDialogService {
             })
     }
 
-    openDialog(entityId?: number, options?: { isClone?: boolean }): void {
+    /**
+     * No id: a new project. An id: its details, a clone of it (`isClone`), or its change (`isEdit`, an `Expert` and above:
+     * the BFF refuses the others).
+     */
+    openDialog(entityId?: number, options?: { isClone?: boolean; isEdit?: boolean }): void {
         const wafer$ = entityId
             ? this.store.select(StoreSelectors.selectOneEntityById(entityId))
             : of(undefined)
@@ -64,6 +70,7 @@ export class EpicWpProjectAdminUpdateDialogService {
                     {
                         formData: entity ? Form.toFormData(entity) : undefined,
                         isClone: options?.isClone || false,
+                        isEdit: options?.isEdit || false,
                     },
                     {
                         ...MatDialogHelpers.getDefaultConfig(DialogSize.Small),
@@ -75,9 +82,12 @@ export class EpicWpProjectAdminUpdateDialogService {
                         takeUntil(this.dialogRef.componentInstance.destroyed$),
                         tap(() => this.dialogRef.componentInstance.isProcessing = true),
                         switchMap((formData) => {
-                            if (entity && !options?.isClone) {
+                            if (entity && options?.isEdit) {
                                 // update
-                                return throwError(() => new Error('Not Implemented'))
+                                return from(Form.formDataToUpdateRequest(formData))
+                                    .pipe(
+                                        map(update => StoreAction.updateRequestAction({ id: entity.id, update })),
+                                    )
                             }
                             else {
                                 // create
