@@ -16,8 +16,10 @@ import { SvtDbUserEntity } from './svt-db-user.entity'
 const WITHOUT_QUERY_LOG: TransactionOptions = { loggerContext: { enabled: false } }
 
 /**
- * The key of the transaction-level advisory lock (`pg_advisory_xact_lock`) that `update` takes. No other code of
- * the agent takes an advisory lock. The value has no meaning: it is the number of the ticket.
+ * The key of the transaction-level advisory lock (`pg_advisory_xact_lock`) that `update` takes. The value has no
+ * meaning: it is the number of the ticket. The only other advisory lock of the agent is the lock of a wafer probe
+ * machine (`lockWpMachine`), which has two keys: PostgreSQL keeps the locks of one key and of two keys apart, so the
+ * two never meet.
  */
 export const SVT_DB_USERS_UPDATE_LOCK = 393
 

@@ -8,6 +8,10 @@ import { SvtDbWaferEntity } from '../wafers'
 import { SvtDbWpMachineEntity } from './svt-db-wp-machine.entity'
 
 
+/** The values of the enum `waferInMachineStatus`, which the code depends on. */
+export const SVT_DB_WP_WAFER_LOADED = 'Loaded'
+export const SVT_DB_WP_WAFER_UNLOADED = 'Unloaded'
+
 /**
  * `main."WaferLoadedInMachine"`: one row per wafer loaded into (`status` `Loaded`) or removed from
  * (`Unloaded`) a prober, append-only. `id` is the surrogate key migration 1 added; `date` defaults to the day

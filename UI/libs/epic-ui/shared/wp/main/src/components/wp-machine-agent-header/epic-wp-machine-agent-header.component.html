@@ -1,0 +1,101 @@
+@if (offlineBanner(); as banner) {
+    <epic-alert severity="error" class="d-block mb-3" data-test="offline-banner">
+        <epic-icon epicAlertIcon name="power_off"/>
+        {{ banner }}
+    </epic-alert>
+}
+
+<mat-card appearance="outlined">
+    <mat-card-content>
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+            <div>
+                <div class="epic-font-title mb-1" data-test="machine-name">{{ machine().name }}</div>
+                <div class="epic-font-body">{{ machineLine() }}</div>
+                @if (versions(); as versions) {
+                    <div class="epic-font-body-sm epic-color-neutral-300 mt-1" data-test="versions">{{ versions }}</div>
+                }
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                @if (buttons().connect.visible) {
+                    <span [matTooltip]="buttons().connect.disabledReason ?? ''">
+                        <button color="primary"
+                                mat-flat-button
+                                data-test="connect"
+                                [disabled]="!!buttons().connect.disabledReason || busy().connect"
+                                (click)="connect.emit()">
+                            <epic-icon name="link" matButtonIcon/>
+                            Connect
+                        </button>
+                    </span>
+                }
+                @if (buttons().reconnect.visible) {
+                    <span [matTooltip]="buttons().reconnect.disabledReason ?? ''">
+                        <button mat-stroked-button
+                                data-test="reconnect"
+                                [disabled]="!!buttons().reconnect.disabledReason || busy().connect"
+                                (click)="reconnect.emit()">
+                            <epic-icon name="sync" matButtonIcon/>
+                            Reconnect
+                        </button>
+                    </span>
+                }
+                @if (buttons().disconnect.visible) {
+                    <span [matTooltip]="buttons().disconnect.disabledReason ?? ''">
+                        <button mat-stroked-button
+                                data-test="disconnect"
+                                [disabled]="!!buttons().disconnect.disabledReason || busy().disconnect"
+                                (click)="disconnect.emit()">
+                            <epic-icon name="link_off" matButtonIcon/>
+                            Disconnect
+                        </button>
+                    </span>
+                }
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+            <epic-label data-test="agent-status"
+                        [class.epic-wp-machine-agent__mark--success]="agent()?.online"
+                        [class.epic-wp-machine-agent__mark--error]="agent() && !agent()?.online">
+                agent {{ agentStatus() }}
+            </epic-label>
+            <epic-label data-test="connection"
+                        [class.epic-wp-machine-agent__mark--success]="connection().connected">
+                {{ connection().text }}
+            </epic-label>
+            @for (mark of marks(); track mark.key) {
+                <epic-label [attr.data-test]="'mark-' + mark.key" [class]="'epic-wp-machine-agent__mark--' + mark.severity">
+                    {{ mark.text }}
+                </epic-label>
+            }
+        </div>
+
+        @if (connection().lastError; as lastError) {
+            <epic-alert severity="warning" class="d-block mt-3" data-test="last-error">
+                <epic-icon epicAlertIcon name="epic-info"/>
+                {{ lastError }}
+            </epic-alert>
+        }
+        @if (connection().addressChanged; as addressChanged) {
+            <epic-alert severity="warning" class="d-block mt-3" data-test="address-changed">
+                <epic-icon epicAlertIcon name="epic-info"/>
+                {{ addressChanged }}
+            </epic-alert>
+        }
+        @if (commandsNote(); as note) {
+            <epic-alert severity="neutral" class="d-block mt-3" data-test="commands-error">
+                <epic-icon epicAlertIcon name="epic-info"/>
+                {{ note }}
+            </epic-alert>
+        }
+        @if (activity(); as activity) {
+            <div class="epic-font-body-sm mt-3" data-test="last-activity">
+                <span class="epic-color-neutral-300">Your last command: </span>
+                <span [class]="'epic-wp-machine-agent__text--' + activity.severity">{{ activity.text }}</span>
+                @for (warning of activity.warnings; track $index) {
+                    <div class="epic-wp-machine-agent__text--warning">{{ warning }}</div>
+                }
+            </div>
+        }
+    </mat-card-content>
+</mat-card>

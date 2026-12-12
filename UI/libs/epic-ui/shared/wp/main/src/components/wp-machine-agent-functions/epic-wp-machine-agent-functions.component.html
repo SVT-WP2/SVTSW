@@ -1,0 +1,88 @@
+<mat-card appearance="outlined">
+    <mat-card-content>
+        <h2 class="mb-2">{{ TEXT.title }}</h2>
+
+        @for (group of groups(); track group.name) {
+            <div class="epic-font-title-sm mt-3 mb-1" [attr.data-test]="'function-group-' + group.name">{{ group.name }}</div>
+            @for (row of group.rows; track row.fn) {
+                <div class="epic-wp-machine-agent__command py-2" [attr.data-test]="'function-' + row.fn">
+                    <div class="d-flex align-items-start justify-content-between gap-2">
+                        <div class="flex-grow-1 epic-wp-machine-agent__command-text">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="epic-font-label" data-test="function-label">{{ row.label }}</span>
+                                @for (mark of row.marks; track mark.key) {
+                                    <epic-label [attr.data-test]="'mark-' + mark.key" [class]="'epic-wp-machine-agent__mark--' + mark.severity">
+                                        {{ mark.text }}
+                                    </epic-label>
+                                }
+                            </div>
+                            <div class="epic-font-body-sm epic-color-neutral-300" data-test="function-summary">{{ row.rule.summary }}</div>
+                            @if (row.disabledReason; as reason) {
+                                <div class="epic-font-body-sm epic-wp-machine-agent__text--error" data-test="function-reason">{{ reason }}</div>
+                            }
+                        </div>
+                        <div class="d-flex flex-column align-items-end gap-1 epic-wp-machine-agent__command-actions">
+                            @if (row.ask !== 'die') {
+                                <span [matTooltip]="row.disabledReason ?? ''">
+                                    <button mat-stroked-button
+                                            data-test="function-run"
+                                            [disabled]="!!row.disabledReason || isSending(row)"
+                                            (click)="onRun(row)">
+                                        <epic-icon [name]="row.ask === 'project' ? 'tune' : 'play_arrow'" matButtonIcon/>
+                                        @if (isSending(row)) {
+                                            Sending …
+                                        } @else {
+                                            {{ row.label }}{{ row.ask === 'project' || row.ask === 'confirm' ? ' …' : '' }}
+                                        }
+                                    </button>
+                                </span>
+                            }
+                            @for (warning of row.warnings; track $index) {
+                                <div class="epic-font-body-sm epic-wp-machine-agent__text--warning text-end" data-test="function-hint">
+                                    {{ warning }}
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    @if (row.ask === 'die') {
+                        <div class="d-flex flex-wrap align-items-center gap-2 pt-2" data-test="die-form" [formGroup]="dieForm">
+                            <mat-button-toggle-group formControlName="by" [hideSingleSelectionIndicator]="true">
+                                <mat-button-toggle value="die" data-test="die-by-die">{{ TEXT.die.byDie }}</mat-button-toggle>
+                                <mat-button-toggle value="label" data-test="die-by-label">{{ TEXT.die.byLabel }}</mat-button-toggle>
+                            </mat-button-toggle-group>
+                            @if (dieInput().by === 'label') {
+                                <mat-form-field class="epic-wp-machine-agent__die-label">
+                                    <mat-label>{{ TEXT.die.label }}</mat-label>
+                                    <input matInput formControlName="label" data-test="die-label"/>
+                                </mat-form-field>
+                            } @else {
+                                <mat-form-field class="epic-wp-machine-agent__die-number">
+                                    <mat-label>{{ TEXT.die.col }}</mat-label>
+                                    <input matInput type="number" step="1" formControlName="col" data-test="die-col"/>
+                                </mat-form-field>
+                                <mat-form-field class="epic-wp-machine-agent__die-number">
+                                    <mat-label>{{ TEXT.die.row }}</mat-label>
+                                    <input matInput type="number" step="1" formControlName="row" data-test="die-row"/>
+                                </mat-form-field>
+                            }
+                            <span [matTooltip]="row.disabledReason ?? (dieRequest() ? '' : TEXT.die.rule)">
+                                <button mat-stroked-button
+                                        data-test="function-run"
+                                        [disabled]="!!row.disabledReason || !dieRequest() || isSending(row)"
+                                        (click)="onRun(row)">
+                                    <epic-icon name="play_arrow" matButtonIcon/>
+                                    {{ isSending(row) ? 'Sending …' : TEXT.die.move }}
+                                </button>
+                            </span>
+                        </div>
+                    }
+                </div>
+            }
+        } @empty {
+            <epic-alert severity="neutral" class="d-block" data-test="functions-none">
+                <epic-icon epicAlertIcon name="epic-info"/>
+                {{ TEXT.noFunction }}
+            </epic-alert>
+        }
+    </mat-card-content>
+</mat-card>
