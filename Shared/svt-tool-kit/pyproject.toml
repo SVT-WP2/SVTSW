@@ -1,0 +1,30 @@
+[build-system]
+# 64 is the first version with editable installs from pyproject.toml.
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "svt-tool-kit"
+version = "0.1.0"
+description = "The frame of a tool of the tool contract: the modes, the engine and the JSON lines. For the test tools of TestTools/."
+readme = "README.md"
+requires-python = ">=3.12"
+# The pin of WPTool/pyproject.toml. A tool installs the kit from its folder, never by its name (README.md).
+dependencies = ["PyYAML==6.0.2"]
+
+[project.optional-dependencies]
+# JSON5 for the documents of RunTest (the database keeps a configuration as JSON or JSON5). Without it a test tool
+# reads JSON only. The newest release when it was added.
+json5 = ["json5==0.17.3"]
+# pytest and flake8: the pins of WPTool/pyproject.toml. setuptools: the pin of Shared/svt-wp-core/pyproject.toml;
+# tests/test_installed.py builds the wheel with it (--no-build-isolation), so that it needs no network. json5: the pin
+# of the extra json5, so that the tests have it.
+dev = ["pytest==9.0.3", "flake8==7.3.0", "setuptools==80.9.0", "json5==0.17.3"]
+
+# No console script: the kit is a library. Each tool has its own command.
+
+[tool.setuptools.packages.find]
+include = ["svt_tool_kit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
