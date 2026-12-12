@@ -6,7 +6,7 @@ import time
 
 from conftest import OUTPUT_OFF, TESTS, csv_lines, log_actions, result_json, sweep
 
-from dummytool.instruments import PowerSupply
+from dummytool.instruments import PowerSupply, volts_text
 
 # The sweep.csv of the sweep of the plan for the device CHIP-0001: the same on every computer.
 EXPECTED_CSV = TESTS / "expected-sweep-CHIP-0001.csv"
@@ -101,6 +101,22 @@ def test_a_step_that_is_not_a_whole_number_of_volts(setup_config, out):
     assert csv_lines(out)[1] == "1,0.000,0.000000"
     assert reply.data["summary"]["minCurrent_A"] == 0
     assert 990 < reply.data["summary"]["resistance_Ohm"] < 1010
+
+
+def test_a_voltage_below_a_millivolt_keeps_its_digits(setup_config, out):
+    # 3 decimals would write 0.0005 V as 0.001 (or 0.000) and 0.0035 V as 0.004: the file must hold the points as set.
+    reply, _ = sweep({"startVoltage": 0.0005, "stopVoltage": 0.004, "stepVoltage": 0.0015, "settleSeconds": 0}, setup_config, out)
+    assert reply.data["resultStatus"] == "SUCCESS"
+    assert [line.split(",")[1] for line in csv_lines(out)[1:]] == ["0.0005", "0.002", "0.0035"]
+    assert [a for a in log_actions(out) if " SET " in a][:3] == [
+        "powerSupply 192.0.2.21 SET 0.0005 V", "powerSupply 192.0.2.21 SET 0.002 V", "powerSupply 192.0.2.21 SET 0.0035 V",
+    ]
+
+
+def test_volts_text():
+    assert [volts_text(v) for v in (0, 10, 12.5, 0.25, 100.001, 0.0005, 1.234567)] == [
+        "0.000", "10.000", "12.500", "0.250", "100.001", "0.0005", "1.234567",
+    ]
 
 
 def test_one_point_at_0_v_has_no_resistance(setup_config, out):

@@ -2,9 +2,10 @@
 
 import io
 import json
+import subprocess
 
 import pytest
-from conftest import LAMP_OFF, config_of, new_tool
+from conftest import LAMP_OFF, TIMEOUT_S, config_of, new_tool, tool_argv, tool_env
 
 import example_tool
 from svt_tool_kit.modes.call import call
@@ -159,3 +160,36 @@ def test_the_shutdown_path_runs_once_after_the_command(log_file):
     assert call(tool, config_of(log_file, tool), "ShowStatus", [], out) == 0
     assert calls == ["shutdown"]
     assert json.loads(out.getvalue())["status"] == "Success"
+
+
+class _BrokenOutput(io.BytesIO):
+    def write(self, data):
+        raise BrokenPipeError(32, "Broken pipe")
+
+
+def test_a_reply_that_cannot_be_written_ends_with_1_after_the_shutdown_path(log_file, caplog):
+    calls = []
+    tool = new_tool()
+    tool.on_shutdown(lambda: calls.append("shutdown"))
+    assert call(tool, config_of(log_file, tool), "ShowStatus", [], _BrokenOutput()) == 1
+    assert calls == ["shutdown"]
+    assert "The reply cannot be written ([Errno 32] Broken pipe)" in caplog.text
+
+
+def test_a_reader_that_has_gone_ends_call_with_1_not_120(tmp_path, config_file):
+    """The reader of the standard output closed its end before the reply: exit code 1 and one log line, not 120 and
+    "Exception ignored" for the flush of the rest of the buffer at the exit of Python (as in serve)."""
+    with open(tmp_path / "stderr.log", "wb") as stderr:
+        proc = subprocess.Popen(
+            tool_argv("call", "--config", str(config_file), "ShowStatus"),
+            cwd=tmp_path, stdout=subprocess.PIPE, stderr=stderr, env=tool_env(),
+        )
+        try:
+            proc.stdout.close()
+            assert proc.wait(timeout=TIMEOUT_S) == 1
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    err = (tmp_path / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    assert "Traceback" not in err and "Exception ignored" not in err, err
+    assert err.count("The reply cannot be written") == 1, err

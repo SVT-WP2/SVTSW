@@ -108,7 +108,7 @@ class Engine:
         `KeyboardInterrupt` and `SystemExit` are not caught: they go up to the mode, which runs the Shutdown path.
         """
         started = time.perf_counter()
-        before = self._snapshot()
+        before = self.snapshot()
         if request.context is not None:
             log.debug("Request %s has a context; it is ignored: %s", request.command, _json(request.context))
         reply = self._run(request)
@@ -126,7 +126,7 @@ class Engine:
         if not self.stopped:
             # Rule 3 of the tool contract: a status event comes only on a change of the state of the tool.
             # None after Shutdown: the tool ends, and that is the news.
-            after = self._snapshot()
+            after = self.snapshot()
             if after is not None and after != before:
                 self.events.status(after)
         return reply
@@ -169,8 +169,9 @@ class Engine:
         finally:
             self.gate.finish()
 
-    def _snapshot(self) -> dict | None:
-        """The snapshot of the tool, or None when its hook fails (logged): then no status event is compared with it."""
+    def snapshot(self) -> dict | None:
+        """The snapshot of the tool, or None when its hook fails (logged): then no status event is compared with it,
+        and none is sent. A broken hook never ends a mode: only ShowStatus replies 500."""
         try:
             return self.tool.state()
         except Exception as e:

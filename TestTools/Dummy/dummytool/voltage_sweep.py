@@ -17,7 +17,7 @@ from typing import TextIO
 from svt_tool_kit import Param, bad_request
 from svt_tool_kit.testtool import TestContext, TestResult
 
-from dummytool.instruments import SETUP_CONFIG, InstrumentLog, PowerSupply, Voltmeter, check_setup, is_number
+from dummytool.instruments import SETUP_CONFIG, InstrumentLog, PowerSupply, Voltmeter, check_setup, is_number, volts_text
 from dummytool.tool import tool
 
 CSV_FILE = "sweep.csv"
@@ -171,7 +171,7 @@ def voltage_sweep(ctx: TestContext) -> TestResult:
             ctx.sleep(config["settleSeconds"])
             amps = meter.read_current(ctx.dut["name"], step, volts, switches.resistance_ohm)
             # Written and flushed at once: a test that is cut off leaves the rows it has.
-            csv.write(f"{step},{volts:.3f},{amps:.6f}\n")
+            csv.write(f"{step},{volts_text(volts)},{amps:.6f}\n")
             csv.flush()
             measured.append((volts, amps))
             ctx.summary.update(sweep_summary(measured, planned))

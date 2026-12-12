@@ -1,14 +1,16 @@
 """describe: the command list of the tool contract."""
 
+import io
 import json
+import subprocess
 import tomllib
 from pathlib import Path
 
-from conftest import TOOL, new_tool, run_tool
+from conftest import TIMEOUT_S, TOOL, new_tool, run_tool, tool_argv, tool_env
 
 import svt_tool_kit
 from svt_tool_kit import Level, Param
-from svt_tool_kit.modes.describe import describe_tool
+from svt_tool_kit.modes.describe import describe_tool, write_describe
 
 COMMAND_FIELDS = ["name", "summary", "level", "changesMachine", "context", "params", "long"]
 
@@ -131,3 +133,26 @@ def test_the_version_is_the_one_of_the_package():
     pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject["project"]["version"] == svt_tool_kit.__version__
     assert svt_tool_kit.CONTRACT_VERSION == describe_tool(TOOL)["contract"] == "0.2"
+
+
+def test_an_output_that_cannot_be_written_ends_describe_with_1(capsys):
+    class Broken(io.BytesIO):
+        def write(self, data):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    assert write_describe(TOOL, Broken()) == 1
+    assert capsys.readouterr().err == "exampletool: describe: the output cannot be written: Broken pipe\n"
+
+
+def test_a_reader_that_has_gone_ends_describe_with_1_not_120(tmp_path):
+    with open(tmp_path / "stderr.log", "wb") as stderr:
+        proc = subprocess.Popen(tool_argv("describe"), cwd=tmp_path, stdout=subprocess.PIPE, stderr=stderr, env=tool_env())
+        try:
+            proc.stdout.close()
+            assert proc.wait(timeout=TIMEOUT_S) == 1
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    err = (tmp_path / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    assert "Traceback" not in err and "Exception ignored" not in err, err
+    assert "describe: the output cannot be written" in err, err

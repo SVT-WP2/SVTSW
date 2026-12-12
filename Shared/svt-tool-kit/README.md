@@ -200,9 +200,9 @@ contract). Only a command registered with `interruptible=True` is asked to stop;
 @tool.command(name="Soak", summary="Hold a voltage for a while", level=Level.USER, long=True, interruptible=True,
               params={"seconds": Param("number", required=True, minimum=0)})
 def soak(ctx, seconds):
-    for minute in range(int(seconds // 60)):
-        ctx.abort.check()            # raises Aborted when the host asked to stop
-        ctx.abort.sleep(60)          # waits, and raises Aborted at once when the host asks to stop
+    for minute in range(math.ceil(seconds / 60)):           # 90 s: a minute, then the 30 s that are left
+        ctx.abort.check()                                   # raises Aborted when the host asked to stop
+        ctx.abort.sleep(min(60, seconds - 60 * minute))     # waits, and raises Aborted at once when the host asks
     return {"message": "Held"}
 ```
 
@@ -266,7 +266,8 @@ def snapshot() -> dict:
   written to the log, and the next one still runs. Leave your hardware safe here.
 - **The snapshot** is the state of your tool. `ShowStatus` shows it. In `serve` a `status` event carries it at the
   start, and after each request that changed it. Keep it small, and keep it JSON. Its keys may not be `message`,
-  `tool` or `version`. Without the hook the state is `{}`.
+  `tool` or `version`. Without the hook the state is `{}`. A hook that fails is logged, and no `status` event is sent
+  for it (also at the start of `serve`); only `ShowStatus` replies 500.
 
 ## A test tool
 

@@ -1,6 +1,7 @@
 """serve: the JSON mode of the tool contract. One JSON line in, one JSON line out.
 
-1. At start: the reader thread, then the `ready` event, then a `status` event.
+1. At start: the reader thread, then the `ready` event, then a `status` event (none when the snapshot hook of the tool
+   fails: it is logged, and serve goes on).
 2. The reader thread puts each line of the standard input in a `LineBox`; the main thread waits for it with a
    timeout of 0.5 s. On Windows a signal or Ctrl+C reaches Python only while the main thread runs Python code, not
    while it blocks on a pipe (`svt_tool_kit.signals` installs the handlers of SIGTERM, SIGHUP and SIGBREAK). The wait
@@ -23,7 +24,6 @@ from __future__ import annotations
 
 import collections
 import json
-import os
 import threading
 from typing import TYPE_CHECKING, BinaryIO, Callable
 
@@ -32,7 +32,7 @@ from svt_tool_kit.config import ToolConfig
 from svt_tool_kit.data import DuplicateKeyError, loads_json
 from svt_tool_kit.engine import Engine, Request
 from svt_tool_kit.events import JsonLineSink
-from svt_tool_kit.modes import CTRL_C_TEXT, ProtocolWriter, log
+from svt_tool_kit.modes import CTRL_C_TEXT, OutputClosed, ProtocolWriter, log, to_null
 from svt_tool_kit.replies import BAD_REQUEST, Reply
 
 if TYPE_CHECKING:
@@ -84,10 +84,6 @@ class LineBox:
         return len(self._lines)
 
 
-class OutputClosed(Exception):
-    """The standard output cannot be written: the host has gone (it died during a command)."""
-
-
 class ServeWriter(ProtocolWriter):
     """The protocol writer of serve: after a failed write (a broken pipe) every reply and event is `OutputClosed`,
     except a `progress` event, which is dropped: the command runs to its end, as after the end of the input."""
@@ -122,7 +118,11 @@ def serve(tool: Tool, config: ToolConfig, stdin: BinaryIO, stdout: BinaryIO) -> 
         # LineBox). Before ready, the host has no reason to send Ctrl+C.
         reader.start()
         engine.events.ready(tool.name, tool.version, tool.profiles)
-        engine.events.status(tool.state())
+        # Through the engine: a snapshot hook that fails is logged, and serve goes on without this status event (as
+        # after a request), instead of ending with exit code 1 right after ready.
+        state = engine.snapshot()
+        if state is not None:
+            engine.events.status(state)
         while True:
             raw = lines.get(WAIT_S)
             if raw is _NOTHING:
@@ -148,7 +148,7 @@ def serve(tool: Tool, config: ToolConfig, stdin: BinaryIO, stdout: BinaryIO) -> 
     except OutputClosed as e:
         # As the end of the input (the host has gone), but the tool could not write a line: exit code 1.
         log.warning("The output of the tool cannot be written (%s): the host has gone; the tool ends", e)
-        _to_null(stdout)
+        to_null(stdout)
         return 1
     finally:
         # The Shutdown path, also after Ctrl+C or a signal at the start of shutdown() (see Engine.shutdown). Not in a
@@ -161,20 +161,6 @@ def serve(tool: Tool, config: ToolConfig, stdin: BinaryIO, stdout: BinaryIO) -> 
                 first = first or e
         if first is not None:
             raise first
-
-
-def _to_null(stream: BinaryIO) -> None:
-    """Point the file of a broken output to the null device, so that the flush of the rest of its buffer at the exit
-    of Python does not fail too (Python would end with exit code 120)."""
-    try:
-        fd = stream.fileno()
-        null = os.open(os.devnull, os.O_WRONLY)
-        try:
-            os.dup2(null, fd)
-        finally:
-            os.close(null)
-    except (OSError, ValueError, AttributeError):
-        pass
 
 
 def chunk_reader(stream: BinaryIO) -> Callable[[], bytes]:

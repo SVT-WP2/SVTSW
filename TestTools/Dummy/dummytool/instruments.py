@@ -53,6 +53,13 @@ def check_setup(setup_config: dict) -> None:
         raise bad_request("setupConfig: powerSupply.maxVoltage must be a number above 0")
 
 
+def volts_text(volts: float) -> str:
+    """A voltage for sweep.csv and instruments.log: at least 3 decimals (`10.000`), and up to 6 when the voltage has
+    them (`0.0005`). The points of a sweep are rounded to 6 decimals, so no digit of a point is lost."""
+    whole, _, decimals = f"{volts:.6f}".rstrip("0").partition(".")
+    return f"{whole}.{decimals.ljust(3, '0')}"
+
+
 def is_number(value) -> bool:
     """True for a number of JSON: an int or a float, but not True or False (a bool is an int in Python)."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -100,7 +107,7 @@ class PowerSupply(Instrument):
         self.write("OUTPUT ON")
 
     def set_voltage(self, volts: float) -> None:
-        self.write(f"SET {volts:.3f} V")
+        self.write(f"SET {volts_text(volts)} V")
 
     def make_safe(self) -> None:
         """The clean-up: the output to 0 V, then off."""

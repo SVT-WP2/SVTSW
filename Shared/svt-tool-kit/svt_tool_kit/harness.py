@@ -347,8 +347,10 @@ def _kill_tree(proc: subprocess.Popen, deadline: float) -> None:
     """End `proc` with every process it started, and wait for it until `deadline` (a time of `time.monotonic()`).
 
     Linux: SIGKILL to the process group of the tool (its session: `start_new_session`), also when the tool itself has
-    ended, so that a process that it started and left behind in its group ends too. A process that made a session of
-    its own is not reached. Windows: `taskkill /T /F` on the tree of the direct child, and only while the direct child
+    ended but was not waited for yet, so that a process that it started and left behind in its group ends too. Not
+    after `Popen` waited for it (`wait_exit()`, `poll()`): from then on its process id, which is the id of the group, may
+    belong to another process, and the signal could end an unrelated group. A process that made a session of its own is
+    not reached. Windows: `taskkill /T /F` on the tree of the direct child, and only while the direct child
     runs: a process whose parent has ended is no longer in the tree, and is not reached. Then `Popen.kill()`. A
     launcher (the `python.exe` of a venv on Windows, `sh -c`) would otherwise leave the tool behind it running.
     """
@@ -362,7 +364,9 @@ def _kill_tree(proc: subprocess.Popen, deadline: float) -> None:
                 )
             except (OSError, subprocess.SubprocessError):
                 pass
-    else:
+    elif proc.returncode is None:
+        # Not waited for yet (it runs, or it is a zombie): its process id, and so the id of its group, is still its own.
+        # Not poll() here: that would wait for it, and free the id before the signal.
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:

@@ -320,6 +320,26 @@ def test_the_end_of_the_input_in_process(log_file):
     assert lines[2]["id"] == "1" and len(lines) == 3
 
 
+def test_a_snapshot_that_fails_at_the_start_does_not_end_serve(log_file, caplog):
+    """The first status event goes through the engine, as after a request: a broken snapshot hook is logged, there is
+    no status event, and serve still takes requests (not exit code 1 right after ready)."""
+    tool = new_tool()
+
+    @tool.snapshot
+    def broken():
+        raise RuntimeError("the snapshot is broken")
+
+    out = io.BytesIO()
+    stdin = io.BytesIO(b'{"id": "1", "command": "ShowStatus"}\n{"id": "2", "command": "Shutdown"}\n')
+    assert serve(tool, config_of(log_file, tool), stdin, out) == 0
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert lines[0]["event"] == "ready"
+    assert [line.get("id") for line in lines[1:]] == ["1", "2"]
+    assert lines[1]["error"] == {"code": 500, "message": "ShowStatus failed: the snapshot is broken"}
+    assert lines[2]["status"] == "Success"
+    assert "The snapshot of test-tool failed" in caplog.text
+
+
 def test_parse_request():
     request, error = parse_request(b'{"id": "1", "command": "_Echo", "params": null, "context": {"a": 1}}')
     assert error is None

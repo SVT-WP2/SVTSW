@@ -196,6 +196,23 @@ def test_the_end_of_the_session_is_bounded_when_a_process_escaped_the_kill(tmp_p
         session.read(timeout=TIMEOUT_S)
 
 
+@pytest.mark.skipif(WINDOWS, reason="the process group of Linux; Windows uses taskkill, only while the child runs")
+def test_the_group_kill_only_while_the_tool_was_not_waited_for(serve_session, monkeypatch):
+    """After Popen waited for the tool, its process id (the id of its group) may belong to another process: the end of
+    the session sends no SIGKILL to that group any more."""
+    killed = []
+    monkeypatch.setattr(harness.os, "killpg", lambda pgid, sig: killed.append((pgid, sig)))
+    running = serve_session()
+    running.close()
+    assert killed == [(running.pid, signal.SIGKILL)]
+    killed.clear()
+    ended = serve_session()
+    ended.close_input()
+    assert ended.wait_exit() == 0
+    ended.close()
+    assert killed == []
+
+
 def test_kill_ends_the_tool_at_once(serve_session):
     session = serve_session()
     session.kill()

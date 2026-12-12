@@ -560,6 +560,10 @@ def test_the_data_of_a_progress_event():
     # A percent that is given is kept; a step beyond the total is 100.
     assert progress_data(step=1, total_steps=4, percent=12) == {"step": 1, "totalSteps": 4, "percent": 12}
     assert progress_data(step=5, total_steps=4) == {"step": 5, "totalSteps": 4, "percent": 100.0}
+    # A percent that is given is kept within 0 to 100, as the contract says: never refused, so the test goes on.
+    assert progress_data(percent=150) == {"percent": 100}
+    assert progress_data(percent=-5) == {"percent": 0}
+    assert progress_data(percent=100.00000000000001) == {"percent": 100}
     assert progress_data(step=0, total_steps=0) == {"step": 0, "totalSteps": 0}
     assert progress_data(step=4) == {"step": 4}
     assert progress_data(message="warming up") == {"message": "warming up"}
@@ -729,19 +733,21 @@ def test_test_result():
         TestResult.success("ok", [1])
 
 
-def test_the_engine_runs_the_checks_of_run_test_once_more_in_the_command(tmp_path):
-    # validate() runs the precheck (run and call refuse a wrong step before anything runs); the command runs it again
-    # and uses its result.
+def test_the_checks_of_a_request_run_once(tmp_path):
+    """The engine runs the precheck of RunTest, then RunTest with the same values: the documents are parsed, and the
+    precheck of the test type runs, once per request (not again in the command)."""
     calls = []
     tool = small_tool()
-
-    def precheck(test_config, setup_config, dut):
-        calls.append("precheck")
-
-    tool.test_type(name="A", summary="A test", precheck=precheck)(ok)
-    reply, _ = run_test(tool, "A", test_config="{}", setup_config="{}", output_dir=tmp_path / "out")
-    assert outcome(reply)["resultStatus"] == "SUCCESS"
-    assert calls == ["precheck", "precheck"]
+    tool.test_type(name="Once", summary="A test", test_config={"n": Param("number")},
+                   precheck=lambda test_config, setup_config, dut: calls.append(test_config["n"]))(ok)
+    reply, _ = run_test(tool, "Once", test_config='{"n": 1}', setup_config={}, output_dir=tmp_path / "a")
+    assert reply.data["resultStatus"] == "SUCCESS"
+    assert calls == [1.0]
+    # The next request is checked anew: nothing of the one before is used.
+    reply, _ = run_test(tool, "Once", test_config='{"n": 2}', setup_config={}, output_dir=tmp_path / "b")
+    assert reply.data["resultStatus"] == "SUCCESS"
+    assert calls == [1.0, 2.0]
+    assert result_json(tmp_path / "b")["testConfig"] == {"n": 2.0}
 
 
 # Ctrl+C or a signal after the test: every clean-up function runs, and result.json is written.

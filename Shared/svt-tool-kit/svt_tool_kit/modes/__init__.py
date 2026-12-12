@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 from typing import BinaryIO
 
@@ -12,6 +13,24 @@ from svt_tool_kit.replies import Reply
 log = logging.getLogger("svt_tool_kit.modes")
 
 CTRL_C_TEXT = "Ctrl+C: the tool runs the Shutdown path and ends (it stops the tool, not only the command)"
+
+
+class OutputClosed(Exception):
+    """The standard output cannot be written: its reader has gone (the host died, or a closed pipe)."""
+
+
+def to_null(stream: BinaryIO) -> None:
+    """Point the file of a broken output to the null device, so that the flush of the rest of its buffer at the exit
+    of Python does not fail too (Python would end with exit code 120 and "Exception ignored")."""
+    try:
+        fd = stream.fileno()
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, fd)
+        finally:
+            os.close(null)
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 class ProtocolWriter:

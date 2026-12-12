@@ -12,9 +12,11 @@ are accepted in any case gets `"ignoreCase": true` (a host that checks the reque
 from __future__ import annotations
 
 import json
+import sys
 from typing import TYPE_CHECKING, BinaryIO
 
 from svt_tool_kit import CONTRACT_VERSION
+from svt_tool_kit.modes import to_null
 from svt_tool_kit.registry import CommandSpec, Param
 
 if TYPE_CHECKING:
@@ -73,8 +75,15 @@ def describe_param(param: Param) -> dict:
 
 
 def write_describe(tool: Tool, out: BinaryIO) -> int:
-    """Write the command list on the binary stream `out` (UTF-8, `\\n`) and return the exit code 0."""
+    """Write the command list on the binary stream `out` (UTF-8, `\\n`) and return the exit code: 0, or 1 when it cannot
+    be written (the reader of the output has gone, a closed pipe: one line on the error output, as in call)."""
     text = json.dumps(describe_tool(tool), ensure_ascii=False, indent=2) + "\n"
-    out.write(text.encode("utf-8"))
-    out.flush()
+    try:
+        out.write(text.encode("utf-8"))
+        out.flush()
+    except OSError as e:
+        # The rest of the buffer goes to the null device, so that Python does not end with exit code 120 at its exit.
+        to_null(out)
+        print(f"{tool.command_name}: describe: the output cannot be written: {e.strerror or e}", file=sys.stderr, flush=True)
+        return 1
     return 0

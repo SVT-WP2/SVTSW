@@ -215,7 +215,7 @@ Each run writes into its output folder (`outputDir`), which must be new or empty
 
 | File | What |
 |---|---|
-| `sweep.csv` | `VoltageSweep` only. UTF-8, `\n` line ends on every system. The header `step,voltage_V,current_A`, then one row per point measured: the voltage with 3 decimals, the current with 6. Each row is written when it is measured, so a test that is cut off leaves the rows it has |
+| `sweep.csv` | `VoltageSweep` only. UTF-8, `\n` line ends on every system. The header `step,voltage_V,current_A`, then one row per point measured: the voltage with at least 3 decimals and up to 6 (`10.000`, `0.0005`), the current with 6 (so a current below 0.5 µA is `0.000000`, also in the summary). Each row is written when it is measured, so a test that is cut off leaves the rows it has |
 | `instruments.log` | One line per action of a pretend instrument: `<UTC time> powerSupply 192.0.2.21 OUTPUT ON`, `SET 10.000 V`, `voltmeter 192.0.2.20 READ 0.009957 A`, ..., and at the end of the clean-up `SET 0.000 V` and `OUTPUT OFF`. It shows which setup configuration a run used, and that the clean-up ran |
 | `result.json` | Written by the kit for every test that started: the reply data (the outcome, the times, the files, the summary), the tool, the device, `meta`, and both configurations as the test got them |
 

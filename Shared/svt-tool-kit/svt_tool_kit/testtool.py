@@ -205,6 +205,9 @@ class TestTool(Tool):
         self.family = _text("family", family)
         self.progress_interval_seconds = _interval(progress_interval_seconds)
         self._test_types: dict[str, TestTypeSpec] = {}
+        # What the precheck of the request found, for the command that the engine runs right after it (`_run_test`):
+        # the parameter values it was given, and its `_Checked`. Used once.
+        self._prechecked: tuple[tuple, _Checked] | None = None
         self.command(
             name=COMMAND,
             summary="Run one test and write its result into its output folder",
@@ -282,8 +285,11 @@ class TestTool(Tool):
 
     def _precheck(self, testType, testConfig, setupConfig, dut, outputDir, meta) -> None:
         """Steps 2 to 7: the checks that need no hardware and no disk. The engine runs them after the parameter check,
-        in every mode."""
-        self.check_request(testType, testConfig, setupConfig, dut, outputDir, meta)
+        in every mode, and then the command with the same values: `_run_test` takes what they found, so the documents
+        are parsed, and the precheck of the test type runs, once per request."""
+        values = (testType, testConfig, setupConfig, dut, outputDir, meta)
+        self._prechecked = None
+        self._prechecked = (values, self.check_request(*values))
 
     def check_request(self, test_type, test_config, setup_config, dut, output_dir, meta) -> _Checked:
         """Steps 2 to 7 of `RunTest`, on the converted parameters. Raises `ToolError`; returns what the test gets."""
@@ -322,7 +328,14 @@ class TestTool(Tool):
         return _Checked(spec, checked_test, checked_setup, test_text, setup_text, checked_dut, checked_meta)
 
     def _run_test(self, ctx: CommandContext, testType, testConfig, setupConfig, dut, outputDir, meta) -> dict:
-        checked = self.check_request(testType, testConfig, setupConfig, dut, outputDir, meta)
+        values = (testType, testConfig, setupConfig, dut, outputDir, meta)
+        prechecked, self._prechecked = self._prechecked, None
+        if prechecked is not None and all(given is kept for given, kept in zip(values, prechecked[0], strict=True)):
+            # The same objects that the precheck of this request checked (the engine passes the same parameters).
+            checked = prechecked[1]
+        else:
+            # Called without the precheck right before it (not through the engine): the checks run here.
+            checked = self.check_request(*values)
         output_dir = prepare_output_dir(outputDir)
         return _TestRun(self, ctx, checked, output_dir).run()
 
@@ -398,7 +411,7 @@ class TestContext:
     ) -> None:
         """A `progress` event of the request, with the data `{"step", "totalSteps", "percent", "message"}`; a key is
         left out when it has no value. With `step` and `total_steps` and no `percent`, the kit computes `percent`
-        (0 to 100, one decimal).
+        (0 to 100, one decimal). A `percent` that the test gives is kept within 0 to 100.
 
         The limit: the first event is sent at once, and then one when `progress_interval_seconds` of the tool have
         passed since the last one sent. Otherwise only the newest call is kept, and sent at the next call that is late
@@ -458,6 +471,9 @@ def progress_data(*, step=None, total_steps=None, percent=None, message=None) ->
     if percent is not None:
         if isinstance(percent, bool) or not isinstance(percent, (int, float)) or not math.isfinite(percent):
             raise TypeError(f"progress: percent is a number, not {percent!r}")
+        # 0 to 100, as the contract says, also for a percent that the test gives (100.00000000000001 of a division):
+        # kept within, not refused, so that a progress event never ends a test.
+        percent = min(100, max(0, percent))
     if message is not None and not isinstance(message, str):
         raise TypeError(f"progress: message is a text, not {type(message).__name__}")
     if percent is None and step is not None and total_steps:
