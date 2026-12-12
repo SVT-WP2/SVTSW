@@ -1,0 +1,16 @@
+# A script file of the mode run: one RunTest, the self-check of the instruments of the setup.
+#
+#   dummytool run examples/run-self-check.yaml
+#
+# The documents are the example files test-config-self-check.json and setup-config.json5, as YAML maps. outputDir is
+# relative to the working directory. Every run needs its own folder: before a second run, remove out/self-check or
+# change outputDir.
+- command: RunTest
+  params:
+    testType: SelfCheck
+    testConfig: {}
+    setupConfig:
+      powerSupply: {model: SIM-PS-100, address: 192.0.2.21, maxVoltage: 120}
+      voltmeter: {model: SIM-VM-6, address: 192.0.2.20}
+    dut: {name: CHIP-0001}
+    outputDir: out/self-check
