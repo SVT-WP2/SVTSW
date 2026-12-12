@@ -7,7 +7,8 @@ set. It stops at its next abort point (`ctx.abort.check()`, `ctx.abort.sleep()`,
 replies once, as for any request.
 
 The engine is not thread-safe, and stays so, except for this one door: the `AbortGate`. The reader thread calls only
-`request_abort`; the main thread calls `start` and `finish`.
+`request_abort` and `abort_all` (the end of the input, with `serve --abort-at-end-of-input`); the main thread calls
+`start` and `finish`.
 """
 
 from __future__ import annotations
@@ -133,25 +134,45 @@ class AbortGate:
 
     - The main thread calls `start(request_id, command, interruptible)` when a request starts, and gets its new
       `AbortFlag`; then `finish()` when the request ends (in a `finally`).
-    - The reader thread calls only `request_abort(request_id)`.
+    - The reader thread calls only `request_abort(request_id)`, and `abort_all()` once at the end of the input when
+      the tool runs `serve --abort-at-end-of-input`.
 
-    One `threading.Lock` around the record of the running request and the kept ids. The kept ids are the ids of
-    aborts that came before their request: a host may write a request and its abort one after the other, and the
-    reader thread sees both before the main thread starts the request. The gate keeps the last `KEPT_IDS` (100); an
-    id of a request that already ended matches nothing and does no harm.
+    One `threading.Lock` around the record of the running request, the kept ids and the mark of `abort_all`. The kept
+    ids are the ids of aborts that came before their request: a host may write a request and its abort one after the
+    other, and the reader thread sees both before the main thread starts the request. The gate keeps the last
+    `KEPT_IDS` (100); an id of a request that already ended matches nothing and does no harm.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
         self._running: _Running | None = None
         self._kept: collections.OrderedDict[str, None] = collections.OrderedDict()
+        self._all_aborted = False
+
+    @property
+    def all_aborted(self) -> bool:
+        """True once `abort_all()` was called: from then on every interruptible request is asked to stop at its start
+        (one that is not interruptible runs to its end)."""
+        return self._all_aborted
 
     def start(self, request_id: str | None, command: str, interruptible: bool) -> AbortFlag:
-        """The main thread: a request starts. Returns its flag, already set when its abort came before it."""
+        """The main thread: a request starts. Returns its flag, already set when its abort came before it, or when
+        `abort_all()` was called; in both cases only for an interruptible command."""
         flag = AbortFlag()
         with self._lock:
-            if request_id is not None and request_id in self._kept:
+            kept = request_id is not None and request_id in self._kept
+            if kept:
                 del self._kept[request_id]
+            if self._all_aborted:
+                # The input has ended (abort_all). The main thread runs no request that it takes from its box after
+                # that; this is a request that it took just before, and that starts just after (see
+                # svt_tool_kit.modes.serve). Nobody reads its reply: it must not run a test that nobody watches.
+                if interruptible:
+                    flag.request()
+                    log.info("The end of the input: %s starts after it; it stops at its first abort point", command)
+                else:
+                    log.info("The end of the input: %s starts after it, and is not interruptible; it runs to its end", command)
+            elif kept:
                 if interruptible:
                     flag.request()
                     log.info("Abort of request %s: it came before the request; %s stops at its first abort point", request_id, command)
@@ -186,6 +207,29 @@ class AbortGate:
             while len(self._kept) > KEPT_IDS:
                 self._kept.popitem(last=False)
             log.info("Abort of request %s: no request with this id runs; the id is kept for a request that starts later", request_id)
+
+    def abort_all(self) -> None:
+        """The reader thread: the input has ended, and the tool runs `serve --abort-at-end-of-input`.
+
+        The running request is asked to stop, as by a control line without an id; and from now on every request is
+        asked to stop at its start (`start`). Both only when the command is interruptible: one that is not runs to its
+        end, as for a control line. Once: a second call changes nothing. With nothing running there is no log line
+        above DEBUG: the end of the input of a tool that waits for a request is the normal end.
+        """
+        with self._lock:
+            if self._all_aborted:
+                log.debug("The end of the input: told already")
+                return
+            self._all_aborted = True
+            running = self._running
+            if running is None:
+                log.debug("The end of the input: no request runs")
+            elif not running.interruptible:
+                log.info("The end of the input: %s is not interruptible; it runs to its end", running.command)
+            elif running.flag.request():
+                log.info("The end of the input: %s is asked to stop", running.command)
+            else:
+                log.info("The end of the input: %s was asked to stop already", running.command)
 
     @staticmethod
     def _ask(running: _Running, what: str) -> None:

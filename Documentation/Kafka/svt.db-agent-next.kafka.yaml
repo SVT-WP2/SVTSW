@@ -1334,6 +1334,7 @@ paths:
       description: >-
         Returns test type list in the reply message. Optional filter by typeId or dutType can be applied to return exact set of test type list.
         The `dutTypes` filter returns the types that have any of the given DUT types (D-4, Q22).
+        Each item carries `family` and `familyTestType`, the tool that runs the test type, both `null` when it names none (#473).
       requestBody:
         content:
           application/json:
@@ -1368,6 +1369,8 @@ paths:
         Returns the newly created test type in the reply message.
         Every DUT type must be a value of `dutType`; `testTypeConfig.note` may be left out (D-10). Type, DUT types and first config are written in one transaction.
         `testTypeConfig.configBody` must be a string holding JSON or JSON5, returned byte for byte (R-7).
+        `family` and `familyTestType` are optional: two texts of 1 to 100 characters after trimming, stored trimmed, or neither (absent or `null`).
+        One without the other is a `BadRequest` with `data.create.family and data.create.familyTestType are given together`.
       requestBody:
         content:
           application/json:
@@ -1399,8 +1402,14 @@ paths:
         - SvtTestType
       summary: Update SvtTestType
       description: >-
-        Replaces the DUT types of a test type and returns the updated SvtTestType in the reply message.
-        Takes `data.id` and `data.update.dutTypes` as documented (D-1; the C++ read another shape) and replaces the type's DUT-type list with the one sent. `NotFound` for an unknown type.
+        Changes the DUT types, the family or both of a test type and returns the updated SvtTestType in the reply message.
+        Takes `data.id` and `data.update` (D-1; the C++ read another shape). `data.update` holds `dutTypes`, or `family` and `familyTestType`, or all three:
+        `dutTypes` replaces the type's DUT-type list with the one sent, and without it the DUT types stay (`null` is the same as absent);
+        `family` and `familyTestType` are two texts of 1 to 100 characters after trimming, stored trimmed, or two `null`s that clear them, and without them they stay.
+        A request of the previous release (`{ dutTypes }` only) is served as before.
+        `BadRequest` with `data.update must hold dutTypes, or family and familyTestType` for an update without any of the three, and with
+        `data.update.family and data.update.familyTestType are given together: two texts, or two nulls to clear them` for one of the two without the other, or one `null` and one text.
+        `NotFound` for an unknown type.
       requestBody:
         content:
           application/json:
@@ -1631,6 +1640,9 @@ paths:
       description: >-
         Returns SvtTest list in the reply message, filtered and paged, newest first (`id` descending).
         Every filter is implemented (D-3): `testResultStatuses` may contain `null` for the tests without a result; the date ranges take ISO 8601 date-times, `…From` inclusive and `…To` exclusive. Each test carries the user who created it (`createdByUserId`, `createdByUserName`), resolved per page, not per test.
+        `testStates` (#473) selects the tests whose state is in the list (`SvtTestState`): the result status of a test when it has one, else `RUNNING` when it has a `startedAt`, else `PENDING`.
+        A value outside the seven is a `BadRequest` with `Error: "<value>" is not a test state: PENDING, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED`.
+        It combines with the other filters by AND, `testResultStatuses` included.
       requestBody:
         content:
           application/json:
@@ -1730,6 +1742,10 @@ paths:
       description: >-
         Returns the updated entry to the SvtTest in the reply message.
         `NotFound` for an unknown test; `testResultStatus` must be a value of `testResultStatus`. The order created → started → finished is not enforced; an out-of-order update is logged (Q25).
+        `resultMessage` (#473) is optional: a text of at most 2000 characters, stored as it is, or `null`. A finish writes it with the other three values:
+        without it, or with `null`, the test has no result message after the finish. A longer text is a `BadRequest` with
+        `data.update: resultMessage must be at most 2000 characters long`, and a text with the character NUL (which
+        PostgreSQL cannot store) one with `data.update: resultMessage must not contain the character NUL (U+0000)`.
       requestBody:
         content:
           application/json:
@@ -1749,6 +1765,47 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/ReplyMessage"
                   - $ref: "#/components/schemas/UpdateSvtTestFinishReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/GetSvtTestProcessingData:
+    post:
+      tags:
+        - SvtTest
+      summary: Read everything about one test that the agent of a test setup needs to run it
+      description: >-
+        The test, its test type configuration and its test setup configuration with their bodies, its test type, its
+        test setup and its device under test, read in one read-only transaction at `REPEATABLE READ`, so the parts
+        belong together (#473; the agent of a test setup sends it before it runs a test). Each part has the form of an
+        item of the list message of its entity (`GetAllSvtTests`, `GetAllSvtTestTypeConfigs`, `GetAllSvtTestTypes`,
+        `GetAllSvtTestSetupConfigs`, `GetAllSvtTestSetups`); the two configurations also carry `configBody`, the text
+        of the column, JSON or JSON5, byte for byte. `dut` names the device with its serial number and its DUT type:
+        the `familyType` of an ASIC, the family type of the ASIC of a chip, the `blockType` of a chip block; both are
+        `null` when the device is not found, and the reply is still a `Success`. `data.id` must be an integer
+        (`BadRequest` with `data.id must be an integer`); a test that does not exist is a `NotFound` with
+        `Test <id> not found`. The message needs no header `svt_userId` and writes nothing.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/GetSvtTestProcessingDataMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/GetSvtTestProcessingDataReplyMessage"
         default:
           description: Unexpected error
           content:
@@ -3808,6 +3865,13 @@ components:
                     allOf:
                       - $ref: "#/components/schemas/SvtTestResultStatus"
                     nullable: true
+                testStates:
+                  type: array
+                  description: >-
+                    The states of the tests: a test matches when its state is in the list. If array is empty / undefined
+                    => tests in any state will be returned.
+                  items:
+                    $ref: "#/components/schemas/SvtTestState"
                 testTypeConfigIds:
                   type: array
                   description: SvtTestTypeConfig ids array. If array is empty / undefined => tests of any test type configuration will be returned.
@@ -3931,6 +3995,32 @@ components:
           properties:
             entity:
               $ref: "#/components/schemas/SvtTestDto"
+    #
+    # TEST :: Processing data
+    #
+    GetSvtTestProcessingDataMessage:
+      properties:
+        type:
+          type: string
+          default: "GetSvtTestProcessingData"
+        data:
+          type: object
+          required:
+            - id
+          properties:
+            id:
+              type: number
+              description: The id of the test.
+    GetSvtTestProcessingDataReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "GetSvtTestProcessingDataReply"
+        data:
+          type: object
+          properties:
+            entity:
+              $ref: "#/components/schemas/SvtTestProcessingDataDto"
     #
     # DTOs
     #
@@ -4777,6 +4867,8 @@ components:
         - id
         - name
         - dutTypes
+        - family
+        - familyTestType
       properties:
         id:
           type: number
@@ -4786,6 +4878,16 @@ components:
           type: array
           items:
             type: string
+        family:
+          type: string
+          nullable: true
+          description: >-
+            The test family whose tool runs this test type, as the tool names it in `describe` (for example `Dummy`).
+            `null` together with `familyTestType`: no agent of a test setup can run a test of this type.
+        familyTestType:
+          type: string
+          nullable: true
+          description: The name of the test type inside the tool of `family` (for example `VoltageSweep`); `null` together with `family`.
     SvtTestTypeCreateDto:
       type: object
       required:
@@ -4812,6 +4914,16 @@ components:
             note:
               type: string
               nullable: true
+        family:
+          type: string
+          nullable: true
+          description: >-
+            1 to 100 characters after trimming, stored trimmed (no `maxLength`: the limit applies to the trimmed text).
+            Given together with `familyTestType`, or neither: absent and `null` are the same.
+        familyTestType:
+          type: string
+          nullable: true
+          description: 1 to 100 characters after trimming, stored trimmed. Given together with `family`, or neither.
     SvtTestTypeUpdateDto:
       type: object
       required:
@@ -4822,14 +4934,28 @@ components:
           type: number
         update:
           type: object
-          required:
-            - dutTypes
+          minProperties: 1
+          description: >-
+            `dutTypes`, or `family` and `familyTestType`, or all three. A key that is absent leaves its value as it is.
           properties:
             dutTypes:
               type: array
-              description: Replaces the type's DUT-type list; every value must be a value of the `dutType` enum.
+              nullable: true
+              description: >-
+                Replaces the type's DUT-type list; every value must be a value of the `dutType` enum. `null` is the
+                same as absent.
               items:
                 type: string
+            family:
+              type: string
+              nullable: true
+              description: >-
+                With `familyTestType`: two texts of 1 to 100 characters after trimming (stored trimmed) set them, two
+                `null`s clear them. One without the other, or one `null` and one text, is a `BadRequest`.
+            familyTestType:
+              type: string
+              nullable: true
+              description: Given together with `family`, as above.
     # TEST_TYPE_CONFIG :: DTO
     SvtTestTypeConfigDto:
       type: object
@@ -4931,6 +5057,7 @@ components:
         - finishedAt
         - pathToResult
         - testResultStatus
+        - resultMessage
         - createdByUserId
         - createdByUserName
       properties:
@@ -4968,6 +5095,10 @@ components:
             - $ref: "#/components/schemas/SvtTestResultStatus"
           nullable: true
           description: "`null` until the test has finished"
+        resultMessage:
+          type: string
+          nullable: true
+          description: One line that says how the test ended; `null` until the finish is recorded, and for a finish without one.
         createdByUserId:
           type: number
           nullable: true
@@ -5011,6 +5142,101 @@ components:
           type: string
         testResultStatus:
           $ref: "#/components/schemas/SvtTestResultStatus"
+        resultMessage:
+          type: string
+          nullable: true
+          maxLength: 2000
+          pattern: '^[^\u0000]*$'
+          description: >-
+            One line that says how the test ended, stored as it is (not trimmed), without the character NUL (which
+            PostgreSQL cannot store). Absent or `null`: the test has no result message after the finish.
+    # TEST :: PROCESSING DATA :: DTO
+    SvtTestProcessingDataDto:
+      type: object
+      description: Everything about one test that the agent of a test setup needs to run it, read together.
+      required:
+        - test
+        - testTypeConfig
+        - testType
+        - testSetupConfig
+        - testSetup
+        - dut
+      properties:
+        test:
+          $ref: "#/components/schemas/SvtTestDto"
+        testTypeConfig:
+          $ref: "#/components/schemas/SvtTestTypeConfigWithBodyDto"
+        testType:
+          $ref: "#/components/schemas/SvtTestTypeDto"
+        testSetupConfig:
+          $ref: "#/components/schemas/SvtTestSetupConfigWithBodyDto"
+        testSetup:
+          $ref: "#/components/schemas/SvtTestSetupDto"
+        dut:
+          $ref: "#/components/schemas/SvtTestProcessingDutDto"
+    SvtTestTypeConfigWithBodyDto:
+      description: An item of `GetAllSvtTestTypeConfigs` with its body.
+      allOf:
+        - $ref: "#/components/schemas/SvtTestTypeConfigDto"
+        - type: object
+          required:
+            - configBody
+          properties:
+            configBody:
+              type: string
+              description: The text of the column, JSON or JSON5, byte for byte.
+    SvtTestSetupConfigWithBodyDto:
+      description: An item of `GetAllSvtTestSetupConfigs` with its body.
+      allOf:
+        - $ref: "#/components/schemas/SvtTestSetupConfigDto"
+        - type: object
+          required:
+            - configBody
+          properties:
+            configBody:
+              type: string
+              description: The text of the column, JSON or JSON5, byte for byte.
+    SvtTestProcessingDutDto:
+      type: object
+      description: The device under test of the test.
+      required:
+        - entityName
+        - id
+        - serialNumber
+        - type
+      properties:
+        entityName:
+          type: string
+          nullable: true
+          description: As `dutEntityName` of the test (`Asic`, `Chip` or `ChipBlock`); `null` when the device rows of the test are missing.
+        id:
+          type: number
+          nullable: true
+          description: As `dutId` of the test; `null` when the device rows of the test are missing.
+        serialNumber:
+          type: string
+          nullable: true
+          description: The column `serialNumber` of the device; `null` when the device is not found.
+        type:
+          type: string
+          nullable: true
+          description: >-
+            The DUT type of the device: the `familyType` of an ASIC, the family type of the ASIC of a chip, the
+            `blockType` of a chip block. `null` when the device is not found.
+    # TEST :: STATE (derived, not stored)
+    SvtTestState:
+      type: string
+      description: >-
+        The state of a test, which the filter `testStates` of `GetAllSvtTests` takes: the result status of the test when
+        it has one, else `RUNNING` when it has a `startedAt`, else `PENDING`.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCESS
+        - PARTIAL_SUCCESS
+        - FAILURE
+        - ERROR
+        - CANCELLED
     # TEST :: RESULT STATUS (the PostgreSQL enum `testResultStatus`)
     SvtTestResultStatus:
       type: string

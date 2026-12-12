@@ -41,3 +41,4 @@ lint_app() {
 lint_app UI '\.(ts|scss)$' UI Shared
 lint_app DbAgentNext '\.ts$' DbAgentNext
 lint_app WPAgentNext '\.ts$' WPAgentNext
+lint_app TestProcessingAgent '\.ts$' TestProcessingAgent

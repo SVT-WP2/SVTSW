@@ -1,4 +1,11 @@
-import { EpicApiPager, EpicDateTimeString, EpicSvtTestCreateRequest, EpicSvtTestResultStatus } from 'svt-ts-types'
+import {
+    EpicApiPager,
+    EpicDateTimeString,
+    EpicSvtTestCreateRequest,
+    EpicSvtTestProcessingData,
+    EpicSvtTestResultStatus,
+    EpicSvtTestState,
+} from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
 import { EpicSvtTestEntity, EpicSvtTestFinishUpdate, EpicSvtTestStartUpdate } from '../models'
@@ -17,6 +24,8 @@ export namespace SvtDbAgentKafkaSvtTests {
         UpdateSvtTestStartReply = 'UpdateSvtTestStartReply',
         UpdateSvtTestFinish = 'UpdateSvtTestFinish',
         UpdateSvtTestFinishReply = 'UpdateSvtTestFinishReply',
+        GetSvtTestProcessingData = 'GetSvtTestProcessingData',
+        GetSvtTestProcessingDataReply = 'GetSvtTestProcessingDataReply',
     }
 
     // GET ALL
@@ -33,6 +42,8 @@ export namespace SvtDbAgentKafkaSvtTests {
         dutId?: number
         /** Stored result statuses; `null` in the list selects the tests without a result yet. */
         testResultStatuses?: (EpicSvtTestResultStatus | null)[]
+        /** The states of the tests (`EpicSvtTestState`): a test matches when its state is in the list. */
+        testStates?: EpicSvtTestState[]
         testTypeConfigIds?: number[]
         testSetupConfigIds?: number[]
         /** Lower bound of the `createdAt` filter range, inclusive. */
@@ -132,17 +143,40 @@ export namespace SvtDbAgentKafkaSvtTests {
 
     }
 
+    // GET PROCESSING DATA (sent by the agent of a test setup before it runs a test)
+
+    export type GetSvtTestProcessingDataMessageData = {
+        /** The id of the test. */
+        id: number
+    }
+
+    export class GetSvtTestProcessingDataMessage extends EpicKafkaMessageClass<GetSvtTestProcessingDataMessageData> {
+
+        readonly type = MessageType.GetSvtTestProcessingData
+
+    }
+
+    export type GetSvtTestProcessingDataReplyMessageData = SvtDbAgentKafka.OneEntityReplyMessageData<EpicSvtTestProcessingData>
+
+    export class GetSvtTestProcessingDataReplyMessage extends EpicKafkaReplyMessageClass<GetSvtTestProcessingDataReplyMessageData> {
+
+        readonly type = MessageType.GetSvtTestProcessingDataReply
+
+    }
+
     export type RequestMessage =
         | GetAllSvtTestsMessage
         | CreateSvtTestMessage
         | UpdateSvtTestStartMessage
         | UpdateSvtTestFinishMessage
+        | GetSvtTestProcessingDataMessage
 
     export type ReplyMessage =
         | GetAllSvtTestsReplyMessage
         | CreateSvtTestReplyMessage
         | UpdateSvtTestStartReplyMessage
         | UpdateSvtTestFinishReplyMessage
+        | GetSvtTestProcessingDataReplyMessage
 
     export type Message =
         | RequestMessage

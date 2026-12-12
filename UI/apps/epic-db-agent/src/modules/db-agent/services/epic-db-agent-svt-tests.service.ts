@@ -65,6 +65,7 @@ export class EpicDbAgentSvtTestsService {
             finishedAt: null,
             pathToResult: null,
             testResultStatus: null,
+            resultMessage: null,
             createdByUserId: userId,
             createdByUserName: null,
         }
@@ -161,6 +162,7 @@ export function generateSvtTests(totalCount: number, idStartsFrom = 1): EpicSvtT
             finishedAt,
             pathToResult: isPending ? null : `/results/test-${i}`,
             testResultStatus,
+            resultMessage: null,
             createdByUserId: mockEpicDbAgentUserIdOf(i),
             createdByUserName: null,
         })

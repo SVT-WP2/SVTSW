@@ -96,7 +96,7 @@ not change after creation. No message deletes an entity.
 | Equipment | `Equipment`, `EquipmentLocation` | `name` | `CreateEquipment` | `UpdateEquipmentLocation` |
 | Test setup | `SvtTestSetup`, `SvtTestSetupDefaultConfig` | none: `name` is not unique | `CreateSvtTestSetup` | `UpdateSvtTestSetup` (the default configuration) |
 | Test setup configuration | `SvtTestSetupConfig` | `name`, in the whole system | `CreateSvtTestSetup` (the first), `CreateSvtTestSetupConfig` | |
-| Test type | `SvtTestType`, `SvtTestTypeDUTTypeList` | `name` | `CreateSvtTestType` | `UpdateSvtTestType` (the DUT types) |
+| Test type | `SvtTestType`, `SvtTestTypeDUTTypeList` | `name` | `CreateSvtTestType` | `UpdateSvtTestType` (the DUT types, the family) |
 | Test type configuration | `SvtTestTypeConfig` | `name`, in its test type | `CreateSvtTestType` (the first), `CreateSvtTestTypeConfig` | |
 | Test template | `SvtTestTemplate` | DUT type + test type configuration | `CreateSvtTestTemplate` | `UpdateSvtTestTemplate` (`isEnabled`) |
 | Test | `SvtTestList`, `SvtTestListToEntityName`, `SvtTestListToEntityId` | none | `CreateSvtTest` | `UpdateSvtTestStart`, `UpdateSvtTestFinish` |
@@ -126,6 +126,7 @@ Two more sets of rows are configuration data without a message: which block type
 | Setup → default configuration | at most one | at most one row for a setup; the configuration must exist | The configuration must be one of the same setup. |
 | Type configuration → test type | exactly one | foreign key, `NOT NULL` | The test type must exist. |
 | Test type → DUT types | zero or more | one row for each pair | Each value must be a value of the enum `dutType`. |
+| Test type → the tool that runs it | at most one: `family` and `familyTestType` | a check: both columns or neither | Each is a text of 1 to 100 characters, trimmed. Nothing checks that a tool of that family exists. |
 | Template → type configuration | exactly one | foreign key, `NOT NULL`; the pair (DUT type, configuration) is unique | The configuration must exist. |
 | Test → type configuration, setup configuration | exactly one of each | foreign keys, `NOT NULL` | Both must exist. |
 | Test → device under test | exactly one | nothing: the link rows have no foreign key to the device | It writes one kind row and one id row, and it checks that the device exists. **Open.** |
@@ -242,8 +243,14 @@ stateDiagram-v2
   default configuration. A setup without a default row has the default `null`.
 - **A test type always has a configuration.** `CreateSvtTestType` writes the test type, its DUT types and its first
   configuration in one transaction.
-- **`UpdateSvtTestType` replaces the DUT types** of the test type with the list of the request. An empty list
-  removes all of them. **Open.**
+- **`UpdateSvtTestType` replaces the DUT types** of the test type with the list of the request, when the request
+  has one. An empty list removes all of them. **Open.**
+- **A test type may name the tool that runs it.** `family` is the test family whose tool runs the test type, as the
+  tool names it in `describe` (for example `Dummy`). `familyTestType` is the name of the test type inside that tool
+  (for example `VoltageSweep`). A test type names both or neither: the database keeps the rule
+  (`SvtTestType_family_check`). A test type without them cannot be run by the agent of a test setup. Two test types
+  may name the same test type of a tool. `CreateSvtTestType` may set them, and `UpdateSvtTestType` sets or clears
+  them.
 - **A configuration document is opaque.** The agent checks that it is JSON. It stores the text and returns the same
   text. A configuration does not change after creation.
 - **A template says that a test type configuration is offered for a DUT type.** Only `isEnabled` changes. A change
@@ -263,6 +270,12 @@ stateDiagram-v2
 - **The agent does not enforce this order.** It records a start or a finish as it comes, and it writes a line in
   its log when one is out of order. **Open.**
 - **The result status** is a value of the enum `testResultStatus`, or `null` for a test without a result.
+- **A test has a result message**: one line that says how the test ended (`resultMessage`). The finish records it,
+  or none. A test without a recorded finish has none.
+- **The state of a test** is its result status when it has one (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR`,
+  `CANCELLED`); else `RUNNING` when it has a start time; else `PENDING`. It is not stored: the filter `testStates` of
+  `GetAllSvtTests` computes it from the two columns. A test with a finish time and no result status, which only a row
+  written by hand can be, is `RUNNING` or `PENDING` by this rule.
 - **The times are UTC.** `createdAt` comes from the database.
 - **A test records the user who created it** (§4.5): the user of `CreateSvtTest`. The start and the finish record no
   user yet: the test agents that send them do not send the header (#391).
@@ -312,6 +325,7 @@ A reply has fields that are not columns of the table of the entity. The agent co
 | `dutEntityName` and `dutId` of a test | The two link rows of the test, or `null`. |
 | `userName` of a history record | The `name` of the user of the row, or `null`. |
 | `createdByUserName` of a test | The `name` of the user who created the test, or `null`. |
+| `dut` of a test (`GetSvtTestProcessingData`) | The serial number of the device, and its DUT type: the family type of an ASIC, the family type of the ASIC of a chip, the block type of a chip block. Both `null` when the device is not found. |
 | `loadedWaferLoadId` of a machine (`GetWpMachineOperatingData`) | The current load (§4.3), or `null`. |
 | `session` and `alignment` of a machine (`GetWpMachineOperatingData`) | The open session, and the newest alignment of the current load; each `null` when there is none. |
 
@@ -352,4 +366,5 @@ A decision on one of these points changes the model, and then it changes this pa
 | Several devices for one test | The link tables permit it. The agent writes one. |
 | The order of start and finish of a test | Not enforced. Who enforces it is not decided. |
 | The result status of a test | The five values are in use. The test teams did not confirm the vocabulary. |
+| The family of a test type | A free text: the name that the tool gives. Nothing checks it against the tools that the agents of the test setups have. |
 | The path to the result | Free text. What it points to is not defined. |

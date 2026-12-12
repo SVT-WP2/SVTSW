@@ -60,7 +60,7 @@ export class SvtDbAgentNextSvtTestSetupsHandlers implements SvtDbAgentNextMessag
         requireAllowedFilterKeys(filter, ['ids'])
         const pager = optionalPager(body['pager'], 'data.pager')
         const page = await this.setups.findPage({ ids: optionalIntegerList(filter['ids'], 'data.filter.ids') }, pager)
-        return { items: page.items.map(toWire), totalCount: page.totalCount }
+        return { items: page.items.map(toSvtTestSetupWire), totalCount: page.totalCount }
     }
 
     /** `data.create = { name, generalLocation, defaultConfig: { name, configBody, note? } }`, one transaction. */
@@ -82,7 +82,7 @@ export class SvtDbAgentNextSvtTestSetupsHandlers implements SvtDbAgentNextMessag
                 note: create.defaultConfig.note ?? null,
             },
         })
-        return { entity: toWire(created) }
+        return { entity: toSvtTestSetupWire(created) }
     }
 
     /** `data.id` + `data.update.defaultConfigId`: the config must exist and belong to the setup (Q20). */
@@ -103,7 +103,7 @@ export class SvtDbAgentNextSvtTestSetupsHandlers implements SvtDbAgentNextMessag
         }
 
         const updated = await this.setups.setDefaultConfig(id, config.id)
-        return { entity: toWire(updated) }
+        return { entity: toSvtTestSetupWire(updated) }
     }
 
     private async assertGeneralLocation(value: string): Promise<void> {
@@ -115,7 +115,8 @@ export class SvtDbAgentNextSvtTestSetupsHandlers implements SvtDbAgentNextMessag
 
 }
 
-function toWire({ setup, defaultConfigId }: SvtDbSvtTestSetupWithDefault): EpicSvtTestSetup {
+/** A test setup as the messages of the test setups answer it, and as `GetSvtTestProcessingData` does (`EpicSvtTestSetup`). */
+export function toSvtTestSetupWire({ setup, defaultConfigId }: SvtDbSvtTestSetupWithDefault): EpicSvtTestSetup {
     return {
         id: setup.id,
         name: setup.name,

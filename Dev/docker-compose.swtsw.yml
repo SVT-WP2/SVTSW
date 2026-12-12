@@ -117,6 +117,74 @@ services:
     networks:
       - svt-network--local
 
+  # TestProcessingAgent, the agent of a test setup (TestProcessingAgent/docs/runtime-and-deployment.md):
+  # one service per test setup, svt-test-processing-agent-<setup>, all of one image with the agent and the
+  # Dummy tool. Two Dummy setups of your database, by their ids in Dev/.env (SVT_TEST_SETUP_ID_DUMMY_1 and
+  # _2; the script TestProcessingAgent/scripts/seed-dummy.mjs makes the setups and prints the ids). Not
+  # started by a plain `up` (the profile test-processing): name them, or add `--profile test-processing`.
+  # Each has its own volume for the files of its tests (never share one between two setups), its own
+  # health port on this computer (on 127.0.0.1 only), and 90 s to stop: the agent aborts a running test
+  # and records it first.
+  svt-test-processing-agent-dummy-1:
+    container_name: svt.test-processing-agent-dummy-1
+    image: svt-test-processing-agent:local
+    build:
+      # The repository root: the image also compiles Shared/ and installs the tool kit and the Dummy tool
+      # (see TestProcessingAgent/Dockerfile).
+      context: ..
+      dockerfile: TestProcessingAgent/Dockerfile
+      args:
+        APP_VERSION: local
+    profiles:
+      - test-processing
+    restart: unless-stopped
+    # The stop: the abort of a running test (up to 15 s for the Dummy tool), the stop of a tool that does
+    # not end (up to 40 s), and one try of the finish (5 s).
+    stop_grace_period: 90s
+    volumes:
+      # The files of the tests of this setup and current.json (pathToResult is a path inside the container).
+      - test-results-dummy-1:/var/lib/svt-test-results
+    ports:
+      # GET /health of this agent: http://127.0.0.1:7701/health (this computer only, not its network)
+      - "127.0.0.1:7701:7696"
+    environment:
+      # Empty without the variable: the agent then ends its start with a message that names it.
+      - "SVT_TEST_PROCESSING_AGENT_SETUP_ID=${SVT_TEST_SETUP_ID_DUMMY_1:-}"
+      - "SVT_TEST_PROCESSING_AGENT_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
+      - 'SVT_TEST_PROCESSING_AGENT_TOOLS={"Dummy": ["dummytool"]}'
+      - "SVT_TEST_PROCESSING_AGENT_RESULTS_DIR=/var/lib/svt-test-results"
+      - "SVT_TEST_PROCESSING_AGENT_LOGGER_TERM_VERBOSITY=${TEST_PROCESSING_AGENT_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
+    networks:
+      - svt-network--local
+
+  svt-test-processing-agent-dummy-2:
+    container_name: svt.test-processing-agent-dummy-2
+    image: svt-test-processing-agent:local
+    build:
+      context: ..
+      dockerfile: TestProcessingAgent/Dockerfile
+      args:
+        APP_VERSION: local
+    profiles:
+      - test-processing
+    restart: unless-stopped
+    stop_grace_period: 90s
+    volumes:
+      - test-results-dummy-2:/var/lib/svt-test-results
+    ports:
+      # GET /health of this agent: http://127.0.0.1:7702/health (this computer only, not its network)
+      - "127.0.0.1:7702:7696"
+    environment:
+      - "SVT_TEST_PROCESSING_AGENT_SETUP_ID=${SVT_TEST_SETUP_ID_DUMMY_2:-}"
+      - "SVT_TEST_PROCESSING_AGENT_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
+      - 'SVT_TEST_PROCESSING_AGENT_TOOLS={"Dummy": ["dummytool"]}'
+      - "SVT_TEST_PROCESSING_AGENT_RESULTS_DIR=/var/lib/svt-test-results"
+      - "SVT_TEST_PROCESSING_AGENT_LOGGER_TERM_VERBOSITY=${TEST_PROCESSING_AGENT_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
+    networks:
+      - svt-network--local
+
   svt-ui:
     container_name: svt.ui
     build:
@@ -140,6 +208,13 @@ volumes:
   # never drive one machine.
   wptool-lock:
     name: svt-wptool-lock--local
+  # The results folders of the two agents of a test setup (/var/lib/svt-test-results), one per setup: the
+  # files of the tests and current.json, by which a restarted agent finds the test it left. They outlive
+  # the containers; `docker volume rm` deletes the files of the tests.
+  test-results-dummy-1:
+    name: svt-test-results-dummy-1--local
+  test-results-dummy-2:
+    name: svt-test-results-dummy-2--local
 
 networks:
   svt-network--local:

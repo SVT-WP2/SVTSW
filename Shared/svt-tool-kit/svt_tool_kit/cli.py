@@ -3,7 +3,7 @@
     <command> describe
     <command> shell  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
     <command> run    FILE [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
-    <command> serve  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+    <command> serve  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file] [--abort-at-end-of-input]
     <command> call   [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file] <Command> [key=value ...]
     <command> --version
 
@@ -58,7 +58,12 @@ def build_parser(tool: Tool) -> argparse.ArgumentParser:
     modes.add_parser("shell", parents=[common], help="read a command line, print the reply, repeat")
     run = modes.add_parser("run", parents=[common], help="run the steps of a script file and stop at the first error")
     run.add_argument("file", metavar="FILE", help="the script file (YAML or JSON): a list of steps")
-    modes.add_parser("serve", parents=[common], help="the JSON mode: one JSON line in, one JSON line out")
+    serve_mode = modes.add_parser("serve", parents=[common], help="the JSON mode: one JSON line in, one JSON line out")
+    serve_mode.add_argument(
+        "--abort-at-end-of-input", action="store_true",
+        help="when the input ends (the host closed it or died), ask the running command to stop if it is "
+        "interruptible, and run no request that still waits; for a host, not for a file piped in",
+    )
     call_mode = modes.add_parser("call", parents=[common], help="run one command, print its reply as one JSON line, end")
     call_mode.add_argument("command", metavar="Command", help="the command; every word after it is a parameter")
     call_mode.add_argument("words", metavar="key=value", nargs=argparse.REMAINDER, help="the parameters, or one JSON object")
@@ -133,5 +138,5 @@ def _run_mode(tool: Tool, args: argparse.Namespace, config: ToolConfig) -> int:
     protocol = sys.stdout.buffer
     with contextlib.redirect_stdout(sys.stderr):
         if args.mode == "serve":
-            return serve(tool, config, sys.stdin.buffer, protocol)
+            return serve(tool, config, sys.stdin.buffer, protocol, abort_at_end_of_input=args.abort_at_end_of_input)
         return call(tool, config, args.command, args.words, protocol)

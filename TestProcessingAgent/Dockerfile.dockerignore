@@ -1,0 +1,35 @@
+# Ignore file of TestProcessingAgent/Dockerfile (BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile).
+# The build context is the repository root: send TestProcessingAgent/ and Shared/svt-ts-types/, and of the two Python
+# packages only what `pip install` reads (pyproject.toml, README.md, the package folder), and of all of them only what
+# the build of the agent and the install of the tools read.
+*
+!TestProcessingAgent
+!Shared/svt-ts-types
+# The tool kit and the Dummy tool: an allow-list, so that what a developer keeps in these folders (a venv, a log of the
+# tool, the output folders of its runs in out/) never reaches the context, nor a layer of the image. pyproject.toml
+# names README.md: the install fails without it.
+!Shared/svt-tool-kit/pyproject.toml
+!Shared/svt-tool-kit/README.md
+!Shared/svt-tool-kit/svt_tool_kit
+!TestTools/Dummy/pyproject.toml
+!TestTools/Dummy/README.md
+!TestTools/Dummy/dummytool
+
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/*.egg-info
+**/.env*
+**/*.log
+
+TestProcessingAgent/dist
+TestProcessingAgent/coverage
+TestProcessingAgent/docs
+# The scripts for a person without the UI (seed-dummy.mjs, run-test.mjs) run on a computer of a person, not in the image.
+TestProcessingAgent/scripts
+TestProcessingAgent/test
+TestProcessingAgent/test-e2e
+TestProcessingAgent/**/*.spec.ts
+TestProcessingAgent/**/*.md
+Shared/svt-ts-types/**/*.md

@@ -13,6 +13,7 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #466 T1 | done: commit 426f032 on `465-dummy-test-tool` | `466-tool-kit-frame` | `Shared/svt-tool-kit/` 0.1.0: the frame of a tool (tool contract 0.1), the test helpers, the CI workflow, these pages |
 | #467 T2 | done: commit c1a9fe9 on `465-dummy-test-tool` | `467-tool-kit-test-profile` | The abort (control line, `interruptible`, `AbortFlag`), the test profile `test/0.1` (`TestTool`, `RunTest`, `result.json`), tool contract draft 0.2 |
 | #468 T3 | done, in review | `468-dummy-test-tool` | `TestTools/Dummy/` 0.1.0: the tool `dummytool` of the family Dummy (`VoltageSweep`, `SelfCheck`, the switches), `TestTools/README.md`, the CI workflow `test-tools-dummy.yml` |
+| #481 A0 of #469 | done, in review | `481-kit-abort-option` | `serve --abort-at-end-of-input`: the end of the input aborts the running command, and the requests that wait are not run. Tool contract draft 0.2 names it |
 
 ## #466: what was built
 
@@ -124,6 +125,54 @@ there:
 - The PowerShell lines of the READMEs (the venv, the checks), and the note that PowerShell before 7.3 loses the `"`
   inside a word of `call`.
 
+## #481: what was built
+
+The first ticket of [#469](https://github.com/SVT-WP2/SVTSW/issues/469) (the agent of a setup), decision D14: a test
+does not outlive its agent. The agent starts every tool with the new option (#475).
+
+- `svt_tool_kit/cli.py`: the option `--abort-at-end-of-input` of the parser of `serve` only, passed to `serve()`. The
+  other modes do not know it: argparse ends them with exit code 2 (`call <Command> --abort-at-end-of-input` too: there
+  it is a word of the command, `Expected key=value`).
+- `svt_tool_kit/abort.py`: `AbortGate.abort_all()` and `AbortGate.all_aborted`. `abort_all()` asks the running
+  request to stop, as a control line without an id, and marks the gate, under its lock: from then on `start()` sets
+  the flag of every interruptible request at its start. Once; a second call changes nothing. With nothing running it
+  logs at DEBUG only. Its log lines start with `The end of the input:`.
+- `svt_tool_kit/modes/serve.py`: `serve(..., abort_at_end_of_input=False)`. The reader thread (`read_lines(...,
+  abort_at_end=True)`) calls `gate.abort_all()` after the last line and before the end marker. The main thread runs no
+  line that it takes from the box once the gate is told: one WARNING each (`The end of the input: request 8
+  (RunTest) waited; it is not run, and gets no reply`), no reply. The docstrings of the module and of `serve()` say
+  why both parts are needed. Without the option nothing changed: the same code path, and no test of before changed.
+- `tests/test_serve_abort_at_end.py`, 30 tests (29, and one after the review): the gate (before a start, during a run, a command that is not
+  interruptible, after a control line, twice, a kept id, two threads in 200 rounds); the reader thread (the order: the
+  lines, the gate, the end marker, also after a fault with the last line); `serve()` in this process for the two orders of the two threads; the example test
+  tool as a child process, with and without the option (an interruptible command, `RunTest`, the requests that wait, a
+  command that is not interruptible, nothing running at `INFO` and `DEBUG`, a signal, the host that has gone); the other
+  modes refuse the option; the help of `serve` names it.
+- `TestTools/Dummy/tests/test_serve.py`: `test_with_abort_at_end_of_input_the_end_of_the_input_cancels_the_sweep`.
+- Docs: `Documentation/Tools/tool-contract.md` (what 0.2 adds, the table of the ways to run a tool, rule 7, rule 8 with
+  the table of the option, "How a host aborts a test"), `Shared/svt-tool-kit/README.md` (the modes, "Abort a long
+  command", the abort points of a test), `TestTools/Dummy/README.md` (a row of "The outcome, for a host"; the command
+  under a host has the option), the docstrings at the top of `modes/serve.py`, `abort.py` and `cli.py`.
+- Nothing changed under `WPTool/`, `WPAgent/`, `WPAgentNext/`, `TestAgent/`, `ITS3TestAgent/`, `UI/`, `DbAgentNext/`.
+
+How it was checked: **on Linux only.** The checks of the start page for the kit and for the Dummy tool (flake8, pytest,
+the two `describe` of the kit, `dummytool describe`, `dummytool run examples/run-voltage-sweep.yaml` in a new working
+directory), with Python 3.12: in a venv on this computer (Ubuntu), and as a normal user in the two containers
+`python:3.12-slim` (Debian 13) and Red Hat UBI 9 (RHEL 9.9) with its system Python 3.12 in a venv. In each: the kit 764
+passed, 1 skipped (`tests/test_signals.py::test_on_windows_the_signal_ends_the_tool_after_the_command`, Windows only),
+that is 735 of before and the 29 new ones; the Dummy tool 117 passed (116 of before and the new one), none skipped.
+After the review, in the venv: the kit 765 passed (30 new), 1 skipped; the Dummy tool 117 passed. By
+hand: `dummytool serve --no-log-file --abort-at-end-of-input`, a sweep of the example files, the input closed after
+1 s: the reply `VoltageSweep CANCELLED: after step 5 of 19`, `instruments.log` ends with `OUTPUT OFF`, `result.json`
+says `CANCELLED`, exit code 0.
+
+**Windows did not run**: there is no Windows computer here. CI of the feature pull request is the first run there.
+What a Windows run must look at: every test of `tests/test_serve_abort_at_end.py` (above all the child processes:
+`close_input()` gives the reader thread the end of the input when `ReadFile` reports a broken pipe; the host that has
+gone, where a write to a pipe whose reading end is closed fails with `OSError` (EINVAL) and not `BrokenPipeError`, and
+must still give exit code 1; the signal with the option, `CTRL_BREAK_EVENT`, exit code 149), and the new test of
+`TestTools/Dummy/tests/test_serve.py`.
+
 ## Changes to the tickets
 
 What a ticket did differently from its text, and why. Later tickets build on what was done, not on the text.
@@ -198,6 +247,17 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   without internet access (a folder of wheel files; tried in a container without a network).
 - The local checks now run in two containers: `python:3.12-slim` (Debian) and Red Hat UBI 9 with its system Python
   3.12 in a venv, as on the RHEL 9 server.
+
+### #466, a fault found and fixed in #481
+
+- **The test helper `pid_alive` (`tests/conftest.py`) could fail a test by chance.** On Linux it reads
+  `/proc/<pid>/stat` and caught only `FileNotFoundError`. When the process ends between the `open` and the `read`, the
+  read raises `ProcessLookupError` (ESRCH), and a test of `tests/test_harness.py` (the only user of the helper) failed
+  with it. It happened once in five runs of the whole suite during #481, before any change of #481. Now it catches
+  both: the process has ended. Test: `tests/test_harness.py::test_pid_alive_of_a_process_that_ends_while_its_file_is_read`
+  (the `open` of the helper replaced by one whose `read` raises; it fails with the helper of before). A commit of its
+  own; with it the kit has 766 tests that pass, 1 skipped on Linux (the new test is skipped on Windows, where the
+  helper asks the process handle).
 
 ### #467
 
@@ -428,6 +488,71 @@ What a ticket did differently from its text, and why. Later tickets build on wha
 - Checked as before (the venv and the two containers): the kit 729 passed, 1 skipped (the same Windows-only test); the
   Dummy tool 114 passed, none skipped. Windows did not run.
 
+### #481
+
+- **The process.** As for the tickets of #465: no pull request, nothing pushed; the notes are here; "CI is green" was
+  the local checks on Linux. The branch is cut from `469-test-processing-agent`.
+- **The interruptible command of "the example tool"** is `_Count` of the example test tool
+  (`tests/example_test_tool.py`): the example tool has no interruptible command, and one more command there would
+  change the tests of its `describe`, which must stay as they are.
+- **"The host has gone" does not run through `ServeSession`**: its thread that reads the output of the tool holds that
+  pipe inside `readline()`, so a test cannot close it. The test starts the tool with `subprocess.Popen`, reads its
+  output itself (no reader thread), and closes the output first, then the input, as `tests/test_serve.py` does for a
+  plain command since #466: so the reply can never reach the pipe before it is closed, and the exit code is always 1.
+  The harness did not change.
+- **The new tests are in a new file**, `tests/test_serve_abort_at_end.py` (the gate, the reader thread, `serve()`, the
+  child processes, the other modes). No test file of before changed, so "every test of before passes unchanged" can be
+  read from the diff.
+- **More tests than the ticket lists**: the two orders of the two threads in this process (`serve()` with a gate that
+  is told right after the check of the main thread, and with a gate that was told before), the order of the reader
+  thread, a read error of the input (it counts as the end, and the gate is told), `abort_all` after a control line and
+  with a kept id, two threads in 200 rounds, a signal with the option, and, without the option, an interruptible
+  command, the requests behind a test, and the host that has gone during a test (each as before). Each part of the
+  design was broken once on purpose, and tests failed: without the check of the main thread 4, without the flag at the
+  start 5, with the end marker put before the gate is told the test of the order, when `abort_all` does not ask the
+  running command 6, and when `cli.py` does not pass the option to `serve()` the 6 tests of the child processes with
+  the option.
+- **The lines that waited, the details.** A blank line is skipped as before (no log line). A line that is not a
+  request gets no 400 reply: `The end of the input: a line that waited is dropped without its reply (<reason>)`. A
+  request without an id: `a request without an id (<Command>)`. A `Shutdown` that waited is not run either; the
+  Shutdown path runs at the end anyway.
+- **A request that the main thread took just before the end** (it checked the gate before the reader thread told it)
+  still starts, with its flag set: an interruptible command stops at its first abort point (a `RunTest` makes its
+  folder, runs its checks and stops with `CANCELLED`; its reply is written if the output is open); a command that is
+  not interruptible runs to its end, as the running one does. The ticket allows this ("every command that starts after
+  it gets its flag set at its start").
+- **Also when nothing ran**, a request still in the box at the end of the input is not run: with
+  `printf '<request>\n' | dummytool serve --abort-at-end-of-input` the request may run or not, by the order of the
+  threads. The contract and the READMEs say: a host keeps the input open until it has its replies, and a person who
+  pipes a file into `serve` does not use the option.
+- **The log levels.** The gate logs at INFO when the end of the input finds a request (`The end of the input: RunTest
+  is asked to stop`, `... _Wait is not interruptible; it runs to its end`, `... was asked to stop already`), and at
+  DEBUG when it finds nothing (`The end of the input: no request runs`). A line that waited is a WARNING of
+  `svt_tool_kit.modes`. The line `The end of the input: the tool ends` (INFO) is as before.
+- **The Dummy README**: besides the row of "The outcome, for a host", the commands under a host now carry the option,
+  since the contract says that a host starts its tools with it.
+
+### #481, after the review
+
+- **The contract, rules 2 and 5**: every request gets one reply, and a line that cannot be read gets a 400, except a
+  line that still waits when the input ends under `serve --abort-at-end-of-input` (rule 8). Rule 3 only says that the
+  host waits for the reply, and did not change. The kit's README makes no such claim.
+- **The decision record** [2026-12-test-tools-poc](../../decisions/2026-12-test-tools-poc.md): D8 still says that a
+  test survives the end of its host. The decision is not rewritten; a note under the table says that #469 D14 and
+  #481 changed it for a host, and that without the option D8 holds.
+- **The reader thread**: each step at the end of the input has its own `try`/`finally`: the last line, then
+  `abort_all()`, then the end marker. A fault with the last line no longer skips `abort_all()`. Test:
+  `test_a_fault_with_the_last_line_still_tells_the_gate_and_puts_the_end_marker` (it fails with the code before).
+- **Words**: the docstrings of `AbortGate.all_aborted`, `AbortGate.start`, `AbortGate.abort_all` and `serve()` say
+  that only an interruptible request is asked to stop; the docstring of `engine.py` names `abort_all()` among the calls
+  of the reader thread.
+- **Tests**: the test of a command that is not interruptible waits 3 s (was 1 s), and checks at least 1 s after the
+  end of the input (was 0.5 s), so that a slow computer still sees the end of the input during the command. The test
+  of the host that has gone starts the tool in a process group of its own, as `ServeSession` does, and ends it with the
+  kill of the harness (`harness._kill_tree`: on Windows `taskkill /T`, which also reaches the tool behind the launcher
+  of a venv). The older test `tests/test_serve.py::test_a_host_that_dies_during_a_command_...` of #466 kills only the
+  direct child too; it is a test of before and stays as it is.
+
 ## The tests of the WP tool that were not ported, and why
 
 The ticket asks to go through each file case by case. Every case not named here was ported (with the commands of the
@@ -531,7 +656,10 @@ From #467 (the contract page, "Test tools: the profile test/0.1", is the authori
   `abortGraceSeconds` of the test type for the reply (`CANCELLED`); if it does not come, kill the tool and record
   `ERROR`. The control line gets no reply.
 - No reply at all (the tool ended or was killed): record `ERROR`; `result.json` in `outputDir` may say what the tool
-  knew. Closing the input of the tool does not stop a test: the tool ends after it.
+  knew. Closing the input of the tool does not stop a test: the tool ends after it. **Since #481: unless the tool runs
+  `serve --abort-at-end-of-input`**, and the agent starts every tool with it (#469, D14): then closing the input, or
+  the death of the agent, stops the running test through its clean-up (`result.json` `CANCELLED`), and the requests
+  that wait are not run. See "For #475" below.
 - `outputDir` must be new or empty for each run (409 otherwise), on the computer of the tool.
 - Each request id once while the tool runs: an abort kept for an id of a request that ended would stop a later request
   with the same id.
@@ -575,6 +703,28 @@ From #468 (the Dummy tool):
 - **`outputDir`**: absolute, and new for each test (for example a folder per test run). A relative one is relative to
   the working directory of the tool, which is `/` under systemd.
 - In the child process the progress events come at most one per 0.5 s: the first at once, the last before the reply.
+
+### For #475 (the agent runs the tool), from #481
+
+- The command line: `<tool> serve --no-log-file --abort-at-end-of-input` (for the Dummy tool `python -m dummytool serve
+  --no-log-file --abort-at-end-of-input` with the Python of its venv). The option comes after `serve`: before it, or
+  with another mode, the tool ends with exit code 2 (`unrecognized arguments`). The WP tool (contract 0.1) does not
+  know it: WPAgentNext must not pass it.
+- With the option, closing the input of the tool during a `RunTest` gives the reply `Success` with `resultStatus`
+  `CANCELLED` (`<Type> CANCELLED: after step <s> of <n>`), then the tool ends with exit code 0. To abort a test and
+  keep the tool, the agent writes the control line (D15); it closes the input only when it wants the tool to end. A
+  request still in the pipe when the input closes is never run and never answered (one WARNING in the log of the
+  tool), also when no test runs.
+- When the agent dies, both pipes close: the tool stops the test, runs the clean-up, writes `result.json`
+  (`CANCELLED`), cannot write the reply, and ends with exit code 1. The agent that starts again finds the test in its
+  results folder (D14) and reads `result.json` there.
+- A command that is not interruptible is not stopped by the end of the input: it runs to its end. `RunTest` is
+  interruptible.
+- The end of the input acts within one wait of the test (`ctx.sleep`) or one step; a hang (`hangAtStep`) does not stop:
+  the agent still needs its kill after `abortGraceSeconds`, as for an abort.
+- The log lines of the tool to look for: `The end of the input: RunTest is asked to stop` (INFO, `svt_tool_kit.abort`),
+  `The end of the input: request <id> (<Command>) waited; it is not run, and gets no reply` (WARNING,
+  `svt_tool_kit.modes`), `The output of the tool cannot be written (...): the host has gone; the tool ends` (WARNING).
 
 ### For CI
 

@@ -1,0 +1,340 @@
+name: Test Processing Agent
+
+# Automatic CI/build/deploy for svt-test-processing-agent, the NestJS agent of
+# one test setup (TestProcessingAgent/, a standalone app with its own
+# package.json and lockfile), modelled on wp-agent-next.yml. Manual ops
+# (one-off build, deploy to dev) live in test-processing-agent-manual.yml,
+# releases in test-processing-agent-release.yml.
+#
+# The app also compiles the contract types of Shared/svt-ts-types (path
+# aliases of TestProcessingAgent/tsconfig.json), and the image holds the test
+# tools that it runs (the Dummy tool of TestTools/Dummy, made with
+# Shared/svt-tool-kit), so the path filter covers them all: a change of a tool
+# builds a new image of the agent. The image builds with the repository root as
+# context (TestProcessingAgent/Dockerfile).
+#
+# One image, one compose service per test setup
+# (svt-test-processing-agent-<setup>). A deploy deploys every
+# svt-test-processing-agent-* service that compose starts on the server: the
+# services of the environment's compose file (Environment/<Env>/docker-compose-
+# svtsw-<env>.yml) that are not commented out and whose profile
+# (test-processing) COMPOSE_PROFILES of the server's .env switches on. A service
+# of a test setup needs the id of its setup in that .env, so it stays off until
+# an admin sets both (Environment/README.md, "TestProcessingAgent"), and a
+# deploy never starts a service without its setup. Dev has the Dummy setup,
+# svt-test-processing-agent-dummy; prod has none (its deploy is in
+# test-processing-agent-manual.yml, off).
+#
+# Release commits (svt-test-processing-agent@<version>, pushed to master by
+# TestProcessingAgent :: Release) are a no-op here: every master-push job skips
+# them, because the release image is built straight from the
+# svt-test-processing-agent-* tag (docker-registry-create--release), not from
+# the commit.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'TestProcessingAgent/**'
+      - 'Shared/svt-ts-types/**'
+      - 'Shared/svt-tool-kit/**'
+      - 'TestTools/**'
+      - '.github/workflows/test-processing-agent.yml'
+    tags:
+      - 'svt-test-processing-agent-*'
+  pull_request:
+    paths:
+      - 'TestProcessingAgent/**'
+      - 'Shared/svt-ts-types/**'
+      - 'Shared/svt-tool-kit/**'
+      - 'TestTools/**'
+      - '.github/workflows/test-processing-agent.yml'
+
+concurrency:
+  group: test-processing-agent-${{ github.ref }}
+  # Cancel old PR runs only. On master a new run waits, so it never stops a deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: svt-wp2/svt-test-processing-agent
+  # package.json `engines`: ^22.17.0 || >=24; '22' resolves to the latest 22.x.
+  NODE_VERSION: '22'
+
+defaults:
+  run:
+    working-directory: TestProcessingAgent
+
+jobs:
+  # Lint, type-check, unit-test and build the app natively (fast, npm-cached),
+  # then run the specs against a real broker: TestProcessingAgent/.env.test
+  # points at localhost:9185, which the service below provides (the broker of
+  # Dev/docker-compose.e2e.yml and of wp-agent-next.yml). The spec of the real
+  # tool (test-e2e/tool/) runs the program dummytool of the PATH: Python 3.12
+  # and the Dummy tool are installed for it; with CI set it fails when it
+  # cannot run the tool, instead of being skipped. Runs on PRs and on normal
+  # master pushes; skipped on release commits and on tags (the release image
+  # builds straight from the tag in docker-registry-create--release).
+  ci:
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master'
+          && !startsWith(github.event.head_commit.message, 'svt-test-processing-agent@'))
+    runs-on: ubuntu-latest
+    # A tool process that never ends must not hold a runner for 6 hours.
+    timeout-minutes: 30
+    services:
+      kafka:
+        image: confluentinc/cp-kafka:7.4.0
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9183
+          KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9185,CONTROLLER://0.0.0.0:9183
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9185
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_MESSAGE_MAX_BYTES: 52428800
+          KAFKA_REPLICA_FETCH_MAX_BYTES: 52428800
+          KAFKA_HEAP_OPTS: '-Xmx512m -Xms256m'
+          CLUSTER_ID: RTJFRTJFRTJFRTJFRTJFRQ
+        ports:
+          - 9185:9185
+        options: >-
+          --health-cmd "kafka-topics --bootstrap-server localhost:9185 --list"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: TestProcessingAgent/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the Dummy tool for the spec of the real tool (requirements.txt names its paths relative to TestTools/Dummy/)
+        working-directory: TestTools/Dummy
+        run: python -m pip install -r requirements.txt
+      - run: npm ci --prefer-offline
+      # The agent's own config; Shared/ is linted by ui.yml (npm run lint:shared).
+      - run: npm run lint
+      - run: npm run typecheck
+      # The unit specs of the app and of the scripts (scripts/**/*.spec.mjs).
+      - run: npm test
+      - run: npm run build
+      # The specs that need a broker (the Kafka layer, the run of a test with the
+      # fake tool and with the Dummy tool), against the broker of the service above.
+      - run: npm run e2e
+        env:
+          SVT_TEST_PROCESSING_AGENT_E2E_KAFKA: '1'
+
+  # Pull requests only: build the image the way master will, without pushing,
+  # and check it: the Dummy tool answers describe with its family and the
+  # profile test/0.1, and the user of the image can write its results folder.
+  # Shares the build cache with the push jobs.
+  docker-build:
+    if: github.event_name == 'pull_request'
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: TestProcessingAgent/Dockerfile
+          push: false
+          # Into the local image store, for the checks below.
+          load: true
+          tags: svt-test-processing-agent:ci
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+          cache-from: type=gha,scope=test-processing-agent
+          cache-to: type=gha,mode=max,scope=test-processing-agent
+      - name: The tools and the results folder in the image
+        run: |
+          set -euo pipefail
+          docker run --rm svt-test-processing-agent:ci dummytool describe > "${RUNNER_TEMP}/describe.json"
+          jq -e '.family == "Dummy" and (.profiles | index("test/0.1")) != null and (.testTypes | length > 0)' "${RUNNER_TEMP}/describe.json" > /dev/null
+          echo "dummytool describe: $(jq -c '[.testTypes[].name]' "${RUNNER_TEMP}/describe.json")"
+          docker run --rm svt-test-processing-agent:ci sh -c 'touch "${SVT_TEST_PROCESSING_AGENT_RESULTS_DIR}/probe" && id -un'
+
+  # Runtime image build + push for dev. Master push only; skipped on release
+  # commits (that image is built from the tag below).
+  docker-registry-create:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master'
+      && !startsWith(github.event.head_commit.message, 'svt-test-processing-agent@')
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.vars.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        run: echo "short_sha=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: TestProcessingAgent/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.short_sha }}
+          cache-from: type=gha,scope=test-processing-agent
+          cache-to: type=gha,mode=max,scope=test-processing-agent
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:dev
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
+
+  # Runtime image build + push for release. Tag pushes only. Builds straight
+  # from the tag (no CI gate, mirroring wp-agent-next.yml). Publishes
+  # :<version>, plus :latest only for stable (non-SNAPSHOT) releases.
+  docker-registry-create--release:
+    if: startsWith(github.ref, 'refs/tags/svt-test-processing-agent-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        # Strip the `svt-test-processing-agent-` prefix so the image tag matches
+        # the semver (svt-test-processing-agent-1.2.3 -> 1.2.3). Stable releases
+        # also publish :latest; SNAPSHOT releases do not.
+        run: |
+          TAG="${GITHUB_REF#refs/tags/svt-test-processing-agent-}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAG}"
+          if ! echo "$TAG" | grep -qi "SNAPSHOT"; then
+            TAGS="${TAGS}"$'\n'"${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+          fi
+          {
+            echo "tags<<EOF"
+            echo "$TAGS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: TestProcessingAgent/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha,scope=test-processing-agent
+          cache-to: type=gha,mode=max,scope=test-processing-agent
+          tags: ${{ steps.vars.outputs.tags }}
+
+  # Deploys pin the image version in /opt/docker/svtsw/dev/versions.env and
+  # recreate ONLY the service being deployed inside the svt-svtsw--dev compose
+  # project (see Environment/README.md), one service of the dev list after the
+  # other. A deploy stops the agent: a test that runs is aborted and recorded
+  # (TestProcessingAgent/docs/runtime-and-deployment.md).
+  deploy-dev:
+    # Same guard as docker-registry-create: don't deploy version-bump commits.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master'
+      && !startsWith(github.event.head_commit.message, 'svt-test-processing-agent@')
+    needs: docker-registry-create
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-test-processing-agent-* services to dev
+        # Override the workflow-level `defaults.run.working-directory: TestProcessingAgent`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          IMAGE_TAG: ${{ needs.docker-registry-create.outputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The services that are on: the svt-test-processing-agent-* services that compose starts with the
+          # server's .env (not commented out, and in a profile that COMPOSE_PROFILES of .env switches on). The
+          # template comes first, so that a version line that no deploy has added yet does not stop the list.
+          ENV_DIR=/opt/docker/svtsw/dev
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--dev --env-file Environment/Dev/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Dev/docker-compose-svtsw-dev.yml config --services)"
+          SERVICES="$(printf '%s\n' "${ACTIVE}" | grep '^svt-test-processing-agent-' || true)"
+          if [ -z "${SERVICES}" ]; then
+            echo "No svt-test-processing-agent-* service is on in dev (docker-compose-svtsw-dev.yml, COMPOSE_PROFILES of its .env): nothing to deploy."
+            exit 0
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh dev "${service}" "${IMAGE_TAG}"
+          done
+
+  # Auto-deploy a release image to dev as soon as it's built. Runs on every
+  # svt-test-processing-agent-* tag (any release type), after
+  # docker-registry-create--release has pushed the image. Deploys the
+  # release-versioned image (svt-test-processing-agent:<version>) to every
+  # service of the dev list, replacing whatever the master-push deploy-dev last
+  # pinned.
+  deploy-dev--release:
+    if: startsWith(github.ref, 'refs/tags/svt-test-processing-agent-')
+    needs: docker-registry-create--release
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-test-processing-agent-* services to dev
+        # Override the workflow-level `defaults.run.working-directory: TestProcessingAgent`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF#refs/tags/svt-test-processing-agent-}"
+          # The services that are on: the svt-test-processing-agent-* services that compose starts with the
+          # server's .env (not commented out, and in a profile that COMPOSE_PROFILES of .env switches on). The
+          # template comes first, so that a version line that no deploy has added yet does not stop the list.
+          ENV_DIR=/opt/docker/svtsw/dev
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--dev --env-file Environment/Dev/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Dev/docker-compose-svtsw-dev.yml config --services)"
+          SERVICES="$(printf '%s\n' "${ACTIVE}" | grep '^svt-test-processing-agent-' || true)"
+          if [ -z "${SERVICES}" ]; then
+            echo "No svt-test-processing-agent-* service is on in dev (docker-compose-svtsw-dev.yml, COMPOSE_PROFILES of its .env): nothing to deploy."
+            exit 0
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh dev "${service}" "${VERSION}"
+          done

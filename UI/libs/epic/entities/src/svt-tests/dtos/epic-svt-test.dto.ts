@@ -59,6 +59,15 @@ export class EpicSvtTestDto implements EpicSvtTest {
     })
     testResultStatus: EpicSvtTestResultStatus | null
 
+    @IsOptional()
+    @IsString()
+    @ApiProperty({
+        type: 'string',
+        nullable: true,
+        description: 'One line that says how the test ended; null until the finish is recorded, and for a finish without one',
+    })
+    resultMessage: string | null
+
     @IsEnum(EpicSvtTestStatus)
     @ApiProperty({ enum: EpicSvtTestStatus, description: 'Synthetic status, derived on the BE from testResultStatus' })
     status: EpicSvtTestStatus

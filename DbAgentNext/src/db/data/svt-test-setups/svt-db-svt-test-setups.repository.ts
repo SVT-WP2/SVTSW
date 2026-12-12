@@ -32,6 +32,19 @@ export type SvtDbSvtTestSetupCreateInput = {
     defaultConfig: SvtDbSvtTestConfigInput
 }
 
+/**
+ * The setup with the id of its default configuration, read with `em` (for example inside the transaction of another
+ * read); `null` when the setup does not exist. The same data as an item of {@link SvtDbSvtTestSetupsRepository.findPage}.
+ */
+export async function findSvtTestSetupWithDefault(em: EntityManager, id: number): Promise<SvtDbSvtTestSetupWithDefault | null> {
+    const setup = await em.findOne(SvtDbSvtTestSetupEntity, { id })
+    if (!setup) {
+        return null
+    }
+    const defaults = await defaultConfigIds(em, [id])
+    return { setup, defaultConfigId: defaults.get(id) ?? null }
+}
+
 /** Test setups and their default configuration; every write is one transaction. */
 @Injectable()
 export class SvtDbSvtTestSetupsRepository {
@@ -46,7 +59,7 @@ export class SvtDbSvtTestSetupsRepository {
             limit: pager?.limit,
             offset: pager?.offset,
         })
-        const defaults = await this.defaultConfigIds(setups.map((setup) => setup.id))
+        const defaults = await defaultConfigIds(this.em, setups.map((setup) => setup.id))
         const items = setups.map((setup) => ({ setup, defaultConfigId: defaults.get(setup.id) ?? null }))
         return { items, totalCount }
     }
@@ -97,12 +110,13 @@ export class SvtDbSvtTestSetupsRepository {
         })
     }
 
-    private async defaultConfigIds(setupIds: number[]): Promise<Map<number, number | null>> {
-        if (setupIds.length === 0) {
-            return new Map()
-        }
-        const rows = await this.em.find(SvtDbSvtTestSetupDefaultConfigEntity, { setup: { $in: setupIds } })
-        return new Map(rows.map((row) => [row.setup.id, row.defaultConfig?.id ?? null]))
-    }
+}
 
+/** The id of the default configuration of each setup that has a default-configuration row. */
+async function defaultConfigIds(em: EntityManager, setupIds: number[]): Promise<Map<number, number | null>> {
+    if (setupIds.length === 0) {
+        return new Map()
+    }
+    const rows = await em.find(SvtDbSvtTestSetupDefaultConfigEntity, { setup: { $in: setupIds } })
+    return new Map(rows.map((row) => [row.setup.id, row.defaultConfig?.id ?? null]))
 }

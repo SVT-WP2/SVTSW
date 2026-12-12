@@ -12,10 +12,18 @@
    A control line (`{"control": "abort", "id": "7"}`, contract rule 8) is not a request: the reader thread gives it
    to the `AbortGate` of the engine at once, also while a request runs, and it gets no reply.
 4. Shutdown: its reply, then exit code 0. The end of the input: the Shutdown path without a reply, exit code 0.
-   The end of the input does not abort: the running command, interruptible or not, runs to its end and replies first.
+   The end of the input does not abort: the running command, interruptible or not, runs to its end and replies
+   first, and the requests that wait behind it run in their order.
    Ctrl+C: the Shutdown path without a reply, exit code 130. A signal: the same, exit code 128 + its number. No
    `status` event after the reply of Shutdown. A line that cannot be written (the host died during a command, the
    pipe is broken): the Shutdown path, one log line, exit code 1.
+5. With `--abort-at-end-of-input` (a host starts its tools with it, so that a tool whose host died stops its test),
+   the end of the input aborts: the running command is asked to stop, as by a control line without an id, when it is
+   `interruptible` (a test stops at its next abort point, its clean-up runs, `result.json` and the reply say
+   `CANCELLED`); a command that is not interruptible runs to its end. Its one reply is written, and the requests that
+   still wait in the box are not run: one log line each, no reply (nobody reads it). Then the end as in 4: exit code
+   0, or 1 when the reply cannot be written because the host died. Ctrl+C and the signals do not change. See
+   `serve()` for how this holds against every order of the two threads.
 
 The standard output carries only these lines (contract rule 4): the caller points `sys.stdout` to the error output.
 """
@@ -104,14 +112,36 @@ class ServeWriter(ProtocolWriter):
         raise OutputClosed(self.broken)
 
 
-def serve(tool: Tool, config: ToolConfig, stdin: BinaryIO, stdout: BinaryIO) -> int:
-    """Serve requests from the binary stream `stdin`, write the protocol lines on `stdout`. Returns the exit code."""
+def serve(
+    tool: Tool, config: ToolConfig, stdin: BinaryIO, stdout: BinaryIO, *, abort_at_end_of_input: bool = False
+) -> int:
+    """Serve requests from the binary stream `stdin`, write the protocol lines on `stdout`. Returns the exit code.
+
+    `abort_at_end_of_input` (`--abort-at-end-of-input`): the end of the input aborts the running request, and the
+    requests that wait are not run. The reader thread tells the gate (`gate.abort_all()`) after the last line, and
+    puts the end marker into the box after that. Then two parts make it hold against every order of the two threads,
+    and each is needed:
+
+    - The main thread runs no request that it takes from the box once the gate was told (`gate.all_aborted`). Without
+      this check, the gate alone would start every request that waits: a test would make its folder, start, stop at
+      its first abort point and write `result.json`, and a command that is not interruptible would run to its end.
+    - The gate asks every interruptible request that starts after `abort_all()` to stop at its start. Without this,
+      the check alone leaves a gap: the main thread takes a line and checks before the gate is told, the reader thread
+      tells the gate while nothing runs (so nothing is asked to stop), and then the request starts and runs to its
+      end, a test that nobody watches. The lock of the gate orders `abort_all()` and `start()`: whichever comes first,
+      an interruptible request is asked to stop. A command that is not interruptible runs to its end either way, as
+      the one that runs when the input ends.
+    """
     writer = ServeWriter(stdout)
     gate = AbortGate()
     engine = Engine(tool, settings=config.settings, mock=config.mock, events=JsonLineSink(writer.write), gate=gate)
     lines = LineBox()
     reader = threading.Thread(
-        target=read_lines, args=(chunk_reader(stdin), lines, gate), name=f"{tool.command_name}-stdin", daemon=True
+        target=read_lines,
+        args=(chunk_reader(stdin), lines, gate),
+        kwargs={"abort_at_end": abort_at_end_of_input},
+        name=f"{tool.command_name}-stdin",
+        daemon=True,
     )
     try:
         # The reader first: Thread.start() waits on a threading.Event, which has the same weakness as a queue (see
@@ -135,6 +165,11 @@ def serve(tool: Tool, config: ToolConfig, stdin: BinaryIO, stdout: BinaryIO) -> 
                 # would take a reply to it for the reply of its next request.
                 continue
             request, error = parse_request(raw)
+            if abort_at_end_of_input and gate.all_aborted:
+                # The input has ended, and this line waited in the box: it is not run, and gets no reply (nobody
+                # reads it). See the docstring: the gate covers a line that was taken just before this check.
+                _not_run(request, error)
+                continue
             if request is None:
                 # Contract rule 5: a line that the tool cannot read gets an Error 400 reply without an id.
                 writer.write_reply(Reply.failure(None, BAD_REQUEST, error))
@@ -163,6 +198,15 @@ def serve(tool: Tool, config: ToolConfig, stdin: BinaryIO, stdout: BinaryIO) -> 
             raise first
 
 
+def _not_run(request: Request | None, error: str | None) -> None:
+    """The one log line of a line that waited in the box when the input ended (`--abort-at-end-of-input`)."""
+    if request is None:
+        log.warning("The end of the input: a line that waited is dropped without its reply (%s)", error)
+        return
+    what = "a request without an id" if request.id is None else f"request {request.id}"
+    log.warning("The end of the input: %s (%s) waited; it is not run, and gets no reply", what, request.command)
+
+
 def chunk_reader(stream: BinaryIO) -> Callable[[], bytes]:
     """A function that reads the next bytes that are there (b"" at the end).
 
@@ -175,11 +219,15 @@ def chunk_reader(stream: BinaryIO) -> Callable[[], bytes]:
     return lambda: stream.read1(65536)
 
 
-def read_lines(read_chunk: Callable[[], bytes], lines: LineBox, gate: AbortGate | None = None) -> None:
+def read_lines(
+    read_chunk: Callable[[], bytes], lines: LineBox, gate: AbortGate | None = None, *, abort_at_end: bool = False
+) -> None:
     """The reader thread: each line (without its `\\n`) in the box, then the end marker.
 
     A UTF-8 BOM at the start of the input is dropped (a host on Windows may write one). With a `gate`, a control line
-    goes to the gate at once and not into the box (`control_line`): the main thread may be running a command.
+    goes to the gate at once and not into the box (`control_line`): the main thread may be running a command. With
+    `abort_at_end` (`--abort-at-end-of-input`), the end of the input goes to the gate (`abort_all`) after the last
+    line, and before the end marker (see `serve`).
     """
     pending = b""
     start = True
@@ -204,9 +252,18 @@ def read_lines(read_chunk: Callable[[], bytes], lines: LineBox, gate: AbortGate 
     except Exception:
         log.exception("Cannot read the standard input: it counts as its end")
     finally:
-        if pending:
-            _deliver(pending, lines, gate)
-        lines.put(_EOF)
+        # Each step in its own try, so that a fault of one does not skip the next: the last line, then the gate, then
+        # the end marker. First the gate, then the end marker: a line that the main thread takes from the box after
+        # the marker is there must find the gate told (see serve).
+        try:
+            if pending:
+                _deliver(pending, lines, gate)
+        finally:
+            try:
+                if abort_at_end and gate is not None:
+                    gate.abort_all()
+            finally:
+                lines.put(_EOF)
 
 
 def _deliver(raw: bytes, lines: LineBox, gate: AbortGate | None) -> None:

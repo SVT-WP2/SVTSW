@@ -15,21 +15,29 @@ export class EpicDbAgentSvtTestTypesService {
             id: 1,
             name: 'Test type #1',
             dutTypes: [getEnumsCollection().dutType[0]],
+            family: null,
+            familyTestType: null,
         },
         {
             id: 2,
             name: 'Test type #2',
             dutTypes: [getEnumsCollection().dutType[0], getEnumsCollection().dutType[1]],
+            family: null,
+            familyTestType: null,
         },
         {
             id: 3,
             name: 'Test type #3',
             dutTypes: [getEnumsCollection().dutType[0], getEnumsCollection().dutType[1]],
+            family: null,
+            familyTestType: null,
         },
         {
             id: 4,
             name: 'Test type #4',
             dutTypes: [getEnumsCollection().dutType[1]],
+            family: null,
+            familyTestType: null,
         },
     ]
 
@@ -68,6 +76,8 @@ export class EpicDbAgentSvtTestTypesService {
                         id: typeId,
                         name: createRequest.name,
                         dutTypes: createRequest.dutTypes,
+                        family: createRequest.family ?? null,
+                        familyTestType: createRequest.familyTestType ?? null,
                     }
 
                     this.data.push(newSvtTestType)

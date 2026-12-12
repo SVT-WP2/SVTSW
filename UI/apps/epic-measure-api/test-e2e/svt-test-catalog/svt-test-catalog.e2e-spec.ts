@@ -19,14 +19,17 @@ import {
 } from '../utils'
 
 
+/** A test type that names no tool: the BFF neither sets nor shows the family yet. */
+const NO_TOOL = { family: null, familyTestType: null }
+
 /** DUT types come back in the enum's order (MOSAIX, BABYMOSAIX, …, AncMPW2_SLDO), not the request's. */
-const TYPE_1: EpicSvtTestType = { id: 1, name: 'Impedance Test', dutTypes: ['MOSAIX', 'BABYMOSAIX'] }
+const TYPE_1: EpicSvtTestType = { id: 1, name: 'Impedance Test', dutTypes: ['MOSAIX', 'BABYMOSAIX'], ...NO_TOOL }
 const TYPE_2_CREATE: EpicSvtTestTypeCreateRequest = {
     name: 'SLDO_DACScan',
     dutTypes: ['AncMPW2_SLDO'],
     testTypeConfig: { name: 'DACSCAN__cap_1uF__m1__dac0', configBody: '{}', note: null },
 }
-const TYPE_2: EpicSvtTestType = { id: 2, name: 'SLDO_DACScan', dutTypes: ['AncMPW2_SLDO'] }
+const TYPE_2: EpicSvtTestType = { id: 2, name: 'SLDO_DACScan', dutTypes: ['AncMPW2_SLDO'], ...NO_TOOL }
 
 const SETUP_1: EpicSvtTestSetup = { id: 1, name: 'ts_mit', defaultConfigId: 1, generalLocation: 'CERN_186_R_E10' }
 
@@ -60,7 +63,7 @@ describe('SVT test catalog (e2e)', () => {
             const types = expectStatus(await setup.get<EpicSvtTestType[]>('/api/svt-test-types'), 200)
 
             expect(types).toEqual([TYPE_1, TYPE_2])
-            expect(Object.keys(types[0])).toEqual(['id', 'name', 'dutTypes'])
+            expect(Object.keys(types[0])).toEqual(['id', 'name', 'dutTypes', 'family', 'familyTestType'])
         })
 
         it('filters by ids and by dutTypes (a type matches with any of them); combined with AND', async () => {

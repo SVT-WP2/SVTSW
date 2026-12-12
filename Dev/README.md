@@ -16,7 +16,7 @@ all on a shared Docker network.
 | --- | --- | --- |
 | `docker-compose.kafka-local.yml` | Kafka broker + Kafka UI. **Creates the shared `svt-network--local` network** that everything else attaches to. | **Yes - start it first.** |
 | `docker-compose.postgres.yml` | A Postgres 17 database in a container. | Optional - only if you do **not** have Postgres installed natively. |
-| `docker-compose.swtsw.yml` | The application services (`svt-db-agent-next`, `svt-ui`, the WP agents, ...), built from each team's folder. Reads its DB connection from `.env`. | Yes |
+| `docker-compose.swtsw.yml` | The application services (`svt-db-agent-next`, `svt-ui`, the WP agents, the agents of the test setups, ...), built from each team's folder. Reads its DB connection from `.env`. | Yes |
 | `.env.example` | Template for the variables (DB host/password, ports). Copy to `.env`. | Yes (copy once) |
 | `docker-compose.e2e.yml` | The Kafka broker of the epic-measure-api e2e suite (localhost:9185, own compose project `svt-e2e`, no network of its own to share). See `UI/apps/epic-measure-api/test-e2e/README.md`. | Only for that suite |
 
@@ -121,6 +121,7 @@ Postgres on `localhost:5500`.
 | UI | `svt-ui:7575` | http://localhost:7575 |
 | DB agent (`svt-db-agent-next`) | `GET /health` on `svt-db-agent-next:7676` | - |
 | WP agents (`svt-wp-agent-next-*`) | `GET /health` on port 7686 of each | - |
+| Agents of the test setups (`svt-test-processing-agent-dummy-1`, `-2`) | `GET /health` on port 7696 of each | http://127.0.0.1:7701/health, http://127.0.0.1:7702/health (this computer only) |
 
 Containerised Postgres defaults: database `svt_sw_db`, user `postgres`, password
 `postgres` (all driven by `.env`).
@@ -365,13 +366,42 @@ shared environment changes: the records of dev and prod stay as the old agent ne
    `docker compose -f docker-compose.swtsw.yml stop svt-wp-agent-next-machine` (or Ctrl+C of `npm start`). Then the
    old WPAgent may run again.
 
+## The agents of the test setups
+
+The agent of a test setup ([`../TestProcessingAgent/`](../TestProcessingAgent/README.md)) runs the tests of one setup
+through the test tool of their family. The stack has two of them, for two Dummy setups of your database (the Dummy
+tool simulates the measurements: nothing is connected): `svt-test-processing-agent-dummy-1` and `-dummy-2`, one image
+with the agent and the Dummy tool. They are in the profile `test-processing`: a plain `up` leaves them out, and the
+stack starts without them. **The whole way, with the scripts that make the setups and start a test without the UI, is
+in [TestProcessingAgent/docs/runtime-and-deployment.md](../TestProcessingAgent/docs/runtime-and-deployment.md#two-dummy-setups-on-a-developer-computer).**
+In short, after steps 1 to 4 of "The WP agent on the simulator" (the DB agent built from your working copy: it needs
+migration 9):
+
+```powershell
+cd ..\TestProcessingAgent
+npm ci
+node scripts/seed-dummy.mjs --setups 2
+cd ..\Dev
+```
+
+It prints `SVT_TEST_SETUP_ID_DUMMY_1=<id>` and `SVT_TEST_SETUP_ID_DUMMY_2=<id>`: put both lines into `.env`. Then:
+
+```powershell
+docker compose -f docker-compose.swtsw.yml up -d --build svt-test-processing-agent-dummy-1 svt-test-processing-agent-dummy-2
+```
+
+Each agent has its own volume for the files of its tests (`svt-test-results-dummy-1--local`, `-2--local`), its own
+health port on 127.0.0.1 (7701, 7702), and 90 s to stop: on a stop it aborts the test that runs and records it. Start a test with
+`node scripts/run-test.mjs start --setup <id> --test <id> --user <id>` (from `TestProcessingAgent/`) and follow it with
+`node scripts/run-test.mjs watch --setup <id>`, or on the topic `svt.test-processing-agent.state` of the Kafka UI.
+
 ## Stopping & cleanup
 
 Tear down in reverse order (apps and DB first, Kafka last, since Kafka owns the
 network):
 
 ```powershell
-docker compose -f docker-compose.swtsw.yml --profile mock --profile real-machine down
+docker compose -f docker-compose.swtsw.yml --profile mock --profile real-machine --profile test-processing down
 docker compose -f docker-compose.postgres.yml down
 docker compose -f docker-compose.kafka-local.yml down
 
@@ -379,14 +409,15 @@ docker compose -f docker-compose.kafka-local.yml down
 docker compose -f docker-compose.kafka-local.yml down -v
 ```
 
-The two `--profile` options make `down` remove the containers of the mock and of the real-machine agent too: a plain
-`down` leaves the container of a service that is behind a profile. `down` stops each agent with its 45 s, so the tool
-gives the machine back.
+The `--profile` options make `down` remove the containers of the mock, of the real-machine agent and of the agents of
+the test setups too: a plain `down` leaves the container of a service that is behind a profile. `down` stops each WP
+agent with its 45 s, so the tool gives the machine back, and each agent of a test setup with its 90 s. The volumes of
+the results stay; `docker volume rm svt-test-results-dummy-1--local svt-test-results-dummy-2--local` deletes them.
 
 ## Adding your service to the stack
 
 Each team adds its service to `docker-compose.swtsw.yml` following the existing
 pattern: a `build.context` pointing at your folder (e.g. `../WPAgent`), attachment
 to `svt-network--local`, and the env vars your service needs. `svt-db-agent-next`,
-`svt-ui`, `wp-agent` (the old WPAgent) and the services of WPAgentNext are wired up
-today. The C++ DB agent (`DbAgent/`, frozen) is not started here any more.
+`svt-ui`, `wp-agent` (the old WPAgent), the services of WPAgentNext and the two agents
+of the test setups are wired up today. The C++ DB agent (`DbAgent/`, frozen) is not started here any more.

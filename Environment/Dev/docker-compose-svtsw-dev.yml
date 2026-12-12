@@ -216,6 +216,60 @@ services:
   #       max-size: "50m"
   #       max-file: "5"
 
+  # TestProcessingAgent: the agent of one test setup (TestProcessingAgent/, the plan #469). One service
+  # per test setup, svt-test-processing-agent-<setup>, all of the image svt-test-processing-agent, which
+  # holds the agent and the Dummy tool. SVT_TEST_PROCESSING_AGENT_SETUP_ID is SvtTestSetup.id in the DB:
+  # the agent reads its setup and the tests from the DB agent. A started agent runs a test only when a
+  # client sends StartTest for it. Each service has a volume of its own for the files of its tests
+  # (pathToResult is a path inside the container), and 90 s to stop: the agent aborts a running test,
+  # waits for its tool and records the finish (TestProcessingAgent/docs/runtime-and-deployment.md).
+  # Add a setup: create it in the DB of this environment; copy a block, change the service, the
+  # container, the version variable (twice), the variable of the setup id and the volume (also below),
+  # and add the version line to versions.env.example. The deploy jobs of test-processing-agent.yml and
+  # test-processing-agent-manual.yml deploy every svt-test-processing-agent-* service that is not
+  # commented out here and whose profile is on in .env.
+
+  # The Dummy setup: the Dummy tool simulates the measurements, nothing is connected. OPTIONAL, in the
+  # profile test-processing: it runs only when .env has COMPOSE_PROFILES=test-processing and the id of
+  # the setup in SVT_TEST_SETUP_ID_DUMMY. Somebody runs TestProcessingAgent/scripts/seed-dummy.mjs once
+  # against the dev DB, which prints the id (Environment/README.md, "TestProcessingAgent"). Until then
+  # a reboot, `Environment :: Apply` and the deploy jobs leave it off.
+  svt-test-processing-agent-dummy:
+    image: ghcr.io/svt-wp2/svt-test-processing-agent:${SVT_TEST_PROCESSING_AGENT_DUMMY_VERSION:?missing - set it in versions.env}
+    container_name: svt.test-processing-agent-dummy--dev
+    profiles:
+      - test-processing
+    restart: unless-stopped
+    # The stop: the abort of a running test (up to 15 s for the Dummy tool), the stop of a tool that
+    # does not end (up to 40 s), and one try of the finish (TestProcessingAgent/docs/runtime-and-deployment.md).
+    stop_grace_period: 90s
+    networks:
+      - svt-network--dev
+    volumes:
+      # The files of the tests of this setup and current.json, which a restarted agent reads.
+      - test-results-dummy:/var/lib/svt-test-results
+    environment:
+      # Empty without the variable: the agent then ends its start with a message that names it.
+      SVT_TEST_PROCESSING_AGENT_SETUP_ID: "${SVT_TEST_SETUP_ID_DUMMY:-}"
+      SVT_TEST_PROCESSING_AGENT_KAFKA_BROKER: "${SVT_KAFKA_HOST:-kafka}:${SVT_KAFKA_PORT:-9094}"
+      SVT_TEST_PROCESSING_AGENT_TOOLS: '{"Dummy": ["dummytool"]}'
+      SVT_TEST_PROCESSING_AGENT_RESULTS_DIR: /var/lib/svt-test-results
+      # PRODUCTION | STANDARD | VERBOSE | DEBUG, mapped onto Nest log levels.
+      SVT_TEST_PROCESSING_AGENT_LOGGER_TERM_VERBOSITY: "${SVT_TEST_PROCESSING_AGENT_LOG_VERBOSITY:-STANDARD}"
+      # The agent reports its own version; keep it in lockstep with the image tag.
+      APP_VERSION: "${SVT_TEST_PROCESSING_AGENT_DUMMY_VERSION}"
+      NODE_ENV: production
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+# The results folders of the agents of the test setups, one per setup: they outlive a deploy.
+volumes:
+  test-results-dummy:
+    name: svt-test-results-dummy--dev
+
 # The network is created and owned by the Kafka stack
 # (docker-compose-kafka-dev.yml) - start that stack first.
 networks:

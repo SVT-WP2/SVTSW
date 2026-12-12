@@ -1,7 +1,8 @@
 # svt-ts-types/kafka
 
 The Kafka contract between `epic-measure-api` (the BFF) and the DB agent (`svt-db-agent-next`, and the mock
-`epic-db-agent`), and the contract of the WP agent (`svt-wp-agent-next`, `wp-agent-next/`), as plain TypeScript. `Documentation/Kafka/svt.db-agent-next.kafka.yaml` (repository root) is the
+`epic-db-agent`), the contract of the WP agent (`svt-wp-agent-next`, `wp-agent-next/`) and the contract of the agent of
+a test setup (`svt-test-processing-agent`, `test-processing-agent/`), as plain TypeScript. `Documentation/Kafka/svt.db-agent-next.kafka.yaml` (repository root) is the
 authority; this is its TypeScript mirror. (`svt.db-agent.kafka.yaml` next to it is the contract of the frozen C++
 agent.)
 
@@ -23,6 +24,9 @@ src/
 ├── db-agent/
 │   ├── kafka-messages/     one `SvtDbAgentKafka<X>` namespace per domain + the topic names (`SvtDbAgentKafka`)
 │   └── models/             wire types that differ from the HTTP shape, and the Kafka filters
+├── test-processing-agent/
+│   └── kafka-messages/     `SvtTestProcessingAgentKafka`: the topics and their settings, the headers, the three message
+│                           types, their request and reply classes, and the state event
 └── wp-agent-next/
     └── kafka-messages/     `SvtWpAgentNextKafka`: the topics and their settings, the headers, the eight message types,
                             their request and reply classes, and the state event
@@ -47,3 +51,11 @@ them.
 
 What needs RxJS or NestJS around the contract — `mapEpicKafkaMessageData()`, `processKafkaReplyError()`, the
 decorated DTOs — stays in `UI/libs/epic/entities`.
+
+## The agent of a test setup
+
+`SvtTestProcessingAgentKafka` mirrors `Documentation/Kafka/svt.test-processing-agent.kafka.yaml` (#474), in the form of
+`SvtWpAgentNextKafka`: every request names its setup by `data.testSetupId`, the replies have the nine statuses with
+their codes of `EpicTestProcessingReplyStatus` and `EPIC_TEST_PROCESSING_REPLY_CODE` (`svt-ts-types`), and its reply
+classes extend `SvtTestProcessingAgentKafka.ReplyMessageClass`. The state document (`EpicTestProcessingState`) and the
+phase of a test are `svt-ts-types` types (`test-processing/`), because the UI shows them.

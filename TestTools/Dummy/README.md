@@ -232,6 +232,7 @@ shown with an example file of this tool. "The sweep" is `test-config-voltage-swe
 | A `Success` reply | `FAILURE` | `test-config-voltage-sweep-fails.json`; or `currentLimit` with a low `resistanceOhm` |
 | A `Success` reply | `ERROR` | `test-config-voltage-sweep-breaks.json` (an exception); SelfCheck with `noAnswerFrom` (a returned error) |
 | A `Success` reply | `CANCELLED` | The sweep, and the control line `{"control": "abort", "id": "<request id>"}` while it runs |
+| A `Success` reply, or none when the host died | `CANCELLED` | The sweep under `dummytool serve --abort-at-end-of-input`, and the end of the input while it runs: the host closed it, or died. `instruments.log` ends with `OUTPUT OFF` |
 | A `Success` reply, with `cleanupErrors` | the outcome of the test | `"simulate": {"cleanupFails": true}` |
 | An `Error` reply (400): nothing ran | | `test-config-voltage-sweep-refused.json` |
 | No reply: the tool does not answer after an abort | | `test-config-voltage-sweep-hangs.json`, and an abort: the host kills the tool after `abortGraceSeconds` (10 s) |
@@ -243,8 +244,9 @@ shown with an example file of this tool. "The sweep" is `test-config-voltage-swe
   Without it the tool writes `dummytool.log` into its working directory, which is `/` under systemd: a normal user
   cannot write there, and the tool ends at start with exit code 2.
 - A host gives an **absolute** `outputDir`: a relative one is relative to the working directory of the tool.
-- The commands: `dummytool serve --no-log-file`, or `python -m dummytool serve --no-log-file` with the Python of the
-  virtual environment.
+- The commands: `dummytool serve --no-log-file --abort-at-end-of-input`, or
+  `python -m dummytool serve --no-log-file --abort-at-end-of-input` with the Python of the virtual environment. With
+  the option a tool whose host died stops its test (the tool contract, rule 8).
 
 ## Development
 

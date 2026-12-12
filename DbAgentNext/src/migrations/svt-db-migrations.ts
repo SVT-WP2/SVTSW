@@ -9,6 +9,7 @@ import { Migration20261126000005_users } from './Migration20261126000005_users'
 import { Migration20261127000006_history_and_test_users } from './Migration20261127000006_history_and_test_users'
 import { Migration20261130000007_wp_agent_sessions } from './Migration20261130000007_wp_agent_sessions'
 import { Migration20261211000008_wp_project_alignment } from './Migration20261211000008_wp_project_alignment'
+import { Migration20261212000009_svt_test_processing } from './Migration20261212000009_svt_test_processing'
 
 
 /**
@@ -27,4 +28,5 @@ export const SVT_DB_MIGRATIONS: MigrationObject[] = [
     { name: 'Migration20261127000006_history_and_test_users', class: Migration20261127000006_history_and_test_users },
     { name: 'Migration20261130000007_wp_agent_sessions', class: Migration20261130000007_wp_agent_sessions },
     { name: 'Migration20261211000008_wp_project_alignment', class: Migration20261211000008_wp_project_alignment },
+    { name: 'Migration20261212000009_svt_test_processing', class: Migration20261212000009_svt_test_processing },
 ]

@@ -204,8 +204,8 @@ The outcome of probing (which die passed) is not in the model.
 |---|---|
 | **Equipment**, **equipment type** | A laboratory instrument (power supply, oscilloscope, …) of a type, with a location history and a free-form specification. |
 | **Test setup** | A test bench at a location. |
-| **Test setup configuration** | A named JSON document for a setup. A setup has one or more, and one of them is the **default**: the one that the TestAgent loads when the setup is selected. The default belongs to the same setup. |
-| **Test type** | A kind of test, for example an impedance test. It names the DUT types that it applies to. |
+| **Test setup configuration** | A named JSON document for a setup. A setup has one or more, and one of them is the **default**: the one that the TestAgent loads when the setup is selected. The default belongs to the same setup. The agent of a test setup (TestProcessingAgent) does not use the default: it runs a test with the setup configuration that the test names. |
+| **Test type** | A kind of test, for example an impedance test. It names the DUT types that it applies to. It may name the tool that runs it: the **test family** (for example `Dummy`) and the name of the test type inside that tool (for example `VoltageSweep`), both or neither. Without them, no agent of a test setup can run a test of this type. |
 | **Test type configuration** | A named JSON document for a test type. The first one is created with the test type. |
 | **DUT type** | The category of the device under test. A DUT type is a family type or a block type. |
 | **Test template** | "Test type configuration X is enabled (or disabled) for DUT type Y." The templates are the menu of tests that can run on a DUT type. A disabled template does not change the tests that were created from it. |
@@ -234,11 +234,17 @@ stateDiagram-v2
   result has no status. **Open:** the vocabulary is not confirmed by the test teams.
 - The **path to the result** says where the result data is. The result data is not in the model. **Open:** what
   the path points to.
-- The order created, started, finished is not enforced: the DB agent records a start or a finish as it comes, and
-  logs one that is out of order. The TestAgent is expected to send them in order. **Open:** who enforces the order.
+- The **result message** is one line, recorded with the finish, that says how the test ended (for example why it
+  ended with `ERROR`). A finish may have none.
+- The **state** of a test is not stored: it is the result status when the test has one, else *running* when it has a
+  start time, else *pending*. A list of tests can ask for the tests in some states.
+- The order created, started, finished is not enforced by the DB agent: it records a start or a finish as it comes,
+  and logs one that is out of order. The **agent of the test setup** (TestProcessingAgent) sends them in order: it
+  runs only a test that was never started, records the start before it runs the test, and records the finish after
+  it, also for a test that ended without a reply of its tool. **Open:** whether the DB agent should enforce the order
+  for every client.
 - The UI shows a simpler status, which the BFF derives: `SUCCESS` and `PARTIAL_SUCCESS` are "Completed", `FAILURE`
   and `ERROR` are "Failed", `CANCELLED` is "Cancelled", no result is "Pending".
-- No service of this repository sends a start or a finish yet.
 - A test records the **user who created it** ([§5a](#5a-users)). The start and the finish record no user yet.
 
 ## 5a. Users

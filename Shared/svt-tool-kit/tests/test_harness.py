@@ -229,3 +229,29 @@ def test_close_input_twice_and_after_the_end(serve_session):
     session.close_input()
     session.close_input()
     assert session.wait_exit() == 0
+
+
+@pytest.mark.skipif(WINDOWS, reason="pid_alive reads /proc on Linux; on Windows it asks the process handle")
+def test_pid_alive_of_a_process_that_ends_while_its_file_is_read(monkeypatch):
+    """A test helper (tests/conftest.py): the file /proc/<pid>/stat was opened, then the process ended before the read,
+    which then fails with ESRCH (ProcessLookupError). The process has ended: False, not an error of the test."""
+    opened = []
+
+    class Gone:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            raise ProcessLookupError(3, "No such process")
+
+    def fake_open(path, *args, **kwargs):
+        opened.append(path)
+        return Gone()
+
+    assert pid_alive(os.getpid()) is True
+    monkeypatch.setitem(pid_alive.__globals__, "open", fake_open)
+    assert pid_alive(12345) is False
+    assert opened == ["/proc/12345/stat"]

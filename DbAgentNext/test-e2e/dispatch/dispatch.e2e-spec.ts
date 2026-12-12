@@ -61,6 +61,7 @@ describe('Request dispatch (e2e)', () => {
             'CreateSvtTest',
             'UpdateSvtTestStart',
             'UpdateSvtTestFinish',
+            'GetSvtTestProcessingData',
             'GetAllUsers',
             'GetUserCredentials',
             'CreateUser',

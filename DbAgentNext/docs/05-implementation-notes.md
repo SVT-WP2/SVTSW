@@ -249,8 +249,22 @@ Implementation details behind the decisions of [01 §6](01-behaviour-decisions.m
     violation.
 - **Test setups and types.** `configBody` is `@Property({ type: 'text', lazy: true })`: lists never load it, and the
   two `Get*ConfigBody` messages populate it.
+- **Test types.** The tool of a test type is `SvtDbSvtTestTypeTool`, a union of two texts or two `null`s, so the
+  repository cannot write one without the other. `UpdateSvtTestType` reads which keys `data.update` has: after the
+  DTO, an absent key is `undefined` and a `null` stays `null` (`dutTypes: null` is taken as absent).
 - **Tests.** The two device filters are resolved through the link tables first and intersected with `ids`; the
-  rest is one `findAndCount`.
+  rest is one `findAndCount`. The filter `testStates` is one `$or` of up to three conditions (the result statuses,
+  `RUNNING`, `PENDING`) under `$and`, because the `$or` of the query is taken by `testResultStatuses`.
+  `findDevice` reads the device of a kind and an id; `CreateSvtTest` checks with it that the device exists, and
+  `GetSvtTestProcessingData` gives its serial number and DUT type.
+- **`GetSvtTestProcessingData`.** `findProcessingData` reads in `em.transactional(…, { isolationLevel:
+  IsolationLevel.REPEATABLE_READ, readOnly: true })`, every read with the `em` of the transaction.
+  `findSvtTestTypeWithDutTypes(em, id)` is the read with which `CreateSvtTestType` and `UpdateSvtTestType` answer (the
+  private `findAllIn` before #473), exported. `findSvtTestSetupWithDefault(em, id)` reads one setup and the id of its
+  default configuration with `defaultConfigIds`, the helper of `findPage`. The e2e spec checks that every statement of
+  the message runs in that transaction, and that a write committed after its first statement does not show. The handler builds the parts with the functions of the list messages, exported from
+  their handlers files: `toSvtTestTypeWire`, `toSvtTestTypeConfigWire`, `toSvtTestSetupConfigWire`,
+  `toSvtTestSetupWire`, as `toWpMachineWire` is for `GetWpMachineOperatingData`.
 - **Users** (`db/data/users/`).
   - `passwordHash` is `lazy: true`: a list never loads it, and only `findCredentialsByLogin` populates it. The
     handlers build every reply with `toWire`, which has no hash; only `GetUserCredentials` adds it.
