@@ -63,9 +63,10 @@ Three facts decide most questions:
 | SVTSupervisor | Planned. The folder is empty | | `SVTSupervisor/` | icali | none | none |
 
 Not services: `Shared/svt-ts-types` (the TypeScript contract types that the UI workspace and the DB agent compile,
-[README](../Shared/svt-ts-types/README.md)), `Configurations/` (wafer maps and other configuration files),
-`Utilities/` (one script that converts a wafer map to SENTIO coordinates), `ExternalDrivers/` (empty),
-`Environment/` and `Dev/` (§5).
+[README](../Shared/svt-ts-types/README.md)), `TestTools/` (the test tools: command-line programs, one per test family,
+that the agent of a test setup will run; [README](../TestTools/README.md)), `Configurations/` (wafer maps and other
+configuration files), `Utilities/` (one script that converts a wafer map to SENTIO coordinates), `ExternalDrivers/`
+(empty), `Environment/` and `Dev/` (§5).
 
 ## 3. Kafka topics
 
