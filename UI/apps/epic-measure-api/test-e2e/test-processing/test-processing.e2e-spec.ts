@@ -171,7 +171,6 @@ describe('Test processing (e2e)', () => {
     const SETTINGS: EpicTestProcessingSettings = {
         ...EPIC_TEST_PROCESSING_SETTINGS,
         readWaitMs: 1_000,
-        startWaitMs: 1_500,
         abortWaitMs: 1_000,
         dbReadWaitMs: 5_000,
         onlineMs: 3_000,
@@ -188,7 +187,6 @@ describe('Test processing (e2e)', () => {
     const LONELY_TEST = 2
     const agent = new E2eFakeTestProcessingAgent(config.kafkaBroker, SETUP)
     const second = new E2eFakeTestProcessingAgent(config.kafkaBroker, LONELY_SETUP)
-    const ACCEPTED_AT = '2026-12-12T14:00:00.000Z'
     const ADMIN_ID = String(E2E_ADMIN.id)
     /** A state event as the stream gives it while the setup is online. */
     const ONLINE = { online: true, receivedAt: expect.any(String) as string }
@@ -198,8 +196,6 @@ describe('Test processing (e2e)', () => {
         switch (request.type) {
             case 'GetState':
                 return { status: EpicTestProcessingReplyStatus.Success, data: { state: agent.currentState() } }
-            case 'StartTest':
-                return { status: EpicTestProcessingReplyStatus.Success, data: { testId: request.data['testId'], acceptedAt: ACCEPTED_AT } }
             case 'AbortTest':
                 return { status: EpicTestProcessingReplyStatus.Success, data: { testId: request.data['testId'], phase: 'aborting' } }
             default:
@@ -317,7 +313,6 @@ describe('Test processing (e2e)', () => {
             ['GET', '/api/test-processing/setups'],
             ['GET', `/api/test-processing/setups/${SETUP}/state`],
             ['GET', '/api/test-processing/events'],
-            ['POST', `/api/test-processing/tests/${TEST}/start`],
             ['POST', `/api/test-processing/tests/${TEST}/abort`],
         ]
 
@@ -336,13 +331,11 @@ describe('Test processing (e2e)', () => {
                 400,
                 'testSetupId must be the id of a test setup: an integer from 1 to 2147483647',
             )
-            for (const action of ['start', 'abort']) {
-                expectError(
-                    await setup.post(`/api/test-processing/tests/${id}/${action}`),
-                    400,
-                    'testId must be the id of a test: an integer from 1 to 2147483647',
-                )
-            }
+            expectError(
+                await setup.post(`/api/test-processing/tests/${id}/abort`),
+                400,
+                'testId must be the id of a test: an integer from 1 to 2147483647',
+            )
             expect(agent.seen).toEqual([])
         })
 
@@ -361,26 +354,22 @@ describe('Test processing (e2e)', () => {
             expect(agent.seen).toEqual([{ type: 'GetState', data: { testSetupId: LONELY_SETUP }, userId: String(E2E_ADMIN.id) }])
         })
 
-        it('answers 404 to start and abort a test that the DB does not have', async () => {
-            for (const action of ['start', 'abort']) {
-                expectError(await setup.post(`/api/test-processing/tests/99/${action}`), 404, 'Test 99 not found')
-            }
+        it('answers 404 to abort a test that the DB does not have', async () => {
+            expectError(await setup.post('/api/test-processing/tests/99/abort'), 404, 'Test 99 not found')
             await new Promise((resolve) => setTimeout(resolve, 300))
             expect(agent.seen).toEqual([])
         })
 
-        it('answers start and abort of a test of a setup without an agent 503 at once, and sends nothing', async () => {
-            for (const action of ['start', 'abort']) {
-                const started = Date.now()
+        it('answers abort of a test of a setup without an agent 503 at once, and sends nothing', async () => {
+            const started = Date.now()
 
-                const response = await setup.post(`/api/test-processing/tests/${LONELY_TEST}/${action}`)
+            const response = await setup.post(`/api/test-processing/tests/${LONELY_TEST}/abort`)
 
-                expect(response).toEqual({
-                    status: 503,
-                    body: { statusCode: 503, error: 'Service Unavailable', message: `No agent serves test setup ${LONELY_SETUP}` },
-                })
-                expect(Date.now() - started).toBeLessThan(SETTINGS.dbReadWaitMs)
-            }
+            expect(response).toEqual({
+                status: 503,
+                body: { statusCode: 503, error: 'Service Unavailable', message: `No agent serves test setup ${LONELY_SETUP}` },
+            })
+            expect(Date.now() - started).toBeLessThan(SETTINGS.dbReadWaitMs)
             await new Promise((resolve) => setTimeout(resolve, 300))
             expect(agent.seen).toEqual([])
         })
@@ -447,18 +436,20 @@ describe('Test processing (e2e)', () => {
             expect(setup.provider(EpicTestProcessingStateService).isOnline(SETUP)).toBe(true)
         })
 
-        it('starts a test: finds its setup through the DB agent, sends StartTest with the user, and answers', async () => {
+        it('has no route that starts a test (#490): the Supervisor starts a test, and the BFF sends the agent nothing', async () => {
             const response = await setup.post(`/api/test-processing/tests/${TEST}/start`)
 
-            expect(response).toEqual({ status: 200, body: { testId: TEST, testSetupId: SETUP, acceptedAt: ACCEPTED_AT } })
-            expect(Object.keys(response.body)).toEqual(['testId', 'testSetupId', 'acceptedAt'])
-            expect(agent.requests).toEqual([{ type: 'StartTest', data: { testSetupId: SETUP, testId: TEST }, userId: ADMIN_ID }])
+            expect(response.status).toBe(404)
+            await new Promise((resolve) => setTimeout(resolve, 300))
+            expect(agent.seen).toEqual([])
         })
 
         it('sends the logged-in user in svt_userId: a user with the role User', async () => {
+            await makeOnline(agent, { current: epicTestProcessingTestCurrent(TEST) })
+            agent.seen.length = 0
             const user = await setup.loginAs(SvtUserRole.User)
 
-            const response = await setup.as(user).request('POST', `/api/test-processing/tests/${TEST}/start`)
+            const response = await setup.as(user).request('POST', `/api/test-processing/tests/${TEST}/abort`)
 
             expect(response.status).toBe(200)
             expect(agent.requests.map((request) => request.userId)).toEqual([String(user.user.id)])
@@ -473,22 +464,13 @@ describe('Test processing (e2e)', () => {
             [EpicTestProcessingReplyStatus.Locked, 423, 'Locked'],
             [EpicTestProcessingReplyStatus.UnexpectedError, 500, 'Internal Server Error'],
             [EpicTestProcessingReplyStatus.Unavailable, 503, 'Service Unavailable'],
-        ])('passes the refusal %s of the agent to start on as %i with its text', async (status, code, error) => {
+        ])('passes the refusal %s of the agent to abort on as %i with its text', async (status, code, error) => {
             const message = `The fake agent answers ${status}: do something else`
             agent.answer = () => ({ status, message })
 
-            const response = await setup.post(`/api/test-processing/tests/${TEST}/start`)
+            const response = await setup.post(`/api/test-processing/tests/${TEST}/abort`)
 
             expect(response).toEqual({ status: code, body: { statusCode: code, error, message } })
-        })
-
-        it('answers start 503 when the agent does not reply within the wait', async () => {
-            agent.answer = () => null
-
-            const response = await setup.post(`/api/test-processing/tests/${TEST}/start`)
-
-            expectError(response, 503, `The agent of test setup ${SETUP} does not answer`)
-            expect(agent.requests.map((request) => request.type)).toEqual(['StartTest'])
         })
 
         it('aborts the test that the state of a setup shows in current, and answers', async () => {

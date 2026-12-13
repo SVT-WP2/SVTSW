@@ -54,9 +54,19 @@ and that Angular code may import, as for `wp-agent/`: the state document (`EpicT
 `EpicTestProcessingTool`, `EpicTestProcessingCurrentTest`, `EpicTestProcessingLastTest`, ...), the phase of a test
 (`EpicTestProcessingPhase`), and the nine reply statuses with their codes (`EpicTestProcessingReplyStatus`,
 `EPIC_TEST_PROCESSING_REPLY_CODE`); and the answers of the routes of the BFF (`/api/test-processing`, #477) in
-`responses/`: `EpicTestProcessingSetupState` (the data of the stream too, with `EPIC_TEST_PROCESSING_EVENTS_PING`),
-`EpicTestProcessingStartResult`, `EpicTestProcessingAbortResult`. The authority is
+`responses/`: `EpicTestProcessingSetupState` (the data of the stream too, with `EPIC_TEST_PROCESSING_EVENTS_PING`) and
+`EpicTestProcessingAbortResult` (the BFF starts no test since #490: the Supervisor does). The authority is
 `Documentation/Kafka/svt.test-processing-agent.kafka.yaml`.
+
+`supervisor/` is the domain of the Supervisor (SVTSupervisor, #471): the shapes that the UI shows and that Angular code
+may import, as for `test-processing/`: the state document (`EpicSupervisorState` and its parts: `EpicSupervisorSetup`,
+`EpicSupervisorSetupAgent`, `EpicSupervisorSetupHold`, ...), the phase of a setup (`EpicSupervisorSetupPhase`), what
+`RunTests` and `CancelTests` did with one test (`EpicSupervisorTestResult`, `EpicSupervisorTestOutcome`), and the nine
+reply statuses with their codes (`EpicSupervisorReplyStatus`, `EPIC_SUPERVISOR_REPLY_CODE`); and the types of the routes
+of the BFF (`/api/supervisor`, #488): the body of `run` and `cancel` in `requests/` (`EpicSupervisorTestsRequest`), the
+answers in `responses/` (`EpicSupervisorStateReceived`, also the data of the event `supervisor` of the stream of the
+test setups, named by `EPIC_SUPERVISOR_EVENT`; `EpicSupervisorTestsResult`). The authority is
+`Documentation/Kafka/svt.supervisor.kafka.yaml`.
 
 ## Adding a domain
 

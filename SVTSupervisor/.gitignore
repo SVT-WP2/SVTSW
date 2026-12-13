@@ -1,0 +1,7 @@
+# Build output and dependencies
+/dist
+/node_modules
+/coverage
+
+# Local overrides of the committed env files (test-e2e/utils/e2e-env.ts reads .env.test.local)
+.env.*.local

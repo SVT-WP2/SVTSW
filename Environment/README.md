@@ -10,7 +10,7 @@ as systemd services on the same host:
 | Stack | Compose file | systemd unit | Contents |
 | ----- | ------------ | ------------ | -------- |
 | kafka | `docker-compose-kafka-<env>.yml` | `svt.kafka--<env>.service` | Kafka broker (KRaft) + Kafka UI; **owns** the `svt-network--<env>` network |
-| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next`, one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now), one `svt-wp-agent-next-<machine>` per WP machine of the new agent (dev: the simulator; the real machine commented out in both), and one `svt-test-processing-agent-<setup>` per test setup (dev: the Dummy setup, off until an admin switches it on; prod: a commented block) (join the network as `external`) |
+| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next`, one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now), one `svt-wp-agent-next-<machine>` per WP machine of the new agent (dev: the simulator; the real machine commented out in both), one `svt-test-processing-agent-<setup>` per test setup (dev: the Dummy setup, off until an admin switches it on; prod: a commented block), and the one `svt-supervisor` (dev: off until an admin switches it on; prod: a commented block) (join the network as `external`) |
 
 On the server each environment is one self-contained folder:
 
@@ -330,6 +330,49 @@ To add a setup: create it in the DB of the environment, copy the block of the co
 the container, the version variable (twice), the variable of the setup id and the volume, add the version line to
 `versions.env.example`, and set the id in `.env`. The workflows need no change.
 
+## SVTSupervisor: one service of an installation
+
+The Supervisor ([`SVTSupervisor/`](../SVTSupervisor/README.md), the proof of concept
+[#471](https://github.com/SVT-WP2/SVTSW/issues/471)) decides when each test runs: it keeps one queue per test setup in the
+database, through the DB agent, and sends `StartTest` to the agent of a setup when that agent is free. It never talks to
+a tool. How it runs, stops and is deployed, the script that queues tests without the UI, and what a person does when a
+queue waits: [`SVTSupervisor/docs/runtime-and-deployment.md`](../SVTSupervisor/docs/runtime-and-deployment.md).
+
+- One image, `ghcr.io/svt-wp2/svt-supervisor` (Node 22 only), and **one compose service per environment**,
+  `svt-supervisor` (container `svt.supervisor--<env>`), with its version line `SVT_SUPERVISOR_VERSION` in
+  `versions.env`. It needs only the broker: no id, no volume (it keeps nothing on a disk), no published port.
+  `stop_grace_period: 30s`.
+- **What it needs**: the broker; `svt-db-agent-next` with migration 10 (#484, the queue; it applies it at its start);
+  the agents of the test setups of #486 or later. It starts in any order with them, and says in its state and its log
+  what it waits for.
+- **One instance.** A second instance on the same broker (a second service, or a Supervisor that a person starts by
+  hand) is **standby**: it waits, and takes over when the first one stops. Two are no mistake, but one is enough.
+- **It is optional**, in the profile `test-processing` with the agents of the test setups: `COMPOSE_PROFILES=test-processing`
+  in the server's `.env` (the step 2 of the Dummy setup above) switches it on with them. While the profile is off, a
+  reboot, `Environment :: Apply` and the deploy jobs leave it off.
+- **Dev: `svt-supervisor`.** It runs once the profile is on. Its version line comes into the server's `versions.env`
+  with the first deploy of any service, or with `Environment :: Apply`, after the merge into `master` (until then a
+  compose command with the compose file of `master` and the server's `versions.env` alone stops with `required
+  variable SVT_SUPERVISOR_VERSION is missing a value`, as for every new service, whether its profile is on or not; the
+  server's own copy of the compose file and the systemd unit are not concerned: `deploy-service.sh` copies the file and
+  adds the line in the same run). **The UI does not
+  use it before #490**: until then a person queues tests with `SVTSupervisor/scripts/supervisor.mjs`, from a checkout
+  with Node 22, through the TUNNEL listener of the broker (`ssh -L 9095:localhost:9095 <server>`, then `--broker
+  localhost:9095`), as for `seed-dummy.mjs` above.
+- **Prod: none.** A commented block in `docker-compose-svtsw-prod.yml` shows the form; its deploy option
+  (`deploy-prod--manual` of `supervisor-manual.yml`) is hidden.
+- **Deploys**: a push to `master` that changes `SVTSupervisor/` or `Shared/svt-ts-types/` builds the image and deploys
+  it to dev when the service is on there (`supervisor.yml`: the job asks compose for the services of the file with the
+  server's `.env`); a release tag `svt-supervisor-<version>` deploys the release image to dev. Manual deploys:
+  `Supervisor :: Manual`. A deploy stops the Supervisor for some seconds: the tests that run go on (their agents own
+  them), and the new one goes on with the queues.
+- `SVT_SUPERVISOR_LOG_VERBOSITY` in `.env` sets its log (optional, `STANDARD`).
+- **Switching it off** again: remove `test-processing` from `COMPOSE_PROFILES`, then stop and remove its container once:
+  `sudo docker compose -p svt-svtsw--dev --env-file .env --env-file versions.env -f docker-compose-svtsw-dev.yml rm -sf
+  svt-supervisor`. This switches the agents off too: remove their containers as well, as in their section above. The
+  Supervisor cannot be switched off alone while the agents stay on, since they share the profile. The waiting tests stay
+  in the queue of the database.
+
 ## The two DB agent services
 
 The DB agent is developed as the NestJS app `DbAgentNext/` (docs in
@@ -396,7 +439,7 @@ For **prod**, first replace the bootstrap `latest` tags in
 want running.
 
 > **Registry credentials (once per host):** the app packages
-> (`ghcr.io/svt-wp2/svt-ui`, `svt-db-agent`, `svt-db-agent-next`, `svt-wp-agent-next`, `svt-test-processing-agent`) are private. Install a long-lived
+> (`ghcr.io/svt-wp2/svt-ui`, `svt-db-agent`, `svt-db-agent-next`, `svt-wp-agent-next`, `svt-test-processing-agent`, `svt-supervisor`) are private. Install a long-lived
 > pull login for root — a classic PAT with only `read:packages` (ideally on a
 > service account): `sudo docker login ghcr.io -u <account>` (paste the PAT at
 > the password prompt). The systemd units' boot-time pulls use it. CI deploys

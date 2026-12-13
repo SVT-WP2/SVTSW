@@ -1,0 +1,78 @@
+@let card = view();
+<mat-card appearance="outlined" data-test="queue-card">
+    <mat-card-content>
+        <div class="d-flex align-items-center gap-2 mb-2">
+            <span class="epic-font-title flex-1" data-test="queue-title">{{ card.title }}</span>
+            <button mat-stroked-button
+                    data-test="queue-refresh"
+                    [disabled]="loading()"
+                    (click)="refresh$.emit()">
+                <epic-icon name="refresh"/>
+                {{ Texts.refresh }}
+            </button>
+        </div>
+
+        @if (supervisorLine(); as line) {
+            <div class="epic-font-body-sm mb-2"
+                 [class.epic-color-warning-300]="line.warning"
+                 data-test="queue-supervisor">{{ line.text }}</div>
+        }
+
+        @if (error(); as message) {
+            <div class="epic-font-body-sm epic-color-error-300 mb-2" data-test="queue-error">{{ Texts.failed(message) }}</div>
+        }
+
+        @if (card.empty) {
+            <div class="epic-font-body-sm epic-color-neutral-300" data-test="queue-empty">{{ card.empty }}</div>
+        } @else if (card.rows.length) {
+            <table class="w-100 epic-font-body-sm" data-test="queue-table">
+                <thead>
+                    <tr class="epic-color-neutral-300 text-start">
+                        <th class="text-start py-1 pe-3">#</th>
+                        <th class="text-start py-1 pe-3">Test</th>
+                        <th class="text-start py-1 pe-3">Device</th>
+                        <th class="text-start py-1 pe-3">Queued At</th>
+                        <th class="text-start py-1">Queued By</th>
+                        @if (canCancel()) {
+                            <th class="py-1"></th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (row of card.rows; track row.testId) {
+                        <tr data-test="queue-row">
+                            <td class="py-1 pe-3" data-test="queue-position">{{ row.position }}</td>
+                            <td class="py-1 pe-3 epic-font-label" data-test="queue-test">{{ row.testId }}</td>
+                            <td class="py-1 pe-3" data-test="queue-device">
+                                @if (row.deviceLink) {
+                                    <a [routerLink]="row.deviceLink">{{ row.device }}</a>
+                                } @else {
+                                    {{ row.device }}
+                                }
+                            </td>
+                            <td class="py-1 pe-3" data-test="queue-queued-at">{{ row.queuedAt }}</td>
+                            <td class="py-1" data-test="queue-queued-by">{{ row.queuedBy }}</td>
+                            @if (canCancel()) {
+                                <td class="py-1 ps-3 text-end">
+                                    <button mat-stroked-button
+                                            epicSmallButton
+                                            data-test="queue-cancel"
+                                            [matTooltip]="Texts.cancelTooltip"
+                                            [disabled]="sending().has(row.testId)"
+                                            (click)="cancel$.emit(row.testId)">
+                                        {{ Texts.cancel }}
+                                    </button>
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (card.more) {
+                <div class="epic-font-body-sm epic-color-neutral-300 pt-1" data-test="queue-more">{{ card.more }}</div>
+            }
+        } @else if (loading()) {
+            <div class="epic-font-body-sm epic-color-neutral-300" data-test="queue-loading">{{ Texts.loading }}</div>
+        }
+    </mat-card-content>
+</mat-card>

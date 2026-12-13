@@ -27,7 +27,8 @@ export const SVT_TEST_PROCESSING_AGENT_RUN_TEXT = {
     testNotFound: (testId: number) => `Test ${testId} is not in the database: check the id of the test`,
     testNotRead: (testId: number, why: string) => `Test ${testId} cannot be read: ${why}. Try again later`,
 
-    // StartTest, steps 6 to 11 (409).
+    // StartTest, steps 6 to 11 (409: this test will not start as it is; noTool, toolNotOk and folderExists are 503: a person
+    // corrects them at the setup, and the test can be started again).
     otherSetup: (testId: number, other: number) =>
         `Test ${testId} belongs to test setup ${other}: send it to the agent of test setup ${other}`,
     started: (testId: number) => `Test ${testId} was started already: a test runs once; create a new test to run it again`,

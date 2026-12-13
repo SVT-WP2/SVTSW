@@ -1,9 +1,9 @@
 import { DeferMode, OptionalProps, Ref } from '@mikro-orm/core'
 import { Entity, Index, ManyToOne, PrimaryKey, Property } from '@mikro-orm/decorators/legacy'
 
+import { SVT_DB_UTC_NOW_SQL } from '../common'
 import { SvtDbUserEntity } from '../users'
 
-import { SVT_DB_UTC_NOW_SQL } from './svt-db-wp-agent-session.entity'
 import { SvtDbWpMachineEntity } from './svt-db-wp-machine.entity'
 import { SvtDbWpWaferLoadedInMachineEntity } from './svt-db-wp-wafer-loaded-in-machine.entity'
 

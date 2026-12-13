@@ -82,8 +82,18 @@
             <div class="e2e-container__body-with-scroll p-3">
                 <div class="d-flex align-items-start gap-2 mb-3">
                     <epic-svt-test-setup-agent-panel class="flex-1" [setupState]="agentState()" [known]="facade.statesKnown()"/>
+                    <epic-supervisor-mark [down]="supervisor.down()"/>
                     <epic-test-processing-stream-mark [down]="facade.streamDown()"/>
                 </div>
+                <epic-svt-test-setup-queue class="d-block mb-3"
+                                           [queue]="queueState().data"
+                                           [loading]="queueState().loadingProcessing.processing"
+                                           [error]="queueError()"
+                                           [supervisorLine]="supervisorLine()"
+                                           [canCancel]="'User' | epicHasRole"
+                                           [sending]="cancelOffIds()"
+                                           (refresh$)="onRefreshQueue()"
+                                           (cancel$)="onCancelQueued($event)"/>
                 <router-outlet/>
             </div>
         </div>

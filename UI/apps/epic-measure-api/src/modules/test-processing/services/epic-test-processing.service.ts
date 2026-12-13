@@ -24,11 +24,12 @@ import {
     timer,
 } from 'rxjs'
 import {
+    EPIC_SUPERVISOR_EVENT,
     EPIC_TEST_PROCESSING_EVENTS_PING,
+    EpicSupervisorStateReceived,
     EpicTestProcessingAbortResult,
     EpicTestProcessingEventsPing,
     EpicTestProcessingSetupState,
-    EpicTestProcessingStartResult,
 } from 'svt-ts-types'
 import {
     SvtDbAgentKafkaSvtTests,
@@ -36,6 +37,7 @@ import {
     SvtTestProcessingAgentKafka,
 } from 'svt-ts-types/kafka'
 
+import { EpicSupervisorStateService } from '../../supervisor'
 import { EpicTestProcessingNoReplyError, EpicTestProcessingSettings, EpicTestProcessingSvc } from '../models'
 
 import { EpicTestProcessingKafkaService } from './epic-test-processing-kafka.service'
@@ -45,9 +47,11 @@ import SetupConfigs = SvtDbAgentKafkaSvtTestSetupConfigs
 
 
 /**
- * What the routes of `/api/test-processing` do: the messages of the agents of the test setups with their waits, the
- * reads of the DB agent that find the setup of a test, the states that the BFF keeps, and the stream. The ids are
- * checked by the controller.
+ * What the routes of `/api/test-processing` do: the messages of the agents of the test setups with their waits (`GetState`
+ * and `AbortTest`), the reads of the DB agent that find the setup of a test to abort, the states that the BFF keeps, and
+ * the stream. The ids are
+ * checked by the controller. The stream also carries the state of the Supervisor, from the module `supervisor`
+ * (`EpicSupervisorStateService.stream()`, #488): this module reads no topic of the Supervisor.
  */
 @Injectable()
 export class EpicTestProcessingService {
@@ -56,6 +60,7 @@ export class EpicTestProcessingService {
         private readonly kafka: EpicTestProcessingKafkaService,
         private readonly states: EpicTestProcessingStateService,
         @Inject(EpicTestProcessingSvc.SETTINGS) private readonly settings: EpicTestProcessingSettings,
+        private readonly supervisor: EpicSupervisorStateService,
     ) {
     }
 
@@ -93,29 +98,13 @@ export class EpicTestProcessingService {
     }
 
     /**
-     * `StartTest` to the agent of the setup of the test, waiting `startWaitMs`. The setup comes from the DB agent
-     * (`setupOfTest`); while no state of it arrived in the last `onlineMs`: `503 No agent serves test setup <id>` at
-     * once, and nothing is sent. The agent checks everything again (the user, the test, its family, the setup); its
-     * refusal is passed on with its status and text.
-     */
-    async start(testId: number): Promise<EpicTestProcessingStartResult> {
-        const testSetupId = await this.setupOfTest(testId)
-        this.requireOnline(testSetupId)
-        const data = await this.send<SvtTestProcessingAgentKafka.StartTestReplyMessageData>(
-            new SvtTestProcessingAgentKafka.StartTestMessage({ testSetupId, testId }),
-            this.settings.startWaitMs,
-        )
-        if (typeof data.acceptedAt !== 'string') {
-            throw new InternalServerErrorException(EpicTestProcessingSvc.unreadableReplyMessage(testSetupId))
-        }
-        return { testId, testSetupId, acceptedAt: data.acceptedAt }
-    }
-
-    /**
      * `AbortTest` to the agent of the setup that runs the test, waiting `abortWaitMs`. The setup is the one whose kept
      * state shows the test in `current`; when none does, the setup of the test in the DB (`setupOfTest`), whose agent
      * then says whether the test runs there. While no state of the setup arrived in the last `onlineMs`: `503` at once,
-     * and nothing is sent.
+     * and nothing is sent. The agent checks the user and the test; its refusal is passed on with its status and text.
+     *
+     * The BFF starts no test (#490): the Supervisor starts a test, when the module `supervisor` asked it to run it.
+     * Abort stays direct (D17 of #471), so that a person can stop a measurement also when the Supervisor does not run.
      */
     async abort(testId: number): Promise<EpicTestProcessingAbortResult> {
         const testSetupId = this.states.setupRunning(testId) ?? await this.setupOfTest(testId)
@@ -138,12 +127,16 @@ export class EpicTestProcessingService {
      * - when `onlineMs` pass without a state of a setup after an online one: one `{ testSetupId, online: false,
      *   receivedAt, state }` with its last state. The timer is per setup: a state of setup B does not reset that of A;
      * - every `pingMs` an event of the type `ping` with its time (`{ at }`): a keep-alive for the proxies, and, as it has
-     *   data, an event that the browser dispatches, so that a page knows a quiet stream from a dead one.
+     *   data, an event that the browser dispatches, so that a page knows a quiet stream from a dead one;
+     * - the state of the Supervisor (#488, D18 of #471), as events of the type `supervisor` (`EPIC_SUPERVISOR_EVENT`)
+     *   whose data is an `EpicSupervisorStateReceived`: the kept state, when there is one, after the first events of the
+     *   setups; then every state as it comes; one `online: false` after `onlineMs` without a state of the Supervisor
+     *   (`EpicSupervisorStateService.stream()`, which holds the rule).
      *
-     * A state is an event without a type (the `onmessage` of an `EventSource`); its data is the JSON of an
-     * `EpicTestProcessingSetupState`. The Observable never errors (NestJS would write an event `error` and end the
-     * response), ends when the module stops, and a subscription holds nothing once it ends (the browser closed the
-     * stream).
+     * A state of a setup is an event without a type (the `onmessage` of an `EventSource`); its data is the JSON of an
+     * `EpicTestProcessingSetupState`. A client that knows only those does not see the events `supervisor`. The Observable
+     * never errors (NestJS would write an event `error` and end the response), ends when the module stops, and a
+     * subscription holds nothing once it ends (the browser closed the stream).
      */
     events(): Observable<MessageEvent> {
         return defer(() => {
@@ -166,7 +159,11 @@ export class EpicTestProcessingService {
                     data: { at: new Date().toISOString() } satisfies EpicTestProcessingEventsPing,
                 })),
             )
-            return merge(states, pings)
+            const supervisor = this.supervisor.stream().pipe(
+                map((received: EpicSupervisorStateReceived): MessageEvent => ({ type: EPIC_SUPERVISOR_EVENT, data: received })),
+            )
+            // In this order: the first events of the setups come first, then the kept state of the Supervisor.
+            return merge(states, supervisor, pings)
         }).pipe(
             takeUntil(this.states.stopped$),
         )

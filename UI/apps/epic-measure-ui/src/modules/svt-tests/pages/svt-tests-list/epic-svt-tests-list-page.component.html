@@ -20,6 +20,7 @@
         <div class="flex-1 overflow-x-auto" style="min-width: 0">
             <epic-svt-tests-list-filter [(filterValue)]="headerFilterValue" [filterData]="filterData()"/>
         </div>
+        <epic-supervisor-mark [down]="supervisorDown()"/>
         <epic-test-processing-stream-mark [down]="streamDown()"/>
     </div>
     <div class="e2e-container__body p-3">
@@ -34,8 +35,12 @@
                     [datasource]="datasource()"
                     [live]="live()"
                     [canRun]="'User' | epicHasRole"
+                    [selectionContext]="selectionContext()"
                     (run$)="onRun($event)"
+                    (cancel$)="onCancel($event)"
                     (abort$)="onAbort($event)"
+                    (runSelected$)="onRunSelected($event)"
+                    (cancelSelected$)="onCancelSelected($event)"
                     (rowClicked$)="onRowClicked($event)" />
         }
     </div>

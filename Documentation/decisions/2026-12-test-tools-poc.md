@@ -113,6 +113,6 @@ Each ticket is written for an AI agent working alone in one session: it names wh
 - Which tool runs a test type: `SvtTestType` has only a name today. The tool reports its `family` and its test types in `describe`; the DB needs the family of a test type.
 - How an agent names its setup: `SvtTestSetup.name` can be empty and is not unique.
 - What `pathToResult` means for a setup in another laboratory. For now it is the output folder on the computer of the setup.
-- The queue of the Supervisor needs a "run requested" state of a test in the DB.
+- The queue of the Supervisor needs a "run requested" state of a test in the DB. **Answered by [#471](https://github.com/SVT-WP2/SVTSW/issues/471):** the columns `queuedAt` and `queuedByUserId` of `SvtTestList` and the state `QUEUED` (#484).
 - The Python version on the computers of the ITS3 setup (the kit needs 3.12).
 - The reader of `describe` in WPAgentNext (`WPAgentNext/src/modules/commands/svt-wp-agent-next-tool-describe.models.ts`) expects the WP tool's own fields (`kind`, `movesChuck`, `needsConnection`) and knows no parameter type `array` or `document`. The agent of a setup copies the frame of WPAgentNext, and writes its own reader of `describe`.

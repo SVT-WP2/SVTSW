@@ -45,15 +45,18 @@ info:
       accepted. A malformed request or an unknown type is answered as without the header. The agent checks no role,
       and a reply does not repeat the header. A key `svt_userId` in the body has no meaning. The rows that record a
       user store this id: the history rows of a location, a load or an install (`userId`), a test
-      (`createdByUserId`), a session of the WP agent (`userId`, the owner, and `closedByUserId`) and an alignment
-      (`alignedByUserId`); without the header they store `NULL`. `OpenWpAgentSession` needs the header. No request
-      carries a `userId` in `data`.
+      (`createdByUserId`), the queue of a test (`queuedByUserId`), a session of the WP agent (`userId`, the owner, and
+      `closedByUserId`) and an alignment (`alignedByUserId`); without the header they store `NULL`.
+      `OpenWpAgentSession` and `QueueSvtTests` need the header. No request carries a `userId` in `data`.
     - All the rows that a request writes are written in one database transaction: a request that fails
       half-way leaves nothing behind (the C++ committed every statement on its own, X-1). The checks that
       come before the write (a value of an enum, a row that must exist) run before that transaction. The writes of a
       WP machine's session, setup and alignment (tag *WP Agent*) take a lock of the machine at the start of their
       transaction and check the open session and the current load inside it: the guard of the open session is the
       last check of `UpdateWpMachineLoadedWafer`, `UpdateWpMachineInstalledProbeCard` and `AddWpAgentWaferAlignment`.
+      The writes of the queue of the tests (`QueueSvtTests`, `FinishQueuedSvtTests`) and `UpdateSvtTestStart` lock the
+      rows of their tests (`SELECT … FOR UPDATE`, in ascending order of the ids) and decide on the state that they read
+      after the lock (#484).
 
     ### Lists, filters and paging
     - `data.filter` may only hold the keys declared for the message; an unknown key is a `BadRequest`
@@ -67,11 +70,12 @@ info:
       R-13); an offset beyond the end returns `items: []` with the real `totalCount`.
     - Every list reply carries `totalCount`, the number of rows matching the filter (location histories
       included, R-12). Lists are ordered by `id`, `GetAllSvtTests` newest first (`id` descending, for the UI
-      grid); location histories in insertion order.
+      grid), `GetSvtTestQueue` in the order of the queue (`queuedAt`, then `id`); location histories in insertion
+      order.
 
     ### Values on the wire
     - Dates (`thinningDate`, `dicingDate`, `productionDate`, `arriveDate`, history `date`, config `createdAt`)
-      are calendar dates `YYYY-MM-DD`. The timestamps (`createdAt`, `startedAt`, `finishedAt` of
+      are calendar dates `YYYY-MM-DD`. The timestamps (`createdAt`, `startedAt`, `finishedAt`, `queuedAt` of
       `SvtTestDto`, `createdAt` of `UserDto`, `openedAt` and `closedAt` of `WpAgentSessionDto`, `alignedAt` of
       `WpAgentWaferAlignmentDto`) are ISO 8601 date-times in UTC, e.g. `2026-11-09T19:23:22.626Z` (R-6).
     - JSON fields (`waferMap`, `configBody`, `specification`, `local2GlobalMap`) travel as strings and are
@@ -1640,9 +1644,9 @@ paths:
       description: >-
         Returns SvtTest list in the reply message, filtered and paged, newest first (`id` descending).
         Every filter is implemented (D-3): `testResultStatuses` may contain `null` for the tests without a result; the date ranges take ISO 8601 date-times, `…From` inclusive and `…To` exclusive. Each test carries the user who created it (`createdByUserId`, `createdByUserName`), resolved per page, not per test.
-        `testStates` (#473) selects the tests whose state is in the list (`SvtTestState`): the result status of a test when it has one, else `RUNNING` when it has a `startedAt`, else `PENDING`.
-        A value outside the seven is a `BadRequest` with `Error: "<value>" is not a test state: PENDING, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED`.
-        It combines with the other filters by AND, `testResultStatuses` included.
+        `testStates` (#473) selects the tests whose state is in the list (`SvtTestState`): the result status of a test when it has one, else `RUNNING` when it has a `startedAt`, else `QUEUED` when it has a `queuedAt` (#484), else `PENDING`.
+        A value outside the eight is a `BadRequest` with `Error: "<value>" is not a test state: PENDING, QUEUED, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED`.
+        It combines with the other filters by AND, `testResultStatuses` included. Each test carries its queue (`queuedAt`, `queuedByUserId`, `queuedByUserName`; `null` for a test that was never queued).
       requestBody:
         content:
           application/json:
@@ -1708,7 +1712,10 @@ paths:
       summary: Update entry to the SvtTest with test start info
       description: >-
         Returns the updated entry to the SvtTest in the reply message.
-        `NotFound` for an unknown test. The order created → started → finished is not enforced; an out-of-order update is logged (Q25).
+        `NotFound` for an unknown test. A test that has a result is not started (#484, D13 of #471): a `BadRequest` with
+        `Test <id> has a result already (<status>): it cannot be started`, and nothing is written. The agent reads the
+        test with its row locked, so a start and an end in the queue (`FinishQueuedSvtTests`) of one test are written one
+        after the other. A second start of a test without a result replaces the first, and is logged.
       requestBody:
         content:
           application/json:
@@ -1741,7 +1748,7 @@ paths:
       summary: Update entry to the SvtTest
       description: >-
         Returns the updated entry to the SvtTest in the reply message.
-        `NotFound` for an unknown test; `testResultStatus` must be a value of `testResultStatus`. The order created → started → finished is not enforced; an out-of-order update is logged (Q25).
+        `NotFound` for an unknown test; `testResultStatus` must be a value of `testResultStatus`. A finish needs no start and is written in any state of the test; an out-of-order update is logged (Q25). So it can replace the result of a test that was ended in the queue (`FinishQueuedSvtTests`): a known limit (`DbAgentNext/docs/messages.md` §3.16).
         `resultMessage` (#473) is optional: a text of at most 2000 characters, stored as it is, or `null`. A finish writes it with the other three values:
         without it, or with `null`, the test has no result message after the finish. A longer text is a `BadRequest` with
         `data.update: resultMessage must be at most 2000 characters long`, and a text with the character NUL (which
@@ -1806,6 +1813,127 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/ReplyMessage"
                   - $ref: "#/components/schemas/GetSvtTestProcessingDataReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/QueueSvtTests:
+    post:
+      tags:
+        - SvtTest
+      summary: Request a run of tests (the queue)
+      description: >-
+        Each test of `data.ids` whose state is `PENDING` gets its place in the queue of its test setup (#484, decisions D2
+        to D4 of #471): `queuedAt` becomes the time of the database and `queuedByUserId` the user of the header. The
+        request needs the header `svt_userId`: without it, a `BadRequest` with `QueueSvtTests needs the header
+        svt_userId`, the first check. `data.ids` is a list of 1 to 100 different test ids (integers from 1 to
+        2147483647); anything else is a `BadRequest` with `data: ids must be a list of 1 to 100 different test ids`, and
+        another key of `data` one with `data: property <key> should not exist`. One transaction: the rows of the tests
+        are locked in ascending order of their ids, and the state of each is read after the lock. A test that is not
+        `PENDING` is left alone (`notPending`); an id of no test is `notFound`. All the tests of one request get the same
+        `queuedAt`, so they run in the order of their ids. The reply has one item per id, in the order of the request,
+        with the state of the test after the request and the setup of its setup configuration. A request that queues
+        nothing is still a `Success`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/QueueSvtTestsMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/QueueSvtTestsReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/FinishQueuedSvtTests:
+    post:
+      tags:
+        - SvtTest
+      summary: End tests that wait in the queue and never ran
+      description: >-
+        Each test of `data.ids` whose state is `QUEUED` ends without a run (#484, D8 of #471): `finishedAt` becomes the
+        time of the database, and `testResultStatus` and `resultMessage` are written; `startedAt` and `pathToResult` stay
+        `null`. The Supervisor sends it for a waiting test that a person cancels (`CANCELLED`) and for a test that the
+        agent of its setup refuses (`ERROR`, with the reason). A test that is not `QUEUED` (an agent started it in the
+        meantime, or it ended) is left alone (`notQueued`); an id of no test is `notFound`. `data.ids` as for
+        `QueueSvtTests`, with the same refusal. `testResultStatus` is `CANCELLED` or `ERROR`; another value is a
+        `BadRequest` with `data: testResultStatus must be CANCELLED or ERROR: a test that waits did not run`.
+        `resultMessage` is a text of 1 to 2000 characters without the character NUL, stored as it is (`data:
+        resultMessage must be 1 to 2000 characters long`, `data: resultMessage must not contain the character NUL
+        (U+0000)`). The message needs no header and records no user: the text says who or what ended the test. One
+        transaction, with the rows locked as for `QueueSvtTests`. The reply has one item per id, in the order of the
+        request.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/FinishQueuedSvtTestsMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/FinishQueuedSvtTestsReplyMessage"
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.db-agent.request/GetSvtTestQueue:
+    post:
+      tags:
+        - SvtTest
+      summary: The waiting tests, in the order in which they run
+      description: >-
+        The tests whose state is `QUEUED`, by `queuedAt` ascending, then `id` ascending (#484, D3 of #471), each with the
+        test setup of its setup configuration (D4). `data.filter.testSetupIds` keeps the tests of these setups; another
+        filter key is a `BadRequest` (`Error: <key> is not an allowed filter.`). The pager is that of every list; without
+        it, every waiting test. `test` has the form of an item of `GetAllSvtTests`. One read; it needs no header and
+        writes nothing.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/GetSvtTestQueueMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/GetSvtTestQueueReplyMessage"
         default:
           description: Unexpected error
           content:
@@ -4022,6 +4150,115 @@ components:
             entity:
               $ref: "#/components/schemas/SvtTestProcessingDataDto"
     #
+    # TEST :: Queue
+    #
+    QueueSvtTestsMessage:
+      properties:
+        type:
+          type: string
+          default: "QueueSvtTests"
+        data:
+          type: object
+          required:
+            - ids
+          additionalProperties: false
+          properties:
+            ids:
+              $ref: "#/components/schemas/SvtTestIdListDto"
+    QueueSvtTestsReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "QueueSvtTestsReply"
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              description: One item per id of the request, in its order (`queued`, `notPending` or `notFound`).
+              items:
+                $ref: "#/components/schemas/SvtTestQueueResultDto"
+    FinishQueuedSvtTestsMessage:
+      properties:
+        type:
+          type: string
+          default: "FinishQueuedSvtTests"
+        data:
+          type: object
+          required:
+            - ids
+            - testResultStatus
+            - resultMessage
+          additionalProperties: false
+          properties:
+            ids:
+              $ref: "#/components/schemas/SvtTestIdListDto"
+            testResultStatus:
+              type: string
+              enum:
+                - CANCELLED
+                - ERROR
+              description: "`CANCELLED` (a person cancelled the test in the queue) or `ERROR` (the agent of its setup refused it)."
+            resultMessage:
+              type: string
+              minLength: 1
+              maxLength: 2000
+              pattern: '^[^\u0000]*$'
+              description: One line that says who or what ended the test, stored as it is, without the character NUL.
+    FinishQueuedSvtTestsReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "FinishQueuedSvtTestsReply"
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              description: One item per id of the request, in its order (`finished`, `notQueued` or `notFound`).
+              items:
+                $ref: "#/components/schemas/SvtTestQueueResultDto"
+    GetSvtTestQueueMessage:
+      properties:
+        type:
+          type: string
+          default: "GetSvtTestQueue"
+        data:
+          type: object
+          properties:
+            pager:
+              type: object
+              properties:
+                limit:
+                  type: number
+                  description: Default value is 20. That value will be used if no limit specified.
+                offset:
+                  type: number
+                  description: Default value is 0. That value will be used if no offset specified.
+            filter:
+              type: object
+              properties:
+                testSetupIds:
+                  type: array
+                  description: SvtTestSetup ids array. If array is empty / undefined => the tests of every setup will be returned.
+                  items:
+                    type: number
+    GetSvtTestQueueReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "GetSvtTestQueueReply"
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              description: The tests whose state is `QUEUED`, by `queuedAt`, then `id`.
+              items:
+                $ref: "#/components/schemas/SvtTestQueueItemDto"
+            totalCount:
+              type: number
+    #
     # DTOs
     #
     WaferTypeDto:
@@ -5060,6 +5297,9 @@ components:
         - resultMessage
         - createdByUserId
         - createdByUserName
+        - queuedAt
+        - queuedByUserId
+        - queuedByUserName
       properties:
         id:
           type: number
@@ -5107,6 +5347,20 @@ components:
           type: string
           nullable: true
           description: The `name` of that user, also of a user who was switched off later; `null` without a user.
+        queuedAt:
+          type: string
+          nullable: true
+          description: >-
+            ISO 8601 date-time in UTC when a run of the test was requested (`QueueSvtTests`); `null` when none was. It
+            stays after the test started and after it ended.
+        queuedByUserId:
+          type: number
+          nullable: true
+          description: The user of the `QueueSvtTests` request (the header `svt_userId`); `null` when the test was not queued.
+        queuedByUserName:
+          type: string
+          nullable: true
+          description: The `name` of that user, also of a user who was switched off later; `null` when the test was not queued.
     SvtTestCreateDto:
       required:
         - dutEntityName
@@ -5223,14 +5477,72 @@ components:
           description: >-
             The DUT type of the device: the `familyType` of an ASIC, the family type of the ASIC of a chip, the
             `blockType` of a chip block. `null` when the device is not found.
+    # TEST :: QUEUE :: DTO
+    SvtTestIdListDto:
+      type: array
+      description: 1 to 100 different test ids.
+      minItems: 1
+      maxItems: 100
+      uniqueItems: true
+      items:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+    SvtTestQueueResultDto:
+      type: object
+      description: What `QueueSvtTests` or `FinishQueuedSvtTests` did with one id of the request.
+      required:
+        - id
+        - outcome
+        - state
+        - testSetupId
+      properties:
+        id:
+          type: number
+          description: The id of the request.
+        outcome:
+          type: string
+          enum:
+            - queued
+            - finished
+            - notPending
+            - notQueued
+            - notFound
+          description: >-
+            `queued` (the test was `PENDING`, it is `QUEUED` now), `finished` (it was `QUEUED`, it has its result now),
+            `notPending` and `notQueued` (it was not in the state that the message changes: nothing was written),
+            `notFound` (no test has the id).
+        state:
+          allOf:
+            - $ref: "#/components/schemas/SvtTestState"
+          nullable: true
+          description: The state of the test after the request; `null` for `notFound`.
+        testSetupId:
+          type: number
+          nullable: true
+          description: The test setup of the setup configuration of the test; `null` for `notFound`.
+    SvtTestQueueItemDto:
+      type: object
+      description: One waiting test, with the test setup whose queue it is in.
+      required:
+        - testSetupId
+        - test
+      properties:
+        testSetupId:
+          type: number
+          description: The test setup of the setup configuration of the test.
+        test:
+          $ref: "#/components/schemas/SvtTestDto"
     # TEST :: STATE (derived, not stored)
     SvtTestState:
       type: string
       description: >-
         The state of a test, which the filter `testStates` of `GetAllSvtTests` takes: the result status of the test when
-        it has one, else `RUNNING` when it has a `startedAt`, else `PENDING`.
+        it has one, else `RUNNING` when it has a `startedAt`, else `QUEUED` when it has a `queuedAt` (a run was requested,
+        and it waits in the queue of its setup), else `PENDING` (nobody asked to run it).
       enum:
         - PENDING
+        - QUEUED
         - RUNNING
         - SUCCESS
         - PARTIAL_SUCCESS

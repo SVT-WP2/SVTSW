@@ -323,10 +323,10 @@ export class SvtTestProcessingAgentRuns implements OnModuleInit {
         // 9. A tool of that family that works (asked again when it did not).
         const tool = await this.tools.ensure(family)
         if (!tool) {
-            throw refusal(EpicTestProcessingReplyStatus.Conflict, TEXT.noTool(this.testSetupId, family))
+            throw refusal(EpicTestProcessingReplyStatus.Unavailable, TEXT.noTool(this.testSetupId, family))
         }
         if (!tool.ok) {
-            throw refusal(EpicTestProcessingReplyStatus.Conflict, TEXT.toolNotOk(family, tool.error ?? 'no reason'))
+            throw refusal(EpicTestProcessingReplyStatus.Unavailable, TEXT.toolNotOk(family, tool.error ?? 'no reason'))
         }
         // 10. The test type in that tool.
         const testType = tool.testTypes.find((each) => each.name === familyTestType)
@@ -344,7 +344,7 @@ export class SvtTestProcessingAgentRuns implements OnModuleInit {
             throw refusal(EpicTestProcessingReplyStatus.Unavailable, TEXT.folderNotChecked(testId, outputDir, fileErrorText(error)))
         }
         if (folder === 'used') {
-            throw refusal(EpicTestProcessingReplyStatus.Conflict, TEXT.folderExists(testId, outputDir))
+            throw refusal(EpicTestProcessingReplyStatus.Unavailable, TEXT.folderExists(testId, outputDir))
         }
         run.family = family
         run.testType = familyTestType

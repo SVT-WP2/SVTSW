@@ -361,15 +361,16 @@ export class EpicDbAgentWafersController {
 
             // SVT TESTS
             case SvtDbAgentKafkaSvtTests.MessageType.GetAllSvtTests:
-                return this.epicDbAgentSvtTestsService.getAll(message.data?.filter, message.data?.pager)
-                    .pipe(
-                        map(result => JSON.stringify(new SvtDbAgentKafkaSvtTests.GetAllSvtTestsReplyMessage(result))),
-                    )
+                return this.epicDbAgentSvtTestsService.getAllReply(message.data)
+                    .pipe(map(reply => JSON.stringify(reply)))
             case SvtDbAgentKafkaSvtTests.MessageType.CreateSvtTest:
                 return this.epicDbAgentSvtTestsService.create(message.data.create, userId)
                     .pipe(
                         map(entity => JSON.stringify(new SvtDbAgentKafkaSvtTests.CreateSvtTestReplyMessage({ entity }))),
                     )
+            case SvtDbAgentKafkaSvtTests.MessageType.GetSvtTestQueue:
+                return this.epicDbAgentSvtTestsService.getQueue(message.data)
+                    .pipe(map(reply => JSON.stringify(reply)))
 
             // USERS
             case SvtDbAgentKafkaUsers.MessageType.GetAllUsers:

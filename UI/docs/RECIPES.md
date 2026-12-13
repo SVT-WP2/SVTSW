@@ -554,3 +554,10 @@ A route of the agents of the test setups (TestProcessingAgent) follows the same 
 `apps/epic-measure-api/src/modules/test-processing` ([ARCHITECTURE.md §12](ARCHITECTURE.md#12-the-agents-of-the-test-setups)):
 its contract is `../Documentation/Kafka/svt.test-processing-agent.kafka.yaml`, its types are in `test-processing/` of
 both `svt-ts-types` folders, and its e2e spec is `test-e2e/test-processing/`.
+
+A route of the Supervisor (SVTSupervisor) follows them too, in the module `apps/epic-measure-api/src/modules/supervisor`
+([ARCHITECTURE.md §13](ARCHITECTURE.md#13-the-supervisor)): its contract is `../Documentation/Kafka/svt.supervisor.kafka.yaml`,
+its types are in `supervisor/` of both `svt-ts-types` folders, its e2e spec is `test-e2e/supervisor/`, and it opens no
+stream: its state goes into the stream of the test setups. A page that shows the queues provides `EpicSupervisorFacade`
+next to `EpicTestProcessingFacade` (the state comes from the one stream of the latter, #490), and gives its lists the
+data as inputs.

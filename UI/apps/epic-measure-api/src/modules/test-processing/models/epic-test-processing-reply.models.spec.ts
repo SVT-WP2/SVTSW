@@ -38,14 +38,14 @@ describe('epicTestProcessingReplyError', () => {
 describe('epicTestProcessingReplyData', () => {
 
     it('gives the data of a Success', () => {
-        const reply = epicTestProcessingTestReply('StartTest', EpicTestProcessingReplyStatus.Success, { testId: 4, acceptedAt: 'now' })
+        const reply = epicTestProcessingTestReply('AbortTest', EpicTestProcessingReplyStatus.Success, { testId: 4, phase: 'aborting' })
 
-        expect(epicTestProcessingReplyData(reply, 1)).toEqual({ testId: 4, acceptedAt: 'now' })
+        expect(epicTestProcessingReplyData(reply, 1)).toEqual({ testId: 4, phase: 'aborting' })
     })
 
     it('throws the HTTP error of another status, with the text of the agent', () => {
-        const text = 'Test setup 1 runs test 3: wait until it has ended, or abort it'
-        const reply = epicTestProcessingTestReply('StartTest', EpicTestProcessingReplyStatus.Locked, null, text)
+        const text = 'Test 4 does not run on test setup 1: it has ended, or it was never started here. See the state of the setup'
+        const reply = epicTestProcessingTestReply('AbortTest', EpicTestProcessingReplyStatus.Conflict, null, text)
 
         let thrown: unknown
         try {
@@ -56,7 +56,7 @@ describe('epicTestProcessingReplyData', () => {
         }
 
         expect(thrown).toBeInstanceOf(HttpException)
-        expect((thrown as HttpException).getStatus()).toBe(423)
+        expect((thrown as HttpException).getStatus()).toBe(409)
         expect((thrown as HttpException).message).toBe(text)
     })
 

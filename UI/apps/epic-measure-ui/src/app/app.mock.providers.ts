@@ -8,6 +8,7 @@ import {
     EpicEnumsApiClient,
     EpicEquipmentApiClient,
     EpicEquipmentTypesApiClient,
+    EpicSupervisorApiClient,
     EpicSvtTestsApiClient,
     EpicSvtTestSetupConfigsApiClient,
     EpicSvtTestSetupsApiClient,
@@ -34,6 +35,7 @@ import {
     EpicEnumsApiClientMock,
     EpicEquipmentApiClientMock,
     EpicEquipmentTypesApiClientMock,
+    EpicSupervisorApiClientMock,
     EpicSvtTestsApiClientMock,
     EpicSvtTestSetupConfigsApiClientMock,
     EpicSvtTestSetupsApiClientMock,
@@ -152,6 +154,11 @@ export function provideMockData(): Provider[] {
         {
             provide: EpicTestProcessingEventsClient,
             useClass: EpicTestProcessingEventsClientMock,
+        },
+        {
+            // the pretend Supervisor of #490: its state travels in the mock of the stream above
+            provide: EpicSupervisorApiClient,
+            useClass: EpicSupervisorApiClientMock,
         },
         {
             provide: EpicUsersApiClient,

@@ -3,12 +3,14 @@
 Nx monorepo. Read this first, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the map and
 [docs/RECIPES.md](docs/RECIPES.md) for step-by-step "how do I add X" checklists.
 
-> This directory (`UI/`) is the Nx workspace. It lives inside the larger `SVTSW` repo. The UI talks to three kinds
+> This directory (`UI/`) is the Nx workspace. It lives inside the larger `SVTSW` repo. The UI talks to four kinds
 > of services, all over Kafka through its BFF: the DB agent ([`../DbAgentNext`](../DbAgentNext/CLAUDE.md)) for every
 > page, the agents of the wafer probers ([`../WPAgentNext`](../WPAgentNext/README.md), one per machine, a proof of
-> concept) for the page of a machine, and the agents of the test setups
-> ([`../TestProcessingAgent`](../TestProcessingAgent/README.md), one per test setup, a proof of concept) to run a
-> test. All services and their links are in [`../Documentation/system-overview.md`](../Documentation/system-overview.md).
+> concept) for the page of a machine, the agents of the test setups
+> ([`../TestProcessingAgent`](../TestProcessingAgent/README.md), one per test setup, a proof of concept) for their state
+> and to abort a test, and the Supervisor ([`../SVTSupervisor`](../SVTSupervisor/README.md), the queues of the test
+> setups, a proof of concept) to run a test: Run and Cancel of the lists of tests go to it, and the UI never starts a test
+> itself. All services and their links are in [`../Documentation/system-overview.md`](../Documentation/system-overview.md).
 
 ## The apps
 
@@ -29,8 +31,9 @@ The browser never talks to Kafka. Flow is always:
 Angular → HTTP /api → epic-measure-api → Kafka (svt.db-agent.request) → DB Agent → reply topic → back up
 Angular → HTTP /api/wp-agent/… → epic-measure-api → Kafka (svt.wp-agent-next.request) → the WP agent of the machine → reply topic → back up
 WP agent → Kafka (svt.wp-agent-next.state) → epic-measure-api → Server-Sent Events (GET /api/wp-agent/machines/:name/events) → Angular
-Angular → HTTP /api/test-processing/… → epic-measure-api → Kafka (svt.test-processing-agent.request) → the agent of the test setup → reply topic → back up
+Angular → HTTP /api/test-processing/… → epic-measure-api → Kafka (svt.test-processing-agent.request: GetState, AbortTest) → the agent of the test setup → reply topic → back up
 agents of the test setups → Kafka (svt.test-processing-agent.state) → epic-measure-api → Server-Sent Events (GET /api/test-processing/events, one stream for all setups) → Angular
+Angular → HTTP /api/supervisor/… (Run, Cancel) → epic-measure-api → Kafka (svt.supervisor.request: RunTests, CancelTests) → the Supervisor → reply topic → back up; the Supervisor sends StartTest to the agent; its state (svt.supervisor.state) → the event `supervisor` of GET /api/test-processing/events → Angular
 ```
 
 ## Commands
@@ -184,11 +187,22 @@ Run only one of the two on a broker: each of them answers every request.
   still run commands; an open stream stays open.
 - **The test processing module** (`src/modules/test-processing`, [docs/ARCHITECTURE.md §12](docs/ARCHITECTURE.md#12-the-agents-of-the-test-setups))
   is built like the WP agent module: a `ClientKafka` (group `epic-ui.test-processing-client`) that also reads the
-  replies of the DB agent (`start` finds the setup of a test with `GetAllSvtTests` and `GetAllSvtTestSetupConfigs`), and
-  a kafkajs consumer of `svt.test-processing-agent.state` in a new group at every start
-  (`epic-ui.test-processing-state.<random>`). One stream for all setups, with a timer per setup; `start` and `abort`
-  answer `503 No agent serves test setup <id>` at once when the setup sent no state in the last 15 s. nginx has a
-  `location` of its own for the stream, as for the WP agent's.
+  replies of the DB agent (`abort` of a test that no state runs finds its setup with `GetAllSvtTests` and
+  `GetAllSvtTestSetupConfigs`), and a kafkajs consumer of `svt.test-processing-agent.state` in a new group at every start
+  (`epic-ui.test-processing-state.<random>`). One stream for all setups, with a timer per setup; `abort` answers `503 No
+  agent serves test setup <id>` at once when the setup sent no state in the last 15 s. **It has no route that starts a
+  test** (#490): Run goes to the Supervisor (`/api/supervisor/tests/run`), which sends `StartTest`; Abort stays direct, so
+  that it works also when the Supervisor does not run. nginx has a `location` of its own for the stream, as for the WP
+  agent's.
+- **The Supervisor module** (`src/modules/supervisor`, [docs/ARCHITECTURE.md §13](docs/ARCHITECTURE.md#13-the-supervisor))
+  is built like the test processing module (a `ClientKafka`, group `epic-ui.supervisor-client`, and a kafkajs consumer of
+  `svt.supervisor.state` in a new group at every start, `epic-ui.supervisor-state.<random>`), but has **no stream of its
+  own**: its state is the named event `supervisor` of `GET /api/test-processing/events`, which the test processing module
+  takes from `EpicSupervisorStateService.stream()` (D18 of #471). `run` and `cancel` answer one item per test, passed on as
+  the Supervisor gave them; their body is checked by the pipe of the route (`forbidNonWhitelisted`), because the global
+  `ValidationPipe` would drop another key in silence. In the browser `EpicSupervisorFacade` (provided next to
+  `EpicTestProcessingFacade`) builds on the state that the facade of the agents keeps from the one stream: it opens no
+  stream of its own ([docs/ARCHITECTURE.md §13, "The pages"](docs/ARCHITECTURE.md#13-the-supervisor)).
 - **After pulling a branch that bumps Angular or Nx, wipe the build caches before you build:**
   `npx nx reset && rm -rf .angular/cache`. A cache written by the previous major makes `@angular/build`'s
   lmdb store blow up with `Error: Not enough space` (lmdb code 12) — that's the cache, not your disk.

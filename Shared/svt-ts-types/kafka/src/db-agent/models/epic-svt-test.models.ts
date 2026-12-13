@@ -1,4 +1,4 @@
-import { EpicDateTimeString, EpicSvtTest, EpicSvtTestResultStatus } from 'svt-ts-types'
+import { EpicDateTimeString, EpicSvtTest, EpicSvtTestQueueItem, EpicSvtTestResultStatus } from 'svt-ts-types'
 
 
 /**
@@ -6,6 +6,11 @@ import { EpicDateTimeString, EpicSvtTest, EpicSvtTestResultStatus } from 'svt-ts
  * synthetic `status`, which the BFF derives (see `resolveEpicSvtTestStatus`) before handing the test to the UI.
  */
 export type EpicSvtTestEntity = Omit<EpicSvtTest, 'status'>
+
+/** One waiting test of `GetSvtTestQueue`, as the DB agent serves it: the test without the synthetic `status`. */
+export type EpicSvtTestQueueItemEntity = Omit<EpicSvtTestQueueItem, 'test'> & {
+    test: EpicSvtTestEntity
+}
 /**
  * `data.update` of the `UpdateSvtTestStart` Kafka message, sent by the test agent when a test starts running.
  * Kafka only: no HTTP endpoint exposes it.

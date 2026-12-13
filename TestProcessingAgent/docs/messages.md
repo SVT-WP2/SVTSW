@@ -46,7 +46,13 @@ event. No user needed. No refusal of its own.
 `StartTestReply` with `{ testId, acceptedAt }` once the test is accepted and its start is recorded (D4). The run goes on
 by itself and is seen only in the state events (§6). `<setup>` is the setup id of the agent, `<n>` the test id.
 
-The checks, in this order; the first that fails is the reply:
+The checks, in this order; the first that fails is the reply.
+
+**What a refusal means to a client** (D14 of #471; the Supervisor acts on it): `401`, `403`, `404`, `409`: this test
+will not start as it is (the Supervisor ends a waiting test with `ERROR` and the message); `423`: the setup is busy;
+`400`, `500`, `503`: later (nothing is recorded; the client tries again). So the refusals that a person corrects at the
+setup, without a new test, are `503`: no tool of the family, a tool that cannot run tests, and an output folder that
+exists already (#486; they were `409` before).
 
 | Step | What is checked | Status | `error.message` |
 |---|---|---|---|
@@ -64,10 +70,10 @@ The checks, in this order; the first that fails is the reply:
 | 7 | `test.startedAt` is `null` | 409 | `Test <n> was started already: a test runs once; create a new test to run it again` |
 | 7 | `test.testResultStatus` is `null` | 409 | `Test <n> has a result already: a test runs once; create a new test to run it again` |
 | 8 | `testType.family` and `testType.familyTestType` are set (not null, not empty) | 409 | `The test type "<name>" has no family: no tool can run it. Set its family and familyTestType` |
-| 9 | this instance has a tool of that family | 409 | `Test setup <setup> has no tool of the family "<family>": add it to SVT_TEST_PROCESSING_AGENT_TOOLS of its agent` |
-| 9 | the tool is `ok` (one that is not is asked for its `describe` again first) | 409 | `The tool of the family "<family>" cannot run tests: <error of the tool>. Correct the tool or SVT_TEST_PROCESSING_AGENT_TOOLS, then start the test again` |
+| 9 | this instance has a tool of that family | 503 | `Test setup <setup> has no tool of the family "<family>": add it to SVT_TEST_PROCESSING_AGENT_TOOLS of its agent` |
+| 9 | the tool is `ok` (one that is not is asked for its `describe` again first) | 503 | `The tool of the family "<family>" cannot run tests: <error of the tool>. Correct the tool or SVT_TEST_PROCESSING_AGENT_TOOLS, then start the test again` |
 | 10 | the tool has the test type `familyTestType` | 409 | `The tool of the family "<family>" has no test type "<familyTestType>" (it has <its test types>): correct familyTestType of the test type "<name>"` |
-| 11 | the output folder `<results dir>/test-<n>` does not exist, or is an empty folder | 409 | `The folder of test <n> exists already: <path>. Move it away, then start the test again` |
+| 11 | the output folder `<results dir>/test-<n>` does not exist, or is an empty folder | 503 | `The folder of test <n> exists already: <path>. Move it away, then start the test again` |
 | 11 | the folder can be looked at | 503 | `The folder of test <n> cannot be checked: <path> (<error>). Check SVT_TEST_PROCESSING_AGENT_RESULTS_DIR of the agent` |
 | 12 | the agent writes `<results dir>/current.json` | 503 | `The agent cannot write <path> (<error>): the test does not run. Check SVT_TEST_PROCESSING_AGENT_RESULTS_DIR of the agent` |
 | 12 | `UpdateSvtTestStart { id, update: { startedAt: <acceptedAt> } }`: an `Error` reply (`current.json` is removed, the slot given back; nothing ran) | 503 | `The DB agent refused the start of test <n> (<status>: <message>): the test does not run` |

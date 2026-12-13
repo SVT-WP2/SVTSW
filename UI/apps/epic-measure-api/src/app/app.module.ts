@@ -10,6 +10,7 @@ import { EpicEnumsModule } from '../modules/enums'
 import { EpicEquipmentsModule } from '../modules/equipment'
 import { HealthModule } from '../modules/health'
 import { IvMntModule } from '../modules/iv-mnt'
+import { EpicSupervisorModule } from '../modules/supervisor'
 import { EpicSvtTestModule } from '../modules/svt-test'
 import { EpicTcpModule } from '../modules/tcp'
 import { EpicTestProcessingModule } from '../modules/test-processing'
@@ -36,6 +37,7 @@ import { EpicWpAgentModule } from '../modules/wp-agent'
         EpicWpModule,
         EpicWpAgentModule,
         EpicTestProcessingModule,
+        EpicSupervisorModule,
         EpicEnumsModule,
         EpicChipsModule,
         EpicChipBlocksModule,

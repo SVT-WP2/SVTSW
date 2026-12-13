@@ -1,0 +1,21 @@
+# Ignore file of SVTSupervisor/Dockerfile (BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile).
+# The build context is the repository root: send SVTSupervisor/ and Shared/svt-ts-types/ only, and of them only what
+# the build of the Supervisor reads (an allow-list).
+*
+!SVTSupervisor
+!Shared/svt-ts-types
+
+**/node_modules
+**/.env*
+**/*.log
+
+SVTSupervisor/dist
+SVTSupervisor/coverage
+SVTSupervisor/docs
+# The script for a person without the UI (supervisor.mjs) runs on a computer of a person, not in the image.
+SVTSupervisor/scripts
+SVTSupervisor/test-e2e
+SVTSupervisor/**/*.spec.ts
+SVTSupervisor/**/*.md
+SVTSupervisor/Dockerfile*
+Shared/svt-ts-types/**/*.md

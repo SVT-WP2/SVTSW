@@ -12,6 +12,8 @@ import {
     EpicApiPageResponse,
     EpicSvtTest,
     EpicSvtTestCreateRequest,
+    EpicSvtTestQueueListQuery,
+    EpicSvtTestQueuePage,
     EpicSvtTestsListQuery,
     EpicSvtTestStatus,
 } from 'svt-ts-types'
@@ -71,6 +73,33 @@ export class EpicSvtTestsService implements OnModuleInit {
             )
     }
 
+    /**
+     * The waiting tests (`GetSvtTestQueue`), in the order in which they run (`queuedAt`, then the id), each with the test
+     * setup whose queue it is in. A test is built as a test of the list (`resolveEntity`): its status is Queued.
+     */
+    getQueue(queryFilter?: EpicSvtTestQueueListQuery, pager?: EpicApiPager): Observable<EpicSvtTestQueuePage> {
+        const data: SvtDbAgentKafkaSvtTests.GetSvtTestQueueData = {
+            filter: {
+                ...(queryFilter?.testSetupIds ? { testSetupIds: queryFilter.testSetupIds } : {}),
+            },
+            pager: {
+                limit: 20,
+                offset: 0,
+                ...(pager || {}),
+            },
+        }
+
+        const message = new SvtDbAgentKafkaSvtTests.GetSvtTestQueueMessage(data)
+        return this.sendMessageAndGetReply<SvtDbAgentKafkaSvtTests.GetSvtTestQueueReplyMessage>(message)
+            .pipe(
+                mapEpicKafkaMessageData(),
+                map(({ items, totalCount }) => ({
+                    items: items.map(({ testSetupId, test }) => ({ testSetupId, test: this.resolveEntity(test) })),
+                    totalCount,
+                })),
+            )
+    }
+
     create(createRequest: EpicSvtTestCreateRequest): Observable<EpicSvtTest> {
         const message = new SvtDbAgentKafkaSvtTests.CreateSvtTestMessage({ create: createRequest })
         return this.sendMessageAndGetReply<SvtDbAgentKafkaSvtTests.CreateSvtTestReplyMessage>(message)
@@ -86,17 +115,22 @@ export class EpicSvtTestsService implements OnModuleInit {
     }
 
     /**
-     * The DB agent stores `testResultStatus` and `startedAt`; the synthetic `status` is resolved from the two here, on the
-     * BFF (`resolveEpicSvtTestStatus`: a test with a start and no result is Running). `resultMessage` passes as it is.
+     * The DB agent stores `testResultStatus`, `startedAt` and `queuedAt`; the synthetic `status` is resolved from the three
+     * here, on the BFF (`resolveEpicSvtTestStatus`: a test with a start and no result is Running; one with no start, no
+     * result and a `queuedAt` is Queued). `resultMessage` passes as it is.
      */
     protected resolveEntity(entity: EpicSvtTestEntity): EpicSvtTest {
-        // the creator came after every older key (#397): it stays after the synthetic status, the last key before it
-        const { createdByUserId, createdByUserName, ...test } = entity
+        // the creator came after every older key (#397), and the queue after it (#484): they stay after the synthetic
+        // status, the last key before them
+        const { createdByUserId, createdByUserName, queuedAt, queuedByUserId, queuedByUserName, ...test } = entity
         return {
             ...test,
-            status: resolveEpicSvtTestStatus(entity.testResultStatus, entity.startedAt),
+            status: resolveEpicSvtTestStatus(entity.testResultStatus, entity.startedAt, entity.queuedAt),
             createdByUserId,
             createdByUserName,
+            queuedAt,
+            queuedByUserId,
+            queuedByUserName,
         }
     }
 

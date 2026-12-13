@@ -78,7 +78,7 @@ answer that the author of the C++ agent gave on 2026-11-08; the row gives the an
 | Date and timestamp formats (R-6) | Postgres text (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS.ffffff`) | preserve / ISO 8601 UTC | **ask**: the contract says ISO 8601; the UI parses today's format. Coordinate the switch, or emit ISO and verify the UI's parsing accepts both. *Status:* dates stay `YYYY-MM-DD`; `SvtTestList` timestamps are ISO 8601 UTC (the UI mocks already produce ISO; §6.8). |
 | JSON fields on the wire (R-7) | strings; objects silently dropped on write (except `configBody`) | strings / objects | **preserve** strings on the wire for now (WPAgent and the UI expect strings); **fix** by rejecting objects with `BadRequest` instead of dropping them. `configBody` is a `text` column since 2026-11-12 (row below); for it the string must hold JSON or JSON5 (since 2026-11-19; the other JSON fields stay JSON only). |
 | Location `username` | never written by `Create*` (NULL); written by `Update*Location` | n/a | **preserve**; Author (Q11): the user feature is not implemented yet, to be reviewed once the GUI supplies a user. *Status:* reviewed with the users (#392): `Update*Location` takes no `username` (`BadRequest`), the user is the header `svt_userId`, and the column keeps the names of older rows. |
-| Test state machine | not enforced | preserve / enforce | **preserve** (TestAgent drives it); log out-of-order transitions. *Status:* done. `testResultStatus` is one enum end to end (the database's values plus `CANCELLED` from migration 2, `null` for no result yet; yaml, TypeScript contract, BFF and UI aligned 2026-11-08, §6.8). |
+| Test state machine | not enforced | preserve / enforce | **enforced in part since 2026-12-13** (#484, D13 of #471): a start cannot undo a result. `UpdateSvtTestStart` refuses a test that has a result, and the two writes of the queue write only a test in the state that they expect (`QueueSvtTests` a `PENDING` one, `FinishQueuedSvtTests` a `QUEUED` one); each decides with the rows locked. Why: the Supervisor ends a waiting test in the queue while the start of an agent may be on its way; one of the two must lose. The rest is **preserved**: a second start of a test without a result and a finish in any state are written, and logged (§6.8). Before, nothing was enforced (TestAgent drove it). `testResultStatus` is one enum end to end (the database's values plus `CANCELLED` from migration 2, `null` for no result yet; yaml, TypeScript contract, BFF and UI aligned 2026-11-08, §6.8). |
 | `configBody` column type (Q27, Q31) | `json` in prod, `text` in dev; the body is opaque | json / text | **fix**: `text`. Author (Q31): the schema file that the DB owner maintained by hand is the authoritative schema of the C++ agent and says `text`; prod's `json` is outdated (Q27). Migration 1 converts `json` to `text` (migration 4 for databases migrated earlier); the clone stores and returns the string byte for byte and requires valid JSON or JSON5 on write (JSON5 since 2026-11-19: test configurations are written in either). *Status:* done 2026-11-12. |
 | `UpdateSvtTestSetup` with a config of another setup (Q20) | only the pointer changes; no ownership check | preserve / reject | **fix** (Author Q20: the default config is what the TestAgent loads for the setup and must belong to it): `BadRequest` when `defaultConfigId` belongs to another setup. *Status:* done; e2e in `test-e2e/svt-test-setups`. |
 
@@ -246,10 +246,26 @@ answer `{ items, totalCount }`, counted in the database. Location histories carr
 - **Timestamps are ISO 8601 UTC on the wire** (R-6: the contract says so; the C++ sent PostgreSQL text). The columns
   are `timestamp without time zone`, read and written as UTC: a client's `2026-03-01T10:15:30Z` is stored as
   `2026-03-01 10:15:30` and comes back as `2026-03-01T10:15:30.000Z`. Sub-millisecond precision is lost.
-- **`UpdateSvtTestStart` and `UpdateSvtTestFinish`** have message classes and DTOs, but nothing in this repository
-  sends them yet (TestAgent and SVTSupervisor have no reference). The agent validates `testResultStatus` with the
-  contract enum and, as a drift check, against the live database enum. It only logs out-of-order transitions;
-  TestAgent drives the state machine.
+- **`UpdateSvtTestStart` and `UpdateSvtTestFinish`** are sent by the agent of a test setup (TestProcessingAgent, #475).
+  The agent validates `testResultStatus` with the contract enum and, as a drift check, against the live database
+  enum.
+- **The order of the states is enforced in one place: a start cannot undo a result** (decided 2026-12-13, #484, D13 of
+  #471). Until then the agent enforced nothing and only logged out-of-order transitions; TestAgent drove the state
+  machine. Now:
+  - `UpdateSvtTestStart` refuses a test that has a result: `BadRequest`, `Test <n> has a result already (<status>): it
+    cannot be started`.
+  - `QueueSvtTests` queues only a `PENDING` test, and `FinishQueuedSvtTests` ends only a `QUEUED` one; each answers
+    the others per test (`notPending`, `notQueued`) and writes nothing for them.
+  - The three lock the rows of their tests (`SELECT … FOR UPDATE`) and decide on what they read after the lock.
+
+  Why: the Supervisor ends a waiting test that a person cancels, or that its agent refused, while a start of the agent
+  of its setup may be on its way. Both writes lock the row, so one is first: a test that was ended in the queue cannot
+  start any more, and a start that was recorded first makes the end in the queue leave the test alone. So the
+  Supervisor never records a result for a test that an agent started (D9 of #471).
+
+  Still **not enforced**, and logged: a second start of a test without a result replaces the first, and
+  `UpdateSvtTestFinish` writes its values in any state (a finish needs no start, a second finish replaces the first).
+  The known limit that this leaves is in [messages.md §3.16](messages.md#316-svt-tests).
 - **Result status: one vocabulary, decided 2026-11-08.**
   - The values are the PostgreSQL enum `testResultStatus`: `SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR` (created
     by migration 1 as on dev; the test agents' run logs use the same words), plus `CANCELLED`, which migration 2 adds

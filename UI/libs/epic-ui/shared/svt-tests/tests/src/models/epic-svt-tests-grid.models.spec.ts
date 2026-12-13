@@ -3,7 +3,7 @@ import { DEFAULT_SYSTEM_COLORS } from 'epic-ui/utils/colors'
 import { EpicSvtDutEntityName, EpicSvtTest, EpicSvtTestStatus } from 'svt-ts-types'
 
 import { EpicSvtTestsGrid } from './epic-svt-tests-grid.models'
-import { getEpicSvtTestStatusSelectOptions } from './epic-svt-tests-list.models'
+import { getEpicSvtTestStatusSelectOptions, matchesEpicSvtTestsListQueryFilter } from './epic-svt-tests-list.models'
 
 import Grid = EpicSvtTestsGrid
 
@@ -23,6 +23,18 @@ const TEST: EpicSvtTest = {
     status: EpicSvtTestStatus.Pending,
     createdByUserId: 4,
     createdByUserName: 'Anna Rossi',
+    queuedAt: null,
+    queuedByUserId: null,
+    queuedByUserName: null,
+}
+
+/** The same test, queued: a run of it was requested by Bruno Weber, and it waits. */
+const QUEUED_TEST: EpicSvtTest = {
+    ...TEST,
+    status: EpicSvtTestStatus.Queued,
+    queuedAt: '2026-11-27T09:15:30.000Z',
+    queuedByUserId: 5,
+    queuedByUserName: 'Bruno Weber',
 }
 
 const NO_RELATIONS: Grid.RowEntityRelations = { testSetupConfigs: [], testSetups: [], testTypeConfigs: [], testTypes: [] }
@@ -136,8 +148,77 @@ describe('EpicSvtTestsGrid', () => {
         it('has its own colours, and the filter of the list offers it', () => {
             expect(Grid.getStatusLabelConfig(EpicSvtTestStatus.Running))
                 .toEqual({ color: DEFAULT_SYSTEM_COLORS.INFO_400, bgColor: DEFAULT_SYSTEM_COLORS.INFO_50 })
+            expect(getEpicSvtTestStatusSelectOptions().map((option) => option.value)).toContain('Running')
+        })
+
+    })
+
+    describe('the status Queued (#489)', () => {
+
+        it('has colours of its own, which no other status wears, and not the neutral of Pending', () => {
+            const queued = Grid.getStatusLabelConfig(EpicSvtTestStatus.Queued)
+            const others = Object.values(EpicSvtTestStatus)
+                .filter((status) => status !== EpicSvtTestStatus.Queued)
+                .map((status) => Grid.getStatusLabelConfig(status))
+
+            expect(queued).toEqual({ color: DEFAULT_SYSTEM_COLORS.QUALITATIVE_4, bgColor: DEFAULT_SYSTEM_COLORS.QUALITATIVE_PAIRED_7 })
+            for (const other of [...others, Grid.getStatusLabelConfig(undefined)]) {
+                expect(other.color).not.toBe(queued.color)
+                expect(other.bgColor).not.toBe(queued.bgColor)
+            }
+        })
+
+        it('is offered by the filter of the lists, between Pending and Running: every status of the enum', () => {
             expect(getEpicSvtTestStatusSelectOptions().map((option) => option.value))
-                .toEqual(['Pending', 'Running', 'Completed', 'Failed', 'Cancelled'])
+                .toEqual(['Pending', 'Queued', 'Running', 'Completed', 'Failed', 'Cancelled'])
+        })
+
+        it('filters a list that holds every row (the list of a device): Queued finds the queued test, Pending does not', () => {
+            const pending = { ...TEST, id: 8 }
+
+            expect([QUEUED_TEST, pending].filter((test) => matchesEpicSvtTestsListQueryFilter(test, { statuses: ['Queued'] })))
+                .toEqual([QUEUED_TEST])
+            expect([QUEUED_TEST, pending].filter((test) => matchesEpicSvtTestsListQueryFilter(test, { statuses: ['Pending'] })))
+                .toEqual([pending])
+            expect([QUEUED_TEST, pending].filter((test) => matchesEpicSvtTestsListQueryFilter(test, { statuses: ['Pending', 'Queued'] })))
+                .toEqual([QUEUED_TEST, pending])
+        })
+
+    })
+
+    describe('the columns Queued At and Queued By (#489)', () => {
+
+        const formatOf = (colId: Grid.ColId) => {
+            const colDef = column(Grid.getColDefs(), colId)
+            return (value: unknown) => (colDef.valueFormatter as (params: { value: unknown }) => string)({ value })
+        }
+
+        it('come right after Created By, with the time of the request and the name of its user', () => {
+            const headers = Grid.getColDefs().map((colDef) => colDef.headerName)
+
+            expect(headers.slice(headers.indexOf('Created At'), headers.indexOf('Created At') + 4))
+                .toEqual(['Created At', 'Created By', 'Queued At', 'Queued By'])
+            expect(column(Grid.getColDefs(), Grid.ColId.queuedAt).field).toBe('queuedAt')
+            expect(column(Grid.getColDefs(), Grid.ColId.queuedBy).field).toBe('queuedByUserName')
+        })
+
+        it('show the date and time as Created At does, the name, and a dash for a test that was never queued', () => {
+            const createdAt = formatOf(Grid.ColId.createdAt)
+
+            expect(formatOf(Grid.ColId.queuedAt)(QUEUED_TEST.queuedAt)).toBe(createdAt(QUEUED_TEST.queuedAt))
+            expect(formatOf(Grid.ColId.queuedAt)(QUEUED_TEST.queuedAt)).toMatch(/^\d\d\.\d\d\.\d\d - \d\d:\d\d:\d\d$/)
+            expect(formatOf(Grid.ColId.queuedAt)(null)).toBe('-')
+            expect(formatOf(Grid.ColId.queuedBy)('Bruno Weber')).toBe('Bruno Weber')
+            expect(formatOf(Grid.ColId.queuedBy)(null)).toBe('-')
+        })
+
+        it('are in the list of a device too, and keep the queue of the test on its row', () => {
+            const fields = Grid.getColDefs({ excludeColIds: [Grid.ColId.dutEntityName, Grid.ColId.dutId] })
+                .map((colDef) => colDef.field ?? colDef.colId)
+            const [row] = Grid.toRowEntities([QUEUED_TEST], NO_RELATIONS)
+
+            expect(fields).toEqual(expect.arrayContaining([Grid.ColId.queuedAt, Grid.ColId.queuedBy]))
+            expect(row).toMatchObject({ queuedAt: QUEUED_TEST.queuedAt, queuedByUserId: 5, queuedByUserName: 'Bruno Weber' })
         })
 
     })

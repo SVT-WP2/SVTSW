@@ -41,9 +41,10 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
         'svt.test-processing-agent.request.reply',
         'svt.test-processing-agent.state',
     ]
+    const SUPERVISOR_TOPICS = ['svt.supervisor.request', 'svt.supervisor.request.reply', 'svt.supervisor.state']
 
     it('creates the consumed topics that the broker has not got', async () => {
-        admin.listTopics.mockResolvedValue(['svt.db-agent.request', ...WP_AGENT_TOPICS, ...TEST_PROCESSING_TOPICS])
+        admin.listTopics.mockResolvedValue(['svt.db-agent.request', ...WP_AGENT_TOPICS, ...TEST_PROCESSING_TOPICS, ...SUPERVISOR_TOPICS])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
 
@@ -54,12 +55,12 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
         expect(admin.disconnect).toHaveBeenCalled()
     })
 
-    it('creates the topics of the WP agent and of the agents of the test setups with the settings that the agents give them', async () => {
+    it('creates the topics of the WP agent, of the agents of the test setups and of the Supervisor with their settings', async () => {
         admin.listTopics.mockResolvedValue(['svt.db-agent.request', 'svt.db-agent.request.reply'])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
 
-        const agentTopics = (prefix: string) => [
+        const serviceTopics = (prefix: string) => [
             {
                 topic: `${prefix}.request`,
                 numPartitions: 1,
@@ -76,7 +77,11 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
         ]
         expect(admin.createTopics).toHaveBeenCalledWith({
             waitForLeaders: true,
-            topics: [...agentTopics('svt.wp-agent-next'), ...agentTopics('svt.test-processing-agent')],
+            topics: [
+                ...serviceTopics('svt.wp-agent-next'),
+                ...serviceTopics('svt.test-processing-agent'),
+                ...serviceTopics('svt.supervisor'),
+            ],
         })
     })
 
@@ -86,6 +91,7 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
             'svt.db-agent.request.reply',
             ...WP_AGENT_TOPICS,
             ...TEST_PROCESSING_TOPICS,
+            ...SUPERVISOR_TOPICS,
         ])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])

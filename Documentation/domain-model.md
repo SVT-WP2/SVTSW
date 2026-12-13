@@ -224,7 +224,10 @@ possible targets. **Open:** whether one test can have several devices.
 ```mermaid
 stateDiagram-v2
     [*] --> Created : create (device, test type configuration, setup configuration)
+    Created --> Queued : a run is requested (time, user)
     Created --> Started : start (start time)
+    Queued --> Started : start (start time)
+    Queued --> Finished : ended in the queue (finish time, CANCELLED or ERROR)
     Started --> Finished : finish (finish time, path to the result, result status)
     Finished --> [*]
 ```
@@ -237,16 +240,28 @@ stateDiagram-v2
 - The **result message** is one line, recorded with the finish, that says how the test ended (for example why it
   ended with `ERROR`). A finish may have none.
 - The **state** of a test is not stored: it is the result status when the test has one, else *running* when it has a
-  start time, else *pending*. A list of tests can ask for the tests in some states.
-- The order created, started, finished is not enforced by the DB agent: it records a start or a finish as it comes,
-  and logs one that is out of order. The **agent of the test setup** (TestProcessingAgent) sends them in order: it
-  runs only a test that was never started, records the start before it runs the test, and records the finish after
-  it, also for a test that ended without a reply of its tool. **Open:** whether the DB agent should enforce the order
-  for every client.
+  start time, else *queued* when a run of it was requested, else *pending*: nobody asked to run it. A list of tests can
+  ask for the tests in some states.
+- **The queue of a test setup** is the tests of that setup that are *queued*, in the order in which a run of them was
+  requested (the tests of one request by their ids). The setup of a test is the setup of its setup configuration. A
+  test records when its run was requested and by whom; it keeps both after it started and after it ended. The queue
+  is in the database, so it outlives a restart of the service that runs it. The SVT Supervisor starts the next test
+  of a setup when the agent of that setup is free. A waiting test can end without a run: `CANCELLED` when a person
+  cancels it in the queue, `ERROR` when the agent of its setup refuses it.
+- **A start cannot undo a result**: the DB agent refuses the start of a test that has a result, and it puts in the
+  queue only a *pending* test and ends in the queue only a *queued* one. A start and an end in the queue of one test
+  are thus written one after the other: a test that was ended in the queue does not start any more, and a test whose
+  start came first is not ended in the queue. Otherwise the order created, started, finished is not enforced by the
+  DB agent: it records a second start of a test without a result, and a finish, as they come, and logs one that is out
+  of order. The **agent of the test setup** (TestProcessingAgent) sends them in order: it runs only a test that was
+  never started and has no result, records the start before it runs the test, and records the finish after it, also
+  for a test that ended without a reply of its tool. **Open:** whether the DB agent should enforce the rest of the
+  order for every client.
 - The UI shows a simpler status, which the BFF derives from the state: `SUCCESS` and `PARTIAL_SUCCESS` are
-  "Completed", `FAILURE` and `ERROR` are "Failed", `CANCELLED` is "Cancelled", *running* is "Running", *pending* is
-  "Pending".
-- A test records the **user who created it** ([§5a](#5a-users)). The start and the finish record no user yet.
+  "Completed", `FAILURE` and `ERROR` are "Failed", `CANCELLED` is "Cancelled", *running* is "Running", *queued* is
+  "Queued", *pending* is "Pending" (#489).
+- A test records the **user who created it** and the **user who requested its run** ([§5a](#5a-users)). The start and
+  the finish record no user yet.
 
 ## 5a. Users
 

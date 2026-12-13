@@ -24,6 +24,7 @@ import {
     expectListPaging,
     SVT_TEST_CONFIG_BODY,
     SVT_TEST_CONFIG_BODY_JSON5,
+    SVT_TEST_KEYS,
     SVT_TEST_SETUP_CREATE,
     SVT_TEST_TYPE_CREATE,
     switchOffE2eUser,
@@ -56,14 +57,14 @@ const CHIP_TEST_CREATE: EpicSvtTestCreateRequest = {
     dutEntityName: EpicSvtDutEntityName.Chip, dutId: 1, testTypeConfigId: 2, testSetupConfigId: 1,
 }
 
-/** A freshly created test: nothing started, nothing finished, no result. */
-const FRESH = { startedAt: null, finishedAt: null, pathToResult: null, testResultStatus: null, resultMessage: null }
+/** A freshly created test: nothing started, nothing finished, no result, never queued. */
+const FRESH = {
+    startedAt: null, finishedAt: null, pathToResult: null, testResultStatus: null, resultMessage: null,
+    queuedAt: null, queuedByUserId: null, queuedByUserName: null,
+}
 
 /** The keys of a test in a reply, in their order. */
-const TEST_KEYS = [
-    'id', 'dutEntityName', 'dutId', 'testTypeConfigId', 'testSetupConfigId', 'createdAt', 'startedAt', 'finishedAt',
-    'pathToResult', 'testResultStatus', 'resultMessage', 'createdByUserId', 'createdByUserName',
-]
+const TEST_KEYS = SVT_TEST_KEYS
 
 /** A test created by a request without the header `svt_userId`. */
 const NO_CREATOR = { createdByUserId: null, createdByUserName: null }
@@ -99,9 +100,9 @@ describe('SVT tests (e2e)', () => {
         await send(new SvtDbAgentKafkaSvtTestSetups.CreateSvtTestSetupMessage({ create: SVT_TEST_SETUP_CREATE }))
     })
 
-    /** Seeding through the agent; throws on a failed reply. */
-    async function send(message: { type: string; data?: unknown }): Promise<void> {
-        const reply = await setup.send(message)
+    /** Seeding through the agent, with the header of the user `userId` when it is given; throws on a failed reply. */
+    async function send(message: { type: string; data?: unknown }, userId?: number): Promise<void> {
+        const reply = await setup.send(message, userId === undefined ? undefined : asE2eUser(userId))
         if (reply.status !== 'Success') {
             throw new Error(`${message.type} failed: ${reply.error.message}`)
         }
@@ -213,11 +214,12 @@ describe('SVT tests (e2e)', () => {
         describe('testStates', () => {
 
             /**
-             * Tests 1 to 8, one or more in each state: 1 PENDING, 2 RUNNING, 3 SUCCESS (started), 4 PARTIAL_SUCCESS (finished
-             * without a start), 5 FAILURE, 6 ERROR (chip), 7 CANCELLED (chip), 8 PENDING (chip).
+             * Tests 1 to 9, one or more in each state: 1 PENDING, 2 RUNNING, 3 SUCCESS (started), 4 PARTIAL_SUCCESS (finished
+             * without a start), 5 FAILURE, 6 ERROR (chip), 7 CANCELLED (chip), 8 PENDING (chip), 9 QUEUED.
              */
             beforeEach(async () => {
-                for (const create of [CREATE, CREATE, CREATE, CREATE, CREATE, CHIP_TEST_CREATE, CHIP_TEST_CREATE, CHIP_TEST_CREATE]) {
+                const chip = CHIP_TEST_CREATE
+                for (const create of [CREATE, CREATE, CREATE, CREATE, CREATE, chip, chip, chip, CREATE]) {
                     await createTest(create)
                 }
                 for (const id of [2, 3, 5, 6, 7]) {
@@ -228,11 +230,17 @@ describe('SVT tests (e2e)', () => {
                 await recordFinish(5, 'FAILURE')
                 await recordFinish(6, 'ERROR')
                 await recordFinish(7, 'CANCELLED')
+                const queued = await setup.send(
+                    new SvtDbAgentKafkaSvtTests.QueueSvtTestsMessage({ ids: [9] }),
+                    asE2eUser(await createE2eUser(setup, 'anna', 'Anna Rossi')),
+                )
+                expect(queued.status, queued.error.message).toBe('Success')
             })
 
-            it('matches each state alone', async () => {
+            it('matches each state alone: a queued test is QUEUED, not PENDING', async () => {
                 const expected: [EpicSvtTestState, number[]][] = [
                     [EpicSvtTestState.Pending, [8, 1]],
+                    [EpicSvtTestState.Queued, [9]],
                     [EpicSvtTestState.Running, [2]],
                     [EpicSvtTestState.Success, [3]],
                     [EpicSvtTestState.PartialSuccess, [4]],
@@ -245,13 +253,15 @@ describe('SVT tests (e2e)', () => {
                 }
             })
 
-            it('matches any state of the list: the waiting and the completed tests, all seven, none', async () => {
+            it('matches any state of the list: the waiting and the completed tests, all eight, none', async () => {
+                const all = [9, 8, 7, 6, 5, 4, 3, 2, 1]
                 expect(await ids({ filter: { testStates: [EpicSvtTestState.Pending, EpicSvtTestState.Success] } })).toEqual([8, 3, 1])
                 expect(await ids({ filter: { testStates: [EpicSvtTestState.Running, EpicSvtTestState.Pending] } })).toEqual([8, 2, 1])
-                expect(await ids({ filter: { testStates: Object.values(EpicSvtTestState) } })).toEqual([8, 7, 6, 5, 4, 3, 2, 1])
-                expect(await ids({ filter: { testStates: [] } })).toEqual([8, 7, 6, 5, 4, 3, 2, 1])
-                expect(await ids({ filter: { testStates: null } }))
-                    .toEqual([8, 7, 6, 5, 4, 3, 2, 1])
+                expect(await ids({ filter: { testStates: [EpicSvtTestState.Pending, EpicSvtTestState.Queued] } })).toEqual([9, 8, 1])
+                expect(await ids({ filter: { testStates: [EpicSvtTestState.Queued, EpicSvtTestState.Running] } })).toEqual([9, 2])
+                expect(await ids({ filter: { testStates: Object.values(EpicSvtTestState) } })).toEqual(all)
+                expect(await ids({ filter: { testStates: [] } })).toEqual(all)
+                expect(await ids({ filter: { testStates: null } })).toEqual(all)
             })
 
             it('combines with the other filters by AND, also with testResultStatuses, which takes the $or of the query', async () => {
@@ -269,14 +279,28 @@ describe('SVT tests (e2e)', () => {
             })
 
             it('reads the state from the two columns: a finish time without a result status does not make a test finished', async () => {
-                await setup.query('update main."SvtTestList" set "finishedAt" = localtimestamp where id in (1, 2)')
+                await setup.query('update main."SvtTestList" set "finishedAt" = localtimestamp where id in (1, 2, 9)')
 
                 expect(await ids({ filter: { testStates: [EpicSvtTestState.Pending] } })).toEqual([8, 1])
+                expect(await ids({ filter: { testStates: [EpicSvtTestState.Queued] } })).toEqual([9])
                 expect(await ids({ filter: { testStates: [EpicSvtTestState.Running] } })).toEqual([2])
             })
 
+            it('reads QUEUED after the start and the result: a queued test that starts is RUNNING, one that ends its result', async () => {
+                await createTest(CREATE)
+                await send({ type: 'QueueSvtTests', data: { ids: [10] } }, 1)
+                await start(9, '2026-03-09T10:00:00Z')
+                await recordFinish(10, 'ERROR')
+
+                expect(await ids({ filter: { testStates: [EpicSvtTestState.Queued] } })).toEqual([])
+                expect(await ids({ filter: { testStates: [EpicSvtTestState.Running] } })).toEqual([9, 2])
+                expect(await ids({ filter: { testStates: [EpicSvtTestState.Error] } })).toEqual([10, 6])
+                expect(await setup.query('select id, "queuedByUserId" from main."SvtTestList" where id in (9, 10) order by id'))
+                    .toEqual([{ id: 9, queuedByUserId: 1 }, { id: 10, queuedByUserId: 1 }])
+            })
+
             it('refuses a value that is not a state, a value in another case, and a value that is not a list of strings', async () => {
-                const states = 'PENDING, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED'
+                const states = 'PENDING, QUEUED, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED'
                 const cases: [unknown, string][] = [
                     [['PENDING', 'Completed'], `Error: "Completed" is not a test state: ${states}`],
                     [['pending'], `Error: "pending" is not a test state: ${states}`],
@@ -315,6 +339,7 @@ describe('SVT tests (e2e)', () => {
 
             expect(reply).toMatchObject({ type: 'CreateSvtTestReply', status: 'Success' })
             expect(reply.data.entity).toMatchObject({ id: 1, ...CREATE, ...FRESH, ...NO_CREATOR })
+            expect(Object.keys(reply.data.entity)).toEqual(TEST_KEYS)
             expect(reply.data.entity.createdAt).toMatch(ISO_DATE_TIME)
             expect(await setup.query(
                 `select id, "testTypeConfigId", "testSetupConfigId", "createdAt" is not null as stamped, "startedAt", "testResultStatus"
@@ -447,8 +472,69 @@ describe('SVT tests (e2e)', () => {
 
             expect(reply).toMatchObject({ type: 'UpdateSvtTestStartReply', status: 'Success' })
             expect(reply.data.entity).toMatchObject({ id: 1, ...CREATE, startedAt: '2026-03-01T10:15:30.000Z', finishedAt: null })
+            expect(Object.keys(reply.data.entity)).toEqual(TEST_KEYS)
             expect(await setup.query('select "startedAt"::text as "startedAt" from main."SvtTestList"'))
                 .toEqual([{ startedAt: '2026-03-01 10:15:30' }])
+        })
+
+        it('refuses a test that has a result, from a run or from the queue, and changes nothing (D13 of #471)', async () => {
+            const anna = await createE2eUser(setup, 'anna', 'Anna Rossi')
+            await createTest(CREATE)
+            await createTest(CREATE)
+            await createTest(CREATE)
+            await start(1, '2026-03-01T10:00:00Z')
+            await recordFinish(1, 'FAILURE')
+            await recordFinish(2, 'SUCCESS')
+            await send({ type: 'QueueSvtTests', data: { ids: [3] } }, anna)
+            await send({ type: 'FinishQueuedSvtTests', data: { ids: [3], testResultStatus: 'CANCELLED', resultMessage: 'Cancelled' } })
+            const rows = () => setup.query('select * from main."SvtTestList" order by id')
+            const before = await rows()
+
+            const cases: [number, string][] = [[1, 'FAILURE'], [2, 'SUCCESS'], [3, 'CANCELLED']]
+            for (const [id, status] of cases) {
+                const reply = await setup.send({ type: 'UpdateSvtTestStart', data: { id, update: { startedAt: '2026-03-02T10:00:00Z' } } })
+                expect(reply, String(id)).toEqual({
+                    type: 'UpdateSvtTestStartReply',
+                    status: 'BadRequest',
+                    data: null,
+                    error: { code: -1, message: `Test ${id} has a result already (${status}): it cannot be started` },
+                })
+            }
+            expect(await rows()).toEqual(before)
+            expect(await setup.query('select id, "startedAt"::text as "startedAt" from main."SvtTestList" order by id')).toEqual([
+                { id: 1, startedAt: '2026-03-01 10:00:00' },
+                { id: 2, startedAt: null },
+                { id: 3, startedAt: null },
+            ])
+        })
+
+        it('starts a queued test: it is RUNNING, it keeps queuedAt and its user, and it leaves the queue', async () => {
+            const anna = await createE2eUser(setup, 'anna', 'Anna Rossi')
+            await createTest(CREATE)
+            await createTest(CREATE)
+            await send({ type: 'QueueSvtTests', data: { ids: [1, 2] } }, anna)
+            const queuedAt = (await getAll()).items[0].queuedAt
+
+            const started = await start(1, '2026-03-01T10:15:30Z')
+
+            expect(started.entity).toMatchObject({
+                id: 1, startedAt: '2026-03-01T10:15:30.000Z', queuedAt, queuedByUserId: anna, queuedByUserName: 'Anna Rossi',
+            })
+            expect(queuedAt).toMatch(ISO_DATE_TIME)
+            expect(await ids({ filter: { testStates: [EpicSvtTestState.Running] } })).toEqual([1])
+            const queue = await setup.send<SvtDbAgentKafkaSvtTests.GetSvtTestQueueReplyMessageData>({ type: 'GetSvtTestQueue' })
+            expect(queue.data.items.map((item) => item.test.id)).toEqual([2])
+        })
+
+        it('replaces the start of a test without a result: a second start still overwrites the first', async () => {
+            await createTest(CREATE)
+            await start(1, '2026-03-01T10:00:00Z')
+
+            const second = await start(1, '2026-03-01T11:00:00Z')
+
+            expect(second.entity).toMatchObject({ startedAt: '2026-03-01T11:00:00.000Z', testResultStatus: null })
+            expect(await setup.query('select "startedAt"::text as "startedAt" from main."SvtTestList"'))
+                .toEqual([{ startedAt: '2026-03-01 11:00:00' }])
         })
 
         it('answers NotFound for an unknown test and BadRequest for a malformed update', async () => {
@@ -521,7 +607,8 @@ describe('SVT tests (e2e)', () => {
             expect(Object.keys(finished.entity)).toEqual(TEST_KEYS)
             expect(await setup.query('select "resultMessage" from main."SvtTestList"')).toEqual([{ resultMessage }])
             expect((await getAll()).items[0]).toMatchObject({ resultMessage })
-            expect((await start(1, '2026-03-01T10:00:00Z')).entity).toMatchObject({ resultMessage })
+            const processingData = await setup.send<ProcessingDataReply>({ type: 'GetSvtTestProcessingData', data: { id: 1 } })
+            expect(processingData.data.entity.test).toMatchObject({ resultMessage })
         })
 
         it('records no result message for a finish without the key or with null; a second finish replaces the message', async () => {
@@ -603,6 +690,7 @@ describe('SVT tests (e2e)', () => {
             expect(entity.test).toMatchObject({
                 id: 1, ...CREATE, startedAt: '2026-03-01T10:15:30.000Z', createdByUserId: anna, createdByUserName: 'Anna Rossi',
             })
+            expect(Object.keys(entity.test)).toEqual(TEST_KEYS)
             expect(entity.testTypeConfig).toEqual({ ...await listItem('GetAllSvtTestTypeConfigs', 1), configBody: SVT_TEST_CONFIG_BODY })
             expect(Object.keys(entity.testTypeConfig)).toEqual(['id', 'testTypeId', 'name', 'note', 'createdAt', 'configBody'])
             expect(entity.testType).toEqual(await listItem('GetAllSvtTestTypes', 1))
@@ -648,6 +736,18 @@ describe('SVT tests (e2e)', () => {
             expect(entity.testSetup.defaultConfigId).toBe(1)
             expect(entity.testType).toEqual(await listItem('GetAllSvtTestTypes', 1))
             expect(entity.testType).toMatchObject({ id: 1, family: null, familyTestType: null })
+        })
+
+        it('gives the queue of a queued test: queuedAt and the user who queued it', async () => {
+            const bruno = await createE2eUser(setup, 'bruno', 'Bruno Weber')
+            await createTest(CREATE)
+            await send({ type: 'QueueSvtTests', data: { ids: [1] } }, bruno)
+
+            const test = (await processingDataOf(1)).test
+
+            expect(test).toEqual((await getAll()).items[0])
+            expect(test).toMatchObject({ queuedByUserId: bruno, queuedByUserName: 'Bruno Weber', startedAt: null })
+            expect(test.queuedAt).toMatch(ISO_DATE_TIME)
         })
 
         it('gives the finish of a finished test, with its result message', async () => {

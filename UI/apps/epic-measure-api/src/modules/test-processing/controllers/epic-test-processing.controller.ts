@@ -1,8 +1,8 @@
 import { Controller, Get, HttpCode, HttpStatus, MessageEvent, Param, Post, Sse } from '@nestjs/common'
 import { ApiParam, ApiResponse } from '@nestjs/swagger'
-import { EpicTestProcessingAbortResultDto, EpicTestProcessingSetupStateDto, EpicTestProcessingStartResultDto } from 'epic/entities'
+import { EpicTestProcessingAbortResultDto, EpicTestProcessingSetupStateDto } from 'epic/entities'
 import { Observable } from 'rxjs'
-import { EpicTestProcessingAbortResult, EpicTestProcessingSetupState, EpicTestProcessingStartResult } from 'svt-ts-types'
+import { EpicTestProcessingAbortResult, EpicTestProcessingSetupState } from 'svt-ts-types'
 
 import { EpicTestProcessingIdPipe } from '../models'
 import { EpicTestProcessingService } from '../services'
@@ -13,6 +13,10 @@ import { EpicTestProcessingService } from '../services'
  * `:testId` are integers from 1 to 2147483647 (`400` else). Every route needs a session (the global guard puts the user
  * into `svt_userId`); none has a role rule: the agent checks the user and the role (D5), and the BFF passes its refusal
  * on (`epicTestProcessingReplyError`). No reply in time is `503 The agent of test setup <id> does not answer`.
+ *
+ * There is no route that starts a test (#490, D17 of #471): a person asks the Supervisor to run it
+ * (`POST /api/supervisor/tests/run`), and the Supervisor starts it on its setup. Abort stays here, directly to the agent, so
+ * that a person can stop a measurement also when the Supervisor does not run.
  */
 @Controller('/test-processing')
 export class EpicTestProcessingController {
@@ -43,15 +47,6 @@ export class EpicTestProcessingController {
     @ApiResponse({ status: 200, description: 'text/event-stream; the data of a state event is an EpicTestProcessingSetupState' })
     events(): Observable<MessageEvent> {
         return this.service.events()
-    }
-
-    /** `StartTest` to the agent of the setup of the test (30 s); `503` at once when no agent serves the setup. */
-    @Post('tests/:testId/start')
-    @HttpCode(HttpStatus.OK)
-    @ApiParam({ name: 'testId', description: 'The id of the test (SvtTestList.id)' })
-    @ApiResponse({ status: 200, type: EpicTestProcessingStartResultDto })
-    start(@Param('testId', EpicTestProcessingIdPipe) testId: number): Promise<EpicTestProcessingStartResult> {
-        return this.service.start(testId)
     }
 
     /** `AbortTest` to the agent of the setup that runs the test (10 s); `503` at once when no agent serves the setup. */

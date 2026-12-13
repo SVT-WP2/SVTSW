@@ -39,3 +39,10 @@ export const SVT_TEST_TYPE_CREATE: EpicSvtTestTypeCreateRequest = {
     dutTypes: ['BABYMOSAIX', 'MOSAIX'],
     testTypeConfig: { name: 'Impedance Test common', configBody: SVT_TEST_CONFIG_BODY, note: 'Impedance measurement common config' },
 }
+
+/** The keys of a test in a reply of the agent, in their order. */
+export const SVT_TEST_KEYS = [
+    'id', 'dutEntityName', 'dutId', 'testTypeConfigId', 'testSetupConfigId', 'createdAt', 'startedAt', 'finishedAt',
+    'pathToResult', 'testResultStatus', 'resultMessage', 'createdByUserId', 'createdByUserName', 'queuedAt', 'queuedByUserId',
+    'queuedByUserName',
+]

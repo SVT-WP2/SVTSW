@@ -8,7 +8,6 @@ import {
     EpicTestProcessingCurrentTest,
     EpicTestProcessingPhase,
     EpicTestProcessingSetupState,
-    EpicTestProcessingStartResult,
     EpicTestProcessingState,
 } from 'svt-ts-types'
 
@@ -36,14 +35,18 @@ type EpicTimer = ReturnType<typeof setTimeout>
  * and every 5 s while somebody listens (`setupStates$`), and runs one test at a time: `starting` for 1 s, `running` for
  * 10 steps of 1 s each with a progress, `recording` for 0.5 s, then the finish `SUCCESS` in the "DB" (`recorder`), and
  * the test in `last`. An abort while `starting` cancels at once (`CANCELLED`, `Cancelled before the test started`); while
- * `running` it is `aborting` for 1.5 s, then `CANCELLED` with the steps done. It checks what the agent checks after the
- * BFF found the test, in its order and with its texts: a busy setup (423), a test that ran (409), the family of the test
- * type and the tool (409); an abort of a test that does not run here is 409.
+ * `running` it is `aborting` for 1.5 s, then `CANCELLED` with the steps done. It checks what the agent checks after it
+ * read the test, in its order and with its texts and statuses: a busy setup (423), a test that ran (409), no family
+ * (409), no tool of the family or a tool that cannot run tests (503: a person corrects them at the setup, #486), a test
+ * type that the tool does not have (409); an abort of a test that does not run here is 409. Only the pretend Supervisor
+ * starts a test (#490); an abort comes from the route of the BFF or from the pretend Supervisor.
  */
 export class EpicTestProcessingMockAgent {
 
     /** The state now, then every change and every 5 s while somebody listens. */
     readonly setupStates$: Observable<EpicTestProcessingSetupState>
+    /** The state document now, then every new one (the changes, and the timer while somebody listens to `setupStates$`). */
+    readonly states$: Observable<EpicTestProcessingState>
 
     protected readonly state$: BehaviorSubject<EpicTestProcessingState>
     protected timer: EpicTimer | null = null
@@ -54,6 +57,7 @@ export class EpicTestProcessingMockAgent {
         startedAt = new Date().toISOString(),
     ) {
         this.state$ = new BehaviorSubject(Mock.newState(testSetupId, {}, startedAt))
+        this.states$ = this.state$.asObservable()
         const ticks$ = interval(Mock.PERIOD_MS)
             .pipe(
                 tap(() => this.update({})),
@@ -75,8 +79,8 @@ export class EpicTestProcessingMockAgent {
         return this.toSetupState(this.state)
     }
 
-    /** `StartTest`, after the BFF found the test and its setup: the checks of the agent, then the run. */
-    start(found: EpicTestProcessingMockTest, userId: number): Observable<EpicTestProcessingStartResult> {
+    /** `StartTest`, after the agent read the test and its test type: the checks of the agent, then the run. */
+    start(found: EpicTestProcessingMockTest, userId: number): Observable<Mock.StartResult> {
         return defer(() => {
             const refusal = this.startRefusal(found)
             if (refusal) {
@@ -97,7 +101,7 @@ export class EpicTestProcessingMockAgent {
                 },
             })
             this.schedule(Mock.STARTING_MS, () => this.step(1))
-            return of<EpicTestProcessingStartResult>({ testId, testSetupId: this.testSetupId, acceptedAt })
+            return of<Mock.StartResult>({ testId, testSetupId: this.testSetupId, acceptedAt })
                 .pipe(
                     delay(Mock.DELAY_MS),
                 )
@@ -158,7 +162,10 @@ export class EpicTestProcessingMockAgent {
         }
         const tool = this.state.tools.find((item) => item.family === testType.family)
         if (!tool) {
-            return { status: HttpStatusCode.Conflict, message: Mock.TEXT.noTool(this.testSetupId, testType.family) }
+            return { status: HttpStatusCode.ServiceUnavailable, message: Mock.TEXT.noTool(this.testSetupId, testType.family) }
+        }
+        if (!tool.ok) {
+            return { status: HttpStatusCode.ServiceUnavailable, message: Mock.TEXT.toolNotOk(testType.family, tool.error ?? 'no reason') }
         }
         const names = tool.testTypes.map((item) => item.name)
         if (!names.includes(testType.familyTestType)) {

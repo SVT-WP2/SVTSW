@@ -1,4 +1,4 @@
-import { ColDef, GridApi, GridOptions, IRowNode } from 'ag-grid-community'
+import { ColDef, GridApi, GridOptions, IRowNode, RowSelectionOptions } from 'ag-grid-community'
 import {
     AgIconActionsCell,
     AgIconActionsCellComponent,
@@ -45,6 +45,8 @@ export namespace EpicSvtTestsGrid {
         testSetupConfig = 'testSetupConfig.name',
         createdAt = 'createdAt',
         createdBy = 'createdByUserName',
+        queuedAt = 'queuedAt',
+        queuedBy = 'queuedByUserName',
         startedAt = 'startedAt',
         finishedAt = 'finishedAt',
         pathToResult = 'pathToResult',
@@ -71,16 +73,18 @@ export namespace EpicSvtTestsGrid {
 
     export enum CellEventEvent {
         Details = 'Details',
-        /** Run the test (`start` of the facade). */
+        /** Put the test into the queue of its setup (`run` of `EpicSupervisorFacade`). */
         Run = 'Run',
-        /** Abort the test, after the page asked (`abort` of the facade). */
+        /** Cancel a waiting test, after the page asked (`cancel` of `EpicSupervisorFacade`). */
+        Cancel = 'Cancel',
+        /** Abort a running test, after the page asked (`abort` of `EpicTestProcessingFacade`: directly to the agent). */
         Abort = 'Abort',
     }
 
     /** The columns whose cells show the live state: they are drawn again when it changes for their row. */
     export const LIVE_COL_IDS: readonly ColId[] = [ColId.status, ColId.resultMessage]
 
-    /** The column of Run and Abort: drawn again only when a button of the row may change (`changedActionRowIds`). */
+    /** The column of Run and of Cancel or Abort: drawn again only when a button of the row may change (`changedActionRowIds`). */
     export const ACTION_COL_IDS: readonly ColId[] = [ColId.actions]
 
     /**
@@ -126,6 +130,9 @@ export namespace EpicSvtTestsGrid {
                 return { color: DEFAULT_SYSTEM_COLORS.SUCCESS_400, bgColor: DEFAULT_SYSTEM_COLORS.SUCCESS_50 }
             case EpicSvtTestStatus.Running:
                 return { color: DEFAULT_SYSTEM_COLORS.INFO_400, bgColor: DEFAULT_SYSTEM_COLORS.INFO_50 }
+            // a colour of its own: the indigo of the qualitative palette, which no other status wears (#489)
+            case EpicSvtTestStatus.Queued:
+                return { color: DEFAULT_SYSTEM_COLORS.QUALITATIVE_4, bgColor: DEFAULT_SYSTEM_COLORS.QUALITATIVE_PAIRED_7 }
             case EpicSvtTestStatus.Failed:
                 return { color: DEFAULT_SYSTEM_COLORS.ERROR_400, bgColor: DEFAULT_SYSTEM_COLORS.ERROR_50 }
             case EpicSvtTestStatus.Cancelled:
@@ -173,8 +180,12 @@ export namespace EpicSvtTestsGrid {
         return cell.tooltip ? { ...colors, tooltip: cell.tooltip } : colors
     }
 
-    /** Run (the play icon) and Abort (the stop icon) of a row; the agent decides whether a test can run (D4). */
+    /**
+     * Run (the play icon: into the queue of its setup) and the stop icon of a row: Cancel of a waiting test, or Abort of a
+     * running one (`EpicSvtTestsLive.stopKindOf`); the Supervisor and the agent decide whether a test can run (D4).
+     */
     export function getRowActions(rowData: RowEntity | undefined, view: Live.View): AgIconActionsCell.Action[] {
+        const stop = Live.stopKindOf(rowData, view)
         return [
             {
                 icon: toEpicMatOutlinedIcon('play_circle'),
@@ -184,14 +195,23 @@ export namespace EpicSvtTestsGrid {
                 disabled: !Live.canRun(rowData, view),
                 tooltip: Live.TEXT.run,
             },
-            {
-                icon: toEpicMatOutlinedIcon('stop_circle'),
-                onClick: () => ({
-                    eventName: CellEventEvent.Abort,
-                }),
-                disabled: !Live.canAbort(rowData, view),
-                tooltip: Live.TEXT.abort,
-            },
+            stop === 'cancel'
+                ? {
+                    icon: toEpicMatOutlinedIcon('stop_circle'),
+                    onClick: () => ({
+                        eventName: CellEventEvent.Cancel,
+                    }),
+                    disabled: !Live.canCancel(rowData, view),
+                    tooltip: Live.TEXT.cancel,
+                }
+                : {
+                    icon: toEpicMatOutlinedIcon('stop_circle'),
+                    onClick: () => ({
+                        eventName: CellEventEvent.Abort,
+                    }),
+                    disabled: !Live.canAbort(rowData, view),
+                    tooltip: Live.TEXT.abort,
+                },
         ]
     }
 
@@ -282,8 +302,8 @@ export namespace EpicSvtTestsGrid {
     export type ColDefsOptions = {
         excludeColIds?: ColId[]
         /**
-         * The user may run and abort tests: the role `User` or above, which the page decides with `epicHasRole` (D5 of
-         * #470). Without it the list has no actions column.
+         * The user may run, cancel and abort tests: the role `User` or above, which the page decides with `epicHasRole`
+         * (D5 of #470, D11 of #471). Without it the list has no actions column.
          */
         canRun?: boolean
     }
@@ -298,8 +318,8 @@ export namespace EpicSvtTestsGrid {
                 width: 80,
             },
             {
-                // the status of the DB, or "Running 37 %" / "Aborting" while an agent shows the test (the live view of the
-                // context, which the list puts there)
+                // the status of the DB, "Running 37 %" / "Aborting" while an agent shows the test, or "Queued (3)" with the
+                // place in the queue (the live view of the context, which the list puts there)
                 ...AgLabelCellFactory.createCellSchema<RowEntity, EpicSvtTestStatus>({
                     config: ({ rowData, params }) => getStatusCellConfig(Live.statusCellOf(rowData, Live.viewOf(params.context))),
                 }),
@@ -393,6 +413,20 @@ export namespace EpicSvtTestsGrid {
                 valueFormatter: ({ value }) => (value as string | null) || '-',
             },
             {
+                // when a run of the test was requested (the queue of its setup); it stays after the start and the end
+                field: ColId.queuedAt,
+                headerName: 'Queued At',
+                minWidth: 200,
+                valueFormatter: (params) => params.value ? moment(params.value).format('DD.MM.YY - HH:mm:ss') : '-',
+            },
+            {
+                // the name of the user who requested the run
+                field: ColId.queuedBy,
+                headerName: 'Queued By',
+                minWidth: 160,
+                valueFormatter: ({ value }) => (value as string | null) || '-',
+            },
+            {
                 field: ColId.startedAt,
                 headerName: 'Started At',
                 minWidth: 200,
@@ -421,6 +455,58 @@ export namespace EpicSvtTestsGrid {
         ]
 
         return colDefs.filter(item => !excludeColIds.includes((item.colId || item.field) as ColId))
+    }
+
+    /**
+     * The row selection of a list of tests (#491): a check box per row, for a user who may run tests (`canRun`, the role
+     * `User` or above, which the page decides with `epicHasRole`); none without it. A click on a row picks nothing (the
+     * buttons of a row stay as they are). `infinite` (`/svt-tests`, rows in blocks): only a loaded row has a check box and
+     * can be picked, and there is no check box in the header (no "select all" of rows that are not loaded). The grid makes
+     * the rows of a block on its way selectable and asks `isRowSelectable` only when their data comes, so the check box
+     * of such a row is hidden by `checkboxes`, which the grid asks again when the data of the row comes (SHOULD-2 of the
+     * review). `clientSide` (the list of a
+     * device, every row of the device): the check box of the header picks the rows that pass the filter (the filter bar
+     * gives the grid only those).
+     */
+    export function getRowSelection(canRun: boolean, rowModel: 'infinite' | 'clientSide'): RowSelectionOptions<RowEntity> | undefined {
+        if (!canRun) {
+            return undefined
+        }
+        return rowModel === 'infinite'
+            ? {
+                mode: 'multiRow',
+                checkboxes: ({ data }) => !!data,
+                headerCheckbox: false,
+                enableClickSelection: false,
+                isRowSelectable: (rowNode) => !!rowNode.data,
+                hideDisabledCheckboxes: true,
+            }
+            : {
+                mode: 'multiRow',
+                checkboxes: true,
+                headerCheckbox: true,
+                selectAll: 'filtered',
+                enableClickSelection: false,
+            }
+    }
+
+    /**
+     * Lets go of the picked rows of `testIds`, or of every picked row (#491). A picked row is found among the picked nodes
+     * of the grid, so also one of a block that the infinite row model loaded again.
+     */
+    export function deselect(api: GridApi<RowEntity> | undefined, testIds?: readonly number[]): void {
+        if (!api || api.isDestroyed()) {
+            return
+        }
+        if (!testIds) {
+            api.deselectAll()
+            return
+        }
+        const ids = new Set(testIds)
+        const nodes = api.getSelectedNodes().filter((rowNode) => !!rowNode.data && ids.has(rowNode.data.id))
+        if (nodes.length) {
+            api.setNodesSelected({ nodes, newValue: false })
+        }
     }
 
     /** The context of a list: the holder of its live view, which its cells read (`applyLiveView` changes it). */

@@ -1,0 +1,24 @@
+@let selection = view();
+<div class="d-flex align-items-center gap-2" data-test="selection-bar">
+    <!-- the tooltip on a wrapper: a disabled button shows none -->
+    <span [matTooltip]="selection.run.tooltip" data-test="selection-run-tooltip">
+        <button mat-stroked-button
+                epicSmallButton
+                data-test="selection-run"
+                [disabled]="selection.run.disabled"
+                (click)="run$.emit(selection.run)">
+            <epic-icon [name]="'play_circle' | epicIconMatOutlined" matButtonIcon/>
+            <span data-test="selection-run-label">{{ selection.run.label }}</span>
+        </button>
+    </span>
+    <span [matTooltip]="selection.cancel.tooltip" data-test="selection-cancel-tooltip">
+        <button mat-stroked-button
+                epicSmallButton
+                data-test="selection-cancel"
+                [disabled]="selection.cancel.disabled"
+                (click)="cancel$.emit(selection.cancel)">
+            <epic-icon [name]="'stop_circle' | epicIconMatOutlined" matButtonIcon/>
+            <span data-test="selection-cancel-label">{{ selection.cancel.label }}</span>
+        </button>
+    </span>
+</div>

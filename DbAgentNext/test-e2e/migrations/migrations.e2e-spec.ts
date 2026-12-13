@@ -1,4 +1,4 @@
-import { EpicSvtTestType, EpicWpProject } from 'svt-ts-types'
+import { EpicSvtTestState, EpicSvtTestType, EpicWpProject } from 'svt-ts-types'
 import {
     EpicSvtTestEntity,
     SvtDbAgentKafka,
@@ -11,11 +11,12 @@ import {
 } from 'svt-ts-types/kafka'
 
 import { SVT_DB_MIGRATIONS } from '../../src/migrations'
-import { SVT_TEST_SETUP_CREATE, SVT_TEST_TYPE_CREATE, TestSetup, WP_MACHINE_CREATE } from '../utils'
+import { createE2eUser, SVT_TEST_SETUP_CREATE, SVT_TEST_TYPE_CREATE, TestSetup, WP_MACHINE_CREATE } from '../utils'
 
 
 const MIGRATION_8 = 'Migration20261211000008_wp_project_alignment'
 const MIGRATION_9 = 'Migration20261212000009_svt_test_processing'
+const MIGRATION_10 = 'Migration20261213000010_svt_test_queue'
 
 /** What each migration from 8 on changed, undone: the SQL that gives back the database from before it. */
 const UNDO: Record<string, string[]> = {
@@ -24,6 +25,10 @@ const UNDO: Record<string, string[]> = {
         'alter table main."SvtTestType" drop constraint "SvtTestType_family_check"',
         'alter table main."SvtTestType" drop column family, drop column "familyTestType"',
         'alter table main."SvtTestList" drop column "resultMessage"',
+    ],
+    [MIGRATION_10]: [
+        'alter table main."SvtTestList" drop constraint "SvtTestList_queue_check"',
+        'alter table main."SvtTestList" drop column "queuedAt", drop column "queuedByUserId"',
     ],
 }
 
@@ -233,8 +238,8 @@ describe('Migration 9 on a database with test types and tests from before it (e2
             const reply = await setup.send(message)
             expect(reply.status, reply.error.message).toBe('Success')
         }
-        // The database at migration 8: no column, no check, and no record of the migration.
-        expect(await forgetFrom(setup, MIGRATION_9, { undo: true })).toEqual([MIGRATION_9])
+        // The database at migration 8: no column, no check, and no record of the migration (nor of the later ones).
+        expect(await forgetFrom(setup, MIGRATION_9, { undo: true })).toEqual([MIGRATION_9, MIGRATION_10])
         expect(await setup.query(
             `select column_name from information_schema.columns where table_schema = 'main'
              and column_name in ('family', 'familyTestType', 'resultMessage')`,
@@ -243,7 +248,7 @@ describe('Migration 9 on a database with test types and tests from before it (e2
         await insertOldTest(true)
         await insertOldTest(false)
 
-        expect(await setup.migrate()).toEqual([MIGRATION_9])
+        expect(await setup.migrate()).toEqual([MIGRATION_9, MIGRATION_10])
 
         const nullable = { is_nullable: 'YES', column_default: null }
         expect(await setup.query(
@@ -308,13 +313,170 @@ describe('Migration 9 on a database with test types and tests from before it (e2
         const typesBefore = await testTypeRows()
         const testsBefore = await testRows()
 
-        expect(await forgetFrom(setup, MIGRATION_9, { undo: false })).toEqual([MIGRATION_9])
-        expect(await setup.migrate()).toEqual([MIGRATION_9])
+        expect(await forgetFrom(setup, MIGRATION_9, { undo: false })).toEqual([MIGRATION_9, MIGRATION_10])
+        expect(await setup.migrate()).toEqual([MIGRATION_9, MIGRATION_10])
 
         expect(typesBefore).toHaveLength(3)
         expect(await testTypeRows()).toEqual(typesBefore)
         expect(await testRows()).toEqual(testsBefore)
         expect(testsBefore[0]).toMatchObject({ resultMessage: 'SelfCheck SUCCESS: Both instruments answer' })
+    })
+
+})
+
+describe('Migration 10 on a database with tests from before it (e2e)', () => {
+
+    const setup = new TestSetup()
+    let anna: number
+
+    beforeAll(() => setup.init())
+    afterAll(async () => {
+        // Whatever happened, the next spec finds the latest schema.
+        await setup.migrate()
+        await setup.close()
+    })
+
+    /** A test as the release before migration 10 creates it, and finishes it: it names neither `queuedAt` nor `queuedByUserId`. */
+    async function insertOldTest(finished: boolean, createdByUserId: number | null = null): Promise<void> {
+        await setup.query(
+            `insert into main."SvtTestList"
+                ("testTypeConfigId", "testSetupConfigId", "createdByUserId", "startedAt", "finishedAt", "pathToResult",
+                 "testResultStatus", "resultMessage")
+             values (1, 1, ?, ?, ?, ?, ?, ?)`,
+            finished
+                ? [createdByUserId, '2026-03-01 10:00:00', '2026-03-01 11:00:00', '/results/old', 'SUCCESS', 'SelfCheck SUCCESS']
+                : [createdByUserId, null, null, null, null, null],
+        )
+    }
+
+    /** Every column of the tests but the two of migration 10, as text. */
+    const oldColumns = () => setup.query(
+        `select id, "testTypeConfigId", "testSetupConfigId", "createdAt"::text as "createdAt", "startedAt"::text as "startedAt",
+         "finishedAt"::text as "finishedAt", "pathToResult", "testResultStatus", "createdByUserId", "resultMessage"
+         from main."SvtTestList" order by id`,
+    )
+    const queueColumns = () => setup.query('select id, "queuedAt", "queuedByUserId" from main."SvtTestList" order by id')
+    const constraints = () => setup.query(
+        `select conname, pg_get_constraintdef(oid) as definition from pg_constraint
+         where conrelid = 'main."SvtTestList"'::regclass and conname in ('SvtTestList_queue_check', 'SvtTestList_queuedByUserId_fkey')
+         order by conname`,
+    )
+
+    it('adds the two columns, the key and the check, with NULL in every row; the other columns and the lists stay', async () => {
+        await setup.clearDatabase()
+        for (const message of [
+            new SvtDbAgentKafkaSvtTestTypes.CreateSvtTestTypeMessage({ create: SVT_TEST_TYPE_CREATE }),
+            new SvtDbAgentKafkaSvtTestSetups.CreateSvtTestSetupMessage({ create: SVT_TEST_SETUP_CREATE }),
+        ]) {
+            const reply = await setup.send(message)
+            expect(reply.status, reply.error.message).toBe('Success')
+        }
+        anna = await createE2eUser(setup, 'anna', 'Anna Rossi')
+        // The database at migration 9: no column, no key, no check, and no record of the migration.
+        expect(await forgetFrom(setup, MIGRATION_10, { undo: true })).toEqual([MIGRATION_10])
+        expect(await setup.query(
+            `select column_name from information_schema.columns where table_schema = 'main'
+             and column_name in ('queuedAt', 'queuedByUserId')`,
+        )).toEqual([])
+        expect(await constraints()).toEqual([])
+        await insertOldTest(true, anna)
+        await insertOldTest(false)
+        const before = await oldColumns()
+
+        expect(await setup.migrate()).toEqual([MIGRATION_10])
+
+        expect(await setup.query(
+            `select column_name, data_type, is_nullable, column_default from information_schema.columns
+             where table_schema = 'main' and table_name = 'SvtTestList' and column_name in ('queuedAt', 'queuedByUserId')
+             order by ordinal_position`,
+        )).toEqual([
+            { column_name: 'queuedAt', data_type: 'timestamp without time zone', is_nullable: 'YES', column_default: null },
+            { column_name: 'queuedByUserId', data_type: 'integer', is_nullable: 'YES', column_default: null },
+        ])
+        expect(await constraints()).toEqual([
+            { conname: 'SvtTestList_queue_check', definition: 'CHECK ((("queuedAt" IS NULL) = ("queuedByUserId" IS NULL)))' },
+            {
+                conname: 'SvtTestList_queuedByUserId_fkey',
+                definition: 'FOREIGN KEY ("queuedByUserId") REFERENCES main."SvtUser"(id) DEFERRABLE',
+            },
+        ])
+        expect(await oldColumns()).toEqual(before)
+        expect(before).toHaveLength(2)
+        expect(await queueColumns()).toEqual([
+            { id: 1, queuedAt: null, queuedByUserId: null },
+            { id: 2, queuedAt: null, queuedByUserId: null },
+        ])
+        const tests = await setup.send<SvtDbAgentKafka.PageReplyMessageData<EpicSvtTestEntity>>(
+            new SvtDbAgentKafkaSvtTests.GetAllSvtTestsMessage({}),
+        )
+        const notQueued = { queuedAt: null, queuedByUserId: null, queuedByUserName: null }
+        expect(tests.data.items.map(({ id, testResultStatus, createdByUserName, queuedAt, queuedByUserId, queuedByUserName }) => (
+            { id, testResultStatus, createdByUserName, queuedAt, queuedByUserId, queuedByUserName }
+        ))).toEqual([
+            { id: 2, testResultStatus: null, createdByUserName: null, ...notQueued },
+            { id: 1, testResultStatus: 'SUCCESS', createdByUserName: 'Anna Rossi', ...notQueued },
+        ])
+        const pending = await setup.send<SvtDbAgentKafka.PageReplyMessageData<EpicSvtTestEntity>>(
+            new SvtDbAgentKafkaSvtTests.GetAllSvtTestsMessage({ filter: { testStates: [EpicSvtTestState.Pending] } }),
+        )
+        expect(pending.data.items.map((test) => test.id)).toEqual([2])
+        const queue = await setup.send(new SvtDbAgentKafkaSvtTests.GetSvtTestQueueMessage({}))
+        expect(queue.data).toEqual({ items: [], totalCount: 0 })
+    })
+
+    it('keeps the release before working: its insert, start and finish, which do not name the columns, leave NULL there', async () => {
+        await insertOldTest(false, anna)
+        await setup.query('update main."SvtTestList" set "startedAt" = ? where id = 3', ['2026-03-02 10:00:00'])
+        await setup.query(
+            'update main."SvtTestList" set "finishedAt" = ?, "pathToResult" = ?, "testResultStatus" = ?, "resultMessage" = ? where id = 3',
+            ['2026-03-02 11:00:00', '/results/test-3', 'FAILURE', 'VoltageSweep FAILURE'],
+        )
+
+        expect(await queueColumns()).toEqual([
+            { id: 1, queuedAt: null, queuedByUserId: null },
+            { id: 2, queuedAt: null, queuedByUserId: null },
+            { id: 3, queuedAt: null, queuedByUserId: null },
+        ])
+        expect(await setup.query('select "testResultStatus", "createdByUserId" from main."SvtTestList" where id = 3'))
+            .toEqual([{ testResultStatus: 'FAILURE', createdByUserId: anna }])
+    })
+
+    it('refuses one of the two columns without the other, and a user that does not exist', async () => {
+        await expect(setup.query('update main."SvtTestList" set "queuedAt" = localtimestamp where id = 2'))
+            .rejects.toThrow('SvtTestList_queue_check')
+        await expect(setup.query('update main."SvtTestList" set "queuedByUserId" = ? where id = 2', [anna]))
+            .rejects.toThrow('SvtTestList_queue_check')
+        await expect(setup.query('update main."SvtTestList" set "queuedAt" = localtimestamp, "queuedByUserId" = 999 where id = 2'))
+            .rejects.toThrow('SvtTestList_queuedByUserId_fkey')
+        await setup.query('update main."SvtTestList" set "queuedAt" = localtimestamp, "queuedByUserId" = ? where id = 2', [anna])
+
+        expect(await setup.query('select "queuedByUserId", "queuedAt" is not null as queued from main."SvtTestList" where id = 2'))
+            .toEqual([{ queuedByUserId: anna, queued: true }])
+    })
+
+    it('is a no-op where the columns, the key and the check are already there: every row and every value stays as it was', async () => {
+        const allRows = () => setup.query('select * from main."SvtTestList" order by id')
+        const before = await allRows()
+
+        expect(await forgetFrom(setup, MIGRATION_10, { undo: false })).toEqual([MIGRATION_10])
+        expect(await setup.migrate()).toEqual([MIGRATION_10])
+
+        expect(before).toHaveLength(3)
+        expect(await allRows()).toEqual(before)
+        expect(before[1]).toMatchObject({ queuedByUserId: anna })
+        expect(await constraints()).toHaveLength(2)
+    })
+
+    it('adds the key to a database that has the columns without it (added by hand), and keeps the rows', async () => {
+        const allRows = () => setup.query('select * from main."SvtTestList" order by id')
+        await setup.query('alter table main."SvtTestList" drop constraint "SvtTestList_queuedByUserId_fkey"')
+        const before = await allRows()
+
+        expect(await forgetFrom(setup, MIGRATION_10, { undo: false })).toEqual([MIGRATION_10])
+        expect(await setup.migrate()).toEqual([MIGRATION_10])
+
+        expect(await constraints()).toMatchObject([{ conname: 'SvtTestList_queue_check' }, { conname: 'SvtTestList_queuedByUserId_fkey' }])
+        expect(await allRows()).toEqual(before)
     })
 
 })

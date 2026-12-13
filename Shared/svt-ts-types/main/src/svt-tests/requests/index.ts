@@ -1,4 +1,5 @@
 export * from './epic-svt-test-create-request.models'
+export * from './epic-svt-test-queue-list-query.models'
 export * from './epic-svt-test-setup-config-create-request.models'
 export * from './epic-svt-test-setup-create-request.models'
 export * from './epic-svt-test-template-create-request.models'

@@ -3,10 +3,17 @@ import { HttpException, MessageEvent } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ClientKafka } from '@nestjs/microservices'
 import { Observable, Subscription } from 'rxjs'
-import { EpicTestProcessingPhase, EpicTestProcessingReplyStatus, EpicTestProcessingSetupState } from 'svt-ts-types'
+import {
+    EpicSupervisorStateReceived,
+    EpicTestProcessingPhase,
+    EpicTestProcessingReplyStatus,
+    EpicTestProcessingSetupState,
+} from 'svt-ts-types'
 import { SvtKafkaHeader } from 'svt-ts-types/kafka'
 
 import { EpicKafkaRecord, EpicRequestContext } from '../../../common'
+import { EPIC_SUPERVISOR_SETTINGS, EpicSupervisorStateService } from '../../supervisor'
+import { epicSupervisorTestState } from '../../supervisor/testing'
 import { EPIC_TEST_PROCESSING_SETTINGS, EpicTestProcessingSettings } from '../models'
 import { epicTestProcessingTestCurrent, epicTestProcessingTestReply, epicTestProcessingTestState } from '../testing'
 
@@ -103,6 +110,7 @@ describe('EpicTestProcessingService', () => {
     const settings: EpicTestProcessingSettings = { ...EPIC_TEST_PROCESSING_SETTINGS }
     let client: FakeTestProcessingClient
     let states: EpicTestProcessingStateService
+    let supervisor: EpicSupervisorStateService
     let service: EpicTestProcessingService
 
     /** Runs `call` as the logged-in user `USER_ID`, as the guard leaves a request. */
@@ -142,11 +150,13 @@ describe('EpicTestProcessingService', () => {
         const kafka = new EpicTestProcessingKafkaService(client as unknown as ClientKafka)
         kafka.onModuleInit()
         states = new EpicTestProcessingStateService({ get: () => undefined } as unknown as ConfigService, settings)
-        service = new EpicTestProcessingService(kafka, states, settings)
+        supervisor = new EpicSupervisorStateService({ get: () => undefined } as unknown as ConfigService, EPIC_SUPERVISOR_SETTINGS)
+        service = new EpicTestProcessingService(kafka, states, settings, supervisor)
     })
 
     afterEach(async () => {
         await states.onModuleDestroy()
+        await supervisor.onModuleDestroy()
         vi.useRealTimers()
     })
 
@@ -248,156 +258,6 @@ describe('EpicTestProcessingService', () => {
 
     })
 
-    describe('POST tests/:testId/start', () => {
-
-        const ACCEPTED = { testId: 4, acceptedAt: '2026-12-12T14:00:00.020Z' }
-
-        beforeEach(() => {
-            states.store(epicTestProcessingTestState(1))
-            states.store(epicTestProcessingTestState(2))
-        })
-
-        it('reads the test and its setup configuration, sends StartTest to the agent of its setup with the user, and answers', async () => {
-            client.answer = replyOk(ACCEPTED)
-
-            const answer = await settle(() => service.start(4))
-
-            const user = { [SvtKafkaHeader.UserId]: String(USER_ID) }
-            expect(client.sent).toEqual([
-                {
-                    topic: DB_TOPIC,
-                    type: 'GetAllSvtTests',
-                    data: { filter: { ids: [4] }, pager: { limit: 1, offset: 0 } },
-                    headers: user,
-                },
-                { topic: DB_TOPIC, type: 'GetAllSvtTestSetupConfigs', data: { filter: { ids: [2] } }, headers: user },
-                { topic: AGENT_TOPIC, type: 'StartTest', data: { testSetupId: 1, testId: 4 }, headers: user },
-            ])
-            expect(answer).toEqual({ testId: 4, testSetupId: 1, acceptedAt: '2026-12-12T14:00:00.020Z' })
-            expect(Object.keys(answer)).toEqual(['testId', 'testSetupId', 'acceptedAt'])
-        })
-
-        it('sends the test to the agent of its own setup', async () => {
-            client.answer = replyOk({ testId: 9, acceptedAt: ACCEPTED.acceptedAt })
-
-            const answer = await settle(() => service.start(9))
-
-            expect(client.toAgents.map((request) => request.data)).toEqual([{ testSetupId: 2, testId: 9 }])
-            expect(answer.testSetupId).toBe(2)
-        })
-
-        it('answers 404 for a test that the DB does not have, and asks no agent', async () => {
-            expect(await statusOf(() => service.start(99))).toEqual({ status: 404, message: 'Test 99 not found' })
-            expect(client.toDb.map((request) => request.type)).toEqual(['GetAllSvtTests'])
-            expect(client.toAgents).toEqual([])
-        })
-
-        it('answers 503 at once and sends nothing while no state of the setup arrived in the last 15 s', async () => {
-            vi.advanceTimersByTime(10_000)
-            states.store(epicTestProcessingTestState(2, 2))
-            vi.advanceTimersByTime(5_000)
-
-            const result = asUser(() => service.start(4))
-            result.catch(() => undefined)
-            await vi.advanceTimersByTimeAsync(50)
-
-            await expect(result).rejects.toThrow('No agent serves test setup 1')
-            await expect(result).rejects.toMatchObject({ status: 503 })
-            expect(client.toAgents).toEqual([])
-        })
-
-        it('answers 503 for a setup that the BFF never saw', async () => {
-            client.db = (request) => (request.type === 'GetAllSvtTestSetupConfigs'
-                ? dbReply(request.type, { items: [{ id: 2, setupId: 12, name: 'Elsewhere' }] })
-                : dbOf(request))
-
-            expect(await statusOf(() => service.start(4))).toEqual({ status: 503, message: 'No agent serves test setup 12' })
-            expect(client.toAgents).toEqual([])
-        })
-
-        it.each([
-            [EpicTestProcessingReplyStatus.BadRequest, 400],
-            [EpicTestProcessingReplyStatus.Unauthorized, 403],
-            [EpicTestProcessingReplyStatus.Forbidden, 403],
-            [EpicTestProcessingReplyStatus.NotFound, 404],
-            [EpicTestProcessingReplyStatus.Conflict, 409],
-            [EpicTestProcessingReplyStatus.Locked, 423],
-            [EpicTestProcessingReplyStatus.UnexpectedError, 500],
-            [EpicTestProcessingReplyStatus.Unavailable, 503],
-        ])('passes the refusal %s of the agent on as %i with its text', async (status, code) => {
-            const text = `The agent says ${status}: do something else`
-            client.answer = (request) => epicTestProcessingTestReply(request.type, status, null, text)
-
-            expect(await statusOf(() => service.start(4))).toEqual({ status: code, message: text })
-        })
-
-        it('passes the 423 of a busy setup on with the text of the agent', async () => {
-            const text = 'Test setup 1 runs test 3: wait until it has ended, or abort it'
-            client.answer = (request) => epicTestProcessingTestReply(request.type, EpicTestProcessingReplyStatus.Locked, null, text)
-
-            expect(await statusOf(() => service.start(4))).toEqual({ status: 423, message: text })
-        })
-
-        it('answers 503 when the agent does not reply within 30 s, and drops the pending request', async () => {
-            const result = asUser(() => service.start(4))
-            result.catch(() => undefined)
-
-            await vi.advanceTimersByTimeAsync(20 + 29_999)
-            expect(client.pending).toBe(1)
-            await vi.advanceTimersByTimeAsync(1)
-
-            await expect(result).rejects.toThrow('The agent of test setup 1 does not answer')
-            await expect(result).rejects.toMatchObject({ status: 503 })
-            expect(client.pending).toBe(0)
-        })
-
-        it('makes a Success without acceptedAt a 500', async () => {
-            client.answer = replyOk({ testId: 4 })
-
-            expect(await statusOf(() => service.start(4)))
-                .toEqual({ status: 500, message: 'The agent of test setup 1 sent a reply that the BFF cannot read' })
-        })
-
-        it('answers 503 when the DB agent does not reply within 10 s, and drops the pending request', async () => {
-            client.db = () => undefined
-            const result = asUser(() => service.start(4))
-            result.catch(() => undefined)
-
-            await vi.advanceTimersByTimeAsync(9_999)
-            expect(client.pending).toBe(1)
-            await vi.advanceTimersByTimeAsync(1)
-
-            await expect(result).rejects.toThrow('The DB agent does not answer: the test setup of test 4 cannot be found. Try again later')
-            await expect(result).rejects.toMatchObject({ status: 503 })
-            expect(client.pending).toBe(0)
-            expect(client.toAgents).toEqual([])
-        })
-
-        it('answers 503 when the DB agent does not reply to the read of the setup configuration', async () => {
-            client.db = (request) => (request.type === 'GetAllSvtTests' ? dbOf(request) : undefined)
-
-            expect(await statusOf(() => service.start(4))).toEqual({
-                status: 503,
-                message: 'The DB agent does not answer: the test setup of test 4 cannot be found. Try again later',
-            })
-        })
-
-        it('makes a refusal of the DB agent its HTTP error, as the other routes of the DB agent do', async () => {
-            client.db = (request) => dbReply(request.type, null, 'BadRequest', 'filter.ids must be an array')
-
-            expect(await statusOf(() => service.start(4))).toEqual({ status: 400, message: '[-1]: filter.ids must be an array' })
-            expect(client.toAgents).toEqual([])
-        })
-
-        it('makes a test whose setup configuration the DB does not have a 500', async () => {
-            client.db = (request) => (request.type === 'GetAllSvtTestSetupConfigs' ? dbReply(request.type, { items: [] }) : dbOf(request))
-
-            expect(await statusOf(() => service.start(4)))
-                .toEqual({ status: 500, message: 'The DB agent has no test setup configuration 2 of test 4' })
-        })
-
-    })
-
     describe('POST tests/:testId/abort', () => {
 
         it('sends AbortTest to the setup whose kept state runs the test, without reading the DB, and answers', async () => {
@@ -475,6 +335,93 @@ describe('EpicTestProcessingService', () => {
             expect(await statusOf(() => service.abort(4))).toEqual({ status: code, message: 'AbortTest needs a user' })
         })
 
+        it('sends AbortTest of a test that no kept state runs to the agent of its own setup, with the user', async () => {
+            states.store(epicTestProcessingTestState(1))
+            states.store(epicTestProcessingTestState(2))
+            client.answer = replyOk({ testId: 9, phase: EpicTestProcessingPhase.Aborting })
+
+            const answer = await settle(() => service.abort(9))
+
+            const user = { [SvtKafkaHeader.UserId]: String(USER_ID) }
+            expect(client.sent).toEqual([
+                {
+                    topic: DB_TOPIC,
+                    type: 'GetAllSvtTests',
+                    data: { filter: { ids: [9] }, pager: { limit: 1, offset: 0 } },
+                    headers: user,
+                },
+                { topic: DB_TOPIC, type: 'GetAllSvtTestSetupConfigs', data: { filter: { ids: [3] } }, headers: user },
+                { topic: AGENT_TOPIC, type: 'AbortTest', data: { testSetupId: 2, testId: 9 }, headers: user },
+            ])
+            expect(answer).toEqual({ testId: 9, testSetupId: 2, phase: 'aborting' })
+        })
+
+        it('answers 503 for a test of a setup that the BFF never saw, and sends nothing to an agent', async () => {
+            client.db = (request) => (request.type === 'GetAllSvtTestSetupConfigs'
+                ? dbReply(request.type, { items: [{ id: 2, setupId: 12, name: 'Elsewhere' }] })
+                : dbOf(request))
+
+            expect(await statusOf(() => service.abort(4))).toEqual({ status: 503, message: 'No agent serves test setup 12' })
+            expect(client.toAgents).toEqual([])
+        })
+
+        it('makes a Success without phase a 500', async () => {
+            states.store(epicTestProcessingTestState(1, 1, { current: epicTestProcessingTestCurrent(4) }))
+            client.answer = replyOk({ testId: 4 })
+
+            expect(await statusOf(() => service.abort(4)))
+                .toEqual({ status: 500, message: 'The agent of test setup 1 sent a reply that the BFF cannot read' })
+        })
+
+        describe('the read of the setup of a test that no kept state runs', () => {
+
+            beforeEach(() => {
+                states.store(epicTestProcessingTestState(1))
+            })
+
+            it('answers 503 when the DB agent does not reply within 10 s, and drops the pending request', async () => {
+                client.db = () => undefined
+                const result = asUser(() => service.abort(4))
+                result.catch(() => undefined)
+
+                await vi.advanceTimersByTimeAsync(9_999)
+                expect(client.pending).toBe(1)
+                await vi.advanceTimersByTimeAsync(1)
+
+                await expect(result).rejects
+                    .toThrow('The DB agent does not answer: the test setup of test 4 cannot be found. Try again later')
+                await expect(result).rejects.toMatchObject({ status: 503 })
+                expect(client.pending).toBe(0)
+                expect(client.toAgents).toEqual([])
+            })
+
+            it('answers 503 when the DB agent does not reply to the read of the setup configuration', async () => {
+                client.db = (request) => (request.type === 'GetAllSvtTests' ? dbOf(request) : undefined)
+
+                expect(await statusOf(() => service.abort(4))).toEqual({
+                    status: 503,
+                    message: 'The DB agent does not answer: the test setup of test 4 cannot be found. Try again later',
+                })
+            })
+
+            it('makes a refusal of the DB agent its HTTP error, as the other routes of the DB agent do', async () => {
+                client.db = (request) => dbReply(request.type, null, 'BadRequest', 'filter.ids must be an array')
+
+                expect(await statusOf(() => service.abort(4))).toEqual({ status: 400, message: '[-1]: filter.ids must be an array' })
+                expect(client.toAgents).toEqual([])
+            })
+
+            it('makes a test whose setup configuration the DB does not have a 500', async () => {
+                client.db = (request) => (request.type === 'GetAllSvtTestSetupConfigs'
+                    ? dbReply(request.type, { items: [] })
+                    : dbOf(request))
+
+                expect(await statusOf(() => service.abort(4)))
+                    .toEqual({ status: 500, message: 'The DB agent has no test setup configuration 2 of test 4' })
+            })
+
+        })
+
     })
 
     describe('the stream', () => {
@@ -489,6 +436,15 @@ describe('EpicTestProcessingService', () => {
 
         function datas(): EpicTestProcessingSetupState[] {
             return events.filter((event) => event.type === undefined).map((event) => event.data as EpicTestProcessingSetupState)
+        }
+
+        /** The data of the events `supervisor` (#488). */
+        function supervisorDatas(): EpicSupervisorStateReceived[] {
+            return events.filter((event) => event.type === 'supervisor').map((event) => event.data as EpicSupervisorStateReceived)
+        }
+
+        function supervisorObserved(): boolean {
+            return (supervisor as unknown as { receivedSubject: { observed: boolean } }).receivedSubject.observed
         }
 
         afterEach(() => {
@@ -644,6 +600,115 @@ describe('EpicTestProcessingService', () => {
             expect(vi.getTimerCount()).toBe(0)
             expect((states as unknown as { receivedSubject: { observed: boolean } }).receivedSubject.observed).toBe(false)
             expect(events).toHaveLength(2)
+        })
+
+        describe('the state of the Supervisor (#488)', () => {
+
+            it('sends the kept state of the Supervisor after the first events of the setups, as the event supervisor', () => {
+                const two = epicTestProcessingTestState(2)
+                const one = epicTestProcessingTestState(1)
+                states.store(two)
+                states.store(one)
+                const kept = epicSupervisorTestState(7)
+                supervisor.store(kept)
+                vi.advanceTimersByTime(4_000)
+
+                open()
+
+                expect(events).toEqual([
+                    { data: { testSetupId: 1, online: true, receivedAt: '2026-12-12T14:00:00.000Z', state: one } },
+                    { data: { testSetupId: 2, online: true, receivedAt: '2026-12-12T14:00:00.000Z', state: two } },
+                    { type: 'supervisor', data: { online: true, receivedAt: '2026-12-12T14:00:00.000Z', state: kept } },
+                ])
+                expect(client.sent).toEqual([])
+            })
+
+            it('sends the kept state of the Supervisor first when the BFF knows no setup, and nothing when it has none', () => {
+                open()
+                expect(events).toEqual([])
+                subscription.unsubscribe()
+
+                const kept = epicSupervisorTestState(1)
+                supervisor.store(kept)
+                vi.advanceTimersByTime(20_000)
+                open()
+
+                expect(events).toEqual([
+                    { type: 'supervisor', data: { online: false, receivedAt: '2026-12-12T14:00:00.000Z', state: kept } },
+                ])
+            })
+
+            it('sends every state of the Supervisor as it comes, between the states of the setups', () => {
+                open()
+
+                states.store(epicTestProcessingTestState(1, 1))
+                supervisor.store(epicSupervisorTestState(1))
+                vi.advanceTimersByTime(5_000)
+                const queued = epicSupervisorTestState(2, { queue: { readAt: '2026-12-13T08:00:05.000Z', waiting: 3 } })
+                supervisor.store(queued)
+                states.store(epicTestProcessingTestState(1, 2))
+                supervisor.store(epicSupervisorTestState(1))
+
+                expect(events.map((event) => [event.type ?? 'setup', (event.data as { state: { seq: number } }).state.seq])).toEqual([
+                    ['setup', 1],
+                    ['supervisor', 1],
+                    ['supervisor', 2],
+                    ['setup', 2],
+                ])
+                expect(supervisorDatas()[1]).toEqual({ online: true, receivedAt: '2026-12-12T14:00:05.000Z', state: queued })
+            })
+
+            it('sends one supervisor with online: false and the last state after 15 s without a state of the Supervisor', () => {
+                const state = epicSupervisorTestState(3)
+                supervisor.store(state)
+                vi.advanceTimersByTime(10_000)
+                open()
+
+                vi.advanceTimersByTime(4_999)
+                expect(supervisorDatas()).toHaveLength(1)
+                vi.advanceTimersByTime(1)
+                vi.advanceTimersByTime(60_000)
+
+                expect(supervisorDatas()).toEqual([
+                    { online: true, receivedAt: '2026-12-12T14:00:00.000Z', state },
+                    { online: false, receivedAt: '2026-12-12T14:00:00.000Z', state },
+                ])
+            })
+
+            it('leaves the events of the setups and the ping as they were', () => {
+                const setupState = epicTestProcessingTestState(1)
+                const receivedAt = '2026-12-12T14:00:00.000Z'
+                states.store(setupState)
+                supervisor.store(epicSupervisorTestState(1))
+                open()
+
+                vi.advanceTimersByTime(30_000)
+
+                // Both timers end at 15 s: the offline event of the setup comes first, as without the Supervisor.
+                expect(events.filter((event) => event.type !== 'supervisor')).toEqual([
+                    { data: { testSetupId: 1, online: true, receivedAt, state: setupState } },
+                    { data: { testSetupId: 1, online: false, receivedAt, state: setupState } },
+                    { type: 'ping', data: { at: '2026-12-12T14:00:15.000Z' } },
+                    { type: 'ping', data: { at: '2026-12-12T14:00:30.000Z' } },
+                ])
+                expect(supervisorDatas().map((data) => data.online)).toEqual([true, false])
+            })
+
+            it('holds nothing of the Supervisor once the client goes: no timer, no subscription of its states', () => {
+                supervisor.store(epicSupervisorTestState(1))
+                open()
+                expect(supervisorObserved()).toBe(true)
+                expect(vi.getTimerCount()).toBe(2)
+
+                subscription.unsubscribe()
+                supervisor.store(epicSupervisorTestState(2))
+                vi.advanceTimersByTime(60_000)
+
+                expect(supervisorObserved()).toBe(false)
+                expect(vi.getTimerCount()).toBe(0)
+                expect(supervisorDatas()).toHaveLength(1)
+            })
+
         })
 
         it('ends when the module stops, and never errors', async () => {

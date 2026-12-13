@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common'
 import { inject, Injectable, InjectionToken, NgZone } from '@angular/core'
 import { Observable } from 'rxjs'
-import { EPIC_TEST_PROCESSING_EVENTS_PING } from 'svt-ts-types'
+import { EPIC_SUPERVISOR_EVENT, EPIC_TEST_PROCESSING_EVENTS_PING } from 'svt-ts-types'
 
 import { epicTestProcessingUrl, EpicTestProcessingEvents } from '../models'
 
@@ -86,6 +86,7 @@ class EpicTestProcessingEventsConnection {
             }
         }
         current.addEventListener(EPIC_TEST_PROCESSING_EVENTS_PING, this.onPing)
+        current.addEventListener(EPIC_SUPERVISOR_EVENT, this.onSupervisor)
         current.onerror = () => {
             this.emit({ kind: 'status', status: 'down' })
             if (current.readyState === EpicTestProcessingEvents.EVENT_SOURCE_CLOSED && this.source === current && !this.closed) {
@@ -107,6 +108,15 @@ class EpicTestProcessingEventsConnection {
 
     /** The keep-alive of the BFF (`ping`, every 15 s): a sign of life of the stream, and nothing more. */
     protected readonly onPing = (): void => this.watchSilence()
+
+    /** The state of the Supervisor (`supervisor`, every 5 s while it runs): a sign of life, and its data. */
+    protected readonly onSupervisor = (message: { data: unknown }): void => {
+        this.watchSilence()
+        const received = EpicTestProcessingEvents.parseSupervisorState(message.data)
+        if (received) {
+            this.emit({ kind: 'supervisor', received })
+        }
+    }
 
     /** Hidden: the stream is closed (`paused`). Shown again: a new `EventSource` at once. */
     protected readonly onVisibilityChange = (): void => {
@@ -165,6 +175,7 @@ class EpicTestProcessingEventsConnection {
             this.source.onmessage = null
             this.source.onerror = null
             this.source.removeEventListener(EPIC_TEST_PROCESSING_EVENTS_PING, this.onPing)
+            this.source.removeEventListener(EPIC_SUPERVISOR_EVENT, this.onSupervisor)
             this.source.close()
             this.source = null
         }
@@ -173,12 +184,15 @@ class EpicTestProcessingEventsConnection {
 }
 
 /**
- * The one stream of the states of the agents of all test setups (`GET /api/test-processing/events`, D2 of #470), around
- * the browser's `EventSource`. No component uses `EventSource` itself: this class is injected (by the facade of a
- * page), and its mock twin replaces it in the mock mode.
+ * The one stream of the states of the agents of all test setups and of the Supervisor (`GET /api/test-processing/events`,
+ * D2 of #470, D18 of #471), around the browser's `EventSource`. No component uses `EventSource` itself: this class is
+ * injected (by the facade of a page), and its mock twin replaces it in the mock mode.
  *
  * - It gives the state of a setup for each state event (`EpicTestProcessingSetupState`), and a status when the stream
  *   opens (`open`) and when it breaks (`down`). The first events after an open are the states that the BFF has now.
+ * - It gives what the BFF knows of the Supervisor for each named event `supervisor` (`EpicSupervisorStateReceived`, #490):
+ *   the state of the Supervisor travels in this stream, and a page opens no second one (D18 of #471). Such an event is
+ *   a sign of life too.
  * - The `EventSource` and its timer run outside the Angular zone; every value is given inside it, so that the page
  *   updates.
  * - After a short break the `EventSource` connects again by itself (`down`, then `open`). When it gives up (its state

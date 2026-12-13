@@ -126,9 +126,10 @@ src/
     plain id.
   - Business rules live in the handlers. The exceptions are the pure functions of `wafer-maps/` and
     `chips/svt-db-chip-block-generation.ts`, and the rules that must be checked inside the transaction of a write:
-    the last-Admin rule of the users and the guard of the open session of a WP machine. Such a write returns an
-    outcome (`{ outcome: 'updated', … } | { outcome: 'notFound' } | …`), and the handler makes the reply: `src/db`
-    imports neither the modules nor the contract.
+    the last-Admin rule of the users, the guard of the open session of a WP machine, and the states that the writes of
+    the queue and the start of a test accept (`queue`, `finishQueued`, `start` of the tests). Such a write returns an
+    outcome (`{ outcome: 'updated', … } | { outcome: 'notFound' } | …`, or one result per id for the queue), and the
+    handler makes the reply: `src/db` imports neither the modules nor the contract.
 - **Location pattern** (wafers, chips, equipment):
   - `createWithLocation` writes the parent and a first history row with the note `Location at creation` and the
     `userId` of the input.
@@ -253,10 +254,37 @@ Implementation details behind the decisions of [01 §6](01-behaviour-decisions.m
   repository cannot write one without the other. `UpdateSvtTestType` reads which keys `data.update` has: after the
   DTO, an absent key is `undefined` and a `null` stays `null` (`dutTypes: null` is taken as absent).
 - **Tests.** The two device filters are resolved through the link tables first and intersected with `ids`; the
-  rest is one `findAndCount`. The filter `testStates` is one `$or` of up to three conditions (the result statuses,
-  `RUNNING`, `PENDING`) under `$and`, because the `$or` of the query is taken by `testResultStatuses`.
+  rest is one `findAndCount`. The filter `testStates` is one `$or` of up to four conditions (the result statuses,
+  `RUNNING`, `QUEUED`, `PENDING`) under `$and`, because the `$or` of the query is taken by `testResultStatuses`.
   `findDevice` reads the device of a kind and an id; `CreateSvtTest` checks with it that the device exists, and
   `GetSvtTestProcessingData` gives its serial number and DUT type.
+- **The queue of the tests and the guarded start** (#484, `svt-db-svt-tests.repository.ts`).
+  - The state of a test is `svtDbSvtTestStateOf(test)`, from `testResultStatus`, `startedAt` and `queuedAt`; the
+    repository has a constant for each of the three states without a result (`SVT_DB_SVT_TEST_STATE_PENDING`,
+    `_QUEUED`, `_RUNNING`). In the filter `testStates` (`stateCondition`), the three never reach `testResultStatus IN
+    (…)`, which fails for a value that the enum of the database does not have.
+  - **The row lock.** `queue`, `finishQueued` and `start` lock the rows of their tests first in their transaction:
+    `lockTests(em, ids)` is a `find` without `populate`, with `lockMode: LockMode.PESSIMISTIC_WRITE`,
+    `orderBy: { id: 'asc' }` and `refresh: true` (`SELECT … FOR UPDATE`). It is the first row lock of the code base:
+    the other guarded writes take an advisory lock. No relation is populated because PostgreSQL refuses `FOR UPDATE`
+    on the nullable side of an outer join, which a populated user (`createdByUser`) would add. The order of the ids
+    keeps two of these writes from a deadlock. What the write decides on is the state read by this `find`, after the
+    lock: under `READ COMMITTED`, `FOR UPDATE` waits for a transaction that changed the row, and returns the row as
+    that transaction left it.
+  - The write is one `em.nativeUpdate` for all the ids that pass: `queuedAt` (and the `finishedAt` of an end in the
+    queue) is `raw(SVT_DB_UTC_NOW_SQL)`, so all the tests of one request get the time of the transaction. The rows are
+    read again after it (`refresh: true`, with `testSetupConfig` populated for the setup of each test), and the
+    results come in the order of the request.
+  - `start` returns `notFound`, `hasResult` (the handler's `BadRequest`) or `started` with the start that it replaced,
+    for the warning of the handler. `update` writes the columns of a finish only, so no code path starts a test past
+    the guard.
+  - `findQueue` is one `findAndCount` with the condition of the state `QUEUED` from `stateCondition` (so the rule is
+    written once for the filters, and once in `svtDbSvtTestStateOf`), the filter `testSetupIds` as a condition on
+    `testSetupConfig.setup`, ordered by `queuedAt`, then `id`. Every test that
+    the repository returns has `createdByUser` and `queuedByUser` populated (`TEST_USERS`).
+  - The e2e spec `test-e2e/svt-tests/svt-test-queue.e2e-spec.ts` puts a start and an end in the queue of one test in a
+    known order behind a table lock (`lock table … in share mode`: the first request locks its row and waits at its
+    write, the second waits for the row lock of the first), as the WP agent spec does with its advisory lock.
 - **`GetSvtTestProcessingData`.** `findProcessingData` reads in `em.transactional(…, { isolationLevel:
   IsolationLevel.REPEATABLE_READ, readOnly: true })`, every read with the `em` of the transaction.
   `findSvtTestTypeWithDutTypes(em, id)` is the read with which `CreateSvtTestType` and `UpdateSvtTestType` answer (the

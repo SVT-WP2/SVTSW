@@ -1,6 +1,7 @@
 import { DeferMode, OptionalProps, Ref } from '@mikro-orm/core'
 import { Check, Entity, Enum, ManyToOne, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy'
 
+import { SVT_DB_UTC_NOW_SQL } from '../common'
 import { SVT_DB_ENUM_VALUES } from '../enums'
 import { SvtDbUserEntity } from '../users'
 
@@ -11,15 +12,6 @@ import { SvtDbWpMachineEntity } from './svt-db-wp-machine.entity'
 export const SVT_DB_WP_AGENT_SESSION_CLOSED = 'Closed'
 export const SVT_DB_WP_AGENT_SESSION_TAKEN_OVER = 'TakenOver'
 export const SVT_DB_WP_AGENT_SESSION_AGENT_RESTART = 'AgentRestart'
-
-/**
- * The SQL of the time now in UTC, for the time stamps of the WP agent (`openedAt`, `closedAt`, `alignedAt`): the
- * default of two columns and the value of a close. It is UTC whatever the `TimeZone` of the server or of the
- * connection: `CURRENT_TIMESTAMP` into a `timestamp` column would store the wall time of that zone, and the agent
- * reads every `timestamp` as UTC. The text is the form in which PostgreSQL 17 keeps the default of migration 7
- * (`now() AT TIME ZONE 'utc'`), so that the schema diff finds no change.
- */
-export const SVT_DB_UTC_NOW_SQL = '(now() AT TIME ZONE \'utc\'::text)'
 
 /**
  * `main."WpAgentSession"`: one session of the WP agent that holds a wafer probe machine (ticket #427, decision A10

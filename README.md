@@ -17,7 +17,7 @@ The Folder distribution is:
 - Dev (the local stack and the database dumps, see Dev/README.md)
 - Utilities
 - ExternalDrivers
-- SVTSupervisor
+- SVTSupervisor (the Supervisor: decides when each test runs, one queue per test setup; NestJS, see SVTSupervisor/README.md)
 
 Start with Documentation/system-overview.md: it shows the services and how they talk to each other.
 

@@ -22,9 +22,10 @@ One spec file: `npx vitest run --config apps/epic-measure-api/vitest.e2e.config.
 | **BFF** (`epic-measure-api`) | In-process, per spec file: `TestSetup.init()` boots the real `AppModule` with `configureEpicMeasureApiApp()` (the bootstrap `main.ts` uses), connects its Kafka clients as `main.ts` does (`connectEpicMeasureApiKafkaClients`) and listens on a free port. Requests are plain `fetch` calls. |
 | **The user** | The suite runs as a logged-in Admin, through the real `EpicAuthGuard`: `init()` empties the database, enters `E2E_ADMIN` (user 1, a random password per run) and logs it in with `POST /api/auth/login`; `get` / `post` / `patch` / `request` send its session cookie. `clearDatabase()` puts the user back as user 1 with the same login, so the session stays valid. `setup.as(null)` sends no cookie, `setup.loginAs(role)` logs in as a new user of that role, `setup.createUser()` enters a user, `setup.fetch()` returns the raw response (cookies). |
 | **DB agent** (`DbAgentNext`) | A child process, once per run (`utils/global-setup.ts`): built with `npm run build` when `dist/main.js` is older than its sources, migrated with its own CLI when a migration is missing, started as `node dist/main.js` (NODE_ENV=test) and stopped gracefully over IPC (`agent/run-agent.cjs`). Its log: `UI/tmp/epic-measure-api-e2e/svt-db-agent-next.log`. |
-| **Kafka** | The dedicated broker of `../Dev/docker-compose.e2e.yml` on **9185**, never the dev broker (9085): see below. The global setup creates the topics of the BFF (`E2E_KAFKA_TOPICS`: the DB agent's two, the WP agent's three and the three of the agents of the test setups, with the agents' settings), as `main.ts` does with `ensureEpicMeasureApiKafkaTopics`. |
+| **Kafka** | The dedicated broker of `../Dev/docker-compose.e2e.yml` on **9185**, never the dev broker (9085): see below. The global setup creates the topics of the BFF (`E2E_KAFKA_TOPICS`: the DB agent's two, the WP agent's three, the three of the agents of the test setups and the three of the Supervisor, with the settings of their services), as `main.ts` does with `ensureEpicMeasureApiKafkaTopics`. |
 | **WP agent** (WPAgentNext) | None runs. The spec `wp-agent` plays one for the machine `E2E WP` (`E2eFakeWpAgent` in the spec: a kafkajs consumer and producer that answer the requests of its machine with the reply envelope and the two reply headers of the contract, and send state events). For the routes of the functions (#463) it answers `AlignLoadedWafer` by the project id (`answeringByProjectId`: 1 a success, 3 a refusal with a text of the agent): the spec checks what the BFF sends and that it passes the answer on, not the agent's rule of a project that fits. `setup.init(customize)` gives the module shorter waits (`EpicWpAgentSvc.SETTINGS`), `setup.provider()` reaches its state service. The BFF's consumer of the state events joins a new group `epic-ui.wp-agent-state.<random>` at every boot; `close()` stops it together with the Kafka clients. |
 | **Agents of the test setups** (TestProcessingAgent) | None runs. The spec `test-processing` plays two (`E2eFakeTestProcessingAgent` in the spec, built like `E2eFakeWpAgent`: it answers only the requests whose `data.testSetupId` is its setup, with the reply envelope and the two reply headers, and sends state events with the setup id as the key). The agent of setup 1 answers what the spec sets (`success`, a refusal, nothing; `GetState` as the real agent: the state of its last event with its `seq` and `sentAt` now); that of setup 2 answers nothing and sends state events only in the spec of the stream. The setup of a test comes from the real DB agent: the spec seeds two setups and a test on each through the API. It runs no test: what the agent does with a test is checked in `../TestProcessingAgent` (its own e2e specs) and by hand. `setup.init(customize)` gives the module shorter waits (`EpicTestProcessingSvc.SETTINGS`); its consumer of the state events joins a new group `epic-ui.test-processing-state.<random>` at every boot, and `close()` stops it with the other consumers. |
+| **The Supervisor** (SVTSupervisor) | None runs. The spec `supervisor` plays it (`E2eFakeSupervisor` in the spec, built like `E2eFakeTestProcessingAgent`: it reads `svt.supervisor.request` from its end, answers what the spec sets with the reply envelope and the two reply headers, sends state events with the key `supervisor`, and queues nothing). It answers `success` (`GetState` as the real Supervisor: the state of its last event with its `seq` and `sentAt` now; `RunTests` and `CancelTests` one item per id), a refusal, a reply that the BFF cannot read, or nothing; `restart(startedAt)` begins a new run, `sendRecord` sends an event of another run (the last event of a stopping instance), and `sendSetupState` an event of the agent of a setup, so that the stream has a setup before the event `supervisor`. The spec checks the routes over HTTP and Kafka, the bodies that the BFF refuses before it sends, `svt_userId` of an Admin and of a `User`, and the named event in the stream `GET /api/test-processing/events`. `setup.init(customize)` gives the module shorter waits (`EpicSupervisorSvc.SETTINGS`) and the stream a ping every second; its consumer of the state events joins a new group `epic-ui.supervisor-state.<random>` at every boot, and `close()` stops it with the other consumers. |
 | **PostgreSQL** | The Postgres of `../Dev/docker-compose.postgres.yml` on 5500, database **`svt_sw_db_api_e2e_test`** (created on first run). Every table is truncated before each test, so ids are `1, 2, …`. |
 
 Not booted: Swagger and the `epic-ui` Kafka microservice of `main.ts` (it only logs the two topics). Out of scope: the
@@ -44,6 +45,14 @@ spec shortens them, the unit specs check the real ones with fake timers); the ng
 the stream `GET /api/test-processing/events` (tried by hand too, #477: [ARCHITECTURE.md §12](../../../docs/ARCHITECTURE.md#12-the-agents-of-the-test-setups)); the DB agent
 that does not answer the read of the setup of a test (a unit spec); the end of a stream when the session ends (as for
 the WP agent).
+
+Not covered for the Supervisor, and why: the real Supervisor (tried by hand with the service `svt-supervisor` of the
+local stack and two Dummy agents: the run by hand of #488 in
+[`SVTSupervisor/docs/poc/progress.md`](../../../../SVTSupervisor/docs/poc/progress.md)); the real waits of 3, 15 and 30 s
+and the online time of 15 s (the spec shortens them, the unit specs check the real ones with fake timers); an earlier
+run that is the active one again after 15 s of silence of the kept run, and a refusal of `GetState` (unit specs); the
+nginx of the image and the dev proxy for the event `supervisor` (the stream is the route of #477, which nothing in the
+proxies changed; the dev proxy was tried by hand); the end of a stream when the session ends (as for the WP agent).
 
 ### Why a broker of its own
 
@@ -83,6 +92,7 @@ test-e2e/
 ├── users/                     # the user management of an Admin (403 for the other roles), the own password
 ├── wp-agent/                  # the routes of the WP agent with a fake agent in the spec: statuses, 202, the stream, the functions
 ├── test-processing/           # the routes of the agents of the test setups with two fake agents: the setup of a test, statuses, the stream
+├── supervisor/                # the routes of the Supervisor with a fake Supervisor: the body, statuses, the items, the event supervisor of the stream
 └── <domain>/<domain>.e2e-spec.ts
 ```
 
@@ -111,7 +121,9 @@ describe('Wafers (e2e)', () => {
 
 - Add the route to `routes/routes.e2e-spec.ts`; it fails for a route nobody covers.
 - Seed through the API where an endpoint exists; with `setup.query()` (`$1` placeholders) where none does (probe cards,
-  chip blocks, the start and finish of an SVT test).
+  chip blocks, the start and finish of an SVT test). A message of the DB agent that no route sends but another service
+  does goes through the BFF's own client of the DB agent, in a request context with the user of its header: the spec
+  `svt-tests` queues tests so (`QueueSvtTests`, which the Supervisor sends, #489).
 - Expected values are typed with `svt-ts-types` (`const WAFER_1: EpicWafer = …`), so a drift of the HTTP contract is a
   compile error (`npm run e2e::api` type-checks the folder first). Compare whole bodies with `toEqual`, and the key
   order once per entity with `Object.keys`.

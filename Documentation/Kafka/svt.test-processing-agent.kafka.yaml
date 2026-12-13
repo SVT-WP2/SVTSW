@@ -4,7 +4,7 @@ info:
   description: |
     The Kafka interface of `svt-test-processing-agent` (`TestProcessingAgent/`): the agent of one test setup. It runs the
     tests of its setup through the test tool of their family. This file is the authority for the interface: the agent
-    and its clients (the BFF of the UI; later the Supervisor) follow it, and a change of the behaviour changes this file
+    and its clients (the BFF of the UI, the Supervisor) follow it, and a change of the behaviour changes this file
     in the same pull request. The plan is #469 (its decisions D1 to D17); what the agent does for each message, in
     detail, is in `TestProcessingAgent/docs/messages.md`. The TypeScript mirror is `SvtTestProcessingAgentKafka` of
     `svt-ts-types/kafka` (the topics, the messages) and `svt-ts-types` (`test-processing/`: the state document, the phase,
@@ -24,7 +24,7 @@ info:
 
     | Topic | From | What | Key | Settings |
     |---|---|---|---|---|
-    | `svt.test-processing-agent.request` | the clients (the BFF; later the Supervisor) | the requests to the agents of every test setup | none | `message.timestamp.type=LogAppendTime`: the age of a request is measured with the broker's clock |
+    | `svt.test-processing-agent.request` | the clients (the BFF, the Supervisor) | the requests to the agents of every test setup | none | `message.timestamp.type=LogAppendTime`: the age of a request is measured with the broker's clock |
     | `svt.test-processing-agent.request.reply` | the agent | the reply topic that a NestJS client names | none | |
     | `svt.test-processing-agent.state` | the agent | the state events of every agent | the setup id as a text (`"7"`) | `retention.ms=3600000`, `segment.ms=600000` |
 
@@ -94,10 +94,15 @@ info:
     | `Unauthorized` | 401 | no `svt_userId`, a header that is not a user id, an unknown user |
     | `Forbidden` | 403 | the user is switched off, or the role is below `User` |
     | `NotFound` | 404 | the test does not exist |
-    | `Conflict` | 409 | the test cannot run on this setup, or its output folder exists already (`StartTest`); it does not run on this setup (`AbortTest`) |
+    | `Conflict` | 409 | the test cannot run on this setup as it is (`StartTest`); it does not run on this setup (`AbortTest`) |
     | `Locked` | 423 | the setup runs a test |
     | `UnexpectedError` | 500 | an error that the agent did not expect: `Unexpected error while processing <type>`; the error itself goes to its log only |
-    | `Unavailable` | 503 | the DB agent does not answer, the setup of this instance is not in the DB, the agent stops or this instance does not serve the setup now, the agent cannot use its folder of the tests, the start of a test could not be recorded or confirmed, the request is too old |
+    | `Unavailable` | 503 | the DB agent does not answer, the setup of this instance is not in the DB, the agent stops or this instance does not serve the setup now, the setup has no tool of the family of the test or the tool cannot run tests, the output folder of the test exists already or the agent cannot use its folder of the tests, the start of a test could not be recorded or confirmed, the request is too old |
+
+    **What a refusal of `StartTest` means to a client** (D14 of #471; the Supervisor acts on it): `401`, `403`, `404`,
+    `409`: this test will not start as it is; `423`: the setup is busy; `400`, `500`, `503`: later. So a refusal that a
+    person corrects at the setup, without a new test (no tool of the family, a tool that cannot run tests, an output
+    folder that exists already), is `503` (#486; it was `409` before).
 
     The statuses and their codes are those of the WP agent, in an enum of this agent (`EpicTestProcessingReplyStatus`,
     `EPIC_TEST_PROCESSING_REPLY_CODE`). (The DB agent writes `-1` as the code of every failure; this agent writes the
@@ -197,7 +202,8 @@ paths:
         `current.userId`. Answered since #475.
 
         The steps, in this order; the first check that fails is the reply (`<setup>` is the setup id of the agent, `<n>`
-        the test id).
+        the test id). What a refusal means to a client: `401`, `403`, `404`, `409`, this test will not start as it is;
+        `423`, the setup is busy; `400`, `500`, `503`, later (see "Envelope").
 
         | Step | Status | `error.message` |
         |---|---|---|
@@ -209,9 +215,9 @@ paths:
         | 6 | `Conflict` 409 | `Test <n> belongs to test setup <m>: send it to the agent of test setup <m>` |
         | 7 | `Conflict` 409 | `Test <n> was started already: a test runs once; create a new test to run it again`; `Test <n> has a result already: a test runs once; create a new test to run it again` |
         | 8 | `Conflict` 409 | `The test type "<name>" has no family: no tool can run it. Set its family and familyTestType` (`family` or `familyTestType` is not set) |
-        | 9 | `Conflict` 409 | `Test setup <setup> has no tool of the family "<family>": add it to SVT_TEST_PROCESSING_AGENT_TOOLS of its agent`; `The tool of the family "<family>" cannot run tests: <error of the tool>. Correct the tool or SVT_TEST_PROCESSING_AGENT_TOOLS, then start the test again` (a tool that is not `ok` is asked for its `describe` again first) |
+        | 9 | `Unavailable` 503 | `Test setup <setup> has no tool of the family "<family>": add it to SVT_TEST_PROCESSING_AGENT_TOOLS of its agent`; `The tool of the family "<family>" cannot run tests: <error of the tool>. Correct the tool or SVT_TEST_PROCESSING_AGENT_TOOLS, then start the test again` (a tool that is not `ok` is asked for its `describe` again first) |
         | 10 | `Conflict` 409 | `The tool of the family "<family>" has no test type "<familyTestType>" (it has <its test types>): correct familyTestType of the test type "<name>"` |
-        | 11 | `Conflict` 409, `Unavailable` 503 | 409 `The folder of test <n> exists already: <path>. Move it away, then start the test again` (the folder `<results dir>/test-<n>` is there and not empty, or is a file); 503 `The folder of test <n> cannot be checked: <path> (<error>). Check SVT_TEST_PROCESSING_AGENT_RESULTS_DIR of the agent` |
+        | 11 | `Unavailable` 503 | 503 `The folder of test <n> exists already: <path>. Move it away, then start the test again` (the folder `<results dir>/test-<n>` is there and not empty, or is a file); 503 `The folder of test <n> cannot be checked: <path> (<error>). Check SVT_TEST_PROCESSING_AGENT_RESULTS_DIR of the agent` |
         | 12 | `Unavailable` 503 | the agent writes its note of the test (`current.json`) and records the start (`UpdateSvtTestStart`): 503 `The agent cannot write <path> (<error>): the test does not run. Check SVT_TEST_PROCESSING_AGENT_RESULTS_DIR of the agent`; 503 `The DB agent refused the start of test <n> (<status>: <message>): the test does not run` (nothing ran); 503 `The DB agent cannot be reached now: the start of test <n> was not sent, and the test does not run. Send it again` when the client of the DB agent cannot send (checked before the note is written and again just before the send; nothing is in the DB, nothing ran, no note is left; the setup is free at once); 503 `The start of test <n> could not be confirmed: the test does not run` when the start was sent and no answer comes in time. In that last case the start may be in the DB or not: the test does not run, the setup stays taken (`current` shows the test in `recording`), and the agent records its finish, `ERROR` with that message, before it frees the setup, so that a test never keeps a start without a finish |
 
         Then the reply `{ testId, acceptedAt }`, and the state shows the test in `current`, with the phase `starting`.

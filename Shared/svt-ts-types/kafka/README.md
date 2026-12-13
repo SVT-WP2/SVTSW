@@ -1,10 +1,12 @@
 # svt-ts-types/kafka
 
-The Kafka contract between `epic-measure-api` (the BFF) and the DB agent (`svt-db-agent-next`, and the mock
-`epic-db-agent`), the contract of the WP agent (`svt-wp-agent-next`, `wp-agent-next/`) and the contract of the agent of
-a test setup (`svt-test-processing-agent`, `test-processing-agent/`), as plain TypeScript. `Documentation/Kafka/svt.db-agent-next.kafka.yaml` (repository root) is the
-authority; this is its TypeScript mirror. (`svt.db-agent.kafka.yaml` next to it is the contract of the frozen C++
-agent.)
+The Kafka contracts of SVTSW as plain TypeScript: the contract between `epic-measure-api` (the BFF) and the DB agent
+(`svt-db-agent-next`, and the mock `epic-db-agent`), the contract of the WP agent (`svt-wp-agent-next`,
+`wp-agent-next/`), the contract of the agent of a test setup (`svt-test-processing-agent`, `test-processing-agent/`) and
+the contract of the Supervisor (`svt-supervisor`, `supervisor/`). Each contract file in `Documentation/Kafka/` (repository
+root) is the authority for its own namespace, and the namespace is its TypeScript mirror: `svt.db-agent-next.kafka.yaml`
+for the DB agent; the sections below name the others. (`svt.db-agent.kafka.yaml` there is the contract of the frozen
+C++ agent.)
 
 It is the second entry point of `Shared/svt-ts-types` ([`../README.md`](../README.md)) and obeys the same rule as
 `svt-ts-types` ([`../main`](../main/README.md)): dependency-free — types, enums and plain classes only, **no**
@@ -24,6 +26,9 @@ src/
 ├── db-agent/
 │   ├── kafka-messages/     one `SvtDbAgentKafka<X>` namespace per domain + the topic names (`SvtDbAgentKafka`)
 │   └── models/             wire types that differ from the HTTP shape, and the Kafka filters
+├── supervisor/
+│   └── kafka-messages/     `SvtSupervisorKafka`: the topics and their settings, the headers, the three message types,
+│                           their request and reply classes, and the state event
 ├── test-processing-agent/
 │   └── kafka-messages/     `SvtTestProcessingAgentKafka`: the topics and their settings, the headers, the three message
 │                           types, their request and reply classes, and the state event
@@ -59,3 +64,13 @@ decorated DTOs — stays in `UI/libs/epic/entities`.
 their codes of `EpicTestProcessingReplyStatus` and `EPIC_TEST_PROCESSING_REPLY_CODE` (`svt-ts-types`), and its reply
 classes extend `SvtTestProcessingAgentKafka.ReplyMessageClass`. The state document (`EpicTestProcessingState`) and the
 phase of a test are `svt-ts-types` types (`test-processing/`), because the UI shows them.
+
+## The Supervisor
+
+`SvtSupervisorKafka` mirrors `Documentation/Kafka/svt.supervisor.kafka.yaml` (#485), in the form of
+`SvtTestProcessingAgentKafka`: the same envelope and headers, but a request names no setup (`{ type, data }`; one
+Supervisor serves an installation). The replies have the nine statuses with their codes of `EpicSupervisorReplyStatus`
+and `EPIC_SUPERVISOR_REPLY_CODE` (`svt-ts-types`), and its reply classes extend `SvtSupervisorKafka.ReplyMessageClass`.
+The state document (`EpicSupervisorState`), the phase of a setup, and the item of the answer of `RunTests` and
+`CancelTests` (`EpicSupervisorTestResult`, `EpicSupervisorTestOutcome`) are `svt-ts-types` types (`supervisor/`),
+because the UI shows them.

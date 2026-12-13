@@ -1,10 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common'
-import { EpicSvtDutEntityName, EpicSvtTestProcessingData, EpicSvtTestResultStatus, EpicSvtTestState } from 'svt-ts-types'
+import {
+    EpicSvtDutEntityName,
+    EpicSvtTestProcessingData,
+    EpicSvtTestQueueOutcome,
+    EpicSvtTestQueueResult,
+    EpicSvtTestResultStatus,
+    EpicSvtTestState,
+} from 'svt-ts-types'
 import { EpicSvtTestEntity, SvtDbAgentKafkaSvtTests } from 'svt-ts-types/kafka'
 
 import {
     SvtDbEnumsService,
     SvtDbSvtTestProcessingData,
+    SvtDbSvtTestQueueResult,
     SvtDbSvtTestSetupConfigsRepository,
     SvtDbSvtTestsRepository,
     SvtDbSvtTestTypeConfigsRepository,
@@ -35,7 +43,9 @@ import { toSvtTestTypeWire } from '../svt-test-types'
 
 import {
     SvtDbAgentNextSvtTestCreateDto,
+    SvtDbAgentNextSvtTestFinishQueuedDto,
     SvtDbAgentNextSvtTestFinishUpdateDto,
+    SvtDbAgentNextSvtTestQueueDto,
     SvtDbAgentNextSvtTestStartUpdateDto,
 } from './svt-db-agent-next-svt-tests.dtos'
 
@@ -48,16 +58,23 @@ const FILTER_KEYS = [
     'createdAtFrom', 'createdAtTo', 'startedAtFrom', 'startedAtTo', 'finishedAtFrom', 'finishedAtTo',
 ] as const
 
+/** The keys of the filter of `GetSvtTestQueue`. */
+const QUEUE_FILTER_KEYS = ['testSetupIds'] as const
+
 /** The values of the filter `testStates`: the contract enum. */
 const TEST_STATES: readonly string[] = Object.values(EpicSvtTestState)
 
 /**
- * `GetAllSvtTests`, `CreateSvtTest`, `UpdateSvtTestStart`, `UpdateSvtTestFinish`, `GetSvtTestProcessingData`
- * (`docs/messages.md` §3.16). Every contract filter works (Q-H12: the C++ had `ids` only);
- * timestamps travel as ISO 8601 UTC (R-6); the test's device must exist; the state machine is not enforced
- * (TestAgent drives it), out-of-order transitions are logged. `testResultStatus` is the contract enum, which
- * mirrors the database enum; `null` means no result yet. `GetSvtTestProcessingData` (#473) builds each part with the
- * code of the list message of its entity.
+ * `GetAllSvtTests`, `CreateSvtTest`, `UpdateSvtTestStart`, `UpdateSvtTestFinish`, `GetSvtTestProcessingData`,
+ * `QueueSvtTests`, `FinishQueuedSvtTests`, `GetSvtTestQueue` (`docs/messages.md` §3.16). Every contract filter works
+ * (Q-H12: the C++ had `ids` only); timestamps travel as ISO 8601 UTC (R-6); the test's device must exist.
+ * `testResultStatus` is the contract enum, which mirrors the database enum; `null` means no result yet.
+ * `GetSvtTestProcessingData` (#473) builds each part with the code of the list message of its entity.
+ *
+ * The order of the states is enforced in one place only (D13 of #471): a test that has a result is not started, and the
+ * queue writes only a test in the state that they expect. The repository decides it with the rows locked, and returns an
+ * outcome; the handler makes the reply. A second start of a test without a result, and a finish in any state, are still
+ * written, and logged.
  */
 @Injectable()
 @SvtDbAgentNextHandlers()
@@ -96,6 +113,17 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
                 replyType: MessageType.GetSvtTestProcessingDataReply,
                 handle: (data) => this.getProcessingData(data),
             },
+            {
+                type: MessageType.QueueSvtTests,
+                replyType: MessageType.QueueSvtTestsReply,
+                handle: (data, context) => this.queue(data, context),
+            },
+            {
+                type: MessageType.FinishQueuedSvtTests,
+                replyType: MessageType.FinishQueuedSvtTestsReply,
+                handle: (data) => this.finishQueued(data),
+            },
+            { type: MessageType.GetSvtTestQueue, replyType: MessageType.GetSvtTestQueueReply, handle: (data) => this.getQueue(data) },
         ]
     }
 
@@ -150,18 +178,29 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
         return { entity: toWire(created) }
     }
 
-    /** `data.id` + `data.update.startedAt`. */
+    /**
+     * `data.id` + `data.update.startedAt`. A test that has a result is not started (D13 of #471): the repository decides it
+     * with the row locked. A second start of a test without a result replaces the first.
+     */
     private async updateStart(data: unknown): Promise<SvtDbAgentKafkaSvtTests.UpdateSvtTestStartReplyMessageData> {
         const body = requireRecord(data, 'data')
         const id = requireInteger(body['id'], 'data.id')
         const update = validateRequestData(SvtDbAgentNextSvtTestStartUpdateDto, body['update'], 'data.update')
 
-        const current = await this.requireTest(id)
-        if (current.test.startedAt) {
-            this.logger.warn(`Test ${id} was already started at ${current.test.startedAt.toISOString()}; overwriting`)
+        const result = await this.tests.start(id, new Date(update.startedAt))
+        switch (result.outcome) {
+            case 'notFound':
+                throw testNotFound(id)
+            case 'hasResult':
+                throw SvtDbAgentNextRequestError.badRequest(
+                    `Test ${id} has a result already (${result.testResultStatus}): it cannot be started`,
+                )
+            case 'started':
+                if (result.previousStartedAt) {
+                    this.logger.warn(`Test ${id} was already started at ${result.previousStartedAt.toISOString()}; overwritten`)
+                }
+                return { entity: toWire(result.test) }
         }
-        const updated = await this.tests.update(id, { startedAt: new Date(update.startedAt) })
-        return { entity: toWire(updated) }
     }
 
     /**
@@ -203,15 +242,63 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
 
         const found = await this.tests.findProcessingData(id)
         if (!found) {
-            throw SvtDbAgentNextRequestError.notFound(`Test ${id} not found`)
+            throw testNotFound(id)
         }
         return { entity: toProcessingDataWire(found) }
+    }
+
+    /**
+     * `data.ids`: each test that waits for nothing yet (`PENDING`) gets its place in the queue, in the name of the user of
+     * the header, which the message needs. One item per id, in the order of the request.
+     */
+    private async queue(
+        data: unknown,
+        context: SvtDbAgentNextRequestContext,
+    ): Promise<SvtDbAgentKafkaSvtTests.QueueSvtTestsReplyMessageData> {
+        if (context.userId === null) {
+            throw SvtDbAgentNextRequestError.badRequest('QueueSvtTests needs the header svt_userId')
+        }
+        const queue = validateRequestData(SvtDbAgentNextSvtTestQueueDto, data, 'data')
+
+        const results = await this.tests.queue(queue.ids, context.userId)
+        return { items: results.map(toQueueResultWire) }
+    }
+
+    /**
+     * `data.ids`, `data.testResultStatus` (`CANCELLED` or `ERROR`) and `data.resultMessage`: each test that waits in the
+     * queue (`QUEUED`) ends with them, without a start. No user is recorded: the message says who or what ended it.
+     */
+    private async finishQueued(data: unknown): Promise<SvtDbAgentKafkaSvtTests.FinishQueuedSvtTestsReplyMessageData> {
+        const finish = validateRequestData(SvtDbAgentNextSvtTestFinishQueuedDto, data, 'data')
+
+        const results = await this.tests.finishQueued({
+            ids: finish.ids,
+            testResultStatus: finish.testResultStatus,
+            resultMessage: finish.resultMessage,
+        })
+        return { items: results.map(toQueueResultWire) }
+    }
+
+    /** The waiting tests in the order in which they run, each with its test setup. Needs no user and writes nothing. */
+    private async getQueue(data: unknown): Promise<SvtDbAgentKafkaSvtTests.GetSvtTestQueueReplyMessageData> {
+        const body = optionalRecord(data, 'data')
+        const filter = optionalRecord(body['filter'], 'data.filter')
+        requireAllowedFilterKeys(filter, QUEUE_FILTER_KEYS)
+        const pager = optionalPager(body['pager'], 'data.pager')
+
+        const page = await this.tests.findQueue({
+            testSetupIds: optionalIntegerList(filter['testSetupIds'], 'data.filter.testSetupIds'),
+        }, pager)
+        return {
+            items: page.items.map((item) => ({ testSetupId: item.testSetupId, test: toWire(item.test) })),
+            totalCount: page.totalCount,
+        }
     }
 
     private async requireTest(id: number): Promise<SvtDbSvtTestWithDut> {
         const test = await this.tests.findById(id)
         if (!test) {
-            throw SvtDbAgentNextRequestError.notFound(`Test ${id} not found`)
+            throw testNotFound(id)
         }
         return test
     }
@@ -229,6 +316,10 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
 
 }
 
+function testNotFound(id: number): SvtDbAgentNextRequestError {
+    return SvtDbAgentNextRequestError.notFound(`Test ${id} not found`)
+}
+
 function toWire({ test, dutEntityName, dutId }: SvtDbSvtTestWithDut): EpicSvtTestEntity {
     return {
         id: test.id,
@@ -244,6 +335,19 @@ function toWire({ test, dutEntityName, dutId }: SvtDbSvtTestWithDut): EpicSvtTes
         resultMessage: test.resultMessage,
         createdByUserId: test.createdByUser?.id ?? null,
         createdByUserName: test.createdByUser?.getEntity().name ?? null,
+        queuedAt: toIso(test.queuedAt),
+        queuedByUserId: test.queuedByUser?.id ?? null,
+        queuedByUserName: test.queuedByUser?.getEntity().name ?? null,
+    }
+}
+
+/** One item of the reply of `QueueSvtTests` or `FinishQueuedSvtTests`: the outcome and the state are contract values. */
+function toQueueResultWire(result: SvtDbSvtTestQueueResult): EpicSvtTestQueueResult {
+    return {
+        id: result.id,
+        outcome: result.outcome as EpicSvtTestQueueOutcome,
+        state: result.state as EpicSvtTestState | null,
+        testSetupId: result.testSetupId,
     }
 }
 
