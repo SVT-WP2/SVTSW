@@ -1,0 +1,1 @@
+{"startVoltage": 10, "stopVoltage": 100, "stepVoltage": 5, "settleSeconds": 0.2, "simulate": {"crashAtStep": 3}}

@@ -1,0 +1,26 @@
+[build-system]
+# 64 is the first version with editable installs from pyproject.toml.
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "svt-dummy-test-tool"
+version = "0.1.0"
+description = "The Dummy test tool: simulated measurements, for trying the test chain without hardware (#468)."
+readme = "README.md"
+requires-python = ">=3.12"
+# None. The tool kit is not listed here: requirements.txt installs it by its path, never by its name.
+dependencies = []
+
+[project.optional-dependencies]
+# The pins of Shared/svt-tool-kit/pyproject.toml.
+dev = ["pytest==9.0.3", "flake8==7.3.0"]
+
+[project.scripts]
+dummytool = "dummytool.tool:main"
+
+[tool.setuptools.packages.find]
+include = ["dummytool*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

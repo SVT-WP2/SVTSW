@@ -5,8 +5,10 @@ by which a host (an agent) runs them.
 
 | Page | What |
 |---|---|
-| [tool-contract.md](tool-contract.md) | How a tool and its host talk: the modes, the JSON lines, the command list, the error codes, the rules |
+| [tool-contract.md](tool-contract.md) | How a tool and its host talk: the modes, the JSON lines, the command list, the error codes, the rules, the abort, and the test profile of a test tool (`RunTest`) |
 | [wp-tool/](wp-tool/README.md) | The WP tool (`WPTool/`): where to start when you work on one of its tickets, and the progress notes between tickets |
+| [test-tools/](test-tools/README.md) | The test tools: the tool kit (`Shared/svt-tool-kit/`) and the Dummy tool (`TestTools/Dummy/`). Where to start when you work on one of their tickets, and the progress notes between tickets |
+| [TestTools/Dummy/](../../TestTools/Dummy/README.md) | The Dummy test tool (`dummytool`): the test family Dummy with simulated measurements, for trying the test chain without hardware. The example that a team copies to write the tool of its family: [TestTools/README.md](../../TestTools/README.md) |
 | [wp-machine-run-open-questions.md](wp-machine-run-open-questions.md) | The WP tool and WPAgentNext on the real prober: what the code assumes and the run at the machine must confirm, with what to test and what changes after it |
 | [wpagent-command-inventory/](wpagent-command-inventory/README.md) | What each command of WPAgent does, with file and line: the reference for the commands of the WP tool |
 

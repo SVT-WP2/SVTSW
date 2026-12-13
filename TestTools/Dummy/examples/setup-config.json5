@@ -1,0 +1,5 @@
+{
+  // The instruments of the Dummy setup. The addresses are documentation addresses: nothing is contacted.
+  powerSupply: { model: "SIM-PS-100", address: "192.0.2.21", maxVoltage: 120 },
+  voltmeter: { model: "SIM-VM-6", address: "192.0.2.20" },
+}
