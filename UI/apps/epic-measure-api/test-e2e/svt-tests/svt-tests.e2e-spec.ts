@@ -69,14 +69,21 @@ describe('SVT tests (e2e)', () => {
         return body.items.map((item) => item.id)
     }
 
-    /** The BFF has no start/finish endpoints (the test agents report those): the timestamps and results go in with SQL. */
-    async function setRun(id: number, run: { startedAt?: string; finishedAt?: string; testResultStatus?: string }): Promise<void> {
+    /**
+     * The BFF has no start/finish endpoints (the agents of the test setups report those): the timestamps, the results and
+     * their messages go in with SQL.
+     */
+    async function setRun(
+        id: number,
+        run: { startedAt?: string; finishedAt?: string; testResultStatus?: string; resultMessage?: string },
+    ): Promise<void> {
         await setup.query(
             `update main."SvtTestList" set "startedAt" = coalesce($2, "startedAt"), "finishedAt" = coalesce($3, "finishedAt"),
-             "testResultStatus" = coalesce($4, "testResultStatus"), "pathToResult" = coalesce($5, "pathToResult") where id = $1`,
+             "testResultStatus" = coalesce($4, "testResultStatus"), "pathToResult" = coalesce($5, "pathToResult"),
+             "resultMessage" = coalesce($6, "resultMessage") where id = $1`,
             [
                 id, run.startedAt ?? null, run.finishedAt ?? null, run.testResultStatus ?? null,
-                run.testResultStatus ? `/results/${id}` : null,
+                run.testResultStatus ? `/results/${id}` : null, run.resultMessage ?? null,
             ],
         )
     }
@@ -240,7 +247,7 @@ describe('SVT tests (e2e)', () => {
             expectError(await setup.get('/api/svt-tests?dutId=one'), 400, 'dutId must be a number')
         })
 
-        it('filters by statuses in the synthetic vocabulary, resolved to the stored results', async () => {
+        it('filters by statuses in the synthetic vocabulary, resolved to the states of the DB agent', async () => {
             await seedResults()
 
             expect(await ids('?statuses=Pending')).toEqual([1])
@@ -249,6 +256,7 @@ describe('SVT tests (e2e)', () => {
             expect(await ids('?statuses=Cancelled')).toEqual([6])
             expect(await ids('?statuses=Pending&statuses=Completed')).toEqual([3, 2, 1])
             expect(await ids('?statuses=Failed,Cancelled')).toEqual([6, 5, 4])
+            // no test of `seedResults` has a start, so none is Running: the block of #478 below has a running test
             expect(await ids('?statuses=Running')).toEqual([])
             expect(await ids('?statuses=Running&statuses=Pending')).toEqual([1])
         })
@@ -309,6 +317,65 @@ describe('SVT tests (e2e)', () => {
             expect(body.totalCount).toBe(41)
             expect(body.items).toHaveLength(40)
             expect(body.items[0].id).toBe(41)
+        })
+
+    })
+
+    describe('The status Running and the result message (#478)', () => {
+
+        /** The tests of `seedResults`, and 7 on ASIC 1 that an agent started: a start, no result. */
+        async function seedRunning(): Promise<void> {
+            await seedResults()
+            await createTest(ASIC_TEST)
+            await setRun(7, { startedAt: '2026-03-02T09:00:00Z' })
+        }
+
+        it('resolves a test with a start and no result to Running, in the list and alone', async () => {
+            await seedRunning()
+
+            const body = expectStatus(await setup.get<SvtTestPage>('/api/svt-tests'), 200)
+
+            expect(body.items.map(({ id, startedAt, testResultStatus, status }) => ({ id, startedAt, testResultStatus, status }))[0])
+                .toEqual({ id: 7, startedAt: '2026-03-02T09:00:00.000Z', testResultStatus: null, status: 'Running' })
+            expect(body.items.find((item) => item.id === 1)).toMatchObject({ startedAt: null, status: 'Pending' })
+            expect(expectStatus(await setup.get<EpicSvtTest>('/api/svt-tests/7'), 200)).toMatchObject({ status: 'Running' })
+        })
+
+        it('finds it with the filter Running, and only it; Pending does not find it', async () => {
+            await seedRunning()
+
+            expect(await ids('?statuses=Running')).toEqual([7])
+            expect(await ids('?statuses=Pending')).toEqual([1])
+            expect(await ids('?statuses=Running&statuses=Pending')).toEqual([7, 1])
+            expect(await ids('?statuses=Completed,Running')).toEqual([7, 3, 2])
+            expect(await ids('?statuses=Pending,Running,Completed,Failed,Cancelled')).toEqual([7, 6, 5, 4, 3, 2, 1])
+            expect(await ids('?statuses=Running&dutEntityNames=Chip')).toEqual([])
+        })
+
+        it('keeps the result of a test that has one, with or without a start', async () => {
+            await seedRunning()
+            await setRun(7, { finishedAt: '2026-03-02T09:05:00Z', testResultStatus: 'CANCELLED' })
+
+            expect(await ids('?statuses=Running')).toEqual([])
+            expect(await ids('?statuses=Cancelled')).toEqual([7, 6])
+            expect(expectStatus(await setup.get<EpicSvtTest>('/api/svt-tests/7'), 200)).toMatchObject({ status: 'Cancelled' })
+        })
+
+        it('passes the result message of a finished test on, in the list and alone; null for a test without one', async () => {
+            await seedRunning()
+            const message = 'VoltageSweep FAILURE: Current 0.091200 A at 55 V is above the limit 0.06 A'
+            await setRun(4, { resultMessage: message })
+
+            const body = expectStatus(await setup.get<SvtTestPage>('/api/svt-tests?statuses=Failed'), 200)
+
+            expect(body.items.map(({ id, resultMessage }) => ({ id, resultMessage }))).toEqual([
+                { id: 5, resultMessage: null },
+                { id: 4, resultMessage: message },
+            ])
+            expect(expectStatus(await setup.get<EpicSvtTest>('/api/svt-tests/4'), 200)).toMatchObject({
+                testResultStatus: 'FAILURE', resultMessage: message, status: 'Failed',
+            })
+            expect(expectStatus(await setup.get<EpicSvtTest>('/api/svt-tests/7'), 200)).toMatchObject({ resultMessage: null })
         })
 
     })

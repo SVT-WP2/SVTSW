@@ -1,7 +1,10 @@
 import { Component, computed, effect, inject, input, OnDestroy, OnInit, signal, Signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
+import { EpicAuthHasRolePipe } from 'epic-ui/common/auth'
 import { EpicButtonModule, EpicContentErrorMessagePipe, EpicContentErrorModule, EpicLoaderComponent } from 'epic-ui/common/components'
+import { EpicTestProcessingFacade, EpicTestProcessingStreamMarkComponent } from 'epic-ui/shared/svt-tests'
 import { BaseComponent, ProcessingStore } from 'epic-ui/utils'
+import { filter, takeUntil } from 'rxjs'
 import { EpicSvtDutEntityName } from 'svt-ts-types'
 
 import { EpicSvtDutTestsListComponent, EpicSvtDutTestsStatsComponent, EpicSvtTestsListFilterComponent } from '../../components'
@@ -9,6 +12,7 @@ import {
     EpicSvtDutTestsStats,
     EpicSvtTestsGrid,
     EpicSvtTestsListFilterData,
+    EpicSvtTestsLive,
     EpicSvtTestsListFilterValue,
     getDefaultEpicSvtTestsListFilterValue,
     getEpicSvtDutTestsStats,
@@ -16,7 +20,7 @@ import {
     matchesEpicSvtTestsListQueryFilter,
     toEpicSvtTestsListQueryFilter,
 } from '../../models'
-import { EpicSvtDutTestsDataSource, EpicSvtTestsListFilterDataSource } from '../../services'
+import { EpicSvtDutTestsDataSource, EpicSvtTestAbortDialogService, EpicSvtTestsListFilterDataSource } from '../../services'
 
 
 /**
@@ -24,7 +28,9 @@ import { EpicSvtDutTestsDataSource, EpicSvtTestsListFilterDataSource } from '../
  * holds every row of its DUT at once, so both the filter bar and the statistics are answered locally.
  *
  * Both data sources are provided here rather than in the root injector: they belong to the DUT this component
- * was handed, and they are disconnected together with it.
+ * was handed, and they are disconnected together with it. So is the live state of the agents of the test setups
+ * (`EpicTestProcessingFacade`, #479): Run and Abort, the progress in the status cell, and a row read again when its
+ * test changed (the list holds every row of the DUT, so the row is replaced in place: no reload, no loader).
  */
 @Component({
     selector: 'epic-svt-dut-tests-container',
@@ -32,8 +38,11 @@ import { EpicSvtDutTestsDataSource, EpicSvtTestsListFilterDataSource } from '../
     providers: [
         EpicSvtDutTestsDataSource,
         EpicSvtTestsListFilterDataSource,
+        EpicTestProcessingFacade,
     ],
     imports: [
+        EpicAuthHasRolePipe,
+        EpicTestProcessingStreamMarkComponent,
         EpicButtonModule,
         EpicContentErrorMessagePipe,
         EpicContentErrorModule,
@@ -75,9 +84,20 @@ export class EpicSvtDutTestsContainerComponent extends BaseComponent implements 
             : getEpicSvtDutTestsStats(this.entitiesList() || [])
     ))
 
+    /** What the list shows of the agents: the tests they run, their last tests, the requests on their way. */
+    readonly live = computed<EpicSvtTestsLive.View>(() => ({
+        running: this.facade.runningByTestId(),
+        last: this.facade.lastByTestId(),
+        sending: this.facade.sending(),
+    }))
+    /** The stream of the agents is down: the mark "No live updates". */
+    readonly streamDown = computed(() => this.facade.streamDown())
+
     // DI
     protected readonly dataSource = inject(EpicSvtDutTestsDataSource)
     protected readonly filterDataSource = inject(EpicSvtTestsListFilterDataSource)
+    protected readonly facade = inject(EpicTestProcessingFacade)
+    protected readonly abortDialog = inject(EpicSvtTestAbortDialogService)
 
     constructor() {
         super()
@@ -97,6 +117,15 @@ export class EpicSvtDutTestsContainerComponent extends BaseComponent implements 
 
     ngOnInit(): void {
         this.filterDataSource.load()
+        this.facade.connect()
+
+        EpicSvtTestsLive.rowReads(
+            this.facade.testChanged$,
+            (testId) => this.dataSource.hasRow(testId),
+            (testId) => this.dataSource.fetchRow(testId),
+        )
+            .pipe(takeUntil(this.destroyed$))
+            .subscribe((row) => this.dataSource.replaceRow(row))
     }
 
     override ngOnDestroy(): void {
@@ -108,6 +137,19 @@ export class EpicSvtDutTestsContainerComponent extends BaseComponent implements 
     reload(): void {
         this.filterDataSource.load(true)
         this.dataSource.load(true)
+    }
+
+    onRun(row: EpicSvtTestsGrid.RowEntity): void {
+        void this.facade.start(row.id)
+    }
+
+    onAbort(row: EpicSvtTestsGrid.RowEntity): void {
+        this.abortDialog.ask(row.id)
+            .pipe(
+                filter(Boolean),
+                takeUntil(this.destroyed$),
+            )
+            .subscribe(() => void this.facade.abort(row.id))
     }
 
 }

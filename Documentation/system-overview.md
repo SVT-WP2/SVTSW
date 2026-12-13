@@ -35,7 +35,8 @@ flowchart LR
     K4(["Kafka<br/>svt.wp-agent-next.*"]) <--> WPN
     BFF -->|"svt.wp-agent-next.request<br/>reads .state"| K4
 
-    SCR["run-test.mjs<br/>(a person; the UI in phase 3)"] -->|"svt.test-processing-agent.request<br/>reads .state"| K5
+    SCR["run-test.mjs<br/>(a person)"] -->|"svt.test-processing-agent.request<br/>reads .state"| K5
+    BFF -->|"svt.test-processing-agent.request<br/>reads .state"| K5
     K5(["Kafka<br/>svt.test-processing-agent.*"]) <--> TPA["TestProcessingAgent<br/>(NestJS, one per test setup;<br/>proof of concept)"]
     TPA -->|"svt.db-agent.request"| K1
     TPA -->|"starts, one process per test"| TT["Test tool of the family<br/>(dummytool, Python)"]
@@ -50,16 +51,17 @@ Three facts decide most questions:
 3. **The UI talks only to its BFF.** The BFF has no connection to WPAgent or TestAgent: what the UI shows about
    probers and tests comes from the database, through the DB agent. The one exception is the new agent of a prober,
    WPAgentNext (a proof of concept): the BFF sends it requests and reads its state events, and passes the state on to
-   the browser as Server-Sent Events ([#435](https://github.com/SVT-WP2/SVTSW/issues/435)). The agent of a test setup
-   (TestProcessingAgent, a proof of concept) has no client in the BFF yet: phase 3
-   ([#470](https://github.com/SVT-WP2/SVTSW/issues/470)) adds it; until then a person starts a test with a script.
+   the browser as Server-Sent Events ([#435](https://github.com/SVT-WP2/SVTSW/issues/435)). The agents of the test
+   setups (TestProcessingAgent, a proof of concept) are the other exception: the BFF sends them `StartTest` and
+   `AbortTest` for the logged-in user, and passes the state events of all setups on as one stream of Server-Sent Events
+   ([#470](https://github.com/SVT-WP2/SVTSW/issues/470)); a person can also start a test with a script.
 
 ## 2. Services
 
 | Service | Role | Stack | Folder | Owner | Contract | Docs |
 |---|---|---|---|---|---|---|
 | `epic-measure-ui` | The UI: a single-page application | Angular, Nx | `UI/apps/epic-measure-ui` | ok-cern | HTTP types in `Shared/svt-ts-types` | [UI/docs](../UI/docs/ARCHITECTURE.md), [UI/CLAUDE.md](../UI/CLAUDE.md) |
-| `epic-measure-api` | The BFF: turns the HTTP requests of the UI into Kafka requests to the DB agent, and to the agents of the probers (WPAgentNext: `/api/wp-agent`, with their state as Server-Sent Events) | NestJS, kafkajs | `UI/apps/epic-measure-api` | ok-cern | client of the DB agent contract and of [`svt.wp-agent-next.kafka.yaml`](Kafka/svt.wp-agent-next.kafka.yaml) | same |
+| `epic-measure-api` | The BFF: turns the HTTP requests of the UI into Kafka requests to the DB agent, to the agents of the probers (WPAgentNext: `/api/wp-agent`, with their state as Server-Sent Events), and to the agents of the test setups (TestProcessingAgent: `/api/test-processing`, with their state as one stream of Server-Sent Events) | NestJS, kafkajs | `UI/apps/epic-measure-api` | ok-cern | client of the DB agent contract, of [`svt.wp-agent-next.kafka.yaml`](Kafka/svt.wp-agent-next.kafka.yaml) and of [`svt.test-processing-agent.kafka.yaml`](Kafka/svt.test-processing-agent.kafka.yaml) | same |
 | `svt-db-agent-next` | The DB agent of every environment: serves the database to all other services | NestJS, MikroORM, PostgreSQL | `DbAgentNext/` | ok-cern | [`svt.db-agent-next.kafka.yaml`](Kafka/svt.db-agent-next.kafka.yaml) | [DbAgentNext/docs](../DbAgentNext/docs/README.md): the domain model, the schema, the messages |
 | `svt-db-agent` | The C++ DB agent. Frozen, without support ([decision](decisions/2026-11-db-agent-next-only.md)). Not a part of the system under development | C++ | `DbAgent/` | ycorrales | [`svt.db-agent.kafka.yaml`](Kafka/svt.db-agent.kafka.yaml) | none for this system: the folder describes its own frozen state |
 | `epic-db-agent` | The mock DB agent: the same messages, data in memory. For UI work without a database; not deployed | NestJS | `UI/apps/epic-db-agent` | ok-cern | the DB agent contract | [UI/docs](../UI/docs/ARCHITECTURE.md) |
@@ -97,9 +99,9 @@ request with a reply.
 | `svt.wp-agent-next.request` | the clients of WPAgentNext: the BFF (module `wp-agent`, replies read by the group `epic-ui.wp-agent-client`) | WPAgentNext (consumer group `svt-wp-agent-next.<machine>`, never commits); only the agent of the named machine answers | requests to the agent of one machine: state, commands, session, setup |
 | `svt.wp-agent-next.request.reply` | WPAgentNext | its clients | replies |
 | `svt.wp-agent-next.state` | WPAgentNext, after every change and every 5 s (key: the machine name) | the BFF (a new consumer group at every start, `epic-ui.wp-agent-state.<random>`, from the end of the topic) | the state document of a machine and of its agent |
-| `svt.test-processing-agent.request` | the clients of the agents of the test setups: today the script `TestProcessingAgent/scripts/run-test.mjs`; the BFF in phase 3 | TestProcessingAgent (consumer group `svt-test-processing-agent.<setup id>`, never commits); only the agent of the setup named in `data.testSetupId` answers | `GetState`, `StartTest`, `AbortTest` for one test setup |
+| `svt.test-processing-agent.request` | the clients of the agents of the test setups: the BFF (module `test-processing`, replies read by the group `epic-ui.test-processing-client`) and the script `TestProcessingAgent/scripts/run-test.mjs` | TestProcessingAgent (consumer group `svt-test-processing-agent.<setup id>`, never commits); only the agent of the setup named in `data.testSetupId` answers | `GetState`, `StartTest`, `AbortTest` for one test setup |
 | `svt.test-processing-agent.request.reply` | TestProcessingAgent | its clients | replies |
-| `svt.test-processing-agent.state` | TestProcessingAgent, after every change and every 5 s (key: the setup id) | its clients (the script's `watch`; the BFF in phase 3) | the state document of a setup: its tools, the test that runs with its progress, the last test |
+| `svt.test-processing-agent.state` | TestProcessingAgent, after every change and every 5 s (key: the setup id) | its clients: the BFF (a new consumer group at every start, `epic-ui.test-processing-state.<random>`, from the end of the topic) and the script's `watch` | the state document of a setup: its tools, the test that runs with its progress, the last test |
 | `svt.test-agent.request` | the TestAgent tools | TestAgent | commands to run tests |
 | `svt.test-agent.request.reply` | TestAgent | none outside TestAgent | replies and progress |
 
@@ -166,12 +168,14 @@ These are facts of the current system, not plans.
   with the headers `correlationId` and `replyTopic` in place of `kafka_correlationId` and `kafka_replyTopic`, so
   it gets no reply. The topic `svt.test-agent.status` is in the TestAgent contract; the code sends progress to the
   reply topic. The agent of a test setup (TestProcessingAgent) does not use it: it runs the tests itself.
-- **A test is started by a Kafka message, and the UI cannot send it yet.** `StartTest` to the agent of the setup of
+- **A test is started by a Kafka message, one test at a time, by a person.** `StartTest` to the agent of the setup of
   the test runs it, and the agent records the start and the finish ([Run an SVT test](flows/run-svt-test.md)). The UI
-  creates a test, but has no button to start it and does not show the state of a setup: that is phase 3
-  ([#470](https://github.com/SVT-WP2/SVTSW/issues/470)). Until then a person sends `StartTest` with
-  `TestProcessingAgent/scripts/run-test.mjs`. Only the Dummy family has a tool, and only the Dummy setups have an
-  agent; a test type without `family` and `familyTestType` cannot be run, and the UI cannot set them yet.
+  sends it through its BFF: **Run** and **Abort** in the lists of tests (`/svt-tests` and the page of a device), with
+  the progress of a running test, and the state of the agent of each setup on the pages of the test setups
+  ([#470](https://github.com/SVT-WP2/SVTSW/issues/470)). The script `TestProcessingAgent/scripts/run-test.mjs` does the
+  same from a shell. Only the Dummy family has a tool, and only the Dummy setups have an agent; a test type without
+  `family` and `familyTestType` cannot be run (the UI sets them: the form of a new test type, and "Edit family" on the
+  page of a test type).
 - **The tests run one at a time on a setup, without a queue.** A `StartTest` while a test runs is refused (`423`).
   The Supervisor, which would plan the tests, is phase 4 ([#471](https://github.com/SVT-WP2/SVTSW/issues/471)).
 - **What `pathToResult` means outside the computer of a setup is open**: it is a path inside the container of its

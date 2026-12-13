@@ -10,6 +10,7 @@ import { SvtAuthUser, SvtUserRole } from 'svt-ts-types'
 
 import { AppModule, configureEpicMeasureApiApp, connectEpicMeasureApiKafkaClients } from '../../src/app'
 import { EpicAuthLoginThrottleService, EpicAuthSvc, EpicAuthUserCacheService } from '../../src/modules/auth'
+import { EpicTestProcessingStateService } from '../../src/modules/test-processing'
 import { EpicWpAgentStateService } from '../../src/modules/wp-agent'
 
 import { loadEpicApiE2eConfig } from './e2e-config'
@@ -86,7 +87,8 @@ export class TestSetup {
 
     /**
      * Boots the BFF. `customize` changes the module before it is compiled, as a spec needs it: shorter waits of the WP
-     * agent module (`overrideProvider(EpicWpAgentSvc.SETTINGS)`).
+     * agent module (`overrideProvider(EpicWpAgentSvc.SETTINGS)`) or of the test processing module
+     * (`overrideProvider(EpicTestProcessingSvc.SETTINGS)`).
      */
     async init(customize: (builder: TestingModuleBuilder) => TestingModuleBuilder = (builder) => builder): Promise<void> {
         const config = loadEpicApiE2eConfig()
@@ -110,11 +112,12 @@ export class TestSetup {
 
     async close(): Promise<void> {
         // NestJS closes the clients one after another, and each consumer waits for its in-flight fetch (up to 5 s):
-        // closed together first, with the consumer of the WP agent's state events; the second close by app.close() is
-        // a no-op.
+        // closed together first, with the consumers of the state events of the WP agents and of the agents of the test
+        // setups; the second close by app.close() is a no-op.
         await Promise.all([
             ...this.kafkaClients.map((client) => client.close()),
             this.app?.get(EpicWpAgentStateService).onModuleDestroy(),
+            this.app?.get(EpicTestProcessingStateService).onModuleDestroy(),
         ])
         await this.app?.close()
         await this.pool?.end()
@@ -205,7 +208,7 @@ export class TestSetup {
         return this.login(user.login, user.password)
     }
 
-    /** A provider of the running BFF, to look into it (the state service of the WP agent module). */
+    /** A provider of the running BFF, to look into it (the state service of an agent module). */
     provider<T>(token: string | (abstract new (...args: any[]) => T)): T {
         return this.app.get<T>(token)
     }

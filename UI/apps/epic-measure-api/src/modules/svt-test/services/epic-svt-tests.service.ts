@@ -3,10 +3,10 @@ import { ClientKafka } from '@nestjs/microservices'
 import {
     mapEpicKafkaMessageData,
     mapSvtDbAgentEntityReplyData,
-    resolveEpicSvtTestResultStatuses,
+    resolveEpicSvtTestStates,
     resolveEpicSvtTestStatus,
 } from 'epic/entities'
-import { map, Observable, of } from 'rxjs'
+import { map, Observable } from 'rxjs'
 import {
     EpicApiPager,
     EpicApiPageResponse,
@@ -33,23 +33,17 @@ export class EpicSvtTestsService implements OnModuleInit {
         queryFilter?: EpicSvtTestsListQuery,
         pager?: EpicApiPager): Observable<EpicApiPageResponse<EpicSvtTest>> {
 
-        // the API filters by the synthetic status, the DB agent only knows the physical result status
-        const testResultStatuses = queryFilter?.statuses?.length
-            ? resolveEpicSvtTestResultStatuses(queryFilter.statuses as EpicSvtTestStatus[])
+        // the API filters by the status the UI shows, the DB agent by the state of a test: every status has a state
+        const testStates = queryFilter?.statuses?.length
+            ? resolveEpicSvtTestStates(queryFilter.statuses as EpicSvtTestStatus[])
             : undefined
-
-        // a status no stored value can resolve to (Running, for now) matches nothing at all — handing the DB
-        // agent an empty list instead would read as "any result status" and return the whole list
-        if (testResultStatuses && !testResultStatuses.length) {
-            return of({ items: [], totalCount: 0 })
-        }
 
         const data: SvtDbAgentKafkaSvtTests.GetAllSvtTestsData = {
             filter: {
                 ...(queryFilter?.ids ? { ids: queryFilter.ids } : {}),
                 ...(queryFilter?.dutEntityNames ? { dutEntityNames: queryFilter.dutEntityNames } : {}),
                 ...(queryFilter?.dutId ? { dutId: queryFilter.dutId } : {}),
-                ...(testResultStatuses ? { testResultStatuses } : {}),
+                ...(testStates ? { testStates } : {}),
                 ...(queryFilter?.testTypeConfigIds ? { testTypeConfigIds: queryFilter.testTypeConfigIds } : {}),
                 ...(queryFilter?.testSetupConfigIds ? { testSetupConfigIds: queryFilter.testSetupConfigIds } : {}),
                 ...(queryFilter?.createdAtFrom ? { createdAtFrom: queryFilter.createdAtFrom } : {}),
@@ -92,15 +86,15 @@ export class EpicSvtTestsService implements OnModuleInit {
     }
 
     /**
-     * The DB agent only knows the physical `testResultStatus`. The synthetic `status` is resolved here, on the
-     * BFF — this is the seam where, later, the live processing state of other services gets folded in.
+     * The DB agent stores `testResultStatus` and `startedAt`; the synthetic `status` is resolved from the two here, on the
+     * BFF (`resolveEpicSvtTestStatus`: a test with a start and no result is Running). `resultMessage` passes as it is.
      */
     protected resolveEntity(entity: EpicSvtTestEntity): EpicSvtTest {
         // the creator came after every older key (#397): it stays after the synthetic status, the last key before it
         const { createdByUserId, createdByUserName, ...test } = entity
         return {
             ...test,
-            status: resolveEpicSvtTestStatus(entity.testResultStatus),
+            status: resolveEpicSvtTestStatus(entity.testResultStatus, entity.startedAt),
             createdByUserId,
             createdByUserName,
         }

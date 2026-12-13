@@ -20,6 +20,8 @@ import {
 import { EpicLayoutLightModule } from 'epic-ui/common/layout'
 import {
     EpicSvtTestTypeConfigCreateDialogService,
+    EpicSvtTestTypeFamily,
+    EpicSvtTestTypeFamilyUpdateDialogService,
     EpicSvtTestTypesActions,
     EpicSvtTestTypesSelectors,
 } from 'epic-ui/shared/svt-test/test-types'
@@ -71,6 +73,11 @@ export class EpicSvtTestTypeDetailsPageComponent extends BaseComponent implement
             })),
     )
 
+    /** Whether the test type names the tool that runs it: its family and the test type inside that tool. */
+    readonly hasFamily = computed<boolean>(() => EpicSvtTestTypeFamily.hasFamily(this.testType()))
+
+    readonly FamilyTexts = EpicSvtTestTypeFamily.Texts
+
     readonly breadcrumbs = computed<EpicBreadcrumbs.Breadcrumb[]>(() => [
         {
             id: 'list',
@@ -90,6 +97,7 @@ export class EpicSvtTestTypeDetailsPageComponent extends BaseComponent implement
     // DI
     protected readonly store = inject(Store)
     protected readonly epicSvtTestTypeConfigCreateDialogService = inject(EpicSvtTestTypeConfigCreateDialogService)
+    protected readonly epicSvtTestTypeFamilyUpdateDialogService = inject(EpicSvtTestTypeFamilyUpdateDialogService)
 
     constructor() {
         super()
@@ -112,8 +120,23 @@ export class EpicSvtTestTypeDetailsPageComponent extends BaseComponent implement
         )
     }
 
+    /** Nothing without a test type: the store has none for the id of the address. */
     onCreateConfig(): void {
-        this.epicSvtTestTypeConfigCreateDialogService.openDialog({ testTypeId: this.testType().id })
+        const testType = this.testType()
+        if (testType) {
+            this.epicSvtTestTypeConfigCreateDialogService.openDialog({ testTypeId: testType.id })
+        }
+    }
+
+    /**
+     * The store takes the answer of the update, so the page shows the new family without a reload. Nothing without a
+     * test type (the button is disabled then).
+     */
+    onEditFamily(): void {
+        const testType = this.testType()
+        if (testType) {
+            this.epicSvtTestTypeFamilyUpdateDialogService.openDialog(testType)
+        }
     }
 
     ngOnDestroy(): void {

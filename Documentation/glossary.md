@@ -77,7 +77,7 @@ the DB agent (`GetAll<…>`, `Create<…>`) and, after the slash, the type of
 | **Result status** | The result of a finished test, as stored: `SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR`, `CANCELLED`. | test result status | enum `testResultStatus` | field `testResultStatus` / `EpicSvtTestResultStatus` |
 | **Result message** | One line, recorded with the finish, that says how a test ended. | message | column `SvtTestList.resultMessage` | field `resultMessage` |
 | **Test state** | The state of a test, not stored: its result status, else `RUNNING` when it has a start time, else `PENDING`. | state | none | filter `testStates` / `EpicSvtTestState` |
-| **Test status** | The status that the UI shows: Pending, Completed, Failed, Cancelled. The BFF derives it from the result status alone; the database does not store it. Nothing gives "Running" yet. | status | none | HTTP only / `EpicSvtTestStatus` |
+| **Test status** | The status that the UI shows: Pending, Running, Completed, Failed, Cancelled. The BFF derives it from the result status and the start time (a start and no result is "Running"); the database does not store it. | status | none | HTTP only / `EpicSvtTestStatus` |
 | **Path to the result** | Where the result data of a test is. The agent of a test setup writes the folder of the test, `<results folder>/test-<testId>`, a path on the computer of the setup. | | `SvtTestList.pathToResult` | field `pathToResult` |
 | **TestAgent** | The older Python software that runs tests on a setup (`TestAgent/`). Not connected to the database, and not the agent of a test setup above. | test agent | | |
 

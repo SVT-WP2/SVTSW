@@ -1,0 +1,80 @@
+@let view = panel();
+<mat-card appearance="outlined" data-test="agent-panel">
+    <mat-card-content>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <span class="epic-font-title">Agent</span>
+            <epic-label data-test="agent-summary"
+                        [matTooltip]="view.summary.tooltip ?? ''"
+                        [matTooltipDisabled]="!view.summary.tooltip"
+                        [style.background-color]="summaryLabel().bgColor"
+                        [style.color]="summaryLabel().color">
+                {{ view.summary.text }}
+            </epic-label>
+            @if (view.agent; as agent) {
+                <span class="epic-font-body-sm epic-color-neutral-300" data-test="agent-version">
+                    version {{ agent.version }}, running since {{ agent.since }}; last state {{ view.receivedAt }}
+                </span>
+            }
+        </div>
+
+        @if (view.problem) {
+            <div class="epic-font-body-sm epic-color-warning-300 mb-2" data-test="agent-problem">{{ view.problem }}</div>
+        }
+
+        @if (view.tools.length) {
+            <div class="mb-2" data-test="agent-tools">
+                @for (tool of view.tools; track tool.family) {
+                    <div class="d-flex flex-wrap align-items-center gap-2 py-1" data-test="agent-tool">
+                        <span class="epic-font-label">{{ tool.family }}</span>
+                        <span class="epic-font-body-sm epic-color-neutral-300">{{ tool.tool }}</span>
+                        @if (!tool.ok) {
+                            <span class="epic-font-body-sm epic-color-error-300" data-test="agent-tool-error">
+                                cannot run tests: {{ tool.error }}
+                            </span>
+                        }
+                        <span class="epic-font-body-sm">test types:</span>
+                        @for (testType of tool.testTypes; track testType.name) {
+                            <epic-label [matTooltip]="testType.summary" data-test="agent-tool-test-type">{{ testType.name }}</epic-label>
+                        } @empty {
+                            <span class="epic-font-body-sm epic-color-neutral-300">none</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        @if (view.current; as current) {
+            <div class="py-1" data-test="agent-current">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="epic-font-label">Test {{ current.testId }}</span>
+                    <span class="epic-font-body-sm">phase {{ current.phase }}</span>
+                    @if (current.progress) {
+                        <span class="epic-font-body-sm" data-test="agent-current-progress">{{ current.progress }}</span>
+                    }
+                    <span class="epic-font-body-sm epic-color-neutral-300">since {{ current.since }}</span>
+                </div>
+                @if (current.percent !== null) {
+                    <mat-progress-bar class="mt-1" mode="determinate" [value]="current.percent"/>
+                } @else {
+                    <mat-progress-bar class="mt-1" mode="indeterminate"/>
+                }
+            </div>
+        }
+
+        @if (view.last; as last) {
+            <div class="py-1" data-test="agent-last">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="epic-font-body-sm epic-color-neutral-300">Last test</span>
+                    <span class="epic-font-label">Test {{ last.testId }}</span>
+                    <span class="epic-font-body-sm">{{ last.resultStatus }}</span>
+                    <span class="epic-font-body-sm epic-color-neutral-300">{{ last.finishedAt }}</span>
+                </div>
+                @if (last.message) {
+                    <div class="epic-font-body-sm" data-test="agent-last-message" [class.epic-color-warning-300]="last.warning">
+                        {{ last.message }}
+                    </div>
+                }
+            </div>
+        }
+    </mat-card-content>
+</mat-card>

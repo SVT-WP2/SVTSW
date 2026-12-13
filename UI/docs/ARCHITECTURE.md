@@ -6,9 +6,10 @@ and [../CLAUDE.md](../CLAUDE.md) (conventions).
 ## 1. System context
 
 `UI/` is one workspace inside the larger `SVTSW` repo. In production the Angular app and the NestJS BFF
-are packaged into a **single container** (nginx serving the SPA + the Node API). The BFF talks to two other
-services, and only over Kafka: the DB agent, and the agents of the wafer probers (WPAgentNext, a proof of concept,
-[§11](#11-the-wp-agent)).
+are packaged into a **single container** (nginx serving the SPA + the Node API). The BFF talks to three other
+services, and only over Kafka: the DB agent, the agents of the wafer probers (WPAgentNext, a proof of concept,
+[§11](#11-the-wp-agent)), and the agents of the test setups (TestProcessingAgent, a proof of concept,
+[§12](#12-the-agents-of-the-test-setups)).
 
 ```mermaid
 flowchart LR
@@ -24,6 +25,8 @@ flowchart LR
     A <-->|"svt.db-agent.request<br/>+ .reply"| K
     A <-->|"svt.wp-agent-next.request + .reply,<br/>svt.wp-agent-next.state"| K
     K <--> W["WPAgentNext<br/>one per prober (§11)"]
+    A <-->|"svt.test-processing-agent.request + .reply,<br/>svt.test-processing-agent.state"| K
+    K <--> T["TestProcessingAgent<br/>one per test setup (§12)"]
     K <--> D
     D <--> P
     K <-.-> M
@@ -41,8 +44,9 @@ The C++ agent in `../DbAgent` is frozen and gets no support. Do not build on its
 the same Kafka contract as the DB agent, backed by in-memory arrays.
 
 The other services of the repo (WPAgent, TestAgent) are clients of the same DB agent. The UI has no link to them:
-see [`../Documentation/system-overview.md`](../../Documentation/system-overview.md). The new agent of the probers,
-WPAgentNext, is the one service besides the DB agent that the BFF talks to ([§11](#11-the-wp-agent)).
+see [`../Documentation/system-overview.md`](../../Documentation/system-overview.md). Besides the DB agent, the BFF talks
+to the new agent of the probers, WPAgentNext ([§11](#11-the-wp-agent)), and to the agents of the test setups,
+TestProcessingAgent ([§12](#12-the-agents-of-the-test-setups)).
 
 ## 2. Workspace layout
 
@@ -128,6 +132,35 @@ the same message goes to the same topic. The dispatcher of the agent then calls 
 | Mock handler | `apps/epic-db-agent/src/modules/db-agent/services/epic-db-agent-svt-tests.service.ts` |
 | DB agent handler | `../DbAgentNext/src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` |
 
+### The status of a test
+
+The DB agent stores no status. The BFF derives `status` from two columns of the test (`resolveEpicSvtTestStatus` in
+`libs/epic/entities/src/svt-tests/models`, called by `EpicSvtTestsService`):
+
+| The test has | Status |
+| --- | --- |
+| a result `SUCCESS` or `PARTIAL_SUCCESS` | Completed |
+| a result `FAILURE` or `ERROR` | Failed |
+| a result `CANCELLED` | Cancelled |
+| no result, and a `startedAt` | Running |
+| no result, and no `startedAt` | Pending |
+
+The filter goes the other way. The browser asks with `statuses` (the statuses above); the BFF sends the DB agent the
+filter `testStates` (`resolveEpicSvtTestStates`): Pending is `PENDING`, Running is `RUNNING`, Completed is `SUCCESS`
+and `PARTIAL_SUCCESS`, Failed is `FAILURE` and `ERROR`, Cancelled is `CANCELLED`. The DB agent derives the state of a
+test from the same two columns (`../DbAgentNext/docs/messages.md`, §3.16). "Running" comes from the DB (D3 of #470).
+The live part (the percent, the step, "Aborting") comes from the state events of the agents, and a row is read again when
+its test starts, changes its phase or ends ([§12, "The pages"](#the-pages)).
+
+`resultMessage`, the one line that says how a test ended, passes through as the DB agent gives it. The lists of tests
+show it in the column "Result", after the status: cut with an ellipsis, the whole text in its tooltip; a message that
+ends with `The state of the setup is unknown: a person must look at it` (an outcome that the agent of the setup records
+itself) is shown in the colour of a warning.
+
+The UI mock client (`libs/epic-ui/api/__mock__/src/svt-tests/epic-svt-tests.api-client.mock.ts`) has its own copy
+of the rule (Angular code does not import `libs/epic`), and the mock DB agent filters by `testStates` with the rule of
+`libs/epic/entities`. Both have tests in every status, and finished tests with and without a message.
+
 ## 4. The Kafka layer
 
 The contract — envelope, message namespaces, wire types — is plain TypeScript in `../Shared/svt-ts-types/kafka`,
@@ -177,13 +210,14 @@ protected sendMessageAndGetReply<TReply>(message: SvtDbAgentKafkaSvtTests.Messag
 `sendEpicDbAgentRequest()` (`apps/epic-measure-api/src/common/kafka`) is the one way to send to the DB agent: it makes the Kafka
 record (the message as JSON, and the header `svt_userId` with the user of the HTTP request, [§10](#10-authentication))
 when it is called, and delivers the reply in the context of that request. It is `sendEpicKafkaRequest(client, topic,
-message)` with the topic of the DB agent; the WP agent module sends through the general one ([§11](#11-the-wp-agent)).
-Each service must also
+message)` with the topic of the DB agent; the modules of the WP agent and of the agents of the test setups send through
+the general one ([§11](#11-the-wp-agent), [§12](#12-the-agents-of-the-test-setups)). Each service must also
 `subscribeToResponseOf(TopicName.Request)` in `onModuleInit()`. Every Kafka client connects at boot
 (`connectEpicMeasureApiKafkaClients`, in `main.ts` and the e2e harness), which waits until each client holds a partition
-of its own reply topic (`svt.db-agent.request.reply`, `svt.wp-agent-next.request.reply`). `ensureEpicMeasureApiKafkaTopics`
-creates the topics of both services that the broker has not got, the WP agent's with the agent's settings, so the BFF
-starts on a fresh broker with no agent running.
+of each of its reply topics (`svt.db-agent.request.reply`, `svt.wp-agent-next.request.reply`; the client of the test
+processing module reads both `svt.test-processing-agent.request.reply` and `svt.db-agent.request.reply`).
+`ensureEpicMeasureApiKafkaTopics` creates the topics of these services that the broker has not got, the agents' with
+the agents' settings, so the BFF starts on a fresh broker with no agent running.
 
 ### Receiving, in the mock DB agent
 
@@ -222,7 +256,8 @@ Controllers use `@UseInterceptors(ClassSerializerInterceptor)` + `@SerializeOpti
 DTO class controls what goes over the wire.
 
 Registered modules: `Auth`, `Health`, `IvMnt`, `Tcp`, `Wafers`, `Asics`, `Wp`, `WpAgent` ([§11](#11-the-wp-agent)),
-`Enums`, `Chips`, `ChipBlocks`, `Equipment`, `SvtTest`, `Users`.
+`TestProcessing` ([§12](#12-the-agents-of-the-test-setups)), `Enums`, `Chips`, `ChipBlocks`, `Equipment`, `SvtTest`,
+`Users`.
 
 ## 6. Angular structure
 
@@ -293,7 +328,8 @@ Currently registered stores: wafer types, wafer tests, WP, SVT test setups, SVT 
 **Pattern C — `BaseEntitiesListCachedFacade`** — a trivial in-memory cache for reference lists.
 
 **Pattern D — a page-scoped facade with a live stream** — for one page whose data changes on its own while it is
-open (the page of a WP machine, [§11](#the-page-of-a-machine)). An `@Injectable()` class **without**
+open (the page of a WP machine, [§11](#the-page-of-a-machine); the live state of the agents of the test setups on the
+lists of tests and the pages of the test setups, [§12](#the-pages)). An `@Injectable()` class **without**
 `providedIn`, listed in the `providers` of the page component: one instance per open page, ended with the page
 (`ngOnDestroy`), and no NgRx store. It holds signals, reads the HTTP routes and the stream itself, and is the only
 thing the page talks to; the components get their data as inputs from the page. The rules of what is shown are pure
@@ -826,3 +862,294 @@ function cannot run in the agent's order, the projects of the alignment), the co
 panel by role), the panels of the page by role (the commands panel for `Expert` and higher), the dialogs, and the mock
 twins. A whole state document for
 a spec is `EpicWpAgentMock.newState(change)` of `epic-ui/api/__mock__`.
+
+## 12. The agents of the test setups
+
+The BFF's third Kafka service (ticket [#477](https://github.com/SVT-WP2/SVTSW/issues/477) of
+[#470](https://github.com/SVT-WP2/SVTSW/issues/470), decisions D1, D2 and D5): the agents of the test setups,
+TestProcessingAgent ([`../TestProcessingAgent`](../../TestProcessingAgent/README.md)), one per test setup, a proof of
+concept. The contract is [`svt.test-processing-agent.kafka.yaml`](../../Documentation/Kafka/svt.test-processing-agent.kafka.yaml);
+what the agent does for each message is in [`../TestProcessingAgent/docs/messages.md`](../../TestProcessingAgent/docs/messages.md).
+The BFF sends `StartTest` for one test itself; in phase 4 ([#471](https://github.com/SVT-WP2/SVTSW/issues/471)) the
+Supervisor takes that over. A local stack with two Dummy setups is in
+[`../TestProcessingAgent/docs/runtime-and-deployment.md`](../../TestProcessingAgent/docs/runtime-and-deployment.md#two-dummy-setups-on-a-developer-computer).
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|"HTTP /api/test-processing/…"| A["BFF<br/>module test-processing"]
+    A -->|"svt.test-processing-agent.request<br/>(svt_userId)"| K(["Kafka"])
+    K -->|".request.reply"| A
+    A -->|"svt.db-agent.request<br/>(the setup of a test)"| K
+    T["agent of each test setup"] <--> K
+    T -->|"svt.test-processing-agent.state<br/>every change, every 5 s"| K
+    K -->|"state events of all setups"| A
+    A -.->|"Server-Sent Events<br/>GET /api/test-processing/events"| B
+```
+
+The module is `apps/epic-measure-api/src/modules/test-processing`, built like the WP agent module (§11):
+
+| Piece | What |
+|---|---|
+| `EpicTestProcessingController` | the routes below; `:testSetupId` and `:testId` through `EpicTestProcessingIdPipe` |
+| `EpicTestProcessingService` | what the routes do: the setup of a test, the waits, "online", the stream |
+| `EpicTestProcessingKafkaService` | the requests: one `ClientKafka`, client and group `epic-ui.test-processing` (NestJS adds `-client`), replies on `svt.test-processing-agent.request.reply`; every request goes through `sendEpicKafkaRequest` with the rxjs `timeout`. The same client reads the DB agent (`sendEpicDbAgentRequest`, with a `timeout` too), so it also subscribes to `svt.db-agent.request.reply` |
+| `EpicTestProcessingStateService` | the consumer of `svt.test-processing-agent.state` (kafkajs directly) and the last state of each setup |
+| `models/` | the waits (`EpicTestProcessingSettings`, token `EpicTestProcessingSvc.SETTINGS`), the texts, the status table (`epicTestProcessingReplyError`), the check of an id |
+| `testing/` | a whole state document, a running test, a last test and a reply for the specs (unit and e2e) |
+
+The answer types are in `../Shared/svt-ts-types/main/src/test-processing/responses/` (`EpicTestProcessingSetupState`,
+`EpicTestProcessingStartResult`, `EpicTestProcessingAbortResult`, `EPIC_TEST_PROCESSING_EVENTS_PING`), next to the state
+document of the agent (`EpicTestProcessingState`); the DTO classes in `libs/epic/entities/src/test-processing/`. The
+Kafka types (`SvtTestProcessingAgentKafka` of `svt-ts-types/kafka`) are for the BFF only, never for Angular code.
+
+### The routes
+
+| Route | Asks | Waits | Answers |
+|---|---|---|---|
+| `GET /api/test-processing/setups` | nobody | | `200`, an `EpicTestProcessingSetupState` for every setup whose state the BFF got since its start, online or not, sorted by the setup id; `[]` until the first state event |
+| `GET /api/test-processing/setups/:testSetupId/state` | `GetState`, only when no state of the setup arrived in the last 15 s | 3 s | `200 { testSetupId, online, receivedAt, state }`; with no state and no reply: `online: false`, and the last state the BFF has, or `null` |
+| `GET /api/test-processing/events` | nobody | | the stream (below) |
+| `POST /api/test-processing/tests/:testId/start` | the DB agent for the setup of the test, then `StartTest` `{ testSetupId, testId }` to its agent | 10 s per read, 30 s for the agent | `200 { testId, testSetupId, acceptedAt }` |
+| `POST /api/test-processing/tests/:testId/abort` | the setup whose kept state runs the test, else the DB agent as for `start` (`404 Test <n> not found`); then `AbortTest` `{ testSetupId, testId }` to its agent | 10 s per read, 10 s for the agent | `200 { testId, testSetupId, phase }` |
+
+- `:testSetupId` and `:testId` are integers from 1 to 2147483647, else `400` (`testId must be the id of a test: an
+  integer from 1 to 2147483647`). The global `ValidationPipe` makes the text a number first, as on the other routes.
+- Every route needs a session; none has `@EpicRoles`: the agent checks the user and its role (`User` or higher for
+  `StartTest` and `AbortTest`, D5 of #470 and D16 of #469). The guard puts the user into `svt_userId`.
+- **The setup of a test** (`start`): `GetAllSvtTests` with `filter: { ids: [testId] }` (no item: `404 Test <n> not
+  found`), then `GetAllSvtTestSetupConfigs` with its `testSetupConfigId`, whose item has `setupId`. The agent checks
+  everything again (the test, its setup, its family, the user); the BFF only needs to know whom to ask.
+- **The setup of a test** (`abort`): the setup whose kept state has the test in `current` (the one received last, when
+  two have it). None: the way of `start`; its agent then answers `409` when the test does not run there.
+- Before it sends `StartTest` or `AbortTest`, the BFF answers `503 No agent serves test setup <id>` at once when no
+  state of that setup arrived in the last 15 s: nothing is sent. No reply within the wait: `503 The agent of test setup
+  <id> does not answer`. The wait ends with the rxjs `timeout`: the pending request is removed from the `ClientKafka`,
+  and a reply that comes later is dropped.
+- `StartTest` answers when the test is accepted and its start is recorded, not when it ends; there is no `202` and no
+  "pending". The run is in the state events: `current.phase` goes `starting`, `running` (with `progress`), `aborting`
+  after an abort, `recording`; then `current` is `null` and `last` names the test once its finish is in the DB.
+- `AbortTest` answers when the abort is under way: `phase` is `aborting` while the tool ends the test (up to its
+  `abortGraceSeconds` plus 5 s), `recording` when the test was cancelled before its tool was ready. A second abort is a
+  `200` too; the end is in the state events.
+- **Online** means: a state of the setup reached the BFF in the last 15 s, a state event or the reply of `GetState`
+  (an active agent sends one every 5 s). It means the same on every route. Whether an agent serves a setup is
+  `online`, never `state === null`: the last state stays (with `online: false`) after its agent went away, and `state`
+  is `null` only for a setup the BFF never heard of since its start.
+
+### The answers of the agent
+
+A reply that is not a `Success` becomes the usual error body of the BFF (`{ statusCode, message, error }`) with the
+agent's `error.message` unchanged (`epicTestProcessingReplyError`), so that a page can show it: every refusal of the
+agent says what is wrong and what to do. The table is that of the WP agent (§11):
+
+| Status of the agent | HTTP |
+|---|---|
+| `Success` | 200, with `data` |
+| `BadRequest` | 400 |
+| `Unauthorized` | **403**: the browser's user is logged in, and the UI sends every 401 to the log-in page |
+| `Forbidden` | 403 (the user is switched off, or its role is below `User`) |
+| `NotFound` | 404 |
+| `Conflict` | 409 (the test cannot run on this setup: started already, no family, no tool, ...) |
+| `Locked` | 423 (`Test setup <id> runs test <n>: wait until it has ended, or abort it`) |
+| `Unavailable` | 503 |
+| `UnexpectedError`, anything else, a reply that is no envelope | 500 |
+
+The steps of each message and their texts are in the contract (`StartTest`, `AbortTest`).
+
+### The state events
+
+`EpicTestProcessingStateService` reads `svt.test-processing-agent.state` as §11 reads the WP agent's:
+
+- **Its group is new at every start of the BFF** (`epic-ui.test-processing-state.<8 hex>`), with no stored offsets
+  (`autoCommit: false`) and `fromBeginning: false`: after a restart the BFF replays no old states, and knows no setup
+  until the agents send their next event (within 5 s).
+- It starts in the background, never delays or fails the start of the app, tries again every 5 s after a start that
+  failed or a crash that kafkajs does not restart, and leaves its group in `onModuleDestroy`.
+- It keeps the last state of each setup (by `testSetupId`) with the time it arrived. A state of the same run of the agent
+  (`agent.startedAt`) that is older than the kept one (a lower `seq`, or the same `seq` with an earlier `sentAt`) is
+  dropped; a state of a new run replaces the kept one whatever its `seq`. The reply of a `GetState` is kept the same way.
+- A record that cannot be read (not JSON, not a `TestSetupState` event, no `testSetupId` from 1 to 2147483647, no number
+  `seq` or no text `sentAt`) is logged and dropped. The rest of the document is the agent's, passed on as it came.
+- An active agent sends an event after every change and every 5 s; a standby instance of the same setup sends none. A
+  setup whose last event is older than 15 s has no agent now.
+
+### The stream
+
+`GET /api/test-processing/events` (NestJS `@Sse`): **one stream for all setups** (D2), so that a page of tests that
+shows tests of several setups opens one stream.
+
+- **The first events**: one for every setup the BFF knows, sorted by the setup id, as `GET .../setups` gives them,
+  without asking an agent. When it knows none, nothing comes until the first state or ping.
+- **Then every state** of every setup, as `{ testSetupId, online: true, receivedAt, state }`.
+- **When 15 s pass without a state of a setup** after an online one: one `{ testSetupId, online: false, receivedAt,
+  state }` with its last state. The timer is per setup: a state of setup B does not reset the timer of setup A. The next
+  state of the setup makes it online again.
+- **Every 15 s a keep-alive**: an event of the type `ping` whose data is its time, `{"at":"<ISO time>"}`
+  (`EPIC_TEST_PROCESSING_EVENTS_PING` and `EpicTestProcessingEventsPing` of `svt-ts-types`), for the same reasons as in
+  §11: it keeps a proxy from ending a quiet stream, and a browser dispatches it.
+- A state is an event **without a type** (the `onmessage` of an `EventSource`); its data is the JSON of an
+  `EpicTestProcessingSetupState`. NestJS gives every event an `id`; the BFF ignores `Last-Event-ID`: after a reconnect
+  the first events are again the states now.
+
+On the wire (a state of a running test, then a ping):
+
+```
+id: 1
+data: {"testSetupId":1,"online":true,"receivedAt":"2026-12-12T14:02:31.130Z","state":{"testSetupId":1,"seq":212,…,"current":{"testId":11,"phase":"running","progress":{"step":3,"totalSteps":19,"percent":15.8,…}},…}}
+
+event: ping
+id: 2
+data: {"at":"2026-12-12T14:02:45.000Z"}
+
+```
+
+- The headers, the `401` of a stream without a session, a stream that stays open when its session ends, and the end of
+  the subscription when the browser closes the stream are as in §11. The Observable never errors and ends when the BFF
+  stops.
+- **nginx** (`docker/nginx.conf.template`): the stream has a `location` of its own,
+  `location = /api/test-processing/events` (an exact match, so it wins over the prefix `/api/`), with the settings of the
+  stream of a WP agent: no buffering, no cache, HTTP/1.1 to the BFF, an empty `Connection` header, a read timeout of one
+  hour, and `proxy_pass` without a URI. The other routes of the module stay under `location /api/`. The dev proxy of
+  `npm start` (`apps/epic-measure-ui/proxy.conf.json`) passes the events as they come, with no change. Both were tried
+  by hand with a Dummy test (#477): each event came when the agent sent it.
+
+### When the DB agent is away
+
+- Every route passes the log-in guard, which reads the user from the DB agent and keeps it for 30 s (§10): after that,
+  `503` (`The user database does not answer`) on every route, the stream when it opens too. **An open stream stays
+  open**, and its states keep coming, as in §11.
+- `start` (and `abort` of a test that no kept state runs) reads the setup of the test from the DB agent: `503 The DB
+  agent does not answer: the test setup of test <n> cannot be found. Try again later` after 10 s. A refusal of the DB
+  agent becomes its HTTP error, as on the other routes of the DB agent (`processKafkaReplyError`).
+- The agent needs the DB agent too: it answers `StartTest` `503` with its own text when it cannot read the test or
+  record its start, and `StartTest` and `AbortTest` `503` when it cannot check the user.
+- `GET .../setups`, `GET .../state` and the stream need nothing of the DB agent beyond the guard.
+
+### The pages
+
+Ticket [#479](https://github.com/SVT-WP2/SVTSW/issues/479) (decisions D2 to D7 of #470): **Run** and **Abort** in the
+lists of tests, the live progress of a running test in its status cell, the column "Agent" of the test setups and the
+panel of the agent on the page of a setup, and the offer of the families in the form of a test type. Built like the page
+of a WP machine (§11): a page-scoped facade, pure rules, components with inputs only, and mock twins.
+
+| Piece | Where | What |
+|---|---|---|
+| Clients | `EpicTestProcessingApiClient` (`fetchSetups`, `fetchSetupState`, `startTest`, `abortTest`), `EpicTestProcessingEventsClient` (`connect()`: the one stream), `epic-ui/api` (`test-processing/`) | one method per route; the events client has the rules of §11 (`EventSource` behind the token `EPIC_TEST_PROCESSING_EVENT_SOURCE_FACTORY`, outside the zone, a new one 5 s after it gave up, dead after 30 s without an event, the `ping` counts and is not passed on); and it is closed while the tab is hidden (`paused`, behind the token `EPIC_TEST_PROCESSING_PAGE_VISIBILITY`), then opened again when the tab is shown: the servers have plain HTTP, and over HTTP/1.1 a browser has 6 connections per host, which a stream in every tab of tests would use up |
+| Facade | `EpicTestProcessingFacade`, `epic-ui/shared/svt-tests` (`services/`) | pattern D: `@Injectable()` without `providedIn`, in the `providers` of `/svt-tests`, of `epic-svt-dut-tests-container` (the tests of an ASIC, a chip, a chip block) and of the two pages of the test setups; one instance each, ended with it |
+| Rules | `EpicTestProcessingLive` (`epic-ui/shared/svt-tests`, `models/`), `EpicSvtTestsLive` (`epic-ui/shared/svt-test/tests`, `models/`), `EpicSvtTestTypeFamily.offerOf` | pure functions: the map of the states, `runningByTestId`, `lastByTestId`, `changedTestIds`, the texts of the column "Agent" and of the panel; the status cell, Run and Abort, the rows to draw again, the read of one row; the offer |
+| Components | `epic-svt-tests-list`, `epic-svt-dut-tests-list` (inputs `live`, `canRun`; outputs `run$`, `abort$`), `epic-svt-test-setups-list` (inputs `agentStates`, `agentsKnown`), `epic-svt-test-setup-agent-panel` (inputs `setupState`, `known`), `epic-test-processing-stream-mark`, `epic-svt-test-type-family-fields` (input `offer`) | inputs and outputs only; none reads the stream or injects the facade |
+| Dialog | `EpicSvtTestAbortDialogService.ask(testId)` | "Abort test <n>?" before an abort |
+| Mock twins | `EpicTestProcessingApiClientMock`, `EpicTestProcessingEventsClientMock`, `EpicTestProcessingMockAgents`, `epic-ui/api/__mock__` (`test-processing/`) | pretend agents in the browser (below) |
+
+**The facade.** `connect()` opens the one stream (D2) and keeps a map from a setup id to its
+`EpicTestProcessingSetupState`: a state of the same run of an agent that is older than the kept one is dropped (the rule
+of the BFF). When the stream opens it reads `GET .../setups` once, and a setup that the BFF does not know any more becomes
+offline with its last state. The answer leaves alone a setup that the stream gave while the read was on its way (the
+stream is newer: an offline setup stays offline, a new one stays online), and a document said offline is not made online
+again by the same document received at the same time. While the stream is not open it reads `GET .../setups` every 5 s:
+when it is `down`, `streamDown` makes the lists show a small mark "No live updates" (the lists work as without the
+agents, D3); when it is `paused` (a hidden tab) there is no mark, and the reads keep the rows of the tests up to date.
+`streamUp` and `streamDown` come from the status of the stream; `statesKnown` is true once a read of the setups answered,
+or failed while the stream is open (the stream gave the states before the answer); not at the open itself, which comes
+before the states (before, the map may lack a setup whose agent runs). The other signals are pure functions of the map:
+
+- `runningByTestId`: each test that an **online** agent shows in `current`, with its setup, phase and progress (an
+  offline agent runs nothing now; when two setups name one test, the state received last);
+- `lastByTestId`: the test of each `last`, online or not (its finish is in the DB);
+- `setups`: every setup the page knows, sorted by id (the pages of #479 read `states`, a map by setup id, to look a
+  setup up);
+- `sending`: the tests whose `start` or `abort` is on its way; a second call of the same test is not sent.
+
+`start(testId)` and `abort(testId)` call the BFF and give back the answer or the text of the refusal; they show a
+notice: "Test <n> started on test setup <m>"; for an abort, "Test <n> is aborting on test setup <m>" (the answer
+`aborting`), "Test <n> is cancelled on test setup <m>" (the answer `recording` for a test that the page showed in
+`starting`), or "Test <n> has ended on test setup <m>: its outcome is being recorded" (the answer `recording` for a test
+that was in `recording` already, or that the page did not show: its outcome may be `SUCCESS` or `ERROR`); a page that
+is left before the answer gets "The page was left before the answer came" and no notice. A refusal of the BFF or of the
+agent is shown as it is, as an error ("No agent serves test setup <m>",
+"Test setup <m> runs test <k>: wait until it has ended, or abort it", ...). The buttons are never disabled for a reason
+that only the agent knows (D4).
+
+**`testChanged$`** gives a test id when its record may have changed (`changedTestIds`): a test that appears in a
+`current`, whose phase changes, that leaves a `current`, and that appears in a `last` (the agent sets `last` only
+after the finish is in the DB, so a read after it sees the result). A new progress in the same phase gives nothing, and
+neither does the first state of a setup (the list was read just now).
+
+**The lists of tests.** The page gives the list `live` (`running`, `last`, `sending` of the facade) and `canRun`
+(`'User' | epicHasRole`, D5; without it the list has no actions column). The list puts the live view into the context
+of its grid (a holder that its cells read) and draws again only the cells of the rows whose live state changed
+(`EpicSvtTestsGrid.applyLiveView`): the status and the result of a row at every new progress, and its buttons only when
+they may change (an agent starts or stops showing the test, a `last` names it, its request starts or ends), so that a
+click on Abort is not lost while the progress changes every second. The label cell of the grids refreshes in place, so
+that its tooltip stays open.
+
+- **The status cell** (`EpicSvtTestsLive.statusCellOf`): a row without a result (Pending or Running in the DB) that an
+  agent shows in `current` is "Running 37 %" (the percent when the tool gives one), "Aborting" in the phase
+  `aborting` (in the colours of a warning), with the step, the message, the phase and the setup as its tooltip
+  (`step 7 of 19: 40 V · phase running · test setup 2`); a test that is Running in the DB and that no agent shows keeps
+  the plain "Running"; a row without a result that a `last` names shows the status of that result, and the column
+  "Result" its message, until the row is read again. **A row whose finish is in the DB keeps its status**: an agent can
+  still show the test in `recording` for up to about 40 s after it wrote the finish, while the process of its tool ends
+  (the agent waits 20 s for the tool, then 10 s after `SIGTERM` and 10 s after `SIGKILL`: a test that hung, then was
+  aborted).
+- **Run** (the play icon, tooltip "Run") is enabled for a Pending test that no agent shows and whose request is not on
+  its way. **Abort** (the stop icon, tooltip "Abort") for a test that is Running in the DB or that an agent shows; it asks
+  "Abort test <n>?" first.
+- **The read of one row** (`EpicSvtTestsLive.rowReads`): on `testChanged$`, at most one read of a test a second (the
+  first change at once, the last change of a burst at its end), only of a test whose row the list has; the reads of one
+  test are sequential, the newest winning (an older answer never comes after a newer one); a read that fails is left out,
+  and a test that changed nothing for 30 s frees its group. `/svt-tests` uses the infinite row model: it reads the test with its relations
+  (`EpicSvtTestsGridDataSource.fetchRow`, `GET /api/svt-tests/:id`) and sets the data of its row
+  (`EpicSvtTestsListComponent.updateRow`); a row that is not loaded is left alone, and the list is not reloaded (the place
+  in it would be lost). The list of a device holds every row of the device: `EpicSvtDutTestsDataSource.replaceRow`
+  replaces the row in its data, so the statistics follow and no loader covers the list.
+
+**The pages of the test setups.** The list has the column "Agent" (`EpicTestProcessingLive.agentSummaryOf`, D7): "No
+agent" (no state seen since the BFF started), "Offline since <time>" (a state seen, no state for 15 s), "Ready: Dummy"
+(the families of its tools; a tool that cannot run tests is "Dummy (cannot run tests)" with its error as the tooltip;
+an agent that refuses every test, its DB agent not reachable or its setup not in the DB, keeps "Ready" in the colours of
+a warning, with the problem as the tooltip), "Runs test <n> (37 %)" (the phase and progress as the tooltip), and "…"
+for a setup without a state while the page does not know the states yet (`statesKnown`). The rows of the grid are the
+setups of the store: the view of the agents is in the context of the grid, and a state redraws only the cells "Agent"
+whose summary changed (`EpicSvtTestSetupsGrid.applyAgents`), never the Details button. A setup with no name shows "(no name)", one without a
+location "-". The details page has the panel of the agent (`agentPanelOf`): the summary, its version and since when it
+runs, the time of its last state, why it refuses every test (the DB agent not reachable, the setup not in the DB), its
+tools with their test types, the test in flight with its progress (online only), and the last test with its result (a
+message that asks a person to look at the setup in the colour of a warning). No button.
+
+**The form of a test type.** "Family" and "Test type in the tool" offer what the online agents report (D6), as HTML
+datalists: the families of all their tools, and the test types of the family typed in the first field. The dialogs
+(create and "Edit family") are opened by services outside the providers of a page: the services read
+`GET /api/test-processing/setups` once when they open the dialog (`EpicSvtTestTypeFamilyOfferService`) and give the
+offer to the form as data. With no agent online there is no offer, and anything can be typed.
+
+**Mock mode.** `EpicTestProcessingMockAgents` holds a pretend agent for each of the setups 1 and 2 of the mock data,
+with the Dummy tool (`SelfCheck`, `VoltageSweep`); the setup 3 was seen once and is offline since ten minutes, the
+setup 4 never. An agent sends its state at every change and every 5 s. `startTest` does what the BFF does (404 for an
+unknown test, 503 `No agent serves test setup <m>`), then what the agent checks with its texts (423 for a busy setup,
+409 for a test that ran, a test type without a family, a family or a test type that the tool does not have); then
+`starting` for 1 s, 10 steps of 1 s with a progress, `recording`, and the finish `SUCCESS` in the mock tests
+(`EpicSvtTestsMockDb`, which the mock tests client reads too), then `last`. `abortTest` ends a test that is `starting`
+at once (`CANCELLED`, "Cancelled before the test started"), one that runs after 1.5 s of `aborting` (`CANCELLED` with
+the steps done), and answers 409 for a test that does not run (the mock tests 4, 2001 and 2002 are Running in the "DB",
+and no pretend agent runs them). The pending mock tests 2005 (setup 1), 2003 and 5 (setup 2) can be run, 2004 (setup 3)
+is refused. A reload of the page starts the mock data again.
+
+### Tests
+
+Unit specs beside the code (a fake `ClientKafka` that answers the agents and the DB agent, a fake kafkajs consumer, fake
+timers): the store (a newer state, an older one, a new run, online by time), the routes (the two reads, the `404`, the
+`503` with no agent seen, the message and `svt_userId`, each status, the waits), the setup of an abort, the ids, and the
+stream (the first events, every state, the timer per setup, the ping, nothing held after the end). The e2e spec
+`apps/epic-measure-api/test-e2e/test-processing` plays the agents of the setups on the e2e broker, with the real DB
+agent for the setup of a test (its README says what is not covered).
+
+The pages (#479) have Vitest specs only: the clients (each route; the events client with a fake `EventSource`, in the
+form of the specs of §11), the mock twins (a pretend run to `SUCCESS`, two setups at once, an abort in `starting`, in
+`running`, again while `aborting`, and in `recording`, the refusals), the facade (the stream, the polling while it is
+down and the way back, `statesKnown`, `start` and `abort` with a success and a refusal, the notice of an abort by the
+phase shown before, a page left before the answer, `sending`, `testChanged$`), the rules (the map of the states, a
+running test, two setups, a stale and an offline state, `last`, which changes are `testChanged`, the texts of the
+column "Agent" with "…" and the warning, the panel), the status cell and the two buttons in each status and phase, the
+rows drawn again, the cells "Agent" drawn again, the read of one row at most once a second and in order, the panel, the
+offer and its fields, and the label cell that refreshes in place.

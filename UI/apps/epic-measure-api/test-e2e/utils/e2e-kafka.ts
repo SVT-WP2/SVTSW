@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { Admin, ITopicConfig, Kafka, logLevel } from 'kafkajs'
-import { SvtDbAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
+import { SvtDbAgentKafka, SvtTestProcessingAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 
 /** The DB agent's consumer group: fixed by design (the C++ agent's), see `DbAgentNext/CLAUDE.md`. */
@@ -12,8 +12,9 @@ export const EPIC_API_REPLY_GROUP_PREFIX = 'epic-ui.'
 
 /**
  * The topics of the BFF, as `ensureEpicMeasureApiKafkaTopics` of `main.ts` creates them (the harness does not call it):
- * the two of the DB agent, and the three of the WP agent with the agent's settings. Without the WP agent's, the boot of
- * the suite ends on a fresh broker (the reply consumer of the WP agent module, the consumer of the state events).
+ * the two of the DB agent, the three of the WP agent and the three of the agents of the test setups, with the agents'
+ * settings. Without the agents' topics, the boot of the suite ends on a fresh broker (the reply consumers of the agent
+ * modules, the consumers of the state events).
  */
 export const E2E_KAFKA_TOPICS: ITopicConfig[] = [
     ...[SvtDbAgentKafka.TopicName.Request, SvtDbAgentKafka.TopicName.RequestReply]
@@ -23,6 +24,12 @@ export const E2E_KAFKA_TOPICS: ITopicConfig[] = [
         numPartitions: SvtWpAgentNextKafka.TOPIC_SETTINGS[topic].numPartitions,
         replicationFactor: 1,
         configEntries: SvtWpAgentNextKafka.TOPIC_SETTINGS[topic].configEntries,
+    })),
+    ...Object.values(SvtTestProcessingAgentKafka.TopicName).map((topic) => ({
+        topic,
+        numPartitions: SvtTestProcessingAgentKafka.TOPIC_SETTINGS[topic].numPartitions,
+        replicationFactor: 1,
+        configEntries: SvtTestProcessingAgentKafka.TOPIC_SETTINGS[topic].configEntries,
     })),
 ]
 

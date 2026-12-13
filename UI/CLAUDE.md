@@ -3,11 +3,12 @@
 Nx monorepo. Read this first, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the map and
 [docs/RECIPES.md](docs/RECIPES.md) for step-by-step "how do I add X" checklists.
 
-> This directory (`UI/`) is the Nx workspace. It lives inside the larger `SVTSW` repo. The UI talks to two
-> services, both over Kafka through its BFF: the DB agent ([`../DbAgentNext`](../DbAgentNext/CLAUDE.md)) for every
-> page, and the agents of the wafer probers ([`../WPAgentNext`](../WPAgentNext/README.md), one per machine, a proof of
-> concept) for the page of a machine. All services and their links are in
-> [`../Documentation/system-overview.md`](../Documentation/system-overview.md).
+> This directory (`UI/`) is the Nx workspace. It lives inside the larger `SVTSW` repo. The UI talks to three kinds
+> of services, all over Kafka through its BFF: the DB agent ([`../DbAgentNext`](../DbAgentNext/CLAUDE.md)) for every
+> page, the agents of the wafer probers ([`../WPAgentNext`](../WPAgentNext/README.md), one per machine, a proof of
+> concept) for the page of a machine, and the agents of the test setups
+> ([`../TestProcessingAgent`](../TestProcessingAgent/README.md), one per test setup, a proof of concept) to run a
+> test. All services and their links are in [`../Documentation/system-overview.md`](../Documentation/system-overview.md).
 
 ## The apps
 
@@ -28,6 +29,8 @@ The browser never talks to Kafka. Flow is always:
 Angular → HTTP /api → epic-measure-api → Kafka (svt.db-agent.request) → DB Agent → reply topic → back up
 Angular → HTTP /api/wp-agent/… → epic-measure-api → Kafka (svt.wp-agent-next.request) → the WP agent of the machine → reply topic → back up
 WP agent → Kafka (svt.wp-agent-next.state) → epic-measure-api → Server-Sent Events (GET /api/wp-agent/machines/:name/events) → Angular
+Angular → HTTP /api/test-processing/… → epic-measure-api → Kafka (svt.test-processing-agent.request) → the agent of the test setup → reply topic → back up
+agents of the test setups → Kafka (svt.test-processing-agent.state) → epic-measure-api → Server-Sent Events (GET /api/test-processing/events, one stream for all setups) → Angular
 ```
 
 ## Commands
@@ -169,8 +172,9 @@ Run only one of the two on a broker: each of them answers every request.
 - A Kafka request is sent with `sendEpicDbAgentRequest(this.kafkaClient, message)` (the JSON and the header
   `svt_userId` of the logged-in user, the reply delivered in the context of the request), never with a bare
   `kafkaClient.send`: the reply comes back needing `mapEpicKafkaMessageData()` to unwrap. `sendEpicDbAgentRequest`
-  is the general `sendEpicKafkaRequest(client, topic, message)` with the topic of the DB agent; only the WP agent
-  module calls the general one, and always with the rxjs `timeout`: a machine with no running agent never replies.
+  is the general `sendEpicKafkaRequest(client, topic, message)` with the topic of the DB agent; only the modules of
+  the WP agent and of the agents of the test setups call the general one, and always with the rxjs `timeout`: a
+  machine or a setup with no running agent never replies.
 - **The WP agent module** (`src/modules/wp-agent`, [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-the-wp-agent))
   has two Kafka parts: a `ClientKafka` (group `epic-ui.wp-agent-client`) and a kafkajs consumer of
   `svt.wp-agent-next.state` in a new group at every start (`epic-ui.wp-agent-state.<random>`, no stored offsets),
@@ -178,6 +182,13 @@ Run only one of the two on a broker: each of them answers every request.
   Server-Sent Events; the format is in §11. The connect check at boot waits for the reply topic of each client. When
   the DB agent is away, the log-in guard stops these routes too (after its 30 s cache), although the WP agent would
   still run commands; an open stream stays open.
+- **The test processing module** (`src/modules/test-processing`, [docs/ARCHITECTURE.md §12](docs/ARCHITECTURE.md#12-the-agents-of-the-test-setups))
+  is built like the WP agent module: a `ClientKafka` (group `epic-ui.test-processing-client`) that also reads the
+  replies of the DB agent (`start` finds the setup of a test with `GetAllSvtTests` and `GetAllSvtTestSetupConfigs`), and
+  a kafkajs consumer of `svt.test-processing-agent.state` in a new group at every start
+  (`epic-ui.test-processing-state.<random>`). One stream for all setups, with a timer per setup; `start` and `abort`
+  answer `503 No agent serves test setup <id>` at once when the setup sent no state in the last 15 s. nginx has a
+  `location` of its own for the stream, as for the WP agent's.
 - **After pulling a branch that bumps Angular or Nx, wipe the build caches before you build:**
   `npx nx reset && rm -rf .angular/cache`. A cache written by the previous major makes `@angular/build`'s
   lmdb store blow up with `Error: Not enough space` (lmdb code 12) — that's the cache, not your disk.

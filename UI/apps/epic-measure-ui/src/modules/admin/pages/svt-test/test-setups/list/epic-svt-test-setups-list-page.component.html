@@ -1,4 +1,8 @@
 ﻿<epic-layout-light-header-actions>
+    <epic-test-processing-stream-mark [down]="facade.streamDown()"/>
+</epic-layout-light-header-actions>
+
+<epic-layout-light-header-actions>
     <button [matTooltip]="'Refresh'" epicStrokedButton mat-icon-button (click)="onReload()">
         <epic-icon [name]="'epic-refresh'" matButtonIcon/>
     </button>
@@ -23,6 +27,8 @@
             <epic-svt-test-setups-list
                     class="d-flex h-100 w-100"
                     [entitiesList]="entitiesList()"
+                    [agentStates]="facade.states()"
+                    [agentsKnown]="facade.statesKnown()"
                     (details$)="onRowDetailsAction($event)"/>
         }
     </div>

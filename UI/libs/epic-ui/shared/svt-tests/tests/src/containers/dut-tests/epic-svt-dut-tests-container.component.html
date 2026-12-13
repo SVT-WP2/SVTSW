@@ -13,6 +13,7 @@
                                             [filterData]="filterData()"
                                             [showDutEntityNameFilter]="false"/>
             </div>
+            <epic-test-processing-stream-mark [down]="streamDown()"/>
         </div>
         <!-- ./FILTER -->
 
@@ -29,7 +30,11 @@
         <div class="e2e-container__body p-3">
 
             <epic-svt-dut-tests-list class="d-flex h-100 w-100"
-                                     [entitiesList]="filteredEntitiesList()"/>
+                                     [entitiesList]="filteredEntitiesList()"
+                                     [live]="live()"
+                                     [canRun]="'User' | epicHasRole"
+                                     (run$)="onRun($event)"
+                                     (abort$)="onAbort($event)"/>
         </div>
         <!-- ./LIST -->
     }

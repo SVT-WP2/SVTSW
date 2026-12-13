@@ -1,4 +1,4 @@
-﻿import { Component, computed, inject, input, Signal } from '@angular/core'
+﻿import { Component, computed, inject, input, OnInit, Signal } from '@angular/core'
 import { MatDivider } from '@angular/material/list'
 import { MatTooltip } from '@angular/material/tooltip'
 import { RouterLink, RouterOutlet } from '@angular/router'
@@ -18,18 +18,31 @@ import {
     EpicTabsModule,
 } from 'epic-ui/common/components'
 import { EpicLayoutLightModule } from 'epic-ui/common/layout'
-import { EpicSvtTestSetupConfigCreateDialogService, EpicSvtTestSetupsActions, EpicSvtTestSetupsSelectors } from 'epic-ui/shared/svt-tests'
+import {
+    EpicSvtTestSetupAgentPanelComponent,
+    EpicSvtTestSetupConfigCreateDialogService,
+    EpicSvtTestSetupsActions,
+    EpicSvtTestSetupsSelectors,
+    EpicTestProcessingFacade,
+    EpicTestProcessingStreamMarkComponent,
+} from 'epic-ui/shared/svt-tests'
 import { BaseComponent, EpicSearchPipe, ProcessingStore } from 'epic-ui/utils'
-import { EpicSvtTestSetup, EpicSvtTestSetupConfig } from 'svt-ts-types'
+import { EpicSvtTestSetup, EpicSvtTestSetupConfig, EpicTestProcessingSetupState } from 'svt-ts-types'
 
 import StoreSelectors = EpicSvtTestSetupsSelectors
 import StoreActions = EpicSvtTestSetupsActions
 
 
+/** A test setup with its configurations, and the panel of its agent (#479: its own `EpicTestProcessingFacade`). */
 @Component({
     selector: 'epic-svt-test-setup-details-page',
     templateUrl: 'epic-svt-test-setup-details-page.component.html',
+    providers: [
+        EpicTestProcessingFacade,
+    ],
     imports: [
+        EpicSvtTestSetupAgentPanelComponent,
+        EpicTestProcessingStreamMarkComponent,
         EpicLayoutLightModule,
         EpicButtonModule,
         EpicContentErrorModule,
@@ -50,7 +63,7 @@ import StoreActions = EpicSvtTestSetupsActions
         EpicBreadcrumbsModule,
     ],
 })
-export class EpicSvtTestSetupDetailsPageComponent extends BaseComponent {
+export class EpicSvtTestSetupDetailsPageComponent extends BaseComponent implements OnInit {
 
     readonly testSetupId = input<string>()
 
@@ -84,9 +97,13 @@ export class EpicSvtTestSetupDetailsPageComponent extends BaseComponent {
         },
     ])
 
+    /** The state of the agent of this setup; `null` while the page knows none. */
+    readonly agentState = computed<EpicTestProcessingSetupState | null>(() => this.facade.states().get(+this.testSetupId()) ?? null)
+
     searchTerm: string
 
     // DI
+    protected readonly facade = inject(EpicTestProcessingFacade)
     protected readonly store = inject(Store)
     protected readonly epicSvtTestSetupConfigCreateDialogService = inject(EpicSvtTestSetupConfigCreateDialogService)
 
@@ -112,6 +129,10 @@ export class EpicSvtTestSetupDetailsPageComponent extends BaseComponent {
             )
         }
 
+    }
+
+    ngOnInit(): void {
+        this.facade.connect()
     }
 
     onCreateConfig(): void {

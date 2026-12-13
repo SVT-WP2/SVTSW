@@ -1,4 +1,4 @@
-﻿import { Component, inject } from '@angular/core'
+﻿import { Component, computed, inject } from '@angular/core'
 import { FormGroup } from '@angular/forms'
 import { MatButton } from '@angular/material/button'
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog'
@@ -7,6 +7,7 @@ import { EpicIconComponent, EpicAlertModule, EpicMatDialogModule } from 'epic-ui
 import { BaseFormDialogComponent } from 'epic-ui/utils'
 
 import { EpicSvtTestTypeCreateForm, EpicSvtTestTypeCreateFormComponent } from '../../forms'
+import { EpicSvtTestTypeFamily } from '../../models'
 
 import { EpicSvtTestTypeCreateDialog } from './epic-svt-test-type-create-dialog.models'
 
@@ -32,6 +33,8 @@ export class EpicSvtTestTypeCreateDialogComponent extends BaseFormDialogComponen
     readonly dialogData = inject<Dialog.Data>(MAT_DIALOG_DATA)
 
     readonly isUpdate = !!this.dialogData.formData && !this.dialogData.isClone
+
+    readonly familyOffer = computed(() => this.dialogData.familyOffer?.() ?? EpicSvtTestTypeFamily.EMPTY_OFFER)
 
     formGroup: FormGroup<Form.FormGroupControls>
 

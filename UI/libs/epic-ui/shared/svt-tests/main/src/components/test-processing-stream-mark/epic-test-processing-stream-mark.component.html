@@ -1,0 +1,8 @@
+@if (down()) {
+    <epic-label class="epic-color-warning-300 epic-bg-color-warning-50"
+                [iconName]="'cloud_off' | epicIconMatOutlined"
+                [matTooltip]="Texts.noLiveUpdatesTooltip"
+                data-test="no-live-updates">
+        {{ Texts.noLiveUpdates }}
+    </epic-label>
+}

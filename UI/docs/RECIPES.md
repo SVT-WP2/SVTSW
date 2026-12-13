@@ -549,3 +549,8 @@ of the agent has a route already; a new route comes with a new message of the co
 
 Try it against the mock agent: `npm run start:mock` in `../WPAgentNext` with the machine name of a record
 ([mock.md](../../WPAgentNext/docs/mock.md)), next to `npm run start::db-agent` and `npm run start::api`.
+
+A route of the agents of the test setups (TestProcessingAgent) follows the same steps in the module
+`apps/epic-measure-api/src/modules/test-processing` ([ARCHITECTURE.md §12](ARCHITECTURE.md#12-the-agents-of-the-test-setups)):
+its contract is `../Documentation/Kafka/svt.test-processing-agent.kafka.yaml`, its types are in `test-processing/` of
+both `svt-ts-types` folders, and its e2e spec is `test-e2e/test-processing/`.

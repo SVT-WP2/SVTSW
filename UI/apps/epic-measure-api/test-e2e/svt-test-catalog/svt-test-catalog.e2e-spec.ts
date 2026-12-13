@@ -19,8 +19,11 @@ import {
 } from '../utils'
 
 
-/** A test type that names no tool: the BFF neither sets nor shows the family yet. */
+/** A test type that names no tool: created without `family` and `familyTestType`. */
 const NO_TOOL = { family: null, familyTestType: null }
+
+/** The tool of the Dummy family runs the test type `VoltageSweep`. */
+const DUMMY_SWEEP = { family: 'Dummy', familyTestType: 'VoltageSweep' }
 
 /** DUT types come back in the enum's order (MOSAIX, BABYMOSAIX, …, AncMPW2_SLDO), not the request's. */
 const TYPE_1: EpicSvtTestType = { id: 1, name: 'Impedance Test', dutTypes: ['MOSAIX', 'BABYMOSAIX'], ...NO_TOOL }
@@ -151,11 +154,83 @@ describe('SVT test catalog (e2e)', () => {
             expect(await setup.count('SvtTestTypeDUTTypeList')).toBe(0)
         })
 
-        it('answers 404 for an unknown type, 400 for a bad DUT type or a body without dutTypes', async () => {
+        it('answers 404 for an unknown type, 400 for a bad DUT type or an empty body', async () => {
             expectError(await setup.patch('/api/svt-test-types/999', { dutTypes: ['MOSAIX'] }), 404, 'Test type 999 not found')
             expectError(await setup.patch('/api/svt-test-types/1', { dutTypes: ['Moon'] }), 400, 'Moon is not a value of the dutType enum')
-            expectError(await setup.patch('/api/svt-test-types/1', {}), 400, 'dutTypes must be an array')
+            expectError(await setup.patch('/api/svt-test-types/1', { dutTypes: 'MOSAIX' }), 400, 'dutTypes must be an array')
+            expectError(await setup.patch('/api/svt-test-types/1', {}), 400, 'data.update must hold dutTypes, or family and familyTestType')
             expect(await setup.count('SvtTestTypeDUTTypeList')).toBe(2)
+        })
+
+    })
+
+    describe('The family of a test type (#478)', () => {
+
+        /** `family` and `familyTestType` of the row of test type 1. */
+        async function storedFamily(): Promise<unknown> {
+            return (await setup.query('select family, "familyTestType" from main."SvtTestType" where id = 1'))[0]
+        }
+
+        it('POST creates a test type with the two fields, trimmed by the DB agent', async () => {
+            const create = { ...SVT_TEST_TYPE_CREATE, family: ' Dummy', familyTestType: 'VoltageSweep ' }
+            const response = await setup.post('/api/svt-test-types', create)
+
+            expect(response).toEqual({ status: 201, body: { ...TYPE_1, ...DUMMY_SWEEP } })
+            expect(await storedFamily()).toEqual(DUMMY_SWEEP)
+            expect(await setup.get('/api/svt-test-types/1')).toEqual({ status: 200, body: { ...TYPE_1, ...DUMMY_SWEEP } })
+        })
+
+        it('POST takes two nulls as no family', async () => {
+            expect(await setup.post('/api/svt-test-types', { ...SVT_TEST_TYPE_CREATE, ...NO_TOOL })).toEqual({ status: 201, body: TYPE_1 })
+        })
+
+        it('POST checks the type and the length (BFF), and the DB agent that the two come together; writes nothing', async () => {
+            expectError(
+                await setup.post('/api/svt-test-types', { ...SVT_TEST_TYPE_CREATE, family: 'D'.repeat(101), familyTestType: '' }), 400,
+                'family must be 1 to 100 characters long',
+                'familyTestType must be 1 to 100 characters long',
+            )
+            expectError(
+                await setup.post('/api/svt-test-types', { ...SVT_TEST_TYPE_CREATE, family: 7, familyTestType: 'VoltageSweep' }), 400,
+                'family must be a string',
+            )
+            expectError(
+                await setup.post('/api/svt-test-types', { ...SVT_TEST_TYPE_CREATE, family: 'Dummy' }), 400,
+                'data.create.family and data.create.familyTestType are given together',
+            )
+            expect(await setup.count('SvtTestType')).toBe(0)
+        })
+
+        it('PATCH sets the family and keeps the DUT types; a second PATCH changes it; two nulls clear it', async () => {
+            await createType()
+
+            expect(await setup.patch('/api/svt-test-types/1', DUMMY_SWEEP)).toEqual({ status: 200, body: { ...TYPE_1, ...DUMMY_SWEEP } })
+            expect(await setup.patch('/api/svt-test-types/1', { family: 'Dummy', familyTestType: ' SelfCheck ' }))
+                .toEqual({ status: 200, body: { ...TYPE_1, family: 'Dummy', familyTestType: 'SelfCheck' } })
+            expect(await setup.patch('/api/svt-test-types/1', NO_TOOL)).toEqual({ status: 200, body: TYPE_1 })
+            expect(await storedFamily()).toEqual(NO_TOOL)
+            expect(await setup.count('SvtTestTypeDUTTypeList')).toBe(2)
+        })
+
+        it('PATCH of the old form, { dutTypes }, changes the DUT types and keeps the family', async () => {
+            await createType({ ...SVT_TEST_TYPE_CREATE, ...DUMMY_SWEEP })
+
+            expect(await setup.patch('/api/svt-test-types/1', { dutTypes: ['AncMPW2_SLDO'] }))
+                .toEqual({ status: 200, body: { ...TYPE_1, dutTypes: ['AncMPW2_SLDO'], ...DUMMY_SWEEP } })
+            expect(await storedFamily()).toEqual(DUMMY_SWEEP)
+        })
+
+        it('PATCH refuses one member without the other, a null with a text, and a text that is too long', async () => {
+            await createType({ ...SVT_TEST_TYPE_CREATE, ...DUMMY_SWEEP })
+            const together = 'data.update.family and data.update.familyTestType are given together'
+
+            expectError(await setup.patch('/api/svt-test-types/1', { family: 'Dummy' }), 400, together)
+            expectError(await setup.patch('/api/svt-test-types/1', { family: null, familyTestType: 'SelfCheck' }), 400, together)
+            expectError(
+                await setup.patch('/api/svt-test-types/1', { family: 'Dummy', familyTestType: 'S'.repeat(101) }), 400,
+                'familyTestType must be 1 to 100 characters long',
+            )
+            expect(await storedFamily()).toEqual(DUMMY_SWEEP)
         })
 
     })

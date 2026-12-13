@@ -1,4 +1,4 @@
-﻿import { Component, inject, Input, OnInit } from '@angular/core'
+﻿import { Component, inject, input, Input, OnInit } from '@angular/core'
 import { FormGroup, FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { MatChipsModule } from '@angular/material/chips'
 import { MatDatepickerModule } from '@angular/material/datepicker'
@@ -19,6 +19,9 @@ import {
     EpicContentErrorModule,
 } from 'epic-ui/common/components'
 import { BaseFormWithFactoryComponent } from 'epic-ui/utils'
+
+import { EpicSvtTestTypeFamilyFieldsComponent } from '../../components'
+import { EpicSvtTestTypeFamily } from '../../models'
 
 import { EpicSvtTestTypeCreateFormFactory } from './epic-svt-test-type-create-form.factory'
 import { EpicSvtTestTypeCreateForm } from './epic-svt-test-type-create-form.models'
@@ -56,12 +59,16 @@ import Form = EpicSvtTestTypeCreateForm
         EpicNoResultModule,
         MatChipsModule,
         EpicFilePickerComponent,
+        EpicSvtTestTypeFamilyFieldsComponent,
     ],
 })
 export class EpicSvtTestTypeCreateFormComponent extends BaseFormWithFactoryComponent<Form.FormData, FormGroup<Form.FormGroupControls>>
     implements OnInit {
 
     @Input() isEditMode = false
+
+    /** What the online agents report, for the two fields of the family (#479). */
+    readonly familyOffer = input<EpicSvtTestTypeFamily.Offer>(EpicSvtTestTypeFamily.EMPTY_OFFER)
 
     override formGroup: FormGroup<Form.FormGroupControls>
 

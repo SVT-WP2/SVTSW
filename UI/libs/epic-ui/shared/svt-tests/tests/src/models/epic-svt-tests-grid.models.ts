@@ -1,4 +1,4 @@
-import { ColDef, GridOptions } from 'ag-grid-community'
+import { ColDef, GridApi, GridOptions, IRowNode } from 'ag-grid-community'
 import {
     AgIconActionsCell,
     AgIconActionsCellComponent,
@@ -10,6 +10,7 @@ import {
     EpicAgGrid,
 } from 'epic-ui/common/ag-grid'
 import { toEpicMatOutlinedIcon } from 'epic-ui/common/components'
+import { EpicTestProcessingLive } from 'epic-ui/shared/svt-tests'
 import { DEFAULT_SYSTEM_COLORS } from 'epic-ui/utils/colors'
 import { keyBy } from 'lodash-es'
 import moment from 'moment'
@@ -24,12 +25,17 @@ import {
     EpicSvtTestTypeConfig,
 } from 'svt-ts-types'
 
+import { EpicSvtTestsLive } from './epic-svt-tests-live.models'
+
+import Live = EpicSvtTestsLive
+
 
 export namespace EpicSvtTestsGrid {
 
     export enum ColId {
         id = 'id',
         status = 'status',
+        resultMessage = 'resultMessage',
         testResultStatus = 'testResultStatus',
         dutEntityName = 'dutEntityName',
         dutId = 'dutId',
@@ -65,8 +71,17 @@ export namespace EpicSvtTestsGrid {
 
     export enum CellEventEvent {
         Details = 'Details',
-        Start = 'Start',
+        /** Run the test (`start` of the facade). */
+        Run = 'Run',
+        /** Abort the test, after the page asked (`abort` of the facade). */
+        Abort = 'Abort',
     }
+
+    /** The columns whose cells show the live state: they are drawn again when it changes for their row. */
+    export const LIVE_COL_IDS: readonly ColId[] = [ColId.status, ColId.resultMessage]
+
+    /** The column of Run and Abort: drawn again only when a button of the row may change (`changedActionRowIds`). */
+    export const ACTION_COL_IDS: readonly ColId[] = [ColId.actions]
 
     /**
      * How many rows one block holds, i.e. how many rows a single API call brings in. The grid keeps every block
@@ -138,6 +153,73 @@ export namespace EpicSvtTestsGrid {
     }
 
     /**
+     * The end of a result message that the agent of a test setup records when it does not know what the tool left on the
+     * setup (a tool that crashed, a test that did not stop, an agent that stopped during a test: the outcomes of
+     * `TestProcessingAgent/src/modules/run/svt-test-processing-agent-run-texts.ts`). Such a message asks a person to look
+     * at the setup, so the list shows it as a warning.
+     */
+    export const UNKNOWN_SETUP_STATE_TEXT = EpicTestProcessingLive.UNKNOWN_SETUP_STATE_TEXT
+
+    /** The class of the cell of a result message that asks a person to look at the setup. */
+    export const RESULT_MESSAGE_WARNING_CLASS = 'epic-color-warning-300'
+
+    export function isResultMessageWarning(resultMessage: string | null | undefined): boolean {
+        return EpicTestProcessingLive.isWarningMessage(resultMessage)
+    }
+
+    /** The colours and the tooltip of the status cell, with the live state (`EpicSvtTestsLive.statusCellOf`). */
+    export function getStatusCellConfig(cell: Live.StatusCell): AgLabelCell.Config {
+        const colors = cell.aborting ? getStatusLabelConfig(EpicSvtTestStatus.Cancelled) : getStatusLabelConfig(cell.status)
+        return cell.tooltip ? { ...colors, tooltip: cell.tooltip } : colors
+    }
+
+    /** Run (the play icon) and Abort (the stop icon) of a row; the agent decides whether a test can run (D4). */
+    export function getRowActions(rowData: RowEntity | undefined, view: Live.View): AgIconActionsCell.Action[] {
+        return [
+            {
+                icon: toEpicMatOutlinedIcon('play_circle'),
+                onClick: () => ({
+                    eventName: CellEventEvent.Run,
+                }),
+                disabled: !Live.canRun(rowData, view),
+                tooltip: Live.TEXT.run,
+            },
+            {
+                icon: toEpicMatOutlinedIcon('stop_circle'),
+                onClick: () => ({
+                    eventName: CellEventEvent.Abort,
+                }),
+                disabled: !Live.canAbort(rowData, view),
+                tooltip: Live.TEXT.abort,
+            },
+        ]
+    }
+
+    /**
+     * Puts a new live view into the context of the grid (`holder`), and draws again the live cells of the rows whose
+     * live state changed: a new progress draws the status of one row, not the list. The buttons of a row are drawn again
+     * only when they may change: a cell that is drawn again while the mouse is on it loses the click.
+     */
+    export function applyLiveView(api: GridApi<RowEntity> | undefined, holder: Live.Holder, next: Live.View): void {
+        const previous = holder.current
+        holder.current = next
+        if (!api || api.isDestroyed()) {
+            return
+        }
+        const rowNodesOf = (testIds: number[]) => testIds
+            .map((testId) => api.getRowNode(String(testId)))
+            .filter((rowNode): rowNode is IRowNode<RowEntity> => !!rowNode?.data)
+        const rowNodes = rowNodesOf(Live.changedRowIds(previous, next))
+        if (rowNodes.length) {
+            api.refreshCells({ rowNodes, columns: [...LIVE_COL_IDS], force: true })
+        }
+        const actionRowNodes = rowNodesOf(Live.changedActionRowIds(previous, next))
+        if (actionRowNodes.length) {
+            api.refreshCells({ rowNodes: actionRowNodes, columns: [...ACTION_COL_IDS], force: true })
+        }
+    }
+
+    /**
      * The DUT is one of three different entities and `dutId` is only unique per entity, so `dutEntityName` is
      * what decides which details page the id belongs to.
      */
@@ -199,10 +281,15 @@ export namespace EpicSvtTestsGrid {
     /** Columns a caller does not want. A page that already is one single DUT has no use for the DUT ones. */
     export type ColDefsOptions = {
         excludeColIds?: ColId[]
+        /**
+         * The user may run and abort tests: the role `User` or above, which the page decides with `epicHasRole` (D5 of
+         * #470). Without it the list has no actions column.
+         */
+        canRun?: boolean
     }
 
     export function getColDefs(options: ColDefsOptions = {}): ColDef<RowEntity>[] {
-        const excludeColIds = options.excludeColIds || []
+        const excludeColIds = [...(options.excludeColIds || []), ...(options.canRun ? [] : [ColId.actions])]
         const colDefs: ColDef<RowEntity>[] = [
             {
                 field: ColId.id,
@@ -211,14 +298,32 @@ export namespace EpicSvtTestsGrid {
                 width: 80,
             },
             {
+                // the status of the DB, or "Running 37 %" / "Aborting" while an agent shows the test (the live view of the
+                // context, which the list puts there)
                 ...AgLabelCellFactory.createCellSchema<RowEntity, EpicSvtTestStatus>({
-                    config: ({ rowData }) => getStatusLabelConfig(rowData?.status),
+                    config: ({ rowData, params }) => getStatusCellConfig(Live.statusCellOf(rowData, Live.viewOf(params.context))),
                 }),
                 filter: false,
                 field: ColId.status,
                 headerName: 'Status',
-                minWidth: 120,
-                width: 120,
+                minWidth: 140,
+                width: 150,
+                valueFormatter: ({ data, context }) => Live.statusCellOf(data, Live.viewOf(context)).text,
+            },
+            {
+                // the one line of how the test ended: cut with an ellipsis in the cell, the whole of it in the tooltip
+                field: ColId.resultMessage,
+                headerName: 'Result',
+                minWidth: 160,
+                width: 280,
+                // the message of the row, or the one of the `last` of an agent while the row was not read again
+                valueGetter: ({ data, context }) => Live.resultMessageOf(data, Live.viewOf(context)),
+                valueFormatter: ({ value }) => (value as string | null) || '',
+                tooltipValueGetter: ({ value }) => (value as string | null) || undefined,
+                // rules, not `cellClass`: the live view refreshes the cell, and a refresh removes only a class of a rule
+                cellClassRules: {
+                    [RESULT_MESSAGE_WARNING_CLASS]: ({ value }) => isResultMessageWarning(value as string | null),
+                },
             },
             {
                 field: ColId.dutEntityName,
@@ -308,25 +413,7 @@ export namespace EpicSvtTestsGrid {
             {
                 colId: ColId.actions,
                 ...AgIconActionsCell.getCellSchema<RowEntity>({
-                    actions: ({ rowData }) => [
-                        {
-                            icon: toEpicMatOutlinedIcon('play_circle'),
-                            onClick: () => ({
-                                eventName: CellEventEvent.Start,
-                            }),
-                            color: DEFAULT_SYSTEM_COLORS.SUCCESS_300,
-                            disabled: rowData?.status !== EpicSvtTestStatus.Pending,
-                            tooltip: 'Start',
-                        },
-                        {
-                            icon: toEpicMatOutlinedIcon('stop_circle'),
-                            onClick: () => ({
-                                eventName: CellEventEvent.Start,
-                            }),
-                            disabled: rowData?.status !== EpicSvtTestStatus.Running,
-                            tooltip: 'Start',
-                        },
-                    ],
+                    actions: ({ rowData, params }) => getRowActions(rowData, Live.viewOf(params.context)),
                 }),
                 width: AgIconActionsCell.getCellWidth(2),
                 cellRenderer: AgIconActionsCellComponent,
@@ -336,11 +423,17 @@ export namespace EpicSvtTestsGrid {
         return colDefs.filter(item => !excludeColIds.includes((item.colId || item.field) as ColId))
     }
 
-    export function getGridOptions(): GridOptions<RowEntity> {
+    /** The context of a list: the holder of its live view, which its cells read (`applyLiveView` changes it). */
+    export function getLiveContext(holder: Live.Holder): Live.GridContext {
+        return { live: holder }
+    }
+
+    export function getGridOptions(holder?: Live.Holder): GridOptions<RowEntity> {
         const defaultGridOptions = EpicAgGrid.getDefaultGridOptions<RowEntity>()
 
         return {
             ...defaultGridOptions,
+            context: { ...(defaultGridOptions.context as object | undefined), ...(holder ? getLiveContext(holder) : {}) },
             rowSelection: undefined,
             // the list is filtered / ordered by the API — no client side sorting or filtering here
             defaultColDef: {
@@ -368,11 +461,12 @@ export namespace EpicSvtTestsGrid {
      * Sorting and paging are the grid's own here, while filtering stays with the filter bar above it. The rows
      * arrive newest first, which is the order the grid keeps as long as no column is sorted by hand.
      */
-    export function getClientSideGridOptions(): GridOptions<RowEntity> {
+    export function getClientSideGridOptions(holder?: Live.Holder): GridOptions<RowEntity> {
         const defaultGridOptions = EpicAgGrid.getDefaultGridOptions<RowEntity>()
 
         return {
             ...defaultGridOptions,
+            context: { ...(defaultGridOptions.context as object | undefined), ...(holder ? getLiveContext(holder) : {}) },
             rowSelection: undefined,
             defaultColDef: {
                 ...defaultGridOptions.defaultColDef,

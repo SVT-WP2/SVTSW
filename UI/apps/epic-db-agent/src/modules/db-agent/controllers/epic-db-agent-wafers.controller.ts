@@ -314,14 +314,10 @@ export class EpicDbAgentWafersController {
                     )
             case SvtDbAgentKafkaSvtTestTypes.MessageType.CreateSvtTestType:
                 return this.epicDbAgentSvtTestTypesService.create(message.data.create)
-                    .pipe(
-                        map(entity => JSON.stringify(new SvtDbAgentKafkaSvtTestTypes.CreateSvtTestTypeReplyMessage({ entity }))),
-                    )
+                    .pipe(map(reply => JSON.stringify(reply)))
             case SvtDbAgentKafkaSvtTestTypes.MessageType.UpdateSvtTestType:
                 return this.epicDbAgentSvtTestTypesService.update(message.data.id, message.data.update)
-                    .pipe(
-                        map(entity => JSON.stringify(new SvtDbAgentKafkaSvtTestTypes.UpdateSvtTestTypeReplyMessage({ entity }))),
-                    )
+                    .pipe(map(reply => JSON.stringify(reply)))
 
             // SVT TEST TYPE CONFIGS
             case SvtDbAgentKafkaSvtTestTypeConfigs.MessageType.GetAllSvtTestTypeConfigs:
