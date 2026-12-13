@@ -10,7 +10,7 @@ as systemd services on the same host:
 | Stack | Compose file | systemd unit | Contents |
 | ----- | ------------ | ------------ | -------- |
 | kafka | `docker-compose-kafka-<env>.yml` | `svt.kafka--<env>.service` | Kafka broker (KRaft) + Kafka UI; **owns** the `svt-network--<env>` network |
-| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next`, one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now), and one `svt-wp-agent-next-<machine>` per WP machine of the new agent (dev: the simulator; the real machine commented out in both) (join the network as `external`) |
+| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next`, one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now), one `svt-wp-agent-next-<machine>` per WP machine of the new agent (dev: the simulator; the real machine commented out in both), and one `svt-test-processing-agent-<setup>` per test setup (dev: the Dummy setup, off until an admin switches it on; prod: a commented block) (join the network as `external`) |
 
 On the server each environment is one self-contained folder:
 
@@ -266,6 +266,70 @@ system service, every listener, an agent of the other environment, and an agent 
 run itself ([#438](https://github.com/SVT-WP2/SVTSW/issues/438)) changes no record here: it uses a record of the local
 database of the local stack ([Dev/README.md](../Dev/README.md), "The WP agent with a real machine").
 
+## TestProcessingAgent: one service per test setup
+
+The agent of a test setup ([`TestProcessingAgent/`](../TestProcessingAgent/README.md), the proof of concept
+[#469](https://github.com/SVT-WP2/SVTSW/issues/469)) runs the tests of one setup through the test tool of their family,
+and records their start and their finish through the DB agent. How it runs, stops and is deployed, and how to add a
+setup: [`TestProcessingAgent/docs/runtime-and-deployment.md`](../TestProcessingAgent/docs/runtime-and-deployment.md).
+
+- One image, `ghcr.io/svt-wp2/svt-test-processing-agent` (the agent and the Dummy tool, Node 22 and Python 3.12), and
+  one compose service per test setup, `svt-test-processing-agent-<setup>`, with its version line
+  `SVT_TEST_PROCESSING_AGENT_<SETUP>_VERSION` in `versions.env`. `SVT_TEST_PROCESSING_AGENT_SETUP_ID` is the `id` of
+  the `SvtTestSetup` record. Each service has a named volume of its own for the files of its tests
+  (`svt-test-results-<setup>--<env>`), which a deploy keeps, and `stop_grace_period: 90s`: on a stop the agent aborts
+  the test that runs and records it.
+- **The services are optional**: they are in the compose profile `test-processing`, and their setup id comes from the
+  server's `.env`. While `.env` does not switch the profile on, a reboot, `Environment :: Apply` and the deploy jobs
+  leave them off, and the rest of the stack is not touched.
+- **Dev: `svt-test-processing-agent-dummy`**, the Dummy setup (the Dummy tool simulates the measurements: nothing is
+  connected). It needs its setup and its test types in the dev database. **Somebody does this once**, after
+  `svt-db-agent-next` of dev has migration 9 (#473; it applies it at its start):
+  1. From a checkout of this repository with Node 22, through the broker of dev. Its TUNNEL listener
+     (`docker-compose-kafka-dev.yml`, port 9095) is for an SSH tunnel: open one in a second window
+     (`ssh -L 9095:localhost:9095 <server>`), then:
+
+     ```bash
+     cd TestProcessingAgent && npm ci
+     node scripts/seed-dummy.mjs --broker localhost:9095
+     ```
+
+     (From inside the network of the laboratory, the OUTSIDE listener `<server>:9096` works too.)
+
+     It makes the setup `Dummy bench 1`, the test types `Dummy voltage sweep` and `Dummy self check` with their
+     configurations, and a template for `MOSAIX` for each, and prints the id of the setup
+     (`SVT_TEST_SETUP_ID_DUMMY_1=<id>`). It is safe to run twice: what is there is found by its name.
+  2. Put the id and the profile into the server's `.env` (`sudoedit /opt/docker/svtsw/dev/.env`):
+
+     ```dotenv
+     SVT_TEST_SETUP_ID_DUMMY=<the id>
+     COMPOSE_PROFILES=test-processing
+     ```
+
+  3. Run `Environment :: Apply` for dev (or wait for the next deploy of the agent). The service starts; its log says
+     `This instance serves test setup <id> now` and `Test setup <id> is in the DB`.
+
+  Without step 2 the service stays off; with the profile and without the id it would end its start at once with a
+  message that names `SVT_TEST_PROCESSING_AGENT_SETUP_ID`.
+- **Prod: none.** A commented block in `docker-compose-svtsw-prod.yml` shows the form; prod serves no test setup yet,
+  and its deploy option (`deploy-prod--manual` of `test-processing-agent-manual.yml`) is hidden.
+- **Deploys**: a push to `master` that changes `TestProcessingAgent/`, `TestTools/`, `Shared/svt-tool-kit/` or
+  `Shared/svt-ts-types/` builds the image and deploys it to every `svt-test-processing-agent-*` service that is on in
+  dev (`test-processing-agent.yml`: the job asks compose for the services of the file with the server's `.env`); a
+  release tag `svt-test-processing-agent-<version>` deploys the release image to dev. Manual deploys:
+  `TestProcessingAgent :: Manual`. A deploy stops the agent: a test that runs is aborted and recorded `CANCELLED` (or
+  `ERROR` when its tool does not stop).
+- `SVT_TEST_PROCESSING_AGENT_LOG_VERBOSITY` in `.env` sets the log of every agent of a test setup (optional,
+  `STANDARD`).
+- **Switching a service off** again: remove `test-processing` from `COMPOSE_PROFILES`, then stop and remove its
+  container once (`--remove-orphans` does not remove the container of a service that is in the file):
+  `sudo docker compose -p svt-svtsw--dev --env-file .env --env-file versions.env -f docker-compose-svtsw-dev.yml rm -sf
+  svt-test-processing-agent-dummy`. Its volume and the files of its tests stay.
+
+To add a setup: create it in the DB of the environment, copy the block of the compose file and change the service,
+the container, the version variable (twice), the variable of the setup id and the volume, add the version line to
+`versions.env.example`, and set the id in `.env`. The workflows need no change.
+
 ## The two DB agent services
 
 The DB agent is developed as the NestJS app `DbAgentNext/` (docs in
@@ -332,7 +396,7 @@ For **prod**, first replace the bootstrap `latest` tags in
 want running.
 
 > **Registry credentials (once per host):** the app packages
-> (`ghcr.io/svt-wp2/svt-ui`, `svt-db-agent`, `svt-db-agent-next`, `svt-wp-agent-next`) are private. Install a long-lived
+> (`ghcr.io/svt-wp2/svt-ui`, `svt-db-agent`, `svt-db-agent-next`, `svt-wp-agent-next`, `svt-test-processing-agent`) are private. Install a long-lived
 > pull login for root — a classic PAT with only `read:packages` (ideally on a
 > service account): `sudo docker login ghcr.io -u <account>` (paste the PAT at
 > the password prompt). The systemd units' boot-time pulls use it. CI deploys

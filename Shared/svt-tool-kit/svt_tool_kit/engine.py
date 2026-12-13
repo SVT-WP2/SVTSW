@@ -3,7 +3,8 @@
 The engine keeps nothing between requests: what a tool keeps is the tool's own business, and the tool says it through
 its snapshot (`tool.snapshot`). It is not thread-safe and does not need to be: one request at a time (tool contract
 rule 3). The one exception is its `AbortGate` (`svt_tool_kit.abort`): the reader thread of `serve` calls
-`engine.gate.request_abort(id)` while a request runs.
+`engine.gate.request_abort(id)` while a request runs, and `engine.gate.abort_all()` at the end of the input with
+`--abort-at-end-of-input`.
 
 The path of a request:
 1. not a command of the tool: 404;

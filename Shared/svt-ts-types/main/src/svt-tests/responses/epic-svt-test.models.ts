@@ -5,7 +5,8 @@ import { EpicSvtDutEntityName, EpicSvtTestResultStatus, EpicSvtTestStatus } from
 /**
  * An SVT test as the `/api/svt-tests` endpoints return it. The DB agent stores everything but `status`, which
  * the API derives from `testResultStatus` before handing the test to the UI. Timestamps are ISO 8601 UTC;
- * `startedAt`, `finishedAt`, `pathToResult` and `testResultStatus` are `null` until the test reaches that step.
+ * `startedAt`, `finishedAt`, `pathToResult`, `testResultStatus` and `resultMessage` are `null` until the test reaches
+ * that step.
  * `dutEntityName` and `dutId` are `null` only for a test whose device rows are missing in the database.
  */
 export type EpicSvtTest = {
@@ -20,6 +21,8 @@ export type EpicSvtTest = {
     pathToResult: string | null
     /** Physical, stored in the DB; `null` while the test has no result yet. */
     testResultStatus: EpicSvtTestResultStatus | null
+    /** One line that says how the test ended; `null` until the finish is recorded, and for a finish without one. */
+    resultMessage: string | null
     /** Synthetic, derived by the API — the one the UI shows. */
     status: EpicSvtTestStatus
     /** The id of the user who created the test; `null` for a test without one (older tests, no user). */

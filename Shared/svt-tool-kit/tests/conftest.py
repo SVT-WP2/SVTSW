@@ -121,7 +121,8 @@ def pid_alive(pid: int) -> bool:
         with open(f"/proc/{pid}/stat", encoding="ascii") as f:
             # A zombie has ended: nobody has collected its exit code yet (a container whose first process reaps none).
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # ProcessLookupError (ESRCH): the process ended between the open and the read of its file.
         return False
 
 

@@ -43,3 +43,22 @@ export function HasTextLength(min: number, max: number, options?: ValidationOpti
         },
     }, options)
 }
+
+/** The reply text of the check of NUL: `<path> must not contain the character NUL (U+0000)`. */
+export function textWithNulMessage(path: string): string {
+    return `${path} must not contain the character NUL (U+0000)`
+}
+
+/**
+ * A string without the character NUL (U+0000), which a PostgreSQL text cannot hold: PostgreSQL refuses it with
+ * `22021`, which the dispatcher would answer `UnexpectedError`. Any other value passes, for the type check of the field.
+ */
+export function HasNoNulCharacter(options?: ValidationOptions): PropertyDecorator {
+    return ValidateBy({
+        name: 'hasNoNulCharacter',
+        validator: {
+            validate: (value: unknown) => typeof value !== 'string' || !value.includes('\u0000'),
+            defaultMessage: (args) => textWithNulMessage(args?.property ?? 'value'),
+        },
+    }, options)
+}

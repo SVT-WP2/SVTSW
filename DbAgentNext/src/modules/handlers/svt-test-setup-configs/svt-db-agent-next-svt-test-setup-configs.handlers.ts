@@ -69,7 +69,7 @@ export class SvtDbAgentNextSvtTestSetupConfigsHandlers implements SvtDbAgentNext
             ids: optionalIntegerList(filter['ids'], 'data.filter.ids'),
             setupId: optionalInteger(filter['setupId'], 'data.filter.setupId'),
         }, pager)
-        return { items: page.items.map(toWire), totalCount: page.totalCount }
+        return { items: page.items.map(toSvtTestSetupConfigWire), totalCount: page.totalCount }
     }
 
     private async create(data: unknown): Promise<SvtDbAgentKafkaSvtTestSetupConfigs.CreateSvtTestSetupConfigReplyMessageData> {
@@ -85,7 +85,7 @@ export class SvtDbAgentNextSvtTestSetupConfigsHandlers implements SvtDbAgentNext
             configBody: create.configBody,
             note: create.note ?? null,
         })
-        return { entity: toWire(config) }
+        return { entity: toSvtTestSetupConfigWire(config) }
     }
 
     private async getBody(data: unknown): Promise<SvtDbAgentKafka.OneEntityReplyMessageData<EpicSvtTestSetupConfigBody>> {
@@ -99,7 +99,11 @@ export class SvtDbAgentNextSvtTestSetupConfigsHandlers implements SvtDbAgentNext
 
 }
 
-function toWire(config: SvtDbSvtTestSetupConfigEntity): EpicSvtTestSetupConfig {
+/**
+ * A test setup configuration as the messages of the test setup configurations answer it, and as
+ * `GetSvtTestProcessingData` does (`EpicSvtTestSetupConfig`, without the body).
+ */
+export function toSvtTestSetupConfigWire(config: SvtDbSvtTestSetupConfigEntity): EpicSvtTestSetupConfig {
     return {
         id: config.id,
         setupId: config.setup.id,

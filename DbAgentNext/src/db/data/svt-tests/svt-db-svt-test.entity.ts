@@ -12,7 +12,8 @@ import { SvtDbUserEntity } from '../users'
  * under test is in `SvtTestListToEntityName` / `SvtTestListToEntityId` (polymorphic: ASIC, chip or chip block,
  * no foreign key). Timestamps are `timestamp without time zone`, read and written as UTC; `createdAt` is
  * stamped by the database. `testResultStatus` is the database enum (`SUCCESS`, `PARTIAL_SUCCESS`, …), set by
- * `UpdateSvtTestFinish`. `createdByUserId` is the user of the `CreateSvtTest` request (migration 6), `NULL` without one.
+ * `UpdateSvtTestFinish`, with `resultMessage` (migration 9), one line that says how the test ended. `createdByUserId`
+ * is the user of the `CreateSvtTest` request (migration 6), `NULL` without one.
  */
 @Entity({ tableName: 'SvtTestList' })
 export class SvtDbSvtTestEntity {
@@ -65,8 +66,13 @@ export class SvtDbSvtTestEntity {
         updateRule: 'no action',
         deleteRule: 'no action',
     })
-    createdByUser!: Ref<SvtDbUserEntity> | null;
+    createdByUser!: Ref<SvtDbUserEntity> | null
+
+    /** One line that says how the test ended; `NULL` until the finish is recorded, and for a finish without one. */
+    @Property({ type: 'text', nullable: true })
+    resultMessage!: string | null;
 
     [OptionalProps]?: 'id' | 'createdAt' | 'startedAt' | 'finishedAt' | 'pathToResult' | 'testResultStatus' | 'createdByUser'
+        | 'resultMessage'
 
 }

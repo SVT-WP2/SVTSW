@@ -13,7 +13,7 @@ Commands, layout, Docker and CI/CD are in [`../README.md`](../README.md).
 - The agent implements every message type of its contract
   ([`svt.db-agent-next.kafka.yaml`](../../Documentation/Kafka/svt.db-agent-next.kafka.yaml)), each with e2e tests
   ([`../test-e2e`](../test-e2e/README.md)).
-- The schema is that of [database-schema.md](database-schema.md), after six migrations.
+- The schema is that of [database-schema.md](database-schema.md), after ten migrations.
 - The agent is the DB agent of every environment. The C++ agent `svt-db-agent` is frozen and gets no support
   ([decision](../../Documentation/decisions/2026-11-db-agent-next-only.md)).
 - **Dev** and **prod** run this agent: the compose files of both environments define it
@@ -123,6 +123,6 @@ judged strong enough to keep the C++, but the first two should be stated to the 
 | Modules: out of scope (decided 2026-11-08). The UI has no module concept, the C++ handler was never reachable, and no serial-number rule exists; the `Module*` tables are not mapped | [database-schema.md §3](database-schema.md#3-silicon) |
 | A check that [database-schema.md](database-schema.md) agrees with a migrated database is done by hand; no test does it | [database-schema.md §9](database-schema.md#9-how-to-check-this-page) |
 | Strict mode for the whole agent. `src/db` is `strict`; the rest is not, because the handlers have 18 errors under `strict`. 11 of them are a `string \| null` from the database assigned to a contract field typed without `null`: `createdAt` of a test and of the two kinds of configuration, `name` and `generalLocation` of a test setup, `dutType` of a template, and five fields of a wafer probe project. Four reply fields got `null` in the contract types on 2026-11-18 (`specification`, `defaultConfigId`, `dutEntityName`, `dutId`). When they are fixed, `src/db/tsconfig.json` can go | `npx tsc --noEmit -p tsconfig.app.json --strict` |
-| 4 type errors in the test files (Vitest does not type-check): `svt-db-agent-next-kafka.controller.spec.ts:15`, `svt-test-setup-configs.e2e-spec.ts:74` and `:77`, `svt-tests.e2e-spec.ts:307` | `npx tsc --noEmit -p tsconfig.spec.json` |
+| 4 type errors in the test files (Vitest does not type-check): `svt-db-agent-next-kafka.controller.spec.ts:15`, `svt-test-setup-configs.e2e-spec.ts:74` and `:77`, `svt-tests.e2e-spec.ts:494` | `npx tsc --noEmit -p tsconfig.spec.json` |
 | The two local compose files disagree on the network `svt-network--local`: the Kafka file creates it, the Postgres file expects it to exist | `Dev/docker-compose.kafka-local.yml`, `Dev/docker-compose.postgres.yml` |
 | The names `DbAgentNext` and `svt-ts-types`; contract changes between two releases | [the layout decision](../../Documentation/decisions/2026-11-repository-layout.md#open) |

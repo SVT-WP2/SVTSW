@@ -1,4 +1,5 @@
 export * from './epic-svt-test.models'
+export * from './epic-svt-test-processing-data.models'
 export * from './epic-svt-test-setup.models'
 export * from './epic-svt-test-setup-config.models'
 export * from './epic-svt-test-template.models'

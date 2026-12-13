@@ -54,6 +54,13 @@ Who owns what: the **Supervisor** decides when and in which order; the **agent**
 | D11 | A tool knows no DB id. `dut.name` is the name that people use for the device; `meta` is copied into `result.json` unread | Proposed |
 | D12 | Python 3.12, Linux and Windows. The kit needs PyYAML only; JSON5 is an optional extra | Proposed |
 
+**Changed later, the end of the input of D8.** Decision D14 of [#469](https://github.com/SVT-WP2/SVTSW/issues/469) (a
+test does not outlive its agent) and [#481](https://github.com/SVT-WP2/SVTSW/issues/481) added the option
+`serve --abort-at-end-of-input`, and a host starts its tools with it: then the end of the input (the host closed it,
+or died) stops the running test through its clean-up, and a test does not survive the end of its host. Without the
+option the end of the input stays as D8 says, so a test can still be piped into the tool. See the
+[tool contract](../Tools/tool-contract.md), rule 8.
+
 ## The profile in one example
 
 `>` is a line of the host, `<` a line of the tool. The addresses are example addresses.

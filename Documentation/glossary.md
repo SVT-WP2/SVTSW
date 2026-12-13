@@ -65,6 +65,9 @@ the DB agent (`GetAll<…>`, `Create<…>`) and, after the slash, the type of
 | **Test setup configuration** | A named JSON document for a setup. | setup config | `SvtTestSetupConfig` | `SvtTestSetupConfig` / `EpicSvtTestSetupConfig` |
 | **Default configuration** | The setup configuration that the TestAgent loads when the setup is selected. | default config | `SvtTestSetupDefaultConfig` | field `defaultConfigId` |
 | **Test type** | A kind of test. | | `SvtTestType` | `SvtTestType` / `EpicSvtTestType` |
+| **Test family** | The family of tests that one test tool runs, as the tool names itself (`Dummy`). A test type names it, with the name of the test type inside that tool. The agent of a test setup runs a test with the tool of its family: its configuration maps each family to the command line of a tool. Not the ASIC family type. | family | columns `SvtTestType.family`, `SvtTestType.familyTestType` | fields `family`, `familyTestType`; `SVT_TEST_PROCESSING_AGENT_TOOLS`, `tools[].family` of the state of an agent |
+| **Test tool** | A command-line program that runs the tests of one test family on the instruments of a setup (`dummytool` for the family Dummy, in `TestTools/`). It speaks the [tool contract](Tools/tool-contract.md) with the profile `test/0.1`: `describe` says its family and test types, `serve` runs one `RunTest` with both configurations and reports progress. It knows no Kafka and no database. The agent of a test setup starts one process of it per test. | tool | none | `tools` of the state of an agent / `EpicTestProcessingTool` |
+| **Agent of a test setup** | The service that runs the tests of one test setup: `svt-test-processing-agent` (`TestProcessingAgent/`), one instance per setup, configured with the id of the setup. On `StartTest` it reads the test, records its start, runs it with the test tool of its family, shows the progress in its state, and records the finish. One test at a time. | test processing agent, TestProcessingAgent | none: it writes `SvtTestList` through the DB agent | topics `svt.test-processing-agent.*` / `SvtTestProcessingAgentKafka`, `EpicTestProcessingState` |
 | **Test type configuration** | A named JSON document for a test type. | type config | `SvtTestTypeConfig` | `SvtTestTypeConfig` / `EpicSvtTestTypeConfig` |
 | **Configuration body** | The JSON or JSON5 text of a configuration. Lists leave it out; a separate message returns it. | config body | `configBody` | `Get<…>ConfigBody` / `EpicSvtTestSetupConfigBody`, `EpicSvtTestTypeConfigBody` |
 | **Device under test** | The device that a test runs on: an ASIC, a chip or a chip block. | DUT | `SvtTestListToEntityName`, `SvtTestListToEntityId` | fields `dutEntityName`, `dutId` |
@@ -72,9 +75,11 @@ the DB agent (`GetAll<…>`, `Create<…>`) and, after the slash, the type of
 | **DUT type** | The category of device that a test type applies to: a family type or a block type. | | enum `dutType`; `SvtTestTypeDUTTypeList` | fields `dutType`, `dutTypes` |
 | **Test template** | "Test type configuration X is enabled for DUT type Y": one entry of the menu of tests for a DUT type. | template | `SvtTestTemplate` | `SvtTestTemplate` / `EpicSvtTestTemplate` |
 | **Result status** | The result of a finished test, as stored: `SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR`, `CANCELLED`. | test result status | enum `testResultStatus` | field `testResultStatus` / `EpicSvtTestResultStatus` |
+| **Result message** | One line, recorded with the finish, that says how a test ended. | message | column `SvtTestList.resultMessage` | field `resultMessage` |
+| **Test state** | The state of a test, not stored: its result status, else `RUNNING` when it has a start time, else `PENDING`. | state | none | filter `testStates` / `EpicSvtTestState` |
 | **Test status** | The status that the UI shows: Pending, Completed, Failed, Cancelled. The BFF derives it from the result status alone; the database does not store it. Nothing gives "Running" yet. | status | none | HTTP only / `EpicSvtTestStatus` |
-| **Path to the result** | Where the result data of a test is. | | `SvtTestList.pathToResult` | field `pathToResult` |
-| **TestAgent** | The software that runs the tests on a setup. A service of this repository. | test agent | | |
+| **Path to the result** | Where the result data of a test is. The agent of a test setup writes the folder of the test, `<results folder>/test-<testId>`, a path on the computer of the setup. | | `SvtTestList.pathToResult` | field `pathToResult` |
+| **TestAgent** | The older Python software that runs tests on a setup (`TestAgent/`). Not connected to the database, and not the agent of a test setup above. | test agent | | |
 
 ## Users
 

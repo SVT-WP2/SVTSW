@@ -123,7 +123,8 @@ from it (`python -m pip install --no-index --find-links wheels -r requirements.t
 | `mytool describe` | Prints the list of the commands as JSON and ends | The host, and whoever writes the documentation |
 
 The options of every mode but `describe`: `--config FILE`, `--mock`, `--log-level LEVEL` (of the error output;
-default `INFO`), `--no-log-file`.
+default `INFO`), `--no-log-file`. `serve` also takes `--abort-at-end-of-input`: a host starts its tools with it
+([Abort a long command](#abort-a-long-command)); the other modes refuse it (exit code 2).
 
 A command line of the shell and of a script file is the command, then `key=value` pairs, or the command, then one
 JSON object:
@@ -214,8 +215,13 @@ def soak(ctx, seconds):
 - Wait with `ctx.abort.sleep` or `ctx.abort.wait`, not with `time.sleep`: they wait in slices of 0.25 s, so that
   Ctrl+C and the signals also reach Python on Windows, where a signal waits until the main thread comes back to Python
   code.
-- The end of the input does not abort: the running command runs to its end and replies first. In `shell`, `run` and
-  `call` there is no control line: Ctrl+C stops the tool.
+- The end of the input does not abort, unless the tool runs `serve --abort-at-end-of-input`. Without the option the
+  running command runs to its end and replies first, and the requests that wait run after it. With it, the end of
+  the input asks the running command to stop, as a control line without an id does; its one reply is written, and the
+  requests that wait are not run (one log line each, no reply). A host starts its tools with the option, so that a
+  tool whose host died stops its test: the clean-up runs and `result.json` says `CANCELLED`. A person who pipes a file
+  into `serve` does not use it. Rule 8 of the contract has the table.
+- In `shell`, `run` and `call` there is no control line and no such option: Ctrl+C stops the tool.
 
 ## Errors
 
@@ -376,8 +382,9 @@ nothing runs.
 
 ### The abort points
 
-The host aborts a test with the control line. Your test stops at its next abort point: `ctx.check_abort()`, or a
-`ctx.sleep(seconds)` (it raises `Aborted` at once). So:
+The host aborts a test with the control line, or by the end of the input when the tool runs
+`serve --abort-at-end-of-input` (the host closed it, or died). Your test stops at its next abort point:
+`ctx.check_abort()`, or a `ctx.sleep(seconds)` (it raises `Aborted` at once). So:
 
 - call `ctx.check_abort()` at the start of each step;
 - wait with `ctx.sleep()`, never with `time.sleep()`: it ends at once on an abort, and it lets Ctrl+C and the signals

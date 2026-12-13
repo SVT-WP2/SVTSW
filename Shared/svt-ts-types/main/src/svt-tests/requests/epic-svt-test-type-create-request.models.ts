@@ -9,19 +9,32 @@ export type EpicSvtTestTypeDefaultConfigCreateRequest = {
 }
 
 /**
- * Body of `POST /api/svt-test-types`.
+ * Body of `POST /api/svt-test-types`, and `data.create` of `CreateSvtTestType`. Only the Kafka message takes `family`
+ * and `familyTestType` yet: the BFF route does not pass them on (phase 3, #470).
  */
 export type EpicSvtTestTypeCreateRequest = {
     name: string
     /** Enum values of `dutType` (see the enums endpoint). */
     dutTypes: string[]
     testTypeConfig: EpicSvtTestTypeDefaultConfigCreateRequest
+    /**
+     * The test family whose tool runs the test type: 1 to 100 characters, trimmed. Given together with
+     * `familyTestType`, or neither (absent or `null`).
+     */
+    family?: string | null
+    /** The name of the test type inside the tool of `family`: 1 to 100 characters, trimmed. */
+    familyTestType?: string | null
 }
 
 /**
- * Body of `PATCH /api/svt-test-types/:id`.
+ * `data.update` of `UpdateSvtTestType`: `dutTypes`, or `family` and `familyTestType`, or all three; at least one key. A
+ * key that is absent leaves its value as it is. Also the body of `PATCH /api/svt-test-types/:id`, which does not take
+ * `family` and `familyTestType` yet and still requires `dutTypes` (phase 3, #470).
  */
 export type EpicSvtTestTypeUpdateRequest = {
-    /** Enum values of `dutType` (see the enums endpoint). */
-    dutTypes: string[]
+    /** Enum values of `dutType` (see the enums endpoint): the list replaces the DUT types of the test type. */
+    dutTypes?: string[]
+    /** With `familyTestType`: two texts (1 to 100 characters, trimmed) set them, two `null`s clear them. */
+    family?: string | null
+    familyTestType?: string | null
 }

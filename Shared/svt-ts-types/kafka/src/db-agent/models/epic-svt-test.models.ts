@@ -23,4 +23,6 @@ export type EpicSvtTestFinishUpdate = {
     finishedAt: EpicDateTimeString
     pathToResult: string
     testResultStatus: EpicSvtTestResultStatus
+    /** One line that says how the test ended: at most 2000 characters, stored as it is. Absent or `null`: none. */
+    resultMessage?: string | null
 }

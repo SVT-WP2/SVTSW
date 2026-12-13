@@ -133,6 +133,28 @@ def test_the_end_of_the_input_during_a_sweep(tmp_path):
     assert len(csv_steps(out)) == 19
 
 
+def test_with_abort_at_end_of_input_the_end_of_the_input_cancels_the_sweep(tmp_path):
+    # As a host starts the tool, so that a tool whose host died stops its test: the sweep stops at its next abort point,
+    # the clean-up switches the output off, and the tool ends.
+    out = tmp_path / "out"
+    with ServeSession([*serve_argv(), "--abort-at-end-of-input"], cwd=tmp_path) as session:
+        start(session)
+        # The sweep of the plan with the wait of the example file, 0.2 s: the end of the input comes long before its end.
+        session.start_request("RunTest", params(example_document(SWEEP), out), request_id="1")
+        assert session.read(timeout=TIMEOUT_S)["event"] == "progress"  # the test runs
+        session.close_input()
+        reply, _ = read_reply(session, "1")
+        data = reply["data"]
+        assert data["resultStatus"] == "CANCELLED"
+        points = data["summary"]["points"]
+        assert points < 19
+        assert data["message"] == f"VoltageSweep CANCELLED: after step {points} of 19"
+        assert session.wait_exit(timeout=TIMEOUT_S) == 0
+    assert result_json(out)["resultStatus"] == "CANCELLED"
+    assert csv_steps(out) == list(range(1, points + 1))
+    assert log_actions(out)[-2:] == OUTPUT_OFF
+
+
 def test_a_hang_gets_no_reply_after_the_abort(tmp_path):
     out = tmp_path / "out"
     with ServeSession(serve_argv(), cwd=tmp_path) as session:

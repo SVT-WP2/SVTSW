@@ -168,12 +168,15 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
 `OpenWpAgentSession`, `CloseWpAgentSession` and `AddWpAgentWaferAlignment`.
 
 - A required field must be present and must have the declared type.
-- For an optional field, `null` means the same as an absent key.
+- For an optional field, `null` means the same as an absent key. The exception: `family` and `familyTestType` of
+  `UpdateSvtTestType`, where two `null`s clear the values and absent keys keep them (§3.13).
 - The agent rejects a key that the class does not declare.
 - The reply lists every violation of the object: `<path>: <violation>; <violation>`. The path is for example
   `data.create`. Each violation names its field. The violation texts come from the validation library, except the
-  length checks of the user messages (§3.18), of the WP agent messages (§3.19) and of `alignmentProjectName` of the
-  WP projects (§3.8).
+  length checks of the user messages (§3.18), of the WP agent messages (§3.19), of `alignmentProjectName` of the
+  WP projects (§3.8), of `family` and `familyTestType` of the test types (§3.13: `<key> must be 1 to 100 characters
+  long`) and of `resultMessage` of `UpdateSvtTestFinish` (§3.16: `resultMessage must be at most 2000 characters
+  long`, and `resultMessage must not contain the character NUL (U+0000)`).
 - When the value is not a JSON object, the text is `<path> must be an object`. A missing `data.create` gives
   `data.create must be an object`.
 
@@ -184,13 +187,13 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
 |---|---|---|
 | `requireRecord` | `data` of every message other than `GetAll…`, `data.update` of `UpdateWafer` | `<path> must be an object` |
 | `optionalRecord` | `data` and `data.filter` of the `GetAll…` messages; absent and `null` mean `{}` | `<path> must be an object` |
-| `requireInteger` | `data.id`, `data.waferTypeId`, `data.waferId`, `data.chipId`, `data.equipmentId` | `<path> must be an integer` |
+| `requireInteger` | `data.id` (also of `GetSvtTestProcessingData`), `data.waferTypeId`, `data.waferId`, `data.chipId`, `data.equipmentId` | `<path> must be an integer` |
 | `optionalInteger` | filters with one id (`waferId`, `chipId`, `setupId`, `testTypeId`, `dutId`) | `<path> must be an integer` |
 | `requireString` | `data.login` of `GetUserCredentials`, `data.passwordHash` of `UpdateUserPassword` | `<path> must be a string` |
 | `optionalString` | filters with one string (`quality`, `generalLocation`, `serialNumber`) | `<path> must be a string` |
 | `optionalBoolean` | the filter `isActive` of `GetAllUsers` | `<path> must be a boolean` |
 | `optionalIntegerList` | filters with a list of ids | `<path> must be a list of integers` |
-| `optionalStringList` | filters with a list of enum values, `enumNames` | `<path> must be a list of strings` |
+| `optionalStringList` | filters with a list of enum values, `enumNames`, `testStates` | `<path> must be a list of strings` |
 | `optionalStringOrNullList` | the filter `testResultStatuses` | `<path> must be a list of strings or nulls` |
 | `optionalDateTime` | the timestamp bounds of `GetAllSvtTests` | `<path> must be an ISO 8601 date-time` |
 | `requireAllowedFilterKeys` | the keys of `data.filter` | `Error: <key> is not an allowed filter.` |
@@ -241,7 +244,7 @@ The 17 list messages `GetAll…` (all but `GetAllEnums`) take an optional `data.
 | Reply | `data` |
 |---|---|
 | A list (`GetAll…`, `Get<Entity>LocationHistory`, `CreateManyChips`) | `{ "items": [ … ], "totalCount": <number> }` |
-| One entity (create, update, `GetWaferTypeMap`, `Get…ConfigBody`, `GetWpMachineOperatingData`, the session and alignment messages) | `{ "entity": { … } }` |
+| One entity (create, update, `GetWaferTypeMap`, `Get…ConfigBody`, `GetWpMachineOperatingData`, `GetSvtTestProcessingData`, the session and alignment messages) | `{ "entity": { … } }` |
 | `GetAllEnums` | The map of §3.17, with no wrapper. |
 
 A create or update message replies with the entity as it is after the write. The items of a list are in ascending
@@ -264,9 +267,9 @@ order of `id`. The exceptions:
 - The checks that read the enum values and the referred rows run before this transaction, as separate queries. The
   exceptions are the writes of a WP machine's session, setup and alignment (§3.19): what they decide on (the open
   session, the current load) they read inside the transaction, after the lock of the machine.
-- A read message opens no transaction, except `GetWpMachineOperatingData`: its reads belong together, so they run in
-  one read-only transaction at `REPEATABLE READ`. At the default level, `READ COMMITTED`, each statement of a
-  transaction sees its own snapshot.
+- A read message opens no transaction, except `GetWpMachineOperatingData` and `GetSvtTestProcessingData`: the reads of
+  each belong together, so they run in one read-only transaction at `REPEATABLE READ`. At the default level,
+  `READ COMMITTED`, each statement of a transaction sees its own snapshot.
 
 ### 2.6 Values on the wire
 
@@ -665,15 +668,24 @@ of device under test that it applies to) and test type configurations (§3.14).
 | Message | What it does | Checks, in order | Writes |
 |---|---|---|---|
 | `GetAllSvtTestTypes` | Lists the test types. | Standard list. Filter keys: `ids`, and `dutTypes` (list of strings). A test type matches `dutTypes` when it has at least one of the DUT types of the list. | Nothing. |
-| `CreateSvtTestType` | Creates a test type with its DUT types and its first test type configuration. | 1. Validation of `data.create`: `name` is a required string. `dutTypes` is a required list of strings. In `testTypeConfig`, `name` and `configBody` are required strings and `note` is an optional string.<br>2. `testTypeConfig` is present. If not: `BadRequest`, `data.create.testTypeConfig is required`.<br>3. Enum check of each value of `dutTypes`. The reply names the first value that fails.<br>4. `testTypeConfig.configBody` holds JSON or JSON5. If not: `BadRequest`, `data.create.testTypeConfig.configBody must be a string holding valid JSON or JSON5`.<br>5. The insert. Unique: `name` of the test type. | One `SvtTestType` row, one `SvtTestTypeDUTTypeList` row for each different DUT type, one `SvtTestTypeConfig` row. |
-| `UpdateSvtTestType` | Replaces the DUT types of a test type. | 1. Id check.<br>2. Validation of `data.update`: `dutTypes` is a required list of strings. No other key is allowed.<br>3. Enum check of each value of `dutTypes`.<br>4. The test type exists. If not: `NotFound`, `Test type <id> not found`. | The `SvtTestTypeDUTTypeList` rows of the test type. |
+| `CreateSvtTestType` | Creates a test type with its DUT types and its first test type configuration. | 1. Validation of `data.create`: `name` is a required string. `dutTypes` is a required list of strings. In `testTypeConfig`, `name` and `configBody` are required strings and `note` is an optional string. `family` and `familyTestType` are optional strings of 1 to 100 characters after trimming.<br>2. `testTypeConfig` is present. If not: `BadRequest`, `data.create.testTypeConfig is required`.<br>3. `family` and `familyTestType` are both given or both not (absent and `null` are the same). If not: `BadRequest`, `data.create.family and data.create.familyTestType are given together`.<br>4. Enum check of each value of `dutTypes`. The reply names the first value that fails.<br>5. `testTypeConfig.configBody` holds JSON or JSON5. If not: `BadRequest`, `data.create.testTypeConfig.configBody must be a string holding valid JSON or JSON5`.<br>6. The insert. Unique: `name` of the test type. | One `SvtTestType` row (with `family` and `familyTestType`, trimmed, or `NULL`), one `SvtTestTypeDUTTypeList` row for each different DUT type, one `SvtTestTypeConfig` row. |
+| `UpdateSvtTestType` | Changes the DUT types, the family, or both, of a test type. | 1. Id check.<br>2. Validation of `data.update`: `dutTypes` is an optional list of strings (`null` is the same as absent). `family` and `familyTestType` are optional: a string of 1 to 100 characters after trimming, or `null`. No other key is allowed.<br>3. `data.update` has `dutTypes`, `family` or `familyTestType`. If not: `BadRequest`, `data.update must hold dutTypes, or family and familyTestType`.<br>4. `family` and `familyTestType` are both absent, both strings, or both `null`. If not: `BadRequest`, `data.update.family and data.update.familyTestType are given together: two texts, or two nulls to clear them`.<br>5. Enum check of each value of `dutTypes`, when it is there.<br>6. The test type exists. If not: `NotFound`, `Test type <id> not found`. | The `SvtTestTypeDUTTypeList` rows of the test type, when `dutTypes` is there; `family` and `familyTestType` of the `SvtTestType` row, when they are there. |
 
-- Item: `{ id, name, dutTypes }`.
+- Item: `{ id, name, dutTypes, family, familyTestType }`.
 - `dutTypes` is not a column of `SvtTestType`. It holds the `dutType` of each `SvtTestTypeDUTTypeList` row of the
   test type. It is `[]` when the test type has no such row.
 - The reply of `CreateSvtTestType` does not carry the id of the new test type configuration.
-- `UpdateSvtTestType` deletes every `SvtTestTypeDUTTypeList` row of the test type. Then it inserts one row for
-  each different value of `dutTypes`. An empty list leaves the test type with no DUT type.
+- `UpdateSvtTestType` with `dutTypes` deletes every `SvtTestTypeDUTTypeList` row of the test type. Then it inserts one
+  row for each different value of `dutTypes`. An empty list leaves the test type with no DUT type. Without `dutTypes`
+  the DUT types stay.
+- `family` and `familyTestType` name the tool that runs the test type: the test family, as the tool names it in
+  `describe`, and the test type inside that tool. Both are `null` when the test type names no tool. Two test types may
+  name the same test type of a tool. In `UpdateSvtTestType`, two `null`s clear them, and a request without the two keys
+  leaves them as they are. In `CreateSvtTestType`, `null` and an absent key are the same.
+- A request of the release before #473 (`CreateSvtTestType` without the family, `UpdateSvtTestType` with
+  `{ dutTypes }`) is served as before.
+- The database keeps the two together: the check `SvtTestType_family_check`
+  ([database-schema.md §5.8](database-schema.md#58-svttesttype)).
 - No message changes `name` of a test type.
 
 ### 3.14 SVT test type configurations
@@ -719,7 +731,8 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
 | `GetAllSvtTests` | Lists the tests. The newest test is first. | Standard list, in descending order of `id`. Filter keys: the table below. | Nothing. |
 | `CreateSvtTest` | Creates a test. | 1. Validation of `data.create`: `dutEntityName` (string), `dutId`, `testTypeConfigId` and `testSetupConfigId` (numbers) are required.<br>2. Enum check of `dutEntityName`.<br>3. The DUT exists: a row with the id `dutId` in `Asic`, `Chip` or `ChipBlock`. If not: `BadRequest`, `<dutEntityName> <dutId> does not exist` (`Chip 7 does not exist`).<br>4. The test type configuration exists. If not: `BadRequest`, `Test type config <id> does not exist`.<br>5. The test setup configuration exists. If not: `BadRequest`, `Test setup config <id> does not exist`. | One `SvtTestList` row (with the user of the request in `createdByUserId`, §1.6), one `SvtTestListToEntityName` row, one `SvtTestListToEntityId` row. |
 | `UpdateSvtTestStart` | Records the start of a test. | 1. Id check.<br>2. Validation of `data.update`: `startedAt` is a required ISO 8601 string. No other key is allowed.<br>3. The test exists. If not: `NotFound`, `Test <id> not found`. | `startedAt` of the `SvtTestList` row. |
-| `UpdateSvtTestFinish` | Records the end of a test and its result. | 1. Id check.<br>2. Validation of `data.update`: `finishedAt` (ISO 8601 string), `pathToResult` (string) and `testResultStatus` are required. `testResultStatus` is `SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR` or `CANCELLED`. No other key is allowed.<br>3. Enum check of `testResultStatus` against the database enum.<br>4. The test exists. If not: `NotFound`, `Test <id> not found`. | `finishedAt`, `pathToResult` and `testResultStatus` of the `SvtTestList` row. |
+| `UpdateSvtTestFinish` | Records the end of a test and its result. | 1. Id check.<br>2. Validation of `data.update`: `finishedAt` (ISO 8601 string), `pathToResult` (string) and `testResultStatus` are required. `testResultStatus` is `SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR` or `CANCELLED`. `resultMessage` is optional: a string of at most 2000 characters without the character NUL, or `null`; a longer one: `data.update: resultMessage must be at most 2000 characters long`; one with NUL (which PostgreSQL cannot store): `data.update: resultMessage must not contain the character NUL (U+0000)`. No other key is allowed.<br>3. Enum check of `testResultStatus` against the database enum.<br>4. The test exists. If not: `NotFound`, `Test <id> not found`. | `finishedAt`, `pathToResult`, `testResultStatus` and `resultMessage` of the `SvtTestList` row. |
+| `GetSvtTestProcessingData` | Reads everything about one test that the agent of a test setup needs to run it. `data` is `{ id }`. | 1. Id check.<br>2. The test exists. If not: `NotFound`, `Test <id> not found`. | Nothing. |
 
 | Filter key | Type | Matches |
 |---|---|---|
@@ -727,24 +740,58 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
 | `dutEntityNames` | list of strings | The tests whose DUT is in one of these tables. |
 | `dutId` | integer | The tests whose DUT has this id. An id is unique only within one table, so use it with `dutEntityNames`. |
 | `testResultStatuses` | list of strings or `null` | The tests with one of these result statuses. `null` in the list selects the tests with no result. |
+| `testStates` | list of strings | The tests whose state is one of these (below). A value that is not one of the seven states: `BadRequest`, `Error: "<value>" is not a test state: PENDING, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED`. |
 | `testTypeConfigIds` | list of integers | The tests of these test type configurations. |
 | `testSetupConfigIds` | list of integers | The tests of these test setup configurations. |
 | `createdAtFrom`, `startedAtFrom`, `finishedAtFrom` | ISO 8601 date-time | The tests whose timestamp is at this time or later. |
 | `createdAtTo`, `startedAtTo`, `finishedAtTo` | ISO 8601 date-time | The tests whose timestamp is before this time. |
 
 - A test with no value in a timestamp never matches a bound on that timestamp.
+- **The state of a test** is its `testResultStatus` when it has one (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`,
+  `ERROR`, `CANCELLED`); else `RUNNING` when it has a `startedAt`; else `PENDING`. It is not stored: the filter
+  `testStates` reads the two columns. A finish time without a result status (a row written by hand) changes nothing.
+  The seven values are the enum `EpicSvtTestState` of the contract types. `testStates` and `testResultStatuses`
+  combine by AND, as all filters do: `testStates: ["PENDING", "SUCCESS"]` gives the waiting and the completed tests,
+  which `testResultStatuses` and a start filter cannot say.
 - Item: the fields `id`, `dutEntityName`, `dutId`, `testTypeConfigId`, `testSetupConfigId`, `createdAt`,
-  `startedAt`, `finishedAt`, `pathToResult`, `testResultStatus`, `createdByUserId` and `createdByUserName`.
+  `startedAt`, `finishedAt`, `pathToResult`, `testResultStatus`, `resultMessage`, `createdByUserId` and
+  `createdByUserName`.
 - `createdByUserId` is the user of the `CreateSvtTest` request and `createdByUserName` its name (§1.6). Both are `null`
   for a test without one. The two update messages do not change them.
 - `dutEntityName` and `dutId` are not columns of `SvtTestList`. They come from the rows of
   `SvtTestListToEntityName` and `SvtTestListToEntityId`. Each is `null` when its row is missing.
-- The database sets `createdAt` to the current time. `startedAt`, `finishedAt`, `pathToResult` and
-  `testResultStatus` are `null` until a message sets them.
+- The database sets `createdAt` to the current time. `startedAt`, `finishedAt`, `pathToResult`,
+  `testResultStatus` and `resultMessage` are `null` until a message sets them.
+- `resultMessage` is one line that says how the test ended. `UpdateSvtTestFinish` stores it as it is sent (not
+  trimmed; an empty text stays empty). A finish writes its four columns: a finish without `resultMessage`, or with
+  `null`, leaves the test with no result message, also when an earlier finish had one.
 - The agent does not check the order of the two update messages. `UpdateSvtTestStart` on a test with a start time
   replaces it. `UpdateSvtTestFinish` on a test with no start time, or with an end time, still writes the values.
   In these cases the agent logs a warning.
 - No message changes the DUT or the configurations of a test.
+
+**`GetSvtTestProcessingData`.** The agent of a test setup reads a test with it before it runs the test. The reply is
+`{ entity: { test, testTypeConfig, testType, testSetupConfig, testSetup, dut } }`:
+
+| Part | What it is |
+|---|---|
+| `test` | The test, an item of `GetAllSvtTests`. |
+| `testTypeConfig` | Its test type configuration, an item of `GetAllSvtTestTypeConfigs` (§3.14), with `configBody`. |
+| `testType` | The test type of that configuration, an item of `GetAllSvtTestTypes` (§3.13), with `family` and `familyTestType`. |
+| `testSetupConfig` | Its test setup configuration, an item of `GetAllSvtTestSetupConfigs` (§3.12), with `configBody`. |
+| `testSetup` | The test setup of that configuration, an item of `GetAllSvtTestSetups` (§3.11). |
+| `dut` | `{ entityName, id, serialNumber, type }`: the device under test. |
+
+- The handler builds each part with the code of the list message of its entity, so a part and a list item are
+  always the same.
+- `configBody` is the text of the column, JSON or JSON5, byte for byte (§2.6).
+- `dut.entityName` and `dut.id` are `dutEntityName` and `dutId` of the test. `dut.serialNumber` is the column
+  `serialNumber` of the device (`Asic`, `Chip` or `ChipBlock`). `dut.type` is its DUT type: the `familyType` of an
+  ASIC; for a chip the family type of its ASIC, as the reply of a chip gives it; the `blockType` of a chip block.
+- A device that is not found gives `serialNumber: null` and `type: null`. A test without its device rows gives four
+  `null`s. The reply is still a `Success`.
+- The reads are one read-only transaction at `REPEATABLE READ`, so the parts belong together (§2.5).
+- The message needs no header `svt_userId` and writes nothing. A key of `data` other than `id` is ignored (§2.1).
 
 ### 3.17 Enums
 
@@ -895,7 +942,7 @@ session. The lock is the only one these writes take before they write, so they c
 
 ## 4. Index
 
-The agent registers 60 message types. Every other type answers `Unknown request type` (§1.3). There is no message
+The agent registers 61 message types. Every other type answers `Unknown request type` (§1.3). There is no message
 for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEquipmentListForTestSetup`.
 
 | Message type (wire name) | Reply type | Handlers file | Section |
@@ -950,6 +997,7 @@ for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEq
 | `CreateSvtTest` | `CreateSvtTestReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `UpdateSvtTestStart` | `UpdateSvtTestStartReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `UpdateSvtTestFinish` | `UpdateSvtTestFinishReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
+| `GetSvtTestProcessingData` | `GetSvtTestProcessingDataReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `GetAllEnums` | `GetAllEnumsReply` | `src/modules/handlers/enums/svt-db-agent-next-enums.handlers.ts` | [3.17](#317-enums) |
 | `GetAllUsers` | `GetAllUsersReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
 | `GetUserCredentials` | `GetUserCredentialsReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |

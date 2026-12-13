@@ -11,21 +11,29 @@ export function getMockEpicSvtTestType(): EpicSvtTestType[] {
             id: 1,
             name: 'Test Type #1',
             dutTypes: [EpicEnumsMock.getEnumsCollection().dutType[0]],
+            family: null,
+            familyTestType: null,
         },
         {
             id: 2,
             name: 'Test Type #2',
             dutTypes: [EpicEnumsMock.getEnumsCollection().dutType[0], EpicEnumsMock.getEnumsCollection().dutType[2]],
+            family: null,
+            familyTestType: null,
         },
         {
             id: 3,
             name: 'Test Type #3',
             dutTypes: [EpicEnumsMock.getEnumsCollection().dutType[1]],
+            family: null,
+            familyTestType: null,
         },
         {
             id: 4,
             name: 'Test Type #4',
             dutTypes: [EpicEnumsMock.getEnumsCollection().dutType[2]],
+            family: null,
+            familyTestType: null,
         },
     ]
 }
@@ -57,6 +65,8 @@ export class EpicSvtTestTypesApiClientMock extends EpicSvtTestTypesApiClient {
                         id: newId,
                         name: payload.name,
                         dutTypes: payload.dutTypes,
+                        family: payload.family ?? null,
+                        familyTestType: payload.familyTestType ?? null,
                     }
                     this.data = [...this.data, entity]
                     return entity

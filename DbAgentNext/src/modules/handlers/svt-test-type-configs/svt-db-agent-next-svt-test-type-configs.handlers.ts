@@ -69,7 +69,7 @@ export class SvtDbAgentNextSvtTestTypeConfigsHandlers implements SvtDbAgentNextM
             ids: optionalIntegerList(filter['ids'], 'data.filter.ids'),
             testTypeId: optionalInteger(filter['testTypeId'], 'data.filter.testTypeId'),
         }, pager)
-        return { items: page.items.map(toWire), totalCount: page.totalCount }
+        return { items: page.items.map(toSvtTestTypeConfigWire), totalCount: page.totalCount }
     }
 
     private async create(data: unknown): Promise<SvtDbAgentKafkaSvtTestTypeConfigs.CreateSvtTestTypeConfigReplyMessageData> {
@@ -85,7 +85,7 @@ export class SvtDbAgentNextSvtTestTypeConfigsHandlers implements SvtDbAgentNextM
             configBody: create.configBody,
             note: create.note ?? null,
         })
-        return { entity: toWire(config) }
+        return { entity: toSvtTestTypeConfigWire(config) }
     }
 
     private async getBody(data: unknown): Promise<SvtDbAgentKafka.OneEntityReplyMessageData<EpicSvtTestTypeConfigBody>> {
@@ -99,7 +99,11 @@ export class SvtDbAgentNextSvtTestTypeConfigsHandlers implements SvtDbAgentNextM
 
 }
 
-function toWire(config: SvtDbSvtTestTypeConfigEntity): EpicSvtTestTypeConfig {
+/**
+ * A test type configuration as the messages of the test type configurations answer it, and as `GetSvtTestProcessingData`
+ * does (`EpicSvtTestTypeConfig`, without the body).
+ */
+export function toSvtTestTypeConfigWire(config: SvtDbSvtTestTypeConfigEntity): EpicSvtTestTypeConfig {
     return {
         id: config.id,
         testTypeId: config.testType.id,

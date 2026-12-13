@@ -29,7 +29,7 @@ const CHIP_TEST: EpicSvtTestCreateRequest = {
 }
 
 /** A fresh test: nothing started or finished, no result, so the synthetic status is Pending. */
-const FRESH = { startedAt: null, finishedAt: null, pathToResult: null, testResultStatus: null, status: 'Pending' }
+const FRESH = { startedAt: null, finishedAt: null, pathToResult: null, testResultStatus: null, resultMessage: null, status: 'Pending' }
 
 /** A test created over HTTP by the Admin that the suite runs as. */
 const BY_ADMIN = { createdByUserId: E2E_ADMIN.id, createdByUserName: E2E_ADMIN.name }
@@ -111,7 +111,7 @@ describe('SVT tests (e2e)', () => {
                 })
             expect(Object.keys(response.body)).toEqual([
                 'id', 'dutEntityName', 'dutId', 'testTypeConfigId', 'testSetupConfigId', 'createdAt', 'startedAt', 'finishedAt',
-                'pathToResult', 'testResultStatus', 'status', 'createdByUserId', 'createdByUserName',
+                'pathToResult', 'testResultStatus', 'resultMessage', 'status', 'createdByUserId', 'createdByUserName',
             ])
             expect(await setup.query('select "createdByUserId" from main."SvtTestList"')).toEqual([{ createdByUserId: E2E_ADMIN.id }])
             expect(await setup.query('select "testId", "dutEntityName" from main."SvtTestListToEntityName"'))
@@ -322,8 +322,8 @@ describe('SVT tests (e2e)', () => {
                 status: 200,
                 body: {
                     id: 5, ...ASIC_TEST, createdAt: expect.stringMatching(ISO_DATE_TIME), startedAt: null,
-                    finishedAt: '2026-03-01T12:00:00.000Z', pathToResult: '/results/5', testResultStatus: 'ERROR', status: 'Failed',
-                    ...BY_ADMIN,
+                    finishedAt: '2026-03-01T12:00:00.000Z', pathToResult: '/results/5', testResultStatus: 'ERROR', resultMessage: null,
+                    status: 'Failed', ...BY_ADMIN,
                 },
             })
             expectError(await setup.get('/api/svt-tests/999'), 404, 'SvtTest does not exist: 999')

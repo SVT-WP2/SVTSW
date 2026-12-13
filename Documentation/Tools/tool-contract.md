@@ -16,9 +16,13 @@ name here can still change while the contract is a draft.
 - **The parameter type `document`**: a JSON object, or a text that holds one in JSON or JSON5.
 - **The test profile `test/0.1`**: a tool that runs tests has one command, `RunTest`
   ([Test tools](#test-tools-the-profile-test01)).
+- **`serve --abort-at-end-of-input`**: with this option the end of the input aborts the running command, and the
+  requests that wait are not run ([rule 8](#the-rules)). A host starts its tools with it, so that a tool whose host
+  died stops its test.
 
 A tool of 0.1 is a valid tool of 0.2. It has no interruptible command and no profile, and it never gets a control line:
-a host sends `abort` only for a command that `describe` marks `interruptible`. The WP tool stays a tool of 0.1.
+a host sends `abort` only for a command that `describe` marks `interruptible`. A host does not start it with
+`--abort-at-end-of-input`: a tool of 0.1 does not know the option. The WP tool stays a tool of 0.1.
 
 ## Ways to run a tool
 
@@ -28,13 +32,16 @@ Every tool has the same commands on the command line. `wptool` is the example.
 |---|---|---|
 | `wptool shell` | Reads a command, prints the reply, waits for the next one | A person at the bench |
 | `wptool run flow.yaml` | Runs the commands of a script file in order and stops at the first error | A person, or a test |
-| `wptool serve` | The JSON mode: one line of JSON in, one line of JSON out | The host, or a test script at the bench |
+| `wptool serve` | The JSON mode: one line of JSON in, one line of JSON out. A tool of 0.2 also takes `--abort-at-end-of-input`: the end of the input aborts ([rule 8](#the-rules)) | The host, with the option; or a test script at the bench, without it |
 | `wptool call <Command> key=value ...` | Runs one command, prints its reply as one JSON line, ends | A script in any language |
 | `wptool describe` | Prints the list of its commands as JSON and ends | The host, and whoever writes the documentation |
 
 - `--config <file>` gives the settings of the tool (for the WP tool: the address and port of the machine, and the log
   file).
 - `--mock` runs the tool without hardware, in every mode.
+- `--abort-at-end-of-input` is an option of `serve` only (new in 0.2): the end of the input aborts the running command,
+  and the requests that wait are not run ([rule 8](#the-rules)). A host starts its tools with it. A person who pipes a
+  file into `serve` does not use it. The other modes refuse it as any option they do not know (exit code 2).
 - A script file of `run` is a plain list of commands with their parameters, in YAML or JSON. Loops and conditions are
   not part of draft 0.2.
 
@@ -56,17 +63,20 @@ standard input of the tool and reads its standard output.
 
 1. The host makes the `id` of a request. It names that one request, not the kind of command. The tool copies it into
    the reply and into the progress events of that request.
-2. Every request gets exactly one reply.
+2. Every request gets exactly one reply. The one exception: a request that still waits when the input ends, under
+   `serve --abort-at-end-of-input`, is not run and gets no reply (rule 8, the last point).
 3. One request at a time. The host waits for the reply before it sends the next request. A control line is not a
    request: the host may write it while a request runs, and it gets no reply.
 4. The standard output carries only these lines. Everything for people goes to the error output.
-5. A line that the tool cannot read gets a reply with the status `Error`, the code 400 and no `id`.
+5. A line that the tool cannot read gets a reply with the status `Error`, the code 400 and no `id`. The exception of
+   rule 2 holds here too.
 6. `Shutdown` is a command of every tool: it gives the hardware back, closes the connections and replies, and then the
    tool ends with exit code 0. The host waits 30 seconds, then ends the tool itself. No `status` event follows the
    reply of `Shutdown`: the end of the tool is the news.
 7. The end of the standard input means the same as `Shutdown`, without a reply, and the tool ends with exit code 0: the
    host closed the pipe, so it wants the tool to end. A tool that ends for any other reason ends with a code other
-   than 0, and the host starts it again.
+   than 0, and the host starts it again. What happens first to the running request, and to the requests that wait,
+   depends on `--abort-at-end-of-input` (rule 8, the last point).
 8. The control line `{"control": "abort", "id": "7"}` asks the tool to stop the request `7` in the middle. `control`
    is `abort`, the only value; `id` is optional, and it is a text.
    - The request with that id runs, and its command is `interruptible`: the tool asks the command to stop. The
@@ -83,9 +93,22 @@ standard input of the tool and reads its standard output.
    - A line with `control` and another value, a field other than `control` and `id`, or an `id` that is not a text,
      is dropped with a warning in the log. It gets no reply either: a reply without an id in the middle of a request
      would be taken for the reply of that request.
-   - The end of the input does not abort: the running command, interruptible or not, runs to its end and replies, and
-     then the tool ends (rule 7). Ctrl+C and the signals do not change either: the tool leaves its hardware safe and
-     ends without a reply.
+   - The end of the input does not abort, unless the tool was started with `serve --abort-at-end-of-input` (new in
+     0.2). Then the end of the input acts as a control line without an id, and the requests that wait are dropped:
+
+     | At the end of the input | Without the option | With the option |
+     |---|---|---|
+     | No request runs | The tool ends, exit code 0 | The same |
+     | A request runs, its command is `interruptible` | The command runs to its end, its reply is written, the tool ends | The command is asked to stop, as by a control line without an id. It ends at its next abort point; its one reply is written; the tool ends |
+     | A request runs, its command is not `interruptible` | The command runs to its end, its reply is written, the tool ends | The same |
+     | Requests wait behind the running one (lines that came before the end) | They are run in their order, then the tool ends | They are not run: one log line each, no reply. Nobody reads a reply |
+
+     With the option the exit code is 0 too. When the reply cannot be written because the output is closed as well
+     (the host died), the tool ends with exit code 1 (rule 7: any other reason), after the clean-up of its command.
+     The tool leaves its hardware safe at every end (rule 6 of a tool). A request that is still waiting is not run
+     also when nothing ran before it: a host that uses the option keeps the input open until it has the replies it
+     waits for. Ctrl+C and the signals do not change, with or without the option: the tool leaves its hardware safe
+     and ends without a reply.
 
 ## An example session
 
@@ -324,8 +347,15 @@ running and takes the next request. The reply comes within `abortGraceSeconds` o
 host ends the process (the kill of a tool that does not end, as a host does it for any tool), and records the third
 row of the table above.
 
-Closing the input does not abort a test: the test finishes first, its reply is written, and then the tool ends. So
-`dummytool serve < one-request.jsonl` runs a test to its end, and a test survives the end of its host.
+Closing the input aborts a test only when the tool was started with `serve --abort-at-end-of-input` (rule 8). **A
+host starts its tools with it**, so that a tool whose host died stops its test: the test stops at its next abort
+point, its clean-up runs, `result.json` and the reply say `CANCELLED`, and the tool ends. A request that waited behind
+the test is not run. When the host died, its end of the output is closed too: the reply is lost and the tool ends with
+exit code 1, but the clean-up ran and `result.json` is written.
+
+Without the option, closing the input does not abort a test: the test finishes first, its reply is written, and then
+the tool ends. So `dummytool serve < one-request.jsonl` runs a test to its end. A person who pipes a file into `serve`
+does not use the option.
 
 One `RunTest` at a time (rule 3). A host that has two setups runs two tools.
 

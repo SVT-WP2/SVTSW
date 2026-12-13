@@ -49,6 +49,12 @@ the functions of #462 (`EpicWpAgentFunction`, `EPIC_WP_AGENT_FUNCTIONS`: level, 
 project), the one place for the agent, its mock and the page. The
 authority is `Documentation/Kafka/svt.wp-agent-next.kafka.yaml`; a route exists only for a message of that contract.
 
+`test-processing/` is the domain of the agent of a test setup (TestProcessingAgent, #469): the shapes that the UI shows
+and that Angular code may import, as for `wp-agent/`: the state document (`EpicTestProcessingState` and its parts:
+`EpicTestProcessingTool`, `EpicTestProcessingCurrentTest`, `EpicTestProcessingLastTest`, ...), the phase of a test
+(`EpicTestProcessingPhase`), and the nine reply statuses with their codes (`EpicTestProcessingReplyStatus`,
+`EPIC_TEST_PROCESSING_REPLY_CODE`). The authority is `Documentation/Kafka/svt.test-processing-agent.kafka.yaml`.
+
 ## Adding a domain
 
 1. Create `src/<domain>/{requests,responses}` with the types + barrels and export the domain from `src/index.ts`.

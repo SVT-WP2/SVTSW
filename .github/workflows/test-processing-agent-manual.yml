@@ -1,0 +1,163 @@
+name: 'TestProcessingAgent :: Manual'
+
+# Manual-only operations for svt-test-processing-agent, run from the Actions UI
+# (Run workflow → pick a job), the twin of wp-agent-next-manual.yml. Extracted
+# from test-processing-agent.yml so that workflow stays automatic-only (push /
+# PR / tag).
+#
+# A deploy deploys every svt-test-processing-agent-* service that compose
+# starts on the server: the services of the environment's compose file
+# (Environment/<Env>/docker-compose-svtsw-<env>.yml) that are not commented out
+# and whose profile (test-processing) COMPOSE_PROFILES of the server's .env
+# switches on (Environment/README.md, "TestProcessingAgent"). A deploy stops
+# each agent: a test that runs is aborted and recorded
+# (TestProcessingAgent/docs/runtime-and-deployment.md).
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Manual job to run'
+        required: true
+        default: 'deploy-dev--manual'
+        type: choice
+        options:
+          - docker-registry-create--manual
+          - deploy-dev--manual
+          # TEMPORARY: hidden while prod has no svt-test-processing-agent-* service
+          # (the block in docker-compose-svtsw-prod.yml is commented out) and
+          # before the first release of the agent (TestProcessingAgent :: Release).
+          # - deploy-prod--manual
+      image_tag:
+        description: 'Image tag. Required for deploy-prod--manual (the release version, e.g. 1.2.3). Optional for deploy-dev--manual (defaults to short SHA). Ignored by docker-registry-create--manual (always builds short SHA).'
+        required: false
+        type: string
+
+concurrency:
+  # Serialize manual ops (one at a time) so concurrent deploys can't clobber
+  # each other; never cancel an in-progress deploy.
+  group: test-processing-agent-manual
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: svt-wp2/svt-test-processing-agent
+
+defaults:
+  run:
+    working-directory: TestProcessingAgent
+
+jobs:
+  # Publish an image of the chosen ref (the branch or tag of "Use workflow
+  # from"), tagged with its short commit id.
+  docker-registry-create--manual:
+    if: inputs.job == 'docker-registry-create--manual'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        run: echo "tag=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: TestProcessingAgent/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha,scope=test-processing-agent
+          cache-to: type=gha,mode=max,scope=test-processing-agent
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.tag }}
+
+  # Deploys pin the image version in /opt/docker/svtsw/<env>/versions.env and
+  # recreate ONLY the service being deployed inside the svt-svtsw--<env>
+  # compose project (see Environment/README.md), one service after the other.
+  deploy-dev--manual:
+    if: inputs.job == 'deploy-dev--manual'
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-test-processing-agent-* services to dev
+        # Override the workflow-level `defaults.run.working-directory: TestProcessingAgent`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="${INPUT_TAG:-${GITHUB_SHA::8}}"
+          # The services that are on: the svt-test-processing-agent-* services that compose starts with the
+          # server's .env (not commented out, and in a profile that COMPOSE_PROFILES of .env switches on). The
+          # template comes first, so that a version line that no deploy has added yet does not stop the list.
+          ENV_DIR=/opt/docker/svtsw/dev
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--dev --env-file Environment/Dev/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Dev/docker-compose-svtsw-dev.yml config --services)"
+          SERVICES="$(printf '%s\n' "${ACTIVE}" | grep '^svt-test-processing-agent-' || true)"
+          if [ -z "${SERVICES}" ]; then
+            echo "No svt-test-processing-agent-* service is on in dev (docker-compose-svtsw-dev.yml, COMPOSE_PROFILES of its .env): nothing to deploy."
+            exit 0
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh dev "${service}" "${IMAGE_TAG}"
+          done
+
+  # Manual production deploy. Run from the Actions UI once a release image exists
+  # for a `svt-test-processing-agent-*` tag and prod has a service. Requires
+  # `image_tag` input (the release version, e.g. 1.2.3) and the
+  # `environment: prod` approval gate (configure Required reviewers in repo
+  # Settings -> Environments -> prod). Its option is hidden above while prod has
+  # no service.
+  deploy-prod--manual:
+    if: inputs.job == 'deploy-prod--manual'
+    runs-on: self-hosted
+    environment: prod
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy the svt-test-processing-agent-* services to prod
+        # Override the workflow-level `defaults.run.working-directory: TestProcessingAgent`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${INPUT_TAG}" ]]; then
+            echo "ERROR: image_tag input is required for deploy-prod--manual" >&2
+            exit 1
+          fi
+          # The services that are on, as for dev above.
+          ENV_DIR=/opt/docker/svtsw/prod
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--prod --env-file Environment/Prod/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Prod/docker-compose-svtsw-prod.yml config --services)"
+          SERVICES="$(printf '%s\n' "${ACTIVE}" | grep '^svt-test-processing-agent-' || true)"
+          if [ -z "${SERVICES}" ]; then
+            echo "ERROR: no svt-test-processing-agent-* service is on in prod (docker-compose-svtsw-prod.yml, COMPOSE_PROFILES of its .env): nothing to deploy." >&2
+            exit 1
+          fi
+          for service in ${SERVICES}; do
+            bash Environment/deploy-service.sh prod "${service}" "${INPUT_TAG}"
+          done

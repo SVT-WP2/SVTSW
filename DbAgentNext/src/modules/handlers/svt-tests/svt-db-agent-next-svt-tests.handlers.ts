@@ -1,12 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common'
-import { EpicSvtDutEntityName, EpicSvtTestResultStatus } from 'svt-ts-types'
+import { EpicSvtDutEntityName, EpicSvtTestProcessingData, EpicSvtTestResultStatus, EpicSvtTestState } from 'svt-ts-types'
 import { EpicSvtTestEntity, SvtDbAgentKafkaSvtTests } from 'svt-ts-types/kafka'
 
 import {
-    SvtDbAsicsRepository,
-    SvtDbChipBlocksRepository,
-    SvtDbChipsRepository,
     SvtDbEnumsService,
+    SvtDbSvtTestProcessingData,
     SvtDbSvtTestSetupConfigsRepository,
     SvtDbSvtTestsRepository,
     SvtDbSvtTestTypeConfigsRepository,
@@ -30,6 +28,10 @@ import {
     SvtDbAgentNextRequestError,
     validateRequestData,
 } from '../../dispatch'
+import { toSvtTestSetupConfigWire } from '../svt-test-setup-configs'
+import { toSvtTestSetupWire } from '../svt-test-setups'
+import { toSvtTestTypeConfigWire } from '../svt-test-type-configs'
+import { toSvtTestTypeWire } from '../svt-test-types'
 
 import {
     SvtDbAgentNextSvtTestCreateDto,
@@ -42,16 +44,20 @@ import MessageType = SvtDbAgentKafkaSvtTests.MessageType
 
 
 const FILTER_KEYS = [
-    'ids', 'dutEntityNames', 'dutId', 'testResultStatuses', 'testTypeConfigIds', 'testSetupConfigIds',
+    'ids', 'dutEntityNames', 'dutId', 'testResultStatuses', 'testStates', 'testTypeConfigIds', 'testSetupConfigIds',
     'createdAtFrom', 'createdAtTo', 'startedAtFrom', 'startedAtTo', 'finishedAtFrom', 'finishedAtTo',
 ] as const
 
+/** The values of the filter `testStates`: the contract enum. */
+const TEST_STATES: readonly string[] = Object.values(EpicSvtTestState)
+
 /**
- * `GetAllSvtTests`, `CreateSvtTest`, `UpdateSvtTestStart`, `UpdateSvtTestFinish`
+ * `GetAllSvtTests`, `CreateSvtTest`, `UpdateSvtTestStart`, `UpdateSvtTestFinish`, `GetSvtTestProcessingData`
  * (`docs/messages.md` §3.16). Every contract filter works (Q-H12: the C++ had `ids` only);
  * timestamps travel as ISO 8601 UTC (R-6); the test's device must exist; the state machine is not enforced
  * (TestAgent drives it), out-of-order transitions are logged. `testResultStatus` is the contract enum, which
- * mirrors the database enum; `null` means no result yet.
+ * mirrors the database enum; `null` means no result yet. `GetSvtTestProcessingData` (#473) builds each part with the
+ * code of the list message of its entity.
  */
 @Injectable()
 @SvtDbAgentNextHandlers()
@@ -63,9 +69,6 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
         private readonly tests: SvtDbSvtTestsRepository,
         private readonly typeConfigs: SvtDbSvtTestTypeConfigsRepository,
         private readonly setupConfigs: SvtDbSvtTestSetupConfigsRepository,
-        private readonly asics: SvtDbAsicsRepository,
-        private readonly chips: SvtDbChipsRepository,
-        private readonly chipBlocks: SvtDbChipBlocksRepository,
         private readonly enums: SvtDbEnumsService,
     ) {
     }
@@ -88,6 +91,11 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
                 replyType: MessageType.UpdateSvtTestFinishReply,
                 handle: (data) => this.updateFinish(data),
             },
+            {
+                type: MessageType.GetSvtTestProcessingData,
+                replyType: MessageType.GetSvtTestProcessingDataReply,
+                handle: (data) => this.getProcessingData(data),
+            },
         ]
     }
 
@@ -102,6 +110,7 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
             dutEntityNames: optionalStringList(filter['dutEntityNames'], 'data.filter.dutEntityNames'),
             dutId: optionalInteger(filter['dutId'], 'data.filter.dutId'),
             testResultStatuses: optionalStringOrNullList(filter['testResultStatuses'], 'data.filter.testResultStatuses'),
+            testStates: testStatesFilter(filter['testStates']),
             testTypeConfigIds: optionalIntegerList(filter['testTypeConfigIds'], 'data.filter.testTypeConfigIds'),
             testSetupConfigIds: optionalIntegerList(filter['testSetupConfigIds'], 'data.filter.testSetupConfigIds'),
             createdAtFrom: optionalDateTime(filter['createdAtFrom'], 'data.filter.createdAtFrom'),
@@ -155,7 +164,10 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
         return { entity: toWire(updated) }
     }
 
-    /** `data.id` + `data.update.{ finishedAt, pathToResult, testResultStatus }`. */
+    /**
+     * `data.id` + `data.update.{ finishedAt, pathToResult, testResultStatus, resultMessage? }`. The finish writes its four
+     * columns: without `resultMessage` (or with `null`) the test has no result message after it.
+     */
     private async updateFinish(data: unknown): Promise<SvtDbAgentKafkaSvtTests.UpdateSvtTestFinishReplyMessageData> {
         const body = requireRecord(data, 'data')
         const id = requireInteger(body['id'], 'data.id')
@@ -177,8 +189,23 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
             finishedAt: new Date(update.finishedAt),
             pathToResult: update.pathToResult,
             testResultStatus: update.testResultStatus,
+            resultMessage: update.resultMessage ?? null,
         })
         return { entity: toWire(updated) }
+    }
+
+    /**
+     * `data.id`: the test, its two configurations with their bodies, its test type, its test setup and its device, in
+     * one snapshot. Needs no user and records nothing.
+     */
+    private async getProcessingData(data: unknown): Promise<SvtDbAgentKafkaSvtTests.GetSvtTestProcessingDataReplyMessageData> {
+        const id = requireInteger(requireRecord(data, 'data')['id'], 'data.id')
+
+        const found = await this.tests.findProcessingData(id)
+        if (!found) {
+            throw SvtDbAgentNextRequestError.notFound(`Test ${id} not found`)
+        }
+        return { entity: toProcessingDataWire(found) }
     }
 
     private async requireTest(id: number): Promise<SvtDbSvtTestWithDut> {
@@ -195,12 +222,7 @@ export class SvtDbAgentNextSvtTestsHandlers implements SvtDbAgentNextMessageHand
         if (!names.includes(dutEntityName)) {
             throw SvtDbAgentNextRequestError.badRequest(`${dutEntityName} is not a value of the dutEntityName enum`)
         }
-        const exists = dutEntityName === 'Asic'
-            ? (await this.asics.findByIds([dutId])).length > 0
-            : dutEntityName === 'Chip'
-                ? (await this.chips.findById(dutId)) !== null
-                : (await this.chipBlocks.findById(dutId)) !== null
-        if (!exists) {
+        if (!(await this.tests.findDevice(dutEntityName, dutId))) {
             throw SvtDbAgentNextRequestError.badRequest(`${dutEntityName} ${dutId} does not exist`)
         }
     }
@@ -219,9 +241,39 @@ function toWire({ test, dutEntityName, dutId }: SvtDbSvtTestWithDut): EpicSvtTes
         finishedAt: toIso(test.finishedAt),
         pathToResult: test.pathToResult,
         testResultStatus: test.testResultStatus as EpicSvtTestResultStatus | null,
+        resultMessage: test.resultMessage,
         createdByUserId: test.createdByUser?.id ?? null,
         createdByUserName: test.createdByUser?.getEntity().name ?? null,
     }
+}
+
+/** The reply of `GetSvtTestProcessingData`: each part as the list message of its entity gives it. */
+function toProcessingDataWire(data: SvtDbSvtTestProcessingData): EpicSvtTestProcessingData {
+    return {
+        test: toWire(data.test),
+        testTypeConfig: { ...toSvtTestTypeConfigWire(data.testTypeConfig), configBody: data.testTypeConfig.configBody },
+        testType: toSvtTestTypeWire(data.testType),
+        testSetupConfig: { ...toSvtTestSetupConfigWire(data.testSetupConfig), configBody: data.testSetupConfig.configBody },
+        testSetup: toSvtTestSetupWire(data.testSetup),
+        dut: {
+            entityName: data.test.dutEntityName as EpicSvtDutEntityName | null,
+            id: data.test.dutId,
+            serialNumber: data.dut?.serialNumber ?? null,
+            type: data.dut?.type ?? null,
+        },
+    }
+}
+
+/** The filter `testStates`: a list of values of `EpicSvtTestState`. */
+function testStatesFilter(value: unknown): string[] | undefined {
+    const states = optionalStringList(value, 'data.filter.testStates')
+    const unknown = states?.find((state) => !TEST_STATES.includes(state))
+    if (unknown !== undefined) {
+        throw SvtDbAgentNextRequestError.badRequest(
+            `Error: "${unknown}" is not a test state: ${TEST_STATES.join(', ')}`,
+        )
+    }
+    return states
 }
 
 function toIso(date: Date | null): string | null {
