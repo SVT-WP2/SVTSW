@@ -73,6 +73,23 @@ http {
             proxy_pass http://127.0.0.1:${SVT_UI_API_PORT};
         }
 
+        # The one stream of the agents of the test setups (Server-Sent Events: GET /api/test-processing/events). An exact
+        # match, so it wins over the prefix /api/ below; the other routes of /api/test-processing stay under /api/. The
+        # same settings as the stream of a WP agent above: no buffering, HTTP/1.1 to the BFF, no "Connection: upgrade",
+        # a read timeout longer than its silence (a ping every 15 s), and proxy_pass without a URI.
+        location = /api/test-processing/events {
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-NginX-Proxy true;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_buffering off;
+            proxy_cache off;
+            proxy_read_timeout 1h;
+            proxy_pass http://127.0.0.1:${SVT_UI_API_PORT};
+        }
+
         # Proxy /api to the NestJS backend
         location /api/ {
             proxy_set_header X-Real-IP $remote_addr;

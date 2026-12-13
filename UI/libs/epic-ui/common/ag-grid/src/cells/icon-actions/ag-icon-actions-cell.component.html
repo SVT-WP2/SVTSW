@@ -16,6 +16,7 @@
             <button
                 class="ag-icon-actions-cell__item"
                 [matMenuTriggerFor]="iconAction.menuActions?.length ? actionsMenu.matMenuRef : null"
+                [matTooltip]="iconAction.tooltip || '' | translate: iconAction.tooltipI18nParams"
                 [disabled]="iconAction.disabled"
                 epicButtonSize="small"
                 epicStrokedButton

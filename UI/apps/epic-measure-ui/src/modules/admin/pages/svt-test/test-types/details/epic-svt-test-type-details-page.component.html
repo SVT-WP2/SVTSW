@@ -21,7 +21,31 @@
             <epic-breadcrumbs [breadcrumbs]="breadcrumbs()" [size]="'large'"/>
             <!-- ./BREADCRUMBS -->
 
-            <div class="flex-1 d-flex justify-content-end gap-2">
+            <div class="flex-1 d-flex justify-content-end align-items-center gap-2">
+                <!-- FAMILY -->
+                @if (hasFamily()) {
+                    <epic-label [iconName]="'build' | epicIconMatOutlined"
+                               [matTooltip]="FamilyTexts.familyLabel"
+                               size="lg">
+                        {{ testType()?.family }}
+                    </epic-label>
+                    <epic-label [iconName]="'science' | epicIconMatOutlined"
+                               [matTooltip]="FamilyTexts.familyTestTypeLabel"
+                               size="lg">
+                        {{ testType()?.familyTestType }}
+                    </epic-label>
+                } @else {
+                    <epic-label [iconName]="'build' | epicIconMatOutlined"
+                               [matTooltip]="'No tool can run a test of this type until it has a family'"
+                               size="lg">
+                        No family
+                    </epic-label>
+                }
+                <button [disabled]="!testType()" mat-stroked-button (click)="onEditFamily()">
+                    <epic-icon [name]="'edit'" matButtonIcon/>
+                    Edit family
+                </button>
+                <!-- ./FAMILY -->
                 <!-- ID -->
                 <epic-label [iconName]="'tag' | epicIconMatOutlined"
                            [matTooltip]="'ID' | translate"

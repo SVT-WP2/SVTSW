@@ -243,8 +243,9 @@ stateDiagram-v2
   runs only a test that was never started, records the start before it runs the test, and records the finish after
   it, also for a test that ended without a reply of its tool. **Open:** whether the DB agent should enforce the order
   for every client.
-- The UI shows a simpler status, which the BFF derives: `SUCCESS` and `PARTIAL_SUCCESS` are "Completed", `FAILURE`
-  and `ERROR` are "Failed", `CANCELLED` is "Cancelled", no result is "Pending".
+- The UI shows a simpler status, which the BFF derives from the state: `SUCCESS` and `PARTIAL_SUCCESS` are
+  "Completed", `FAILURE` and `ERROR` are "Failed", `CANCELLED` is "Cancelled", *running* is "Running", *pending* is
+  "Pending".
 - A test records the **user who created it** ([§5a](#5a-users)). The start and the finish record no user yet.
 
 ## 5a. Users

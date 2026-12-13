@@ -53,7 +53,10 @@ authority is `Documentation/Kafka/svt.wp-agent-next.kafka.yaml`; a route exists 
 and that Angular code may import, as for `wp-agent/`: the state document (`EpicTestProcessingState` and its parts:
 `EpicTestProcessingTool`, `EpicTestProcessingCurrentTest`, `EpicTestProcessingLastTest`, ...), the phase of a test
 (`EpicTestProcessingPhase`), and the nine reply statuses with their codes (`EpicTestProcessingReplyStatus`,
-`EPIC_TEST_PROCESSING_REPLY_CODE`). The authority is `Documentation/Kafka/svt.test-processing-agent.kafka.yaml`.
+`EPIC_TEST_PROCESSING_REPLY_CODE`); and the answers of the routes of the BFF (`/api/test-processing`, #477) in
+`responses/`: `EpicTestProcessingSetupState` (the data of the stream too, with `EPIC_TEST_PROCESSING_EVENTS_PING`),
+`EpicTestProcessingStartResult`, `EpicTestProcessingAbortResult`. The authority is
+`Documentation/Kafka/svt.test-processing-agent.kafka.yaml`.
 
 ## Adding a domain
 

@@ -80,6 +80,10 @@
                 </div>
             </div>
             <div class="e2e-container__body-with-scroll p-3">
+                <div class="d-flex align-items-start gap-2 mb-3">
+                    <epic-svt-test-setup-agent-panel class="flex-1" [setupState]="agentState()" [known]="facade.statesKnown()"/>
+                    <epic-test-processing-stream-mark [down]="facade.streamDown()"/>
+                </div>
                 <router-outlet/>
             </div>
         </div>

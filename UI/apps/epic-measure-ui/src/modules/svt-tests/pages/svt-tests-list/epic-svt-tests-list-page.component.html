@@ -16,8 +16,11 @@
 </epic-layout-light-header-actions>
 
 <div class="e2e-container">
-    <div class="epic-border-style-bottom--solid epic-bg-color-neutral-0 px-3 py-2 overflow-x-auto">
-        <epic-svt-tests-list-filter [(filterValue)]="headerFilterValue" [filterData]="filterData()"/>
+    <div class="epic-border-style-bottom--solid epic-bg-color-neutral-0 px-3 py-2 d-flex align-items-center gap-2">
+        <div class="flex-1 overflow-x-auto" style="min-width: 0">
+            <epic-svt-tests-list-filter [(filterValue)]="headerFilterValue" [filterData]="filterData()"/>
+        </div>
+        <epic-test-processing-stream-mark [down]="streamDown()"/>
     </div>
     <div class="e2e-container__body p-3">
         @if (dataFetchingProcessing()?.processingError) {
@@ -29,6 +32,10 @@
             <epic-svt-tests-list
                     class="d-flex h-100 w-100"
                     [datasource]="datasource()"
+                    [live]="live()"
+                    [canRun]="'User' | epicHasRole"
+                    (run$)="onRun($event)"
+                    (abort$)="onAbort($event)"
                     (rowClicked$)="onRowClicked($event)" />
         }
     </div>

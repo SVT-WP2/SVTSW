@@ -12,6 +12,7 @@ import { HealthModule } from '../modules/health'
 import { IvMntModule } from '../modules/iv-mnt'
 import { EpicSvtTestModule } from '../modules/svt-test'
 import { EpicTcpModule } from '../modules/tcp'
+import { EpicTestProcessingModule } from '../modules/test-processing'
 import { EpicUsersModule } from '../modules/users'
 import { EpicWafersModule } from '../modules/wafers'
 import { EpicWpModule } from '../modules/wp'
@@ -34,6 +35,7 @@ import { EpicWpAgentModule } from '../modules/wp-agent'
         EpicAsicsModule,
         EpicWpModule,
         EpicWpAgentModule,
+        EpicTestProcessingModule,
         EpicEnumsModule,
         EpicChipsModule,
         EpicChipBlocksModule,

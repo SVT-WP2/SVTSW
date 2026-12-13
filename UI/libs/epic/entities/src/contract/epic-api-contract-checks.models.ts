@@ -10,7 +10,9 @@ import type {
     EpicSvtTestsListQuery,
     EpicSvtTestTemplatesListQuery,
     EpicSvtTestTypeConfigsListQuery,
+    EpicSvtTestTypeCreateRequest,
     EpicSvtTestTypesListQuery,
+    EpicSvtTestTypeUpdateRequest,
     SvtUserUpdateRequest,
     EpicWaferUpdateRequest,
     EpicWpAgentAlignLoadedWaferRequest,
@@ -33,7 +35,9 @@ import type {
     EpicSvtTestsGetAllParamsDto,
     EpicSvtTestTemplatesGetAllParamsDto,
     EpicSvtTestTypeConfigsGetAllParamsDto,
+    EpicSvtTestTypeCreateDto,
     EpicSvtTestTypesGetAllParamsDto,
+    EpicSvtTestTypeUpdateDto,
 } from '../svt-tests'
 import type { EpicUserUpdateRequestDto } from '../users'
 import type { EpicWaferUpdateRequestDto } from '../wafers'
@@ -84,6 +88,8 @@ export type EpicApiContractChecks = EpicAllTrue<[
     EpicSameKeys<EpicSvtTestTemplatesGetAllParamsDto, EpicSvtTestTemplatesListQuery>,
     EpicSameKeys<EpicSvtTestTypeConfigsGetAllParamsDto, EpicSvtTestTypeConfigsListQuery>,
     EpicSameKeys<EpicSvtTestTypesGetAllParamsDto, EpicSvtTestTypesListQuery>,
+    EpicSameKeys<EpicSvtTestTypeCreateDto, EpicSvtTestTypeCreateRequest>,
+    EpicSameKeys<EpicSvtTestTypeUpdateDto, EpicSvtTestTypeUpdateRequest>,
     EpicSameKeys<EpicUserUpdateRequestDto, SvtUserUpdateRequest>,
     EpicSameKeys<EpicWaferUpdateRequestDto, EpicWaferUpdateRequest>,
     EpicSameKeys<EpicWpMachineUpdateInstalledProbeCardDto, EpicWpMachineUpdateInstalledProbeCardRequest>,

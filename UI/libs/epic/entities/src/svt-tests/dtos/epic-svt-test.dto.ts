@@ -69,7 +69,10 @@ export class EpicSvtTestDto implements EpicSvtTest {
     resultMessage: string | null
 
     @IsEnum(EpicSvtTestStatus)
-    @ApiProperty({ enum: EpicSvtTestStatus, description: 'Synthetic status, derived on the BE from testResultStatus' })
+    @ApiProperty({
+        enum: EpicSvtTestStatus,
+        description: 'Synthetic status, derived on the BE from testResultStatus and startedAt: no result and a start is Running',
+    })
     status: EpicSvtTestStatus
 
     @IsOptional()

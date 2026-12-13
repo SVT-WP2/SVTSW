@@ -14,6 +14,8 @@ import {
     EpicSvtTestTemplatesApiClient,
     EpicSvtTestTypeConfigsApiClient,
     EpicSvtTestTypesApiClient,
+    EpicTestProcessingApiClient,
+    EpicTestProcessingEventsClient,
     EpicUsersApiClient,
     EpicWafersApiClient,
     EpicWaferTestsApiClient,
@@ -38,6 +40,8 @@ import {
     EpicSvtTestTemplatesApiClientMock,
     EpicSvtTestTypeConfigsApiClientMock,
     EpicSvtTestTypesApiClientMock,
+    EpicTestProcessingApiClientMock,
+    EpicTestProcessingEventsClientMock,
     EpicUsersApiClientMock,
     EpicWafersApiClientMock,
     EpicWaferTypesApiClientMock,
@@ -140,6 +144,14 @@ export function provideMockData(): Provider[] {
         {
             provide: EpicSvtTestsApiClient,
             useClass: EpicSvtTestsApiClientMock,
+        },
+        {
+            provide: EpicTestProcessingApiClient,
+            useClass: EpicTestProcessingApiClientMock,
+        },
+        {
+            provide: EpicTestProcessingEventsClient,
+            useClass: EpicTestProcessingEventsClientMock,
         },
         {
             provide: EpicUsersApiClient,

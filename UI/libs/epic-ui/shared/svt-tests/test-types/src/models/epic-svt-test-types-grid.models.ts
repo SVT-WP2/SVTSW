@@ -2,6 +2,8 @@ import { ColDef, GridOptions } from 'ag-grid-community'
 import { AgIconActionsCell, AgIconActionsCellComponent, AgLinkCellFactory, EpicAgGrid } from 'epic-ui/common/ag-grid'
 import { EpicSvtTestType, EpicSvtTestTypeConfig } from 'svt-ts-types'
 
+import { EpicSvtTestTypeFamily } from './epic-svt-test-type-family.models'
+
 
 export namespace EpicSvtTestTypesGrid {
 
@@ -9,6 +11,7 @@ export namespace EpicSvtTestTypesGrid {
         id = 'id',
         name = 'name',
         dutTypes = 'dutTypes',
+        family = 'family',
         actions = 'actions',
     }
 
@@ -48,6 +51,14 @@ export namespace EpicSvtTestTypesGrid {
                 headerName: 'DUT Types',
                 flex: 1,
                 minWidth: 200,
+            },
+            {
+                // the tool that runs the test type: `<family> / <familyTestType>`, empty when it names none
+                colId: ColId.family,
+                headerName: 'Family',
+                flex: 1,
+                minWidth: 200,
+                valueGetter: ({ data }) => EpicSvtTestTypeFamily.format(data as RowEntity | undefined),
             },
             {
                 colId: ColId.actions,

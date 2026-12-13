@@ -6,7 +6,7 @@ import { EpicDateTimeString } from '../../common'
  * optional — an omitted / `null` / empty one means "do not narrow the list down by it".
  *
  * It is deliberately *not* the Kafka filter: the API speaks in the synthetic `status` the UI shows, and
- * translates it into the physical `testResultStatus` values the DB agent stores.
+ * translates it into the states of the filter `testStates` of the DB agent (`EpicSvtTestState`).
  */
 export type EpicSvtTestsListQuery = {
     /** Test ids. The UI's search box feeds this one — a token that is no integer never leaves the UI. */

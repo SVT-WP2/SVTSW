@@ -1,0 +1,36 @@
+<div class="d-flex flex-column gap-3" [formGroup]="group()">
+
+    <mat-form-field class="w-100">
+        <mat-label>{{ Texts.familyLabel }}</mat-label>
+        <input [attr.list]="listIds.families" [errorStateMatcher]="errorStateMatcher" formControlName="family" matInput>
+        <mat-error>
+            {{ group().controls.family.hasError('maxlength') ? Texts.maxLengthError : Texts.pairError }}
+        </mat-error>
+    </mat-form-field>
+    <datalist data-test="family-offer" [id]="listIds.families">
+        @for (family of families(); track family) {
+            <option [value]="family"></option>
+        }
+    </datalist>
+
+    <mat-form-field class="w-100">
+        <mat-label>{{ Texts.familyTestTypeLabel }}</mat-label>
+        <input [attr.list]="listIds.testTypes" [errorStateMatcher]="errorStateMatcher" formControlName="familyTestType" matInput>
+        <mat-error>
+            {{ group().controls.familyTestType.hasError('maxlength') ? Texts.maxLengthError : Texts.pairError }}
+        </mat-error>
+    </mat-form-field>
+    <datalist data-test="family-test-type-offer" [id]="listIds.testTypes">
+        @for (testType of testTypes(); track testType) {
+            <option [value]="testType"></option>
+        }
+    </datalist>
+
+    <div class="epic-font-body-sm epic-color-neutral-300">
+        {{ Texts.hint }}
+        @if (families().length) {
+            {{ Texts.offerHint }}
+        }
+    </div>
+
+</div>

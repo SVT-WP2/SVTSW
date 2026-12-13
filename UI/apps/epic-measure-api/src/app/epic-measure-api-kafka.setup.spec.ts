@@ -36,9 +36,14 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
     })
 
     const WP_AGENT_TOPICS = ['svt.wp-agent-next.request', 'svt.wp-agent-next.request.reply', 'svt.wp-agent-next.state']
+    const TEST_PROCESSING_TOPICS = [
+        'svt.test-processing-agent.request',
+        'svt.test-processing-agent.request.reply',
+        'svt.test-processing-agent.state',
+    ]
 
     it('creates the consumed topics that the broker has not got', async () => {
-        admin.listTopics.mockResolvedValue(['svt.db-agent.request', ...WP_AGENT_TOPICS])
+        admin.listTopics.mockResolvedValue(['svt.db-agent.request', ...WP_AGENT_TOPICS, ...TEST_PROCESSING_TOPICS])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
 
@@ -49,33 +54,39 @@ describe('ensureEpicMeasureApiKafkaTopics', () => {
         expect(admin.disconnect).toHaveBeenCalled()
     })
 
-    it('creates the topics of the WP agent with the settings that the agent gives them', async () => {
+    it('creates the topics of the WP agent and of the agents of the test setups with the settings that the agents give them', async () => {
         admin.listTopics.mockResolvedValue(['svt.db-agent.request', 'svt.db-agent.request.reply'])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
 
+        const agentTopics = (prefix: string) => [
+            {
+                topic: `${prefix}.request`,
+                numPartitions: 1,
+                replicationFactor: 1,
+                configEntries: [{ name: 'message.timestamp.type', value: 'LogAppendTime' }],
+            },
+            { topic: `${prefix}.request.reply`, numPartitions: 1, replicationFactor: 1 },
+            {
+                topic: `${prefix}.state`,
+                numPartitions: 1,
+                replicationFactor: 1,
+                configEntries: [{ name: 'retention.ms', value: '3600000' }, { name: 'segment.ms', value: '600000' }],
+            },
+        ]
         expect(admin.createTopics).toHaveBeenCalledWith({
             waitForLeaders: true,
-            topics: [
-                {
-                    topic: 'svt.wp-agent-next.request',
-                    numPartitions: 1,
-                    replicationFactor: 1,
-                    configEntries: [{ name: 'message.timestamp.type', value: 'LogAppendTime' }],
-                },
-                { topic: 'svt.wp-agent-next.request.reply', numPartitions: 1, replicationFactor: 1 },
-                {
-                    topic: 'svt.wp-agent-next.state',
-                    numPartitions: 1,
-                    replicationFactor: 1,
-                    configEntries: [{ name: 'retention.ms', value: '3600000' }, { name: 'segment.ms', value: '600000' }],
-                },
-            ],
+            topics: [...agentTopics('svt.wp-agent-next'), ...agentTopics('svt.test-processing-agent')],
         })
     })
 
     it('creates nothing when the broker has every consumed topic', async () => {
-        admin.listTopics.mockResolvedValue(['svt.db-agent.request', 'svt.db-agent.request.reply', ...WP_AGENT_TOPICS])
+        admin.listTopics.mockResolvedValue([
+            'svt.db-agent.request',
+            'svt.db-agent.request.reply',
+            ...WP_AGENT_TOPICS,
+            ...TEST_PROCESSING_TOPICS,
+        ])
 
         await ensureEpicMeasureApiKafkaTopics(['kafka:9094'])
 
@@ -155,6 +166,23 @@ describe('connectEpicMeasureApiKafkaClients', () => {
 
         expect(ready.unassigned).toBe(0)
         expect(waiting.unassigned).toBe(1)
+    })
+
+    it('waits for every reply topic of a client: the test processing client reads those of its agents and of the DB agent', async () => {
+        const client = (assignments: Record<string, number>) => Object.assign(Object.create(ClientKafka.prototype) as ClientKafka, {
+            responsePatterns: ['svt.test-processing-agent.request.reply', 'svt.db-agent.request.reply'],
+            connect: () => Promise.resolve(),
+            getConsumerAssignments: () => assignments,
+        })
+
+        const half = await connectEpicMeasureApiKafkaClients(fakeApp(client({ 'svt.test-processing-agent.request.reply': 0 })), 100)
+        const both = await connectEpicMeasureApiKafkaClients(
+            fakeApp(client({ 'svt.test-processing-agent.request.reply': 0, 'svt.db-agent.request.reply': 0 })),
+            100,
+        )
+
+        expect(half.unassigned).toBe(1)
+        expect(both.unassigned).toBe(0)
     })
 
     it('counts a client that holds a partition of another topic, not of its reply topic, as waiting', async () => {

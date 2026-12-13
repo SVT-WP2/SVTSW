@@ -2,34 +2,40 @@ import { INestApplication, Logger } from '@nestjs/common'
 import { DiscoveryService } from '@nestjs/core'
 import { ClientKafka } from '@nestjs/microservices'
 import { ITopicConfig, Kafka, logLevel } from 'kafkajs'
-import { SvtDbAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
+import { SvtDbAgentKafka, SvtTestProcessingAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 import { EpicRequestContext } from '../common'
 
 
+/** A topic of an agent as the BFF creates it: with the settings that the agent gives it. */
+function agentTopic(topic: string, settings: { numPartitions: number; configEntries: { name: string; value: string }[] }): ITopicConfig {
+    return {
+        topic,
+        numPartitions: settings.numPartitions,
+        replicationFactor: 1,
+        ...(settings.configEntries.length ? { configEntries: settings.configEntries } : {}),
+    }
+}
+
 /**
  * The topics that the BFF consumes or sends to, as `ensureEpicMeasureApiKafkaTopics` creates them when the broker has
- * not got them: those of the DB agent (one partition each), and the three of the WP agent with the settings that the
- * agent gives them (`SvtWpAgentNextKafka.TOPIC_SETTINGS`: one partition each, `LogAppendTime` on the request topic,
- * one hour of state events). The e2e harness creates the same (`test-e2e/utils/e2e-kafka.ts`).
+ * not got them: those of the DB agent (one partition each), the three of the WP agent and the three of the agents of the
+ * test setups, each with the settings that its agent gives them (`SvtWpAgentNextKafka.TOPIC_SETTINGS`,
+ * `SvtTestProcessingAgentKafka.TOPIC_SETTINGS`: one partition each, `LogAppendTime` on the request topic, one hour of
+ * state events). The e2e harness creates the same (`test-e2e/utils/e2e-kafka.ts`).
  */
 export const EPIC_MEASURE_API_KAFKA_TOPICS: readonly ITopicConfig[] = [
     { topic: SvtDbAgentKafka.TopicName.Request, numPartitions: 1, replicationFactor: 1 },
     { topic: SvtDbAgentKafka.TopicName.RequestReply, numPartitions: 1, replicationFactor: 1 },
-    ...Object.values(SvtWpAgentNextKafka.TopicName).map((topic) => ({
-        topic,
-        numPartitions: SvtWpAgentNextKafka.TOPIC_SETTINGS[topic].numPartitions,
-        replicationFactor: 1,
-        ...(SvtWpAgentNextKafka.TOPIC_SETTINGS[topic].configEntries.length
-            ? { configEntries: SvtWpAgentNextKafka.TOPIC_SETTINGS[topic].configEntries }
-            : {}),
-    })),
+    ...Object.values(SvtWpAgentNextKafka.TopicName).map((topic) => agentTopic(topic, SvtWpAgentNextKafka.TOPIC_SETTINGS[topic])),
+    ...Object.values(SvtTestProcessingAgentKafka.TopicName)
+        .map((topic) => agentTopic(topic, SvtTestProcessingAgentKafka.TOPIC_SETTINGS[topic])),
 ]
 
 /**
  * Creates the topics of `EPIC_MEASURE_API_KAFKA_TOPICS` that the broker has not got: the reply topic of every
- * `ClientKafka`, the state topic of the WP agent, both topics of the logging `@EventPattern`s in
- * `EpicWafersController`, and the request topic of the WP agent. Without this step, a brand-new KRaft broker answers
+ * `ClientKafka`, the state topics of the WP agent and of the agents of the test setups, both topics of the logging
+ * `@EventPattern`s in `EpicWafersController`, and the request topics of those agents. Without this step, a brand-new KRaft broker answers
  * the consumer's first metadata request "This server does not host this topic-partition" while it auto-creates the
  * topic; kafkajs does not retry that, and the boot ends. The BFF so starts on a fresh broker with no agent running.
  * Call it before `app.startAllMicroservices()`.
@@ -66,7 +72,8 @@ export type EpicMeasureApiKafkaClients = {
 /**
  * The reply topics that a `ClientKafka` reads: one `<topic>.reply` for every `subscribeToResponseOf(<topic>)` of the
  * services that share it (`svt.db-agent.request.reply` for a client of the DB agent, `svt.wp-agent-next.request.reply`
- * for the client of the WP agent). NestJS 11.0.12 keeps them in the protected `responsePatterns`.
+ * for the client of the WP agent, both `svt.test-processing-agent.request.reply` and `svt.db-agent.request.reply` for
+ * the client of the test processing module). NestJS 11.0.12 keeps them in the protected `responsePatterns`.
  */
 export function epicKafkaClientReplyTopics(client: ClientKafka): string[] {
     const patterns = (client as unknown as { responsePatterns?: string[] }).responsePatterns ?? []

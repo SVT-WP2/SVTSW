@@ -31,6 +31,36 @@ export class EpicSvtDutTestsDataSource extends SimpleDataSource<EpicSvtTestsGrid
     protected readonly epicSvtTestTypeConfigsDataFacade = inject(EpicSvtTestTypeConfigsDataFacade)
     protected readonly epicSvtTestTypesDataFacade = inject(EpicSvtTestTypesDataFacade)
 
+    /** One test read again (`GET /api/svt-tests/:id`), as a row of the list. */
+    fetchRow(testId: number): Observable<EpicSvtTestsGrid.RowEntity> {
+        return forkJoin({
+            test: this.epicSvtTestsApiClient.fetchOne(testId),
+            testSetupConfigs: this.epicSvtTestSetupConfigsDataFacade.fetchData(),
+            testSetups: this.epicSvtTestSetupsDataFacade.fetchData(),
+            testTypeConfigs: this.epicSvtTestTypeConfigsDataFacade.fetchData(),
+            testTypes: this.epicSvtTestTypesDataFacade.fetchData(),
+        })
+            .pipe(
+                map(({ test, ...relations }) => EpicSvtTestsGrid.toRowEntities([test], relations)[0]),
+            )
+    }
+
+    /** The list has the test. */
+    hasRow(testId: number): boolean {
+        return !!this.data?.some((row) => row.id === testId)
+    }
+
+    /**
+     * Shows a test that was read again in its row, without a reload: the list keeps its place, and no loader covers it.
+     * A test that is not in the list is left alone.
+     */
+    replaceRow(row: EpicSvtTestsGrid.RowEntity): void {
+        const data = this.data
+        if (data?.some((item) => item.id === row.id)) {
+            this.updateDataState({ data: data.map((item) => item.id === row.id ? row : item) })
+        }
+    }
+
     protected override getDataObserver(
         filterValue: EpicSvtDutTestsDsFilter, force: boolean): Observable<EpicSvtTestsGrid.RowEntity[]> {
 

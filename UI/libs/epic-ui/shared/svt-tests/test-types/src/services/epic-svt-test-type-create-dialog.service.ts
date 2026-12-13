@@ -10,6 +10,8 @@ import { EpicSvtTestTypeCreateDialog, EpicSvtTestTypeCreateDialogComponent } fro
 import { EpicSvtTestTypeCreateForm } from '../forms'
 import { EpicSvtTestTypesStoreFacade } from '../store'
 
+import { EpicSvtTestTypeFamilyOfferService } from './epic-svt-test-type-family-offer.service'
+
 import Dialog = EpicSvtTestTypeCreateDialog
 import Form = EpicSvtTestTypeCreateForm
 import DialogSize = MatDialogHelpers.DialogSize
@@ -22,13 +24,14 @@ export class EpicSvtTestTypeCreateDialogService {
     protected readonly dialog = inject(MatDialog)
     protected readonly epicNotificationService = inject(EpicNotificationService)
     protected readonly epicSvtTestTypesStoreFacade = inject(EpicSvtTestTypesStoreFacade)
+    protected readonly familyOfferService = inject(EpicSvtTestTypeFamilyOfferService)
 
     openDialog(options?: { onSuccess?: ((result: EpicSvtTestType) => void) }): void {
         const { onSuccess } = options ?? {}
         const dialogRef = MatDialogHelpers.openDialog<EpicSvtTestTypeCreateDialogComponent, Dialog.Data>(
             this.dialog,
             EpicSvtTestTypeCreateDialogComponent,
-            {},
+            { familyOffer: this.familyOfferService.read() },
             {
                 ...MatDialogHelpers.getDefaultConfig(DialogSize.Small),
             },

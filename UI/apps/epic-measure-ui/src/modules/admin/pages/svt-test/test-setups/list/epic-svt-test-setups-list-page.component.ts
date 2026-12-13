@@ -1,4 +1,4 @@
-﻿import { Component, inject, OnDestroy, Signal } from '@angular/core'
+﻿import { Component, inject, OnDestroy, OnInit, Signal } from '@angular/core'
 import { MatTooltip } from '@angular/material/tooltip'
 import { ActivatedRoute, Router } from '@angular/router'
 import { Store } from '@ngrx/store'
@@ -16,6 +16,8 @@ import {
     EpicSvtTestSetupsGrid,
     EpicSvtTestSetupsListComponent,
     EpicSvtTestSetupsSelectors,
+    EpicTestProcessingFacade,
+    EpicTestProcessingStreamMarkComponent,
 } from 'epic-ui/shared/svt-tests'
 import { BaseComponent, ProcessingStore } from 'epic-ui/utils'
 import { EpicSvtTestSetup } from 'svt-ts-types'
@@ -24,10 +26,15 @@ import StoreSelectors = EpicSvtTestSetupsSelectors
 import StoreActions = EpicSvtTestSetupsActions
 
 
+/** The test setups, each with what its agent says (the column "Agent", #479: its own `EpicTestProcessingFacade`). */
 @Component({
     selector: 'epic-svt-test-setups-list-page',
     templateUrl: 'epic-svt-test-setups-list-page.component.html',
+    providers: [
+        EpicTestProcessingFacade,
+    ],
     imports: [
+        EpicTestProcessingStreamMarkComponent,
         EpicLayoutLightModule,
         MatTooltip,
         EpicIconComponent,
@@ -38,12 +45,13 @@ import StoreActions = EpicSvtTestSetupsActions
         EpicSvtTestSetupsListComponent,
     ],
 })
-export class EpicSvtTestSetupsListPageComponent extends BaseComponent implements OnDestroy {
+export class EpicSvtTestSetupsListPageComponent extends BaseComponent implements OnInit, OnDestroy {
 
     readonly entitiesList: Signal<EpicSvtTestSetupsGrid.RowEntity[]>
     readonly dataFetchingProcessing: Signal<ProcessingStore.EventProcessingState>
 
     // DI
+    protected readonly facade = inject(EpicTestProcessingFacade)
     protected readonly router = inject(Router)
     protected readonly store = inject(Store)
     protected readonly activatedRoute = inject(ActivatedRoute)
@@ -60,6 +68,10 @@ export class EpicSvtTestSetupsListPageComponent extends BaseComponent implements
                 StoreActions.fetchAllRequestAction({}),
             )
         }
+    }
+
+    ngOnInit(): void {
+        this.facade.connect()
     }
 
     ngOnDestroy(): void {

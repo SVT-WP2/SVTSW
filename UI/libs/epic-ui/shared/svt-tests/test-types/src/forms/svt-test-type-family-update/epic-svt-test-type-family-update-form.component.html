@@ -1,0 +1,9 @@
+@if (initProcessing().processing) {
+    <epic-loader/>
+} @else if (initProcessing().processingError) {
+    <epic-content-error [floating]="false">
+        {{ initProcessing().processingError }}
+    </epic-content-error>
+} @else {
+    <epic-svt-test-type-family-fields [group]="formGroup" [offer]="familyOffer()"/>
+}

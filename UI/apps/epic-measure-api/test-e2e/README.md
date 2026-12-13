@@ -22,8 +22,9 @@ One spec file: `npx vitest run --config apps/epic-measure-api/vitest.e2e.config.
 | **BFF** (`epic-measure-api`) | In-process, per spec file: `TestSetup.init()` boots the real `AppModule` with `configureEpicMeasureApiApp()` (the bootstrap `main.ts` uses), connects its Kafka clients as `main.ts` does (`connectEpicMeasureApiKafkaClients`) and listens on a free port. Requests are plain `fetch` calls. |
 | **The user** | The suite runs as a logged-in Admin, through the real `EpicAuthGuard`: `init()` empties the database, enters `E2E_ADMIN` (user 1, a random password per run) and logs it in with `POST /api/auth/login`; `get` / `post` / `patch` / `request` send its session cookie. `clearDatabase()` puts the user back as user 1 with the same login, so the session stays valid. `setup.as(null)` sends no cookie, `setup.loginAs(role)` logs in as a new user of that role, `setup.createUser()` enters a user, `setup.fetch()` returns the raw response (cookies). |
 | **DB agent** (`DbAgentNext`) | A child process, once per run (`utils/global-setup.ts`): built with `npm run build` when `dist/main.js` is older than its sources, migrated with its own CLI when a migration is missing, started as `node dist/main.js` (NODE_ENV=test) and stopped gracefully over IPC (`agent/run-agent.cjs`). Its log: `UI/tmp/epic-measure-api-e2e/svt-db-agent-next.log`. |
-| **Kafka** | The dedicated broker of `../Dev/docker-compose.e2e.yml` on **9185**, never the dev broker (9085): see below. The global setup creates the topics of the BFF (`E2E_KAFKA_TOPICS`: the DB agent's two and the WP agent's three, with the agent's settings), as `main.ts` does with `ensureEpicMeasureApiKafkaTopics`. |
+| **Kafka** | The dedicated broker of `../Dev/docker-compose.e2e.yml` on **9185**, never the dev broker (9085): see below. The global setup creates the topics of the BFF (`E2E_KAFKA_TOPICS`: the DB agent's two, the WP agent's three and the three of the agents of the test setups, with the agents' settings), as `main.ts` does with `ensureEpicMeasureApiKafkaTopics`. |
 | **WP agent** (WPAgentNext) | None runs. The spec `wp-agent` plays one for the machine `E2E WP` (`E2eFakeWpAgent` in the spec: a kafkajs consumer and producer that answer the requests of its machine with the reply envelope and the two reply headers of the contract, and send state events). For the routes of the functions (#463) it answers `AlignLoadedWafer` by the project id (`answeringByProjectId`: 1 a success, 3 a refusal with a text of the agent): the spec checks what the BFF sends and that it passes the answer on, not the agent's rule of a project that fits. `setup.init(customize)` gives the module shorter waits (`EpicWpAgentSvc.SETTINGS`), `setup.provider()` reaches its state service. The BFF's consumer of the state events joins a new group `epic-ui.wp-agent-state.<random>` at every boot; `close()` stops it together with the Kafka clients. |
+| **Agents of the test setups** (TestProcessingAgent) | None runs. The spec `test-processing` plays two (`E2eFakeTestProcessingAgent` in the spec, built like `E2eFakeWpAgent`: it answers only the requests whose `data.testSetupId` is its setup, with the reply envelope and the two reply headers, and sends state events with the setup id as the key). The agent of setup 1 answers what the spec sets (`success`, a refusal, nothing; `GetState` as the real agent: the state of its last event with its `seq` and `sentAt` now); that of setup 2 answers nothing and sends state events only in the spec of the stream. The setup of a test comes from the real DB agent: the spec seeds two setups and a test on each through the API. It runs no test: what the agent does with a test is checked in `../TestProcessingAgent` (its own e2e specs) and by hand. `setup.init(customize)` gives the module shorter waits (`EpicTestProcessingSvc.SETTINGS`); its consumer of the state events joins a new group `epic-ui.test-processing-state.<random>` at every boot, and `close()` stops it with the other consumers. |
 | **PostgreSQL** | The Postgres of `../Dev/docker-compose.postgres.yml` on 5500, database **`svt_sw_db_api_e2e_test`** (created on first run). Every table is truncated before each test, so ids are `1, 2, …`. |
 
 Not booted: Swagger and the `epic-ui` Kafka microservice of `main.ts` (it only logs the two topics). Out of scope: the
@@ -33,8 +34,16 @@ Not covered for the WP agent, and why: the real agent and its mock (an end-to-en
 part of the PoC, and the mock needs its own app; both were tried by hand, see the pull request of
 [#435](https://github.com/SVT-WP2/SVTSW/issues/435)); the real waits of 3, 10 and 20 s and the online time of 15 s
 (the spec shortens them, the unit specs check the real ones with fake timers); the nginx of the image and the dev proxy
-(tried by hand: `../docs/ARCHITECTURE.md` §11); the end of a stream when the session ends (it stays open, accepted for
+(tried by hand: [ARCHITECTURE.md §11](../../../docs/ARCHITECTURE.md#11-the-wp-agent)); the end of a stream when the session ends (it stays open, accepted for
 the PoC).
+
+Not covered for the agents of the test setups, and why: the real agent with the Dummy tool (tried by hand on the local
+stack of `../../../../TestProcessingAgent/docs/runtime-and-deployment.md`, see the pull request of
+[#470](https://github.com/SVT-WP2/SVTSW/issues/470)); the real waits of 3, 10 and 30 s and the online time of 15 s (the
+spec shortens them, the unit specs check the real ones with fake timers); the nginx of the image and the dev proxy for
+the stream `GET /api/test-processing/events` (tried by hand too, #477: [ARCHITECTURE.md §12](../../../docs/ARCHITECTURE.md#12-the-agents-of-the-test-setups)); the DB agent
+that does not answer the read of the setup of a test (a unit spec); the end of a stream when the session ends (as for
+the WP agent).
 
 ### Why a broker of its own
 
@@ -73,6 +82,7 @@ test-e2e/
 ├── auth/                      # log-in, log-out, me, the guard on every route, the header svt_userId, the user cache
 ├── users/                     # the user management of an Admin (403 for the other roles), the own password
 ├── wp-agent/                  # the routes of the WP agent with a fake agent in the spec: statuses, 202, the stream, the functions
+├── test-processing/           # the routes of the agents of the test setups with two fake agents: the setup of a test, statuses, the stream
 └── <domain>/<domain>.e2e-spec.ts
 ```
 
@@ -119,7 +129,7 @@ a test of today's behaviour) until someone decides.
 | Id | Finding | State |
 |---|---|---|
 | E2E-1 | A query array with more than 20 values (`ids=1&…&ids=21`, or `ids[]=`) reached the DTO as an object (qs `arrayLimit` 20) and became `[NaN]` (400) or `['[object Object]']` (a wrong filter). | **Fixed**: `toQueryStringArray` takes the object's values in index order (unit spec next to it). |
-| E2E-2 | The global `ValidationPipe`'s `enableImplicitConversion` converts JSON bodies too: `{ "name": 5 }` creates `"5"`, and any string is `true` for a boolean (`"false"` included). | Decision needed (`it.fails` in `equipment`, `svt-test-catalog`): convert only query strings, e.g. explicit `@Type()` on the query DTOs. Changes what bodies the API accepts. The bodies of the user management and of the own password (ticket 396) are not converted: their members take `TransformKeepPlainValue` (`users` spec: `"false"` is no boolean). |
+| E2E-2 | The global `ValidationPipe`'s `enableImplicitConversion` converts JSON bodies too: `{ "name": 5 }` creates `"5"`, and any string is `true` for a boolean (`"false"` included). | Decision needed (`it.fails` in `equipment`, `svt-test-catalog`): convert only query strings, e.g. explicit `@Type()` on the query DTOs. Changes what bodies the API accepts. The bodies of the user management and of the own password (ticket 396), and `family` and `familyTestType` of a test type (#478), are not converted: their members take `TransformKeepPlainValue` (`users` spec: `"false"` is no boolean; `svt-test-catalog` spec: a number is no family). |
 | E2E-3 | A path id that is no number answered 404 "does not exist: NaN" (asics, chips, chip blocks) or a 400 from the agent (others), after a Kafka round trip. | **Fixed**: `ParseIntPipe` on every numeric `@Param` (400 "numeric string is expected"). |
 | E2E-4 | `GET /api/svt-tests?statuses=Done` answered 200 with an empty page: the values were only checked to be strings. | **Fixed**: `@IsEnum(EpicSvtTestStatus, { each: true })`. |
 | E2E-5 | `POST /api/wp-machines/:id/loaded-wafer` could not load a wafer: the HTTP body had no orientation, and DbAgentNext requires `loadedWaferOrientation` (the C++ stored `null`; parity question 5). | **Fixed** 2026-11-16: the body takes `loadedWaferOrientation` (and the probe-card install an optional `installedProbeCardOrientation`); the agent keeps requiring it to load, decided in `../../../../DbAgentNext/docs/01-behaviour-decisions.md` §6.5. The UI's machine card has an orientation select. |

@@ -1,62 +1,69 @@
-import { EpicSvtTestResultStatus, EpicSvtTestStatus } from 'svt-ts-types'
+import { EpicSvtTestResultStatus, EpicSvtTestState, EpicSvtTestStatus } from 'svt-ts-types'
 
 
-/**
- * `status` is synthetic — it is not stored in the DB, it is derived on the BE from the physical
- * `testResultStatus` (and, in a later step, from the live processing state reported by other services).
- *
- * - testResultStatus === null  => the test has no result yet, so it is Pending. Later, once a processing
- *   service reports the test is being executed, this is where null turns into Running.
- * - SUCCESS and PARTIAL_SUCCESS => Completed; FAILURE and ERROR => Failed; CANCELLED => Cancelled.
- */
-export function resolveEpicSvtTestStatus(testResultStatus: EpicSvtTestResultStatus | null): EpicSvtTestStatus {
-    switch (testResultStatus) {
-        case EpicSvtTestResultStatus.Success:
-        case EpicSvtTestResultStatus.PartialSuccess:
-            return EpicSvtTestStatus.Completed
-        case EpicSvtTestResultStatus.Failure:
-        case EpicSvtTestResultStatus.Error:
-            return EpicSvtTestStatus.Failed
-        case EpicSvtTestResultStatus.Cancelled:
-            return EpicSvtTestStatus.Cancelled
-        default:
-            return EpicSvtTestStatus.Pending
-    }
+/** The state of a test with a result is that result (the values are the same words). */
+const EPIC_SVT_TEST_STATE_OF_RESULT_STATUS: Record<EpicSvtTestResultStatus, EpicSvtTestState> = {
+    [EpicSvtTestResultStatus.Success]: EpicSvtTestState.Success,
+    [EpicSvtTestResultStatus.PartialSuccess]: EpicSvtTestState.PartialSuccess,
+    [EpicSvtTestResultStatus.Failure]: EpicSvtTestState.Failure,
+    [EpicSvtTestResultStatus.Error]: EpicSvtTestState.Error,
+    [EpicSvtTestResultStatus.Cancelled]: EpicSvtTestState.Cancelled,
 }
 
 /**
- * The other direction of `resolveEpicSvtTestStatus`, used to turn a filter written in the synthetic vocabulary
- * into the physical one the DB agent stores: which `testResultStatus` values can currently resolve to any of
- * the requested statuses. `null` in the result selects the tests without a result yet (Pending).
- *
- * `Running` has no counterpart — no stored value resolves to it today, so asking only for Running matches
- * nothing. Once the live processing state of the other services is folded into `status`, this is the place
- * that has to learn about it, together with `resolveEpicSvtTestStatus`.
+ * The one table between the state of a test (`EpicSvtTestState`, what the DB agent filters by) and the status the UI
+ * shows (`EpicSvtTestStatus`). Both functions below read it, one in each direction.
  */
-export function resolveEpicSvtTestResultStatuses(statuses: EpicSvtTestStatus[]): (EpicSvtTestResultStatus | null)[] {
-    const testResultStatuses = new Set<EpicSvtTestResultStatus | null>()
+const EPIC_SVT_TEST_STATUS_OF_STATE: Record<EpicSvtTestState, EpicSvtTestStatus> = {
+    [EpicSvtTestState.Pending]: EpicSvtTestStatus.Pending,
+    [EpicSvtTestState.Running]: EpicSvtTestStatus.Running,
+    [EpicSvtTestState.Success]: EpicSvtTestStatus.Completed,
+    [EpicSvtTestState.PartialSuccess]: EpicSvtTestStatus.Completed,
+    [EpicSvtTestState.Failure]: EpicSvtTestStatus.Failed,
+    [EpicSvtTestState.Error]: EpicSvtTestStatus.Failed,
+    [EpicSvtTestState.Cancelled]: EpicSvtTestStatus.Cancelled,
+}
 
-    statuses.forEach((status) => {
-        switch (status) {
-            case EpicSvtTestStatus.Pending:
-                testResultStatuses.add(null)
-                break
-            case EpicSvtTestStatus.Completed:
-                testResultStatuses.add(EpicSvtTestResultStatus.Success)
-                testResultStatuses.add(EpicSvtTestResultStatus.PartialSuccess)
-                break
-            case EpicSvtTestStatus.Failed:
-                testResultStatuses.add(EpicSvtTestResultStatus.Failure)
-                testResultStatuses.add(EpicSvtTestResultStatus.Error)
-                break
-            case EpicSvtTestStatus.Cancelled:
-                testResultStatuses.add(EpicSvtTestResultStatus.Cancelled)
-                break
-            case EpicSvtTestStatus.Running:
-                // nothing stored resolves to Running yet — see the note above
-                break
-        }
-    })
+/**
+ * The state of a test, as the DB agent derives it for the filter `testStates` (`DbAgentNext/docs/messages.md`, §3.16):
+ * its result status when it has one; else `RUNNING` when it has a start; else `PENDING`. A finish time without a result
+ * status changes nothing.
+ */
+export function resolveEpicSvtTestState(
+    testResultStatus: EpicSvtTestResultStatus | null, startedAt: string | null): EpicSvtTestState {
 
-    return Array.from(testResultStatuses)
+    if (testResultStatus) {
+        return EPIC_SVT_TEST_STATE_OF_RESULT_STATUS[testResultStatus]
+    }
+
+    return startedAt ? EpicSvtTestState.Running : EpicSvtTestState.Pending
+}
+
+/**
+ * `status` is synthetic: it is not stored in the DB, the BFF derives it from the two columns the DB agent returns.
+ *
+ * | The test has | Status |
+ * | --- | --- |
+ * | a result `SUCCESS` or `PARTIAL_SUCCESS` | Completed |
+ * | a result `FAILURE` or `ERROR` | Failed |
+ * | a result `CANCELLED` | Cancelled |
+ * | no result, and a `startedAt` | Running |
+ * | no result, and no `startedAt` | Pending |
+ *
+ * The live progress of a running test is not here: the state events of the agents of the test setups carry it.
+ */
+export function resolveEpicSvtTestStatus(
+    testResultStatus: EpicSvtTestResultStatus | null, startedAt: string | null): EpicSvtTestStatus {
+
+    return EPIC_SVT_TEST_STATUS_OF_STATE[resolveEpicSvtTestState(testResultStatus, startedAt)]
+}
+
+/**
+ * The other direction of `resolveEpicSvtTestStatus`: a filter written in the statuses the UI shows, as the states of the
+ * filter `testStates` of the DB agent (a test matches when its state is in the list). Every status has at least one
+ * state, so a list with a status gives a list with a state. The states come in the order of `EpicSvtTestState`.
+ */
+export function resolveEpicSvtTestStates(statuses: EpicSvtTestStatus[]): EpicSvtTestState[] {
+    return Object.values(EpicSvtTestState)
+        .filter(state => statuses.includes(EPIC_SVT_TEST_STATUS_OF_STATE[state]))
 }

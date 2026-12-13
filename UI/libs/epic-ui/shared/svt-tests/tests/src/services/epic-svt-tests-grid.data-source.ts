@@ -25,6 +25,20 @@ export class EpicSvtTestsGridDataSource
         super()
     }
 
+    /** One test read again (`GET /api/svt-tests/:id`), as a row of the list: its row shows it without a reload. */
+    fetchRow(testId: number): Observable<EpicSvtTestsGrid.RowEntity> {
+        return forkJoin({
+            test: this.epicSvtTestsApiClient.fetchOne(testId),
+            testSetupConfigs: this.epicSvtTestSetupConfigsDataFacade.fetchData(),
+            testSetups: this.epicSvtTestSetupsDataFacade.fetchData(),
+            testTypeConfigs: this.epicSvtTestTypeConfigsDataFacade.fetchData(),
+            testTypes: this.epicSvtTestTypesDataFacade.fetchData(),
+        })
+            .pipe(
+                map(({ test, ...relations }) => EpicSvtTestsGrid.toRowEntities([test], relations)[0]),
+            )
+    }
+
     /**
      * Only the tests themselves are paginated — the config and test type lists are cached facades, so every
      * block after the first one is a single API call.

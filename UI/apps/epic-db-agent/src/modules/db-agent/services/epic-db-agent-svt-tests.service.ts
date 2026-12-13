@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { resolveEpicSvtTestState } from 'epic/entities'
 import { delay, map, Observable, of } from 'rxjs'
 import { EpicApiPager, EpicApiPageResponse, EpicSvtDutEntityName, EpicSvtTestCreateRequest, EpicSvtTestResultStatus } from 'svt-ts-types'
 import { EpicSvtTestEntity, SvtDbAgentKafkaSvtTests } from 'svt-ts-types/kafka'
@@ -8,6 +9,9 @@ import { EpicDbAgentUsersService, mockEpicDbAgentUserIdOf } from './epic-db-agen
 
 /** How many of the newest generated tests have not been run yet. */
 const PENDING_TESTS_COUNT = 3
+
+/** How many generated tests, just older than the pending ones, have a start and no result yet: they run. */
+const RUNNING_TESTS_COUNT = 2
 
 @Injectable()
 export class EpicDbAgentSvtTestsService {
@@ -109,6 +113,9 @@ function fulfilsFilter(item: EpicSvtTestEntity, queryFilter: SvtDbAgentKafkaSvtT
     // `null` in the list selects the tests without a result yet, as the real agent does
     const fulfilTestResultStatusesFilter = !queryFilter.testResultStatuses?.length
         || queryFilter.testResultStatuses.includes(item.testResultStatus)
+    // the state is not stored: it comes from the result and the start, as the real agent derives it
+    const fulfilTestStatesFilter = !queryFilter.testStates?.length
+        || queryFilter.testStates.includes(resolveEpicSvtTestState(item.testResultStatus, item.startedAt))
     const fulfilTestTypeConfigIdsFilter = !queryFilter.testTypeConfigIds?.length
         || queryFilter.testTypeConfigIds.includes(item.testTypeConfigId)
     const fulfilTestSetupConfigIdsFilter = !queryFilter.testSetupConfigIds?.length
@@ -118,6 +125,7 @@ function fulfilsFilter(item: EpicSvtTestEntity, queryFilter: SvtDbAgentKafkaSvtT
         && fulfilDutEntityNamesFilter
         && fulfilDutIdFilter
         && fulfilTestResultStatusesFilter
+        && fulfilTestStatesFilter
         && fulfilTestTypeConfigIdsFilter
         && fulfilTestSetupConfigIdsFilter
         && fulfilsDateRange(item.createdAt, queryFilter.createdAtFrom, queryFilter.createdAtTo)
@@ -138,18 +146,22 @@ export function generateSvtTests(totalCount: number, idStartsFrom = 1): EpicSvtT
     // fixed base timestamp — the generated list stays stable between restarts
     const baseTime = new Date('2026-01-01T00:00:00.000Z').getTime()
     const result: EpicSvtTestEntity[] = []
-    // the list is ordered newest first, so only the newest tests are still waiting to be run
+    // the list is ordered newest first, so only the newest tests are still waiting to be run, and the ones just before
+    // them still run
     const firstPendingId = idStartsFrom + totalCount - (PENDING_TESTS_COUNT - 1)
+    const firstRunningId = firstPendingId - RUNNING_TESTS_COUNT
 
     for (let i = idStartsFrom; i <= idStartsFrom + totalCount; i++) {
-        // a test with no result yet has not been started nor finished
+        // a test with no result yet has not been started nor finished; a running one has a start only
         const isPending = i >= firstPendingId
-        const testResultStatus = isPending
-            ? null
-            : finalResultStatuses[i % finalResultStatuses.length]
+        const isRunning = !isPending && i >= firstRunningId
+        const isFinished = !isPending && !isRunning
+        const testResultStatus = isFinished
+            ? finalResultStatuses[i % finalResultStatuses.length]
+            : null
         const createdAt = new Date(baseTime + i * 60 * 60 * 1000).toISOString()
         const startedAt = isPending ? null : new Date(baseTime + i * 60 * 60 * 1000 + 60 * 1000).toISOString()
-        const finishedAt = isPending ? null : new Date(baseTime + i * 60 * 60 * 1000 + 10 * 60 * 1000).toISOString()
+        const finishedAt = isFinished ? new Date(baseTime + i * 60 * 60 * 1000 + 10 * 60 * 1000).toISOString() : null
 
         result.push({
             id: i,
@@ -160,13 +172,42 @@ export function generateSvtTests(totalCount: number, idStartsFrom = 1): EpicSvtT
             createdAt,
             startedAt,
             finishedAt,
-            pathToResult: isPending ? null : `/results/test-${i}`,
+            pathToResult: isFinished ? `/results/test-${i}` : null,
             testResultStatus,
-            resultMessage: null,
+            resultMessage: mockEpicDbAgentResultMessageOf(i, testResultStatus),
             createdByUserId: mockEpicDbAgentUserIdOf(i),
             createdByUserName: null,
         })
     }
 
     return result
+}
+
+/**
+ * The one line of the outcome of a generated test, in the words of the Dummy tool and of the agent of a test setup: none
+ * while the test has no result, none for every fourth finished test (a finish without a message), and now and then a
+ * text that asks a person to look at the setup.
+ */
+export function mockEpicDbAgentResultMessageOf(id: number, testResultStatus: EpicSvtTestResultStatus | null): string | null {
+    if (!testResultStatus || id % 4 === 0) {
+        return null
+    }
+
+    switch (testResultStatus) {
+        case EpicSvtTestResultStatus.Success:
+            return 'VoltageSweep SUCCESS: 19 of 19 points'
+        case EpicSvtTestResultStatus.PartialSuccess:
+            return 'VoltageSweep PARTIAL_SUCCESS: 17 of 19 points'
+        case EpicSvtTestResultStatus.Failure:
+            return 'VoltageSweep FAILURE: Current 0.091200 A at 55 V is above the limit 0.06 A'
+        case EpicSvtTestResultStatus.Error:
+            return id % 3 === 0
+                ? `The tool of family Dummy ended during test ${id} without a reply (exit code 3). `
+                    + 'The state of the setup is unknown: a person must look at it'
+                : 'VoltageSweep ERROR: the voltmeter does not answer'
+        case EpicSvtTestResultStatus.Cancelled:
+            return 'VoltageSweep CANCELLED: 7 of 19 points'
+        default:
+            return null
+    }
 }

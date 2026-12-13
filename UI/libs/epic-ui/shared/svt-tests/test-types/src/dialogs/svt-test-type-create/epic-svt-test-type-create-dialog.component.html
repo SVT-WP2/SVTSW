@@ -13,6 +13,7 @@
 
     <epic-svt-test-type-create-form [formData]="dialogData.formData"
                                      [isEditMode]="!!dialogData.formData && !dialogData.isClone"
+                                     [familyOffer]="familyOffer()"
                                      (formGroupReady$)="onFormGroupReady($event)"/>
 
 </mat-dialog-content>

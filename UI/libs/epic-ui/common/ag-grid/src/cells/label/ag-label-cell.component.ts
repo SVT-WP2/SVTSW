@@ -39,7 +39,20 @@ export class AgLabelCellComponent extends AgBaseCellComponent<Record<string, unk
 
     override agInit(params: AgLabelCell.CellParams): void {
         super.agInit(params)
+        this.updateState(params)
+    }
 
+    /**
+     * Shows the new value and config in place: the label (and a tooltip that is open on it) stays, also when a cell
+     * changes every second (the progress of a running test, #479).
+     */
+    override refresh(params: AgLabelCell.CellParams): boolean {
+        super.refresh(params)
+        this.updateState(params)
+        return true
+    }
+
+    protected updateState(params: AgLabelCell.CellParams): void {
         const rawConfig = EpicAgGridCell.getCellParamValue(params.config, this.cellParamValueGetterArgs)
         const config$ = isObservable(rawConfig) ? rawConfig : of(rawConfig)
 
@@ -61,10 +74,6 @@ export class AgLabelCellComponent extends AgBaseCellComponent<Record<string, unk
                         ),
                     )
             })
-    }
-
-    override refresh(): boolean {
-        return false
     }
 
 }

@@ -9,8 +9,8 @@ export type EpicSvtTestTypeDefaultConfigCreateRequest = {
 }
 
 /**
- * Body of `POST /api/svt-test-types`, and `data.create` of `CreateSvtTestType`. Only the Kafka message takes `family`
- * and `familyTestType` yet: the BFF route does not pass them on (phase 3, #470).
+ * Body of `POST /api/svt-test-types`, and `data.create` of `CreateSvtTestType`. The BFF route checks the type and the
+ * length of `family` and `familyTestType` and passes them on; the DB agent checks that they come together.
  */
 export type EpicSvtTestTypeCreateRequest = {
     name: string
@@ -28,8 +28,8 @@ export type EpicSvtTestTypeCreateRequest = {
 
 /**
  * `data.update` of `UpdateSvtTestType`: `dutTypes`, or `family` and `familyTestType`, or all three; at least one key. A
- * key that is absent leaves its value as it is. Also the body of `PATCH /api/svt-test-types/:id`, which does not take
- * `family` and `familyTestType` yet and still requires `dutTypes` (phase 3, #470).
+ * key that is absent leaves its value as it is. Also the body of `PATCH /api/svt-test-types/:id`, which passes on what
+ * it got (a body of the old form, `{ dutTypes }`, works as before).
  */
 export type EpicSvtTestTypeUpdateRequest = {
     /** Enum values of `dutType` (see the enums endpoint): the list replaces the DUT types of the test type. */
