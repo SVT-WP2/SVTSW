@@ -15,6 +15,7 @@ import { EpicTcpModule } from '../modules/tcp'
 import { EpicUsersModule } from '../modules/users'
 import { EpicWafersModule } from '../modules/wafers'
 import { EpicWpModule } from '../modules/wp'
+import { EpicWpAgentModule } from '../modules/wp-agent'
 
 
 @Module({
@@ -32,6 +33,7 @@ import { EpicWpModule } from '../modules/wp'
         EpicWafersModule,
         EpicAsicsModule,
         EpicWpModule,
+        EpicWpAgentModule,
         EpicEnumsModule,
         EpicChipsModule,
         EpicChipBlocksModule,

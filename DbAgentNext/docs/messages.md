@@ -72,12 +72,12 @@ to answers `BadRequest`.
 | Cause | `status` | `error.message` |
 |---|---|---|
 | The handler rejects the request (validation, a check of §3). | `BadRequest` or `NotFound` | The text of the check. The fixed texts are in §2 and §3. |
-| An insert violates a unique constraint. | `BadRequest` | `Failed entry creation: an entry with the same unique value already exists` |
+| An insert or an update violates a unique constraint. | `BadRequest` | `Failed entry creation: an entry with the same unique value already exists` (also for an update) |
 | The database rejects a value because it is not a value of an enum type. | `BadRequest` | `Error: "<value>" is not a value of the <enum> enum` |
 | The database rejects a value that does not fit the type of its column, in another way. | `BadRequest` | `Error: a value does not fit the type of its column` |
 | Any other error. | `UnexpectedError` | `Unexpected error while processing <Type>` |
 
-- The unique-constraint text does not name the column. §3 names the unique columns of each create message.
+- The unique-constraint text does not name the column. §3 names the unique columns of each create and update message.
 - The two `Error: …` rows cover the PostgreSQL error code `22P02`. The usual case is an invalid enum value in a
   filter (§2.2).
 - For `UnexpectedError` the reply carries only the generic text. The agent writes the real error and its stack
@@ -102,7 +102,8 @@ The agent checks a request in this order:
    | No row of `SvtUser` has this id. | `BadRequest` | `Unknown user: <id>` |
 
 3. The handler. It gets the user id, or no user when the record has no header. The handlers that write a history
-   row or a test store it on that row (§1.6); the others do not use it.
+   row, a test, a session of the WP agent or an alignment store it on that row (§1.6); the others do not use it.
+   `OpenWpAgentSession` refuses a request without it (§3.19).
 
 - **A header that is there must hold a valid value.** Only a record without the header is a request without a
   user. A null value is refused like an empty one: a client library that sends a null value for "no user" (as
@@ -136,14 +137,19 @@ user there (`NULL`), and so do the rows that were written before migration 6.
 | `UpdateWpMachineLoadedWafer` | the new `WaferLoadedInMachine` row (`Loaded` or `Unloaded`) | `userId` |
 | `UpdateWpMachineInstalledProbeCard` | the new `ProbeCardInstalledInMachine` row of an install | `userId` |
 | `CreateSvtTest` | the `SvtTestList` row | `createdByUserId` |
+| `OpenWpAgentSession` | the new `WpAgentSession` row (the owner; the header is required) | `userId` |
+| `OpenWpAgentSession` with `takeOver` | the `WpAgentSession` row that it closes | `closedByUserId` |
+| `CloseWpAgentSession` | the `WpAgentSession` row that it closes | `closedByUserId` |
+| `AddWpAgentWaferAlignment` | the new `WpAgentWaferAlignment` row | `alignedByUserId` |
 
-- The user comes from the header only. No message has a `userId` in its `data`: in the five messages whose `data` is
+- The user comes from the header only. No message has a `userId` in its `data`: in the nine messages whose `data` is
   validated as a whole (§2.1), the key is refused as an unknown key.
 - The three `Update<Entity>Location` messages have no free text `username` either: the agent refuses it as an
   unknown key. The column `username` keeps the names of older rows, and a history record still gives it.
 - A reply names the user of a row with its id and its `name` (`SvtUser.name`): `userId` and `userName` in a history
   record (§2.8), `createdByUserId` and `createdByUserName` in a test (§3.16). Both are `null` for a row without a user.
-  A user who is switched off later still gives its name.
+  A user who is switched off later still gives its name. The exceptions are the session and the alignment of the WP
+  agent (§3.19): their replies give the ids only (`userId`, `closedByUserId`, `alignedByUserId`).
 - The agent reads the names with the list: at most one more query for a history or a page of tests, never one query
   for each row.
 - `UpdateSvtTestStart` and `UpdateSvtTestFinish` record no user: no service sends them with the header yet (#391).
@@ -156,16 +162,18 @@ The agent reads `data` by key name. It validates in two ways.
 
 **Objects validated as a whole.** The agent validates `data.create`, `data.update` and `data.pager` against a class
 with one rule per field. The classes are in the `*.dtos.ts` file beside each handlers class. The function is
-`validateRequestData`. In five messages the agent validates `data` itself this way: `UpdateWaferLocation`,
-`UpdateChipLocation`, `UpdateEquipmentLocation`, `UpdateWpMachineLoadedWafer` and
-`UpdateWpMachineInstalledProbeCard`.
+`validateRequestData`. In nine messages the agent validates `data` itself this way: `UpdateWaferLocation`,
+`UpdateChipLocation`, `UpdateEquipmentLocation`, `UpdateWpMachineLoadedWafer`,
+`UpdateWpMachineInstalledProbeCard`, and the four messages of the WP agent (§3.19): `GetWpMachineOperatingData`,
+`OpenWpAgentSession`, `CloseWpAgentSession` and `AddWpAgentWaferAlignment`.
 
 - A required field must be present and must have the declared type.
 - For an optional field, `null` means the same as an absent key.
 - The agent rejects a key that the class does not declare.
 - The reply lists every violation of the object: `<path>: <violation>; <violation>`. The path is for example
   `data.create`. Each violation names its field. The violation texts come from the validation library, except the
-  length checks of the user messages (§3.18).
+  length checks of the user messages (§3.18), of the WP agent messages (§3.19) and of `alignmentProjectName` of the
+  WP projects (§3.8).
 - When the value is not a JSON object, the text is `<path> must be an object`. A missing `data.create` gives
   `data.create must be an object`.
 
@@ -191,7 +199,7 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
 | `optionalPager` | `data.pager` (§2.3), validated as a whole | `data.pager: <violation>` |
 
 A handler ignores the keys of `data` that it does not read. Example: a key beside `data.create`. The exception is
-the five messages above, where the agent validates `data` as a whole.
+the nine messages above, where the agent validates `data` as a whole.
 
 ### 2.2 Filters
 
@@ -233,7 +241,7 @@ The 17 list messages `GetAll…` (all but `GetAllEnums`) take an optional `data.
 | Reply | `data` |
 |---|---|
 | A list (`GetAll…`, `Get<Entity>LocationHistory`, `CreateManyChips`) | `{ "items": [ … ], "totalCount": <number> }` |
-| One entity (create, update, `GetWaferTypeMap`, `Get…ConfigBody`) | `{ "entity": { … } }` |
+| One entity (create, update, `GetWaferTypeMap`, `Get…ConfigBody`, `GetWpMachineOperatingData`, the session and alignment messages) | `{ "entity": { … } }` |
 | `GetAllEnums` | The map of §3.17, with no wrapper. |
 
 A create or update message replies with the entity as it is after the write. The items of a list are in ascending
@@ -253,15 +261,19 @@ order of `id`. The exceptions:
 - When one insert of the message fails, the database keeps no row of that message. Example: `CreateManyChips` with
   two items and a duplicate serial number in the second item writes no chip, no location row and no chip block.
   `CreateWafer` with a duplicate ASIC serial number writes no wafer.
-- The checks that read the enum values and the referred rows run before this transaction, as separate queries.
-- A read message opens no transaction.
+- The checks that read the enum values and the referred rows run before this transaction, as separate queries. The
+  exceptions are the writes of a WP machine's session, setup and alignment (§3.19): what they decide on (the open
+  session, the current load) they read inside the transaction, after the lock of the machine.
+- A read message opens no transaction, except `GetWpMachineOperatingData`: its reads belong together, so they run in
+  one read-only transaction at `REPEATABLE READ`. At the default level, `READ COMMITTED`, each statement of a
+  transaction sees its own snapshot.
 
 ### 2.6 Values on the wire
 
 | Kind | Fields | On the wire |
 |---|---|---|
 | Calendar date (`date` column) | `thinningDate`, `dicingDate`, `productionDate`, `date` of a history row, `createdAt` of a configuration, `arriveDate` | A string `YYYY-MM-DD`. |
-| Timestamp | `createdAt`, `startedAt`, `finishedAt` of a test; `createdAt` of a user | An ISO 8601 string in UTC with milliseconds: `2026-03-01T10:15:30.000Z`. |
+| Timestamp | `createdAt`, `startedAt`, `finishedAt` of a test; `createdAt` of a user; `openedAt`, `closedAt` of a session; `alignedAt` of an alignment | An ISO 8601 string in UTC with milliseconds: `2026-03-01T10:15:30.000Z`. |
 | JSON document | `waferMap`, `local2GlobalMap`, `specification` | A string that holds the JSON text. |
 | Configuration body | `configBody` | A string that holds JSON or JSON5 text (comments, trailing commas, unquoted keys, single-quoted strings). |
 | Enum value | all enum-typed fields | A string. |
@@ -294,6 +306,10 @@ order of `id`. The exceptions:
 | `dutEntityName` | `dutEntityName` |
 | `testResultStatus` | `testResultStatus` |
 | `role` (users) | `userRole` |
+
+`reason` of `CloseWpAgentSession` is a value of `wpAgentSessionCloseReason`, which the code depends on. It is checked
+against a fixed list, `Closed` and `AgentRestart` (`TakenOver` is written by a take-over only), by the validation of
+`data` (§2.1): `data: reason must be one of the following values: Closed, AgentRestart`.
 
 ### 2.8 The location pattern (wafers, chips, equipment)
 
@@ -505,13 +521,17 @@ location history. The TypeScript contract names three types with `WpMachine` (`G
 | `GetAllWaferProbeMachines` | Lists the wafer probe machines. | Standard list. Filter key: `ids`. | Nothing. |
 | `CreateWaferProbeMachine` | Creates a wafer probe machine. | 1. Validation of `data.create`: `name`, `serialNumber`, `hostName`, `connectionType`, `generalLocation`, `software`, `swVersion` and `vendor` are required strings. `connectionPort` is a required number.<br>2. Enum checks: `connectionType`, `generalLocation`, `software`, `vendor`.<br>3. The insert. Unique: `name`, `serialNumber`. | One `WaferProbeMachine` row, with no wafer loaded and no probe card installed. |
 | `UpdateWaferProbeMachine` | Changes six fields of a wafer probe machine. | 1. Id check.<br>2. Validation of `data.update`: `hostName`, `connectionType`, `generalLocation`, `software` and `swVersion` (strings) and `connectionPort` (number) are all required. No other key is allowed.<br>3. Enum checks: `connectionType`, `generalLocation`, `software`.<br>4. The wafer probe machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`. | The six columns of the `WaferProbeMachine` row. |
-| `UpdateWpMachineLoadedWafer` | Loads a wafer into a wafer probe machine, or unloads it. `data` is `{ wpMachineId, loadedWaferId, loadedWaferOrientation }`. | 1. Validation of `data`: `wpMachineId` is a required integer. `loadedWaferId` is an optional integer. `loadedWaferOrientation` is an optional string.<br>2. The wafer probe machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`.<br>3. Unload only: a wafer is loaded. If not: `BadRequest`, `No wafer is loaded in wafer probe machine <id>`.<br>4. Load only: `loadedWaferOrientation` has a value. If not: `BadRequest`, `data.loadedWaferOrientation is required to load a wafer`.<br>5. Load only: enum check of `loadedWaferOrientation`.<br>6. Load only: the wafer exists. If not: `BadRequest`, `Wafer <id> does not exist`. | One `WaferLoadedInMachine` row, the `WaferProbeMachine` row (below). |
-| `UpdateWpMachineInstalledProbeCard` | Installs a probe card in a wafer probe machine, or uninstalls it. `data` is `{ wpMachineId, installedProbeCardId, installedProbeCardOrientation }`. | 1. Validation of `data`: `wpMachineId` is a required integer. `installedProbeCardId` is an optional integer. `installedProbeCardOrientation` is an optional string.<br>2. The wafer probe machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`.<br>3. Install only: enum check of `installedProbeCardOrientation`, when it has a value.<br>4. Install only: the probe card exists. If not: `BadRequest`, `Probe card <id> does not exist`. | Install: one `ProbeCardInstalledInMachine` row, the `WaferProbeMachine` row. Uninstall: the `WaferProbeMachine` row. |
+| `UpdateWpMachineLoadedWafer` | Loads a wafer into a wafer probe machine, or unloads it. `data` is `{ wpMachineId, loadedWaferId, loadedWaferOrientation, sessionId }`. | 1. Validation of `data`: `wpMachineId` is a required integer. `loadedWaferId` is an optional integer. `loadedWaferOrientation` is an optional string. `sessionId` is an optional integer.<br>2. The wafer probe machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`.<br>3. Unload only: a wafer is loaded. If not: `BadRequest`, `No wafer is loaded in wafer probe machine <id>`.<br>4. Load only: `loadedWaferOrientation` has a value. If not: `BadRequest`, `data.loadedWaferOrientation is required to load a wafer`.<br>5. Load only: enum check of `loadedWaferOrientation`.<br>6. Load only: the wafer exists. If not: `BadRequest`, `Wafer <id> does not exist`.<br>7. In the transaction of the write, after the lock of the machine: the guard of the open session (§3.19). | One `WaferLoadedInMachine` row, the `WaferProbeMachine` row (below). |
+| `UpdateWpMachineInstalledProbeCard` | Installs a probe card in a wafer probe machine, or uninstalls it. `data` is `{ wpMachineId, installedProbeCardId, installedProbeCardOrientation, sessionId }`. | 1. Validation of `data`: `wpMachineId` is a required integer. `installedProbeCardId` is an optional integer. `installedProbeCardOrientation` is an optional string. `sessionId` is an optional integer.<br>2. The wafer probe machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`.<br>3. Install only: enum check of `installedProbeCardOrientation`, when it has a value.<br>4. Install only: the probe card exists. If not: `BadRequest`, `Probe card <id> does not exist`.<br>5. In the transaction of the write, after the lock of the machine: the guard of the open session (§3.19). | Install: one `ProbeCardInstalledInMachine` row, the `WaferProbeMachine` row. Uninstall: the `WaferProbeMachine` row. |
 
 - Item: the fields `id`, `name`, `serialNumber`, `hostName`, `connectionType`, `connectionPort`, `generalLocation`,
   `software`, `swVersion`, `vendor`, `loadedWaferId`, `loadedWaferOrientation`, `installedProbeCardId` and
   `installedProbeCardOrientation`. The last four are `null` when no wafer is loaded or no probe card is installed.
 - No message changes `name`, `serialNumber` or `vendor` of a wafer probe machine.
+- `sessionId` of the two setup messages is the open session of the WP agent that holds the machine (§3.19). Without an
+  open session and without `sessionId`, they work as they did before the sessions: the old WPAgent and the WP machines
+  page of the UI send no `sessionId`. While a session is open, such a write is refused. `null` is the same as an
+  absent key.
 
 **Load and unload.** A `loadedWaferId` loads that wafer. `null` or an absent key unloads the current wafer.
 
@@ -553,15 +573,28 @@ TypeScript contract names the type `GetAllWpProbeCards`.
 
 ### 3.8 Wafer probe projects
 
-Table: `WaferProbeProject`. The domain has no update message. The TypeScript contract names the types
-`GetAllWpProjects` and `CreateWpProject`.
+Table: `WaferProbeProject`. The TypeScript contract names the types `GetAllWpProjects`, `CreateWpProject` and
+`UpdateWpProject`. The wire values are in the table.
 
 | Message | What it does | Checks, in order | Writes |
 |---|---|---|---|
 | `GetAllWaferProbeProjects` | Lists the wafer probe projects. | Standard list. Filter key: `ids`. | Nothing. |
-| `CreateWaferProbeProject` | Creates a wafer probe project. | 1. Validation of `data.create`: `wpMachineId` and `waferTypeId` are required numbers. `name`, `asicFamilyType`, `orientation`, `alignmentDie`, `homeDie` and `local2GlobalMap` are required strings.<br>2. Enum checks: `asicFamilyType`, `orientation`.<br>3. The wafer probe machine exists. If not: `BadRequest`, `Wafer probe machine <id> does not exist`.<br>4. The wafer type exists. If not: `BadRequest`, `Wafer type <id> does not exist`.<br>5. `local2GlobalMap` holds JSON. If not: `BadRequest`, `data.create.local2GlobalMap must be a string holding valid JSON`.<br>6. The insert. Unique: `name`. | One `WaferProbeProject` row. |
+| `CreateWaferProbeProject` | Creates a wafer probe project. | 1. Validation of `data.create`: `wpMachineId` and `waferTypeId` are required numbers. `name`, `asicFamilyType`, `orientation`, `alignmentDie`, `homeDie` and `local2GlobalMap` are required strings. `alignmentProjectName` is optional: a string of 1 to 100 characters after trimming, or `null`; an empty or a blank text is the same as `null`.<br>2. `alignmentDie` is a die (below). If not: `BadRequest`, `data.create.alignmentDie must be two integers "col,row", for example "-1,1"`.<br>3. Enum checks: `asicFamilyType`, `orientation`.<br>4. The wafer probe machine exists. If not: `BadRequest`, `Wafer probe machine <id> does not exist`.<br>5. The wafer type exists. If not: `BadRequest`, `Wafer type <id> does not exist`.<br>6. `local2GlobalMap` holds JSON. If not: `BadRequest`, `data.create.local2GlobalMap must be a string holding valid JSON`.<br>7. The insert. Unique: `name`. | One `WaferProbeProject` row. |
+| `UpdateWaferProbeProject` | Changes a wafer probe project: every value but its machine and its wafer type. | 1. Id check.<br>2. Validation of `data.update`: `name`, `asicFamilyType`, `orientation`, `alignmentDie`, `homeDie` and `local2GlobalMap` are required strings; `alignmentProjectName` is required, a string of 1 to 100 characters after trimming, or `null`. No other key is allowed: `wpMachineId` and `waferTypeId` are unknown keys.<br>3. `alignmentDie` is a die. If not: `BadRequest`, `data.update.alignmentDie must be two integers "col,row", for example "-1,1"`.<br>4. Enum checks: `asicFamilyType`, `orientation`.<br>5. `local2GlobalMap` holds JSON. If not: `BadRequest`, `data.update.local2GlobalMap must be a string holding valid JSON`.<br>6. The wafer probe project exists. If not: `NotFound`, `Wafer probe project <id> not found`.<br>7. The update. Unique: `name`. | The seven columns of the `WaferProbeProject` row. |
 
-Item: `{ id, wpMachineId, waferTypeId, name, asicFamilyType, orientation, alignmentDie, homeDie, local2GlobalMap }`.
+- Item: `{ id, wpMachineId, waferTypeId, name, asicFamilyType, orientation, alignmentDie, homeDie, alignmentProjectName,
+  local2GlobalMap }`. `alignmentProjectName` is `null` when it is not set.
+- **A die** is the text `col,row`: two integers in plain decimal form, each an optional `-` and 1 to 9 digits, with a
+  comma between them; spaces are allowed around the comma and around the whole text. `-1,1`, `12, -3` and ` 0,0 ` are
+  dies; `1.1`, `1;1`, `1,`, `a,b` and an empty text are not. The rule is one pattern and two functions of
+  `svt-ts-types` (`EPIC_WP_DIE_PATTERN`, `parseEpicWpDie`, `formatEpicWpDie`), which the BFF, the UI and the WP agent use
+  too. The agent stores the written form, with no spaces: `12, -3` is stored and returned as `12,-3`.
+- The list does not check the dies that are stored. A row written before the rule (migration 8, #461) may hold another
+  text (`1.1`) or `NULL`: it is returned as it is stored. An update must send a die.
+- `alignmentProjectName` names the SENTIO project that is open while the wafer is aligned; a project that aligns on
+  itself has its own `name` there. The agent stores it trimmed, and does not compare it with the names of the projects.
+- `UpdateWaferProbeProject` writes the row only. An alignment that the WP agent recorded (§3.19) keeps its own copy of
+  the project names and of the die.
 
 ### 3.9 Equipment types
 
@@ -780,9 +813,89 @@ The validation of `data.create` of `CreateUser`. A key that the table does not n
 - The hash is in the text of the SQL statement that the agent sends. A database server that logs statements logs
   it ([05 §7](05-implementation-notes.md#7-notes-per-domain), Users).
 
+### 3.19 WP agent sessions and wafer alignments
+
+Tables: `WpAgentSession`, `WpAgentWaferAlignment`; they read `WaferProbeMachine` and `WaferLoadedInMachine`. What the
+WP agent (WPAgentNext) keeps of its machine in the DB: the session that holds the machine and the alignment of the
+loaded wafer (decisions A10 to A12 of the plan of #425). The DB agent checks no role and decides nothing about who may
+hold a machine or take it over: the WP agent does. The DB agent keeps the rows and the rules that keep them
+consistent. In the TypeScript contract the four types are in `SvtDbAgentKafkaWpAgent`.
+
+| Message | What it does | Checks, in order | Writes |
+|---|---|---|---|
+| `GetWpMachineOperatingData` | Reads a machine by its name, with its current load, its open session and its alignment. `data` is `{ wpMachineName }`. | 1. Validation of `data`: `wpMachineName` is a string of 1 to 50 characters after trimming.<br>2. A machine has the name, compared without case. If none: `NotFound`, `Wafer probe machine '<name>' not found`. If more than one: `BadRequest`, `Wafer probe machine '<name>' names <n> machines (<names>): give each machine a name that differs in more than case`. | Nothing. |
+| `OpenWpAgentSession` | Opens a session of a machine for the user of the header. `data` is `{ wpMachineId, process, takeOver }`. | 1. The request has the header `svt_userId`. If not: `BadRequest`, `OpenWpAgentSession needs the header svt_userId`.<br>2. Validation of `data`: `wpMachineId` is a required integer. `process` is a string of 1 to 50 characters after trimming. `takeOver` is an optional boolean.<br>3. The machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`.<br>4. In the transaction, after the lock of the machine: the machine has no open session, or `takeOver` is `true`. If not: `BadRequest`, `Wafer probe machine <id> is held by session <n>`. | One `WpAgentSession` row. With `takeOver`: also the open row, closed. |
+| `CloseWpAgentSession` | Closes the open session of a machine. `data` is `{ wpMachineId, sessionId, reason }`. | 1. Validation of `data`: `wpMachineId` and `sessionId` are required integers. `reason` is `Closed` or `AgentRestart` (§2.7).<br>2. The machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`.<br>3. In the transaction, after the lock of the machine: the session is the open session of the machine. If not: `BadRequest`, `Session <n> is not the open session of wafer probe machine <id>`. | `closedAt`, `closeReason`, `closedByUserId` of the `WpAgentSession` row. |
+| `AddWpAgentWaferAlignment` | Records a successful alignment of the wafer of the current load. `data` is `{ wpMachineId, sessionId, projectName, alignmentProject, alignDieCol, alignDieRow }`. | 1. Validation of `data`: `wpMachineId` and `sessionId` are required integers. `projectName` and `alignmentProject` are strings of 1 to 255 characters. `alignDieCol` and `alignDieRow` are integers of the range of a PostgreSQL `integer`.<br>2. The machine exists. If not: `NotFound`, `Wafer probe machine <id> not found`.<br>3. In the transaction, after the lock of the machine: the machine has a current load. If not: `BadRequest`, `Wafer probe machine <id> has no loaded wafer with a load record: record the wafer again`.<br>4. The guard of the open session (below). | One `WpAgentWaferAlignment` row. |
+
+The reply of each is `{ entity }`:
+
+- `GetWpMachineOperatingData`: `{ machine, loadedWaferLoadId, session, alignment }`. `machine` is an item of
+  `GetAllWaferProbeMachines` (§3.6). `loadedWaferLoadId` is the current load of the machine, or `null`. `session` is
+  the open session, or `null`. `alignment` is the alignment of the machine, or `null`.
+- `OpenWpAgentSession` and `CloseWpAgentSession`: the session after the write, `{ id, wpMachineId, userId, process,
+  openedAt, closedAt, closeReason, closedByUserId }`. `closedAt`, `closeReason` and `closedByUserId` are `null` while
+  the session is open.
+- `AddWpAgentWaferAlignment`: the new alignment, `{ id, wpMachineId, waferLoadId, projectName, alignmentProject,
+  alignDieCol, alignDieRow, alignedAt, alignedByUserId }`.
+
+**The current load** of a machine: none when `WaferProbeMachine.loadedWaferId` is `NULL`. Else the row of
+`WaferLoadedInMachine` of the machine with the highest `id` (its `date` has the day only). When its `status` is
+`Loaded` and its `waferId` is the machine's `loadedWaferId`, its `id` is the current load. Else there is none: a
+wafer that was recorded before the history existed, or a history that does not fit the record.
+
+**The alignment of a machine** is the row of `WpAgentWaferAlignment` with the highest `id` whose `waferLoadId` is the
+current load. A new load writes a new load row, also for the same wafer, so the alignment of the load before no longer
+matches: no write resets it. An unload leaves no current load, so no alignment.
+
+**Sessions.**
+
+- `GetWpMachineOperatingData` finds the machine by `name` without case, after trimming `wpMachineName`. Its four reads
+  are one read-only transaction at `REPEATABLE READ`, so they belong together (§2.5).
+- `OpenWpAgentSession`: the user of the header owns the session, and `process` is stored trimmed. A take-over
+  (`takeOver: true`) closes the open session (`closedAt` now, `closeReason` `TakenOver`, `closedByUserId` the user of
+  the request) and opens the new one, in this order and in one transaction; also when the old owner is the same user.
+  `takeOver` without an open session just opens one. `false` and `null` are no take-over.
+- `CloseWpAgentSession`: `closedByUserId` is the user of the request, or `NULL` for a request without the header (the
+  WP agent's own close after a restart). `TakenOver` is not a reason that it takes. A closed session stays closed; the
+  machine can be opened again.
+- The database stamps `openedAt`, `closedAt` and `alignedAt` in UTC (`now() AT TIME ZONE 'utc'`), whatever the
+  `TimeZone` of the database ([database-schema.md §1](database-schema.md#1-conventions)).
+- The database keeps one open session per machine (the unique index `WpAgentSession_machineId_open_idx`), and
+  `closedAt` and `closeReason` together (the check `WpAgentSession_closed_check`;
+  [database-schema.md §4.7](database-schema.md#47-wpagentsession)).
+- A session that a stopped WP agent left open stays open until that agent closes it at its next start
+  (`AgentRestart`), until somebody takes it over, or until it is closed with this message by hand.
+
+**The guard of the open session.** While a session holds a machine, a write of its setup or alignment must carry the
+id of that session. It applies to `UpdateWpMachineLoadedWafer`, `UpdateWpMachineInstalledProbeCard` (§3.6) and
+`AddWpAgentWaferAlignment`. It is their last check: after the checks that each message has, inside the transaction of
+the write. A wrong wafer, a wrong orientation or an unknown probe card is answered as before, whatever `sessionId`
+holds.
+
+| The machine has | The request has | Result |
+|---|---|---|
+| no open session | no `sessionId` | passes, as before the sessions |
+| no open session | a `sessionId` | `BadRequest`: `Session <n> is not the open session of wafer probe machine <id>` |
+| an open session | no `sessionId` | `BadRequest`: `Wafer probe machine <id> is held by session <n>: the change must carry its sessionId` |
+| an open session | another `sessionId` | `BadRequest`: `Session <n> is not the open session of wafer probe machine <id>` |
+| an open session | its `sessionId` | passes |
+
+For `AddWpAgentWaferAlignment`, whose `sessionId` is required, the first and the third rows cannot happen. So the old
+WPAgent and the WP machines page, which send no `sessionId`, work as before whenever no session is open, and are
+refused while one is. Kafka has no authentication: the guard stops a stray writer during a session.
+
+**One at a time per machine.** Requests can run at the same time, and at the default isolation level a guard that read
+"no open session" could commit after a session was opened in between. So the five writes of a machine (open, close,
+the two setup writes, the alignment) start their transaction with one advisory lock of the machine
+(`pg_advisory_xact_lock(427, <machine id>)`, released at commit), and read the open session and the current load after
+it, never from a row read before. Of two opens at the same time, the second gets `Wafer probe machine <id> is held by
+session <n>`. A setup write without `sessionId` at the same time as an open is either refused, or written before the
+session. The lock is the only one these writes take before they write, so they cannot deadlock.
+
 ## 4. Index
 
-The agent registers 55 message types. Every other type answers `Unknown request type` (§1.3). There is no message
+The agent registers 60 message types. Every other type answers `Unknown request type` (§1.3). There is no message
 for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEquipmentListForTestSetup`.
 
 | Message type (wire name) | Reply type | Handlers file | Section |
@@ -811,6 +924,7 @@ for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEq
 | `GetAllProbeCards` | `GetAllProbeCardsReply` | `src/modules/handlers/wp-probe-cards/svt-db-agent-next-wp-probe-cards.handlers.ts` | [3.7](#37-probe-cards) |
 | `GetAllWaferProbeProjects` | `GetAllWaferProbeProjectsReply` | `src/modules/handlers/wp-projects/svt-db-agent-next-wp-projects.handlers.ts` | [3.8](#38-wafer-probe-projects) |
 | `CreateWaferProbeProject` | `CreateWaferProbeProjectReply` | `src/modules/handlers/wp-projects/svt-db-agent-next-wp-projects.handlers.ts` | [3.8](#38-wafer-probe-projects) |
+| `UpdateWaferProbeProject` | `UpdateWaferProbeProjectReply` | `src/modules/handlers/wp-projects/svt-db-agent-next-wp-projects.handlers.ts` | [3.8](#38-wafer-probe-projects) |
 | `GetAllEquipmentTypes` | `GetAllEquipmentTypesReply` | `src/modules/handlers/equipment-types/svt-db-agent-next-equipment-types.handlers.ts` | [3.9](#39-equipment-types) |
 | `CreateEquipmentType` | `CreateEquipmentTypeReply` | `src/modules/handlers/equipment-types/svt-db-agent-next-equipment-types.handlers.ts` | [3.9](#39-equipment-types) |
 | `GetAllEquipment` | `GetAllEquipmentReply` | `src/modules/handlers/equipment/svt-db-agent-next-equipment.handlers.ts` | [3.10](#310-equipment) |
@@ -842,3 +956,7 @@ for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEq
 | `CreateUser` | `CreateUserReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
 | `UpdateUser` | `UpdateUserReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
 | `UpdateUserPassword` | `UpdateUserPasswordReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
+| `GetWpMachineOperatingData` | `GetWpMachineOperatingDataReply` | `src/modules/handlers/wp-agent/svt-db-agent-next-wp-agent.handlers.ts` | [3.19](#319-wp-agent-sessions-and-wafer-alignments) |
+| `OpenWpAgentSession` | `OpenWpAgentSessionReply` | `src/modules/handlers/wp-agent/svt-db-agent-next-wp-agent.handlers.ts` | [3.19](#319-wp-agent-sessions-and-wafer-alignments) |
+| `CloseWpAgentSession` | `CloseWpAgentSessionReply` | `src/modules/handlers/wp-agent/svt-db-agent-next-wp-agent.handlers.ts` | [3.19](#319-wp-agent-sessions-and-wafer-alignments) |
+| `AddWpAgentWaferAlignment` | `AddWpAgentWaferAlignmentReply` | `src/modules/handlers/wp-agent/svt-db-agent-next-wp-agent.handlers.ts` | [3.19](#319-wp-agent-sessions-and-wafer-alignments) |

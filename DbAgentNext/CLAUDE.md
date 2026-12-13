@@ -92,7 +92,8 @@ name anything `e`. An `index.ts` barrel in every folder; import from the barrel.
   its environment only.
 - The e2e harness refuses any database whose name does not end with `_e2e_test`: it truncates every table.
 - The pre-commit hook (`../UI/.husky/pre-commit`) runs this folder's lint-staged for staged `.ts` files here; it
-  fails when this folder has no `node_modules`.
+  fails when this folder has no `node_modules`. It lints the checkout being committed, a worktree too
+  ([`../UI/README.md`](../UI/README.md#git-hook-pre-commit)).
 
 ## External sources of truth
 

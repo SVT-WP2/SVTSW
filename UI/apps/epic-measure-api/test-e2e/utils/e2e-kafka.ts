@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
-import { Admin, Kafka, logLevel } from 'kafkajs'
-import { SvtDbAgentKafka } from 'svt-ts-types/kafka'
+import { Admin, ITopicConfig, Kafka, logLevel } from 'kafkajs'
+import { SvtDbAgentKafka, SvtWpAgentNextKafka } from 'svt-ts-types/kafka'
 
 
 /** The DB agent's consumer group: fixed by design (the C++ agent's), see `DbAgentNext/CLAUDE.md`. */
@@ -10,11 +10,27 @@ export const SVT_DB_AGENT_CONSUMER_GROUP = 'svt.db-agent.request'
 /** The BFF's reply consumers: `epic-ui.<module>` plus NestJS's `-client` postfix. */
 export const EPIC_API_REPLY_GROUP_PREFIX = 'epic-ui.'
 
+/**
+ * The topics of the BFF, as `ensureEpicMeasureApiKafkaTopics` of `main.ts` creates them (the harness does not call it):
+ * the two of the DB agent, and the three of the WP agent with the agent's settings. Without the WP agent's, the boot of
+ * the suite ends on a fresh broker (the reply consumer of the WP agent module, the consumer of the state events).
+ */
+export const E2E_KAFKA_TOPICS: ITopicConfig[] = [
+    ...[SvtDbAgentKafka.TopicName.Request, SvtDbAgentKafka.TopicName.RequestReply]
+        .map((topic) => ({ topic, numPartitions: 1, replicationFactor: 1 })),
+    ...Object.values(SvtWpAgentNextKafka.TopicName).map((topic) => ({
+        topic,
+        numPartitions: SvtWpAgentNextKafka.TOPIC_SETTINGS[topic].numPartitions,
+        replicationFactor: 1,
+        configEntries: SvtWpAgentNextKafka.TOPIC_SETTINGS[topic].configEntries,
+    })),
+]
+
 /** How long the harness waits for the members of a crashed run to time out (kafkajs' session timeout is 30 s). */
 const IDLE_GROUPS_TIMEOUT_MS = 45_000
 
 /**
- * Readies the dedicated e2e broker for a run: the request and reply topics exist (one partition each, as on dev),
+ * Readies the dedicated e2e broker for a run: the topics of `E2E_KAFKA_TOPICS` exist (one partition each, as on dev),
  * and neither the agent's group nor a BFF reply group has a member. A member there is another agent or BFF on the
  * e2e broker, which would take the suite's requests or replies, or the leftover of a crashed run, which the broker
  * drops after its session timeout; the harness waits for that, then gives up.
@@ -34,8 +50,7 @@ export async function prepareE2eBroker(broker: string): Promise<void> {
     try {
         await admin.createTopics({
             waitForLeaders: true,
-            topics: [SvtDbAgentKafka.TopicName.Request, SvtDbAgentKafka.TopicName.RequestReply]
-                .map((topic) => ({ topic, numPartitions: 1, replicationFactor: 1 })),
+            topics: E2E_KAFKA_TOPICS,
         })
         await waitForGroupCoordinator(admin)
         await waitForIdleGroups(admin, broker)

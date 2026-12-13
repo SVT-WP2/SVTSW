@@ -1,0 +1,82 @@
+<epic-mat-dialog-header>
+    {{ TEXT.title[kind](dialogData.machineName) }}
+</epic-mat-dialog-header>
+
+<mat-dialog-content>
+    <epic-alert severity="info" class="d-block mb-3" data-test="setup-note">
+        <epic-icon epicAlertIcon name="epic-info"/>
+        {{ TEXT.note[kind] }}
+    </epic-alert>
+
+    @if (disabledReason(); as reason) {
+        <epic-alert severity="warning" class="d-block mb-3" data-test="setup-disabled">
+            <epic-icon epicAlertIcon name="epic-info"/>
+            {{ reason }}
+        </epic-alert>
+    }
+
+    @if (error(); as error) {
+        <epic-alert severity="error" class="d-block mb-3" data-test="setup-error">
+            <epic-icon epicAlertIcon name="epic-info"/>
+            {{ error }}
+        </epic-alert>
+    }
+
+    @if (loading()) {
+        <epic-loader/>
+    } @else if (loadError(); as loadError) {
+        <epic-alert severity="error" class="d-block mb-3" data-test="setup-load-error">
+            <epic-icon epicAlertIcon name="epic-info"/>
+            {{ loadError }}
+        </epic-alert>
+    } @else {
+        <div class="d-flex flex-column gap-3 pt-2">
+            <mat-form-field class="w-100">
+                <mat-label>{{ TEXT.item[kind] }}</mat-label>
+                <mat-select data-test="setup-item" [formControl]="idControl">
+                    <mat-option>
+                        <ngx-mat-select-search [formControl]="searchControl"
+                                               [placeholderLabel]="TEXT.search"
+                                               [noEntriesFoundLabel]="''"/>
+                    </mat-option>
+                    @let found = options() | epicSearch: search() : 'label';
+                    @for (option of found; track option.id) {
+                        <mat-option [value]="option.id">{{ option.label }}</mat-option>
+                    }
+                    @if (found.length === 0) {
+                        <epic-no-result size="small"/>
+                    }
+                </mat-select>
+            </mat-form-field>
+
+            <mat-form-field class="w-100">
+                <mat-label>{{ TEXT.orientation }}{{ orientationRequired ? ' *' : '' }}</mat-label>
+                <mat-select data-test="setup-orientation"
+                            [formControl]="orientationControl"
+                            [placeholder]="orientationRequired ? '' : TEXT.noOrientation">
+                    @if (!orientationRequired) {
+                        <mat-option [value]="null">{{ TEXT.noOrientation }}</mat-option>
+                    }
+                    @for (value of orientations(); track value) {
+                        <mat-option [value]="value">{{ value }}</mat-option>
+                    }
+                </mat-select>
+                @if (orientationRequired && id() !== null && !orientation()) {
+                    <mat-hint>{{ TEXT.orientationRequired }}</mat-hint>
+                }
+            </mat-form-field>
+        </div>
+    }
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+    <button mat-stroked-button data-test="setup-cancel" [disabled]="processing()" [mat-dialog-close]="false">
+        {{ TEXT.cancel }}
+    </button>
+    <button mat-stroked-button data-test="setup-nothing" [disabled]="!canRecordNothing()" (click)="onRecordNothing()">
+        {{ TEXT.nothing[kind] }}
+    </button>
+    <button color="primary" mat-flat-button data-test="setup-record" [disabled]="!canRecord() || !!loadError()" (click)="onRecord()">
+        {{ processing() ? 'Recording …' : TEXT.record }}
+    </button>
+</mat-dialog-actions>

@@ -23,8 +23,10 @@
             <epic-wp-projects-list
                     class="d-flex h-100 w-100"
                     [entitiesList]="entitiesList()"
+                    [canEdit]="'Expert' | epicHasRole"
                     (clone$)="onRowClone($event)"
                     (details$)="onRowDetails($event)"
+                    (edit$)="onRowEdit($event)"
             />
         }
     </div>

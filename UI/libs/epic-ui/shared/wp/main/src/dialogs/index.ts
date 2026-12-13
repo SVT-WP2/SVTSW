@@ -1,3 +1,7 @@
+export * from './wp-machine-align'
+export * from './wp-machine-command-confirm'
+export * from './wp-machine-setup'
+export * from './wp-machine-take-over'
 export * from './wp-machine-update'
 export * from './wp-probe-card-details'
 export * from './wp-project-admin-update'

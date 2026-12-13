@@ -3,9 +3,11 @@
 Nx monorepo. Read this first, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the map and
 [docs/RECIPES.md](docs/RECIPES.md) for step-by-step "how do I add X" checklists.
 
-> This directory (`UI/`) is the Nx workspace. It lives inside the larger `SVTSW` repo. The only service this UI
-> talks to is the DB agent ([`../DbAgentNext`](../DbAgentNext/CLAUDE.md)), over Kafka. All services and their
-> links are in [`../Documentation/system-overview.md`](../Documentation/system-overview.md).
+> This directory (`UI/`) is the Nx workspace. It lives inside the larger `SVTSW` repo. The UI talks to two
+> services, both over Kafka through its BFF: the DB agent ([`../DbAgentNext`](../DbAgentNext/CLAUDE.md)) for every
+> page, and the agents of the wafer probers ([`../WPAgentNext`](../WPAgentNext/README.md), one per machine, a proof of
+> concept) for the page of a machine. All services and their links are in
+> [`../Documentation/system-overview.md`](../Documentation/system-overview.md).
 
 ## The apps
 
@@ -24,6 +26,8 @@ The browser never talks to Kafka. Flow is always:
 
 ```
 Angular → HTTP /api → epic-measure-api → Kafka (svt.db-agent.request) → DB Agent → reply topic → back up
+Angular → HTTP /api/wp-agent/… → epic-measure-api → Kafka (svt.wp-agent-next.request) → the WP agent of the machine → reply topic → back up
+WP agent → Kafka (svt.wp-agent-next.state) → epic-measure-api → Server-Sent Events (GET /api/wp-agent/machines/:name/events) → Angular
 ```
 
 ## Commands
@@ -126,14 +130,19 @@ still auto-creating, and the boot would end.
   HTTP clients only — the types come from `svt-ts-types`. `iv-mnt` and `tcp` (BFF endpoints that are not DB-agent
   operations) and the instruments / measurement / wafer-tests models still keep their types next to their clients.
 
-## Two data-loading patterns — pick the right one
+## Data-loading patterns — pick the right one
 
 1. **`SimpleDataSource` subclass** (`*-grid.data-source.ts`) — page-local list/grid data, no global cache.
    Default choice for a new list page.
 2. **NgRx feature store** (`store/{actions,effects,selectors}` + `provideEpicXxxStore()` registered in
    `app.module.ts`) — for entities read by many pages and worth caching (test setups, test types, wafer types, WP).
+3. **A page-scoped facade with a live stream** (`*.facade.ts`, `@Injectable()` without `providedIn`, in the
+   `providers` of the page) — for one page whose data changes while it is open: one instance per page, signals, its
+   own stream and timers, all ended with the page. The page of a WP machine (`EpicWpMachineAgentFacade`,
+   [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#the-page-of-a-machine)) is the example. Components get the data as
+   inputs from the page; the rules of what is shown are pure functions in a `models` file.
 
-Don't add a NgRx store for a single grid.
+Don't add a NgRx store for a single grid, nor for one live page.
 
 ## Mocking — two independent levels
 
@@ -159,7 +168,16 @@ Run only one of the two on a broker: each of them answers every request.
   `apps/epic-measure-ui/project.json`; new lib `assets/` needs an entry in the same file's `assets` array.
 - A Kafka request is sent with `sendEpicDbAgentRequest(this.kafkaClient, message)` (the JSON and the header
   `svt_userId` of the logged-in user, the reply delivered in the context of the request), never with a bare
-  `kafkaClient.send`: the reply comes back needing `mapEpicKafkaMessageData()` to unwrap.
+  `kafkaClient.send`: the reply comes back needing `mapEpicKafkaMessageData()` to unwrap. `sendEpicDbAgentRequest`
+  is the general `sendEpicKafkaRequest(client, topic, message)` with the topic of the DB agent; only the WP agent
+  module calls the general one, and always with the rxjs `timeout`: a machine with no running agent never replies.
+- **The WP agent module** (`src/modules/wp-agent`, [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-the-wp-agent))
+  has two Kafka parts: a `ClientKafka` (group `epic-ui.wp-agent-client`) and a kafkajs consumer of
+  `svt.wp-agent-next.state` in a new group at every start (`epic-ui.wp-agent-state.<random>`, no stored offsets),
+  which starts in the background: the BFF starts with no agent and no events. The state reaches the browser as
+  Server-Sent Events; the format is in §11. The connect check at boot waits for the reply topic of each client. When
+  the DB agent is away, the log-in guard stops these routes too (after its 30 s cache), although the WP agent would
+  still run commands; an open stream stays open.
 - **After pulling a branch that bumps Angular or Nx, wipe the build caches before you build:**
   `npx nx reset && rm -rf .angular/cache`. A cache written by the previous major makes `@angular/build`'s
   lmdb store blow up with `Error: Not enough space` (lmdb code 12) — that's the cache, not your disk.
@@ -174,6 +192,11 @@ Run only one of the two on a broker: each of them answers every request.
   `JSON.parse`, and on a comment it resolves the aliases from the app folder ("Module not found" for every alias
   with a `/`). Docker builds use the repository root as context (`docker build -f UI/Dockerfile .`). The rest
   (Nx cache input, lint-staged, CI filters) is in `../Shared/svt-ts-types/README.md`.
+- **The pre-commit hook** (`.husky/pre-commit`) lints the checkout being committed, a worktree too: the
+  lint-staged of `UI/`, `../DbAgentNext` and `../WPAgentNext`, each when it has staged files. In a worktree, run
+  `npm ci` in each of those folders whose files you commit, or the hook stops the commit and says where. A worktree
+  with neither its own `core.hooksPath` nor `UI/.husky/_` commits with no check at all. Never `--no-verify` or
+  `core.hooksPath=/dev/null`. How it works and what a worktree needs: [README.md](README.md#git-hook-pre-commit).
 - Release/CI details live in [README.md](README.md); don't duplicate them here.
 
 ## External sources of truth (outside this workspace)

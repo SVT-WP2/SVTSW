@@ -1,4 +1,12 @@
-import { EpicWpMachine, EpicWpMachineUpdateRequest, EpicWpProbeCard, EpicWpProject, EpicWpProjectCreateRequest } from 'svt-ts-types'
+import {
+    EpicWpMachine,
+    EpicWpMachineUpdateRequest,
+    EpicWpProbeCard,
+    EpicWpProject,
+    EpicWpProjectCreateRequest,
+    EpicWpProjectUpdateRequest,
+    SvtUserRole,
+} from 'svt-ts-types'
 
 import {
     createWafer,
@@ -71,7 +79,25 @@ const PROJECT_CREATE: EpicWpProjectCreateRequest = {
     homeDie: '5,2',
     local2GlobalMap: JSON.stringify([{ chip_name: 'NKF7', global_coordinates: { column: 6, row: 1 } }], null, 4),
 }
-const PROJECT_1: EpicWpProject = { id: 1, ...PROJECT_CREATE }
+const PROJECT_1: EpicWpProject = { id: 1, ...PROJECT_CREATE, alignmentProjectName: null }
+
+const PROJECT_KEYS = [
+    'id', 'wpMachineId', 'waferTypeId', 'name', 'asicFamilyType', 'orientation', 'alignmentDie', 'homeDie', 'alignmentProjectName',
+    'local2GlobalMap',
+]
+
+/** Every member of the body of `PUT /api/wp-projects/:id`, each with a value that differs from `PROJECT_CREATE`. */
+const PROJECT_UPDATE: EpicWpProjectUpdateRequest = {
+    name: 'NKF7_Test_2026_W',
+    asicFamilyType: 'MOSAIX',
+    orientation: 'West',
+    alignmentDie: '-1,1',
+    homeDie: '4,1',
+    alignmentProjectName: 'Align_Project_A',
+    local2GlobalMap: JSON.stringify([{ chip_name: 'NKF7', global_coordinates: { column: 1, row: 1 } }]),
+}
+
+const DIE_REFUSAL = 'alignmentDie must be two integers "col,row", for example "-1,1"'
 
 describe('Wafer probing (e2e)', () => {
 
@@ -435,9 +461,7 @@ describe('Wafer probing (e2e)', () => {
             const projects = expectStatus(await setup.get<EpicWpProject[]>('/api/wp-projects'), 200)
 
             expect(projects).toEqual([PROJECT_1, { ...PROJECT_1, id: 2, name: 'NKF7_Test_2025_W', orientation: 'West' }])
-            expect(Object.keys(projects[0])).toEqual([
-                'id', 'wpMachineId', 'waferTypeId', 'name', 'asicFamilyType', 'orientation', 'alignmentDie', 'homeDie', 'local2GlobalMap',
-            ])
+            expect(Object.keys(projects[0])).toEqual(PROJECT_KEYS)
         })
 
         it('GET /:id returns the one project; 404 for an unknown one, 400 for an id that is no number', async () => {
@@ -456,6 +480,25 @@ describe('Wafer probing (e2e)', () => {
                 'select "wpMachineId", "waferTypeId", name, "local2GlobalMap"::text as map from main."WaferProbeProject"',
             ))
                 .toEqual([{ wpMachineId: 1, waferTypeId: 1, name: PROJECT_CREATE.name, map: PROJECT_CREATE.local2GlobalMap }])
+        })
+
+        it('POST stores alignmentProjectName (trimmed, blank as not set) and the die in its written form', async () => {
+            const named = await setup.post<EpicWpProject>('/api/wp-projects', {
+                ...PROJECT_CREATE, alignmentDie: '12, -3', alignmentProjectName: ' Align_Project_A ',
+            })
+            const blank = await setup.post<EpicWpProject>('/api/wp-projects', {
+                ...PROJECT_CREATE, name: 'Other', alignmentProjectName: '  ',
+            })
+
+            expect(expectStatus(named, 201)).toEqual({ ...PROJECT_1, alignmentDie: '12,-3', alignmentProjectName: 'Align_Project_A' })
+            expect(expectStatus(blank, 201)).toMatchObject({ id: 2, alignmentProjectName: null })
+        })
+
+        it('POST refuses a die that is not col,row (BFF, with the pattern of svt-ts-types); writes nothing', async () => {
+            for (const alignmentDie of ['1.1', '1;1', '1,', 'a,b', '']) {
+                expectError(await setup.post('/api/wp-projects', { ...PROJECT_CREATE, alignmentDie }), 400, DIE_REFUSAL)
+            }
+            expect(await setup.count('WaferProbeProject')).toBe(0)
         })
 
         it('POST validates the body (BFF) and maps the agent\'s rejections to 400; writes nothing', async () => {
@@ -477,6 +520,86 @@ describe('Wafer probing (e2e)', () => {
                 'must be a string holding valid JSON',
             )
             expect(await setup.count('WaferProbeProject')).toBe(0)
+        })
+
+        describe('PUT /api/wp-projects/:id', () => {
+
+            beforeEach(async () => {
+                expectStatus(await setup.post('/api/wp-projects', PROJECT_CREATE), 201)
+            })
+
+            it('changes the project for an Expert: 200 with it; the list and the database have the new values', async () => {
+                const expert = await setup.loginAs(SvtUserRole.Expert)
+
+                const response = await setup.as(expert).request<EpicWpProject>('PUT', '/api/wp-projects/1', PROJECT_UPDATE)
+
+                const updated: EpicWpProject = { id: 1, wpMachineId: 1, waferTypeId: 1, ...PROJECT_UPDATE }
+                expect(response).toEqual({ status: 200, body: updated })
+                expect(Object.keys(response.body)).toEqual(PROJECT_KEYS)
+                expect(await setup.get('/api/wp-projects')).toEqual({ status: 200, body: [updated] })
+                expect(await setup.query('select "alignmentDie", "alignmentProjectName" from main."WaferProbeProject"'))
+                    .toEqual([{ alignmentDie: '-1,1', alignmentProjectName: 'Align_Project_A' }])
+            })
+
+            it('answers 403 to a User and changes nothing', async () => {
+                const user = await setup.loginAs(SvtUserRole.User)
+
+                expectError(await setup.as(user).request('PUT', '/api/wp-projects/1', PROJECT_UPDATE), 403)
+                expect(await setup.get('/api/wp-projects/1')).toEqual({ status: 200, body: PROJECT_1 })
+            })
+
+            it('stores the die in its written form and null as not set', async () => {
+                expect(expectStatus(await setup.put('/api/wp-projects/1', { ...PROJECT_UPDATE, alignmentDie: ' 12 , -3 ' }), 200))
+                    .toMatchObject({ alignmentDie: '12,-3', alignmentProjectName: 'Align_Project_A' })
+                expect(expectStatus(await setup.put('/api/wp-projects/1', { ...PROJECT_UPDATE, alignmentProjectName: null }), 200))
+                    .toMatchObject({ alignmentProjectName: null })
+            })
+
+            it('drops wpMachineId and waferTypeId: the machine and the wafer type of a project do not change', async () => {
+                expectStatus(await setup.post('/api/wp-machines', {
+                    ...WP_MACHINE_CREATE, name: 'MOCK', serialNumber: 'MC0000', hostName: 'mock-prober',
+                }), 201)
+
+                const response = await setup.put<EpicWpProject>('/api/wp-projects/1', {
+                    ...PROJECT_UPDATE, wpMachineId: 2, waferTypeId: 2,
+                })
+
+                expect(expectStatus(response, 200)).toMatchObject({ wpMachineId: 1, waferTypeId: 1 })
+            })
+
+            it('validates the body (BFF): every member required, the die with the pattern of svt-ts-types', async () => {
+                expectError(
+                    await setup.put('/api/wp-projects/1', {}), 400,
+                    'name must be a string', 'asicFamilyType must be a string', 'orientation must be a string',
+                    'alignmentDie must be a string', 'homeDie must be a string', 'alignmentProjectName must be a string',
+                    'local2GlobalMap must be a string',
+                )
+                expectError(await setup.put('/api/wp-projects/1', { ...PROJECT_UPDATE, alignmentDie: '1.1' }), 400, DIE_REFUSAL)
+                expectError(await setup.put('/api/wp-projects/one', PROJECT_UPDATE), 400, 'numeric string is expected')
+                expect(await setup.get('/api/wp-projects/1')).toEqual({ status: 200, body: PROJECT_1 })
+            })
+
+            it('maps the agent\'s rejections: 404 for an unknown project, 400 for enum values, a blank alignment project, '
+                + 'a map that is no JSON, a name of another project', async () => {
+                expectStatus(await setup.post('/api/wp-projects', { ...PROJECT_CREATE, name: 'Other' }), 201)
+
+                expectError(await setup.put('/api/wp-projects/999', PROJECT_UPDATE), 404, 'Wafer probe project 999 not found')
+                expectError(
+                    await setup.put('/api/wp-projects/1', { ...PROJECT_UPDATE, asicFamilyType: 'NOT_A_TYPE' }), 400,
+                    'NOT_A_TYPE is not a value of the asicFamilyType enum',
+                )
+                expectError(
+                    await setup.put('/api/wp-projects/1', { ...PROJECT_UPDATE, alignmentProjectName: '  ' }), 400,
+                    'alignmentProjectName must be 1 to 100 characters long',
+                )
+                expectError(
+                    await setup.put('/api/wp-projects/1', { ...PROJECT_UPDATE, local2GlobalMap: '{not json' }), 400,
+                    'must be a string holding valid JSON',
+                )
+                expectError(await setup.put('/api/wp-projects/1', { ...PROJECT_UPDATE, name: 'Other' }), 400, 'already exists')
+                expect(await setup.get('/api/wp-projects/1')).toEqual({ status: 200, body: PROJECT_1 })
+            })
+
         })
 
     })

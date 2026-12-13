@@ -14,7 +14,7 @@ import { SvtDbSvtTestsRepository } from './svt-tests'
 import { SvtDbUsersRepository } from './users'
 import { SvtDbWaferTypesRepository } from './wafer-types'
 import { SvtDbWafersRepository } from './wafers'
-import { SvtDbWpMachinesRepository, SvtDbWpProbeCardsRepository, SvtDbWpProjectsRepository } from './wp'
+import { SvtDbWpAgentRepository, SvtDbWpMachinesRepository, SvtDbWpProbeCardsRepository, SvtDbWpProjectsRepository } from './wp'
 
 
 const PROVIDERS = [
@@ -36,6 +36,7 @@ const PROVIDERS = [
     SvtDbSvtTestTemplatesRepository,
     SvtDbSvtTestsRepository,
     SvtDbUsersRepository,
+    SvtDbWpAgentRepository,
 ]
 
 /**

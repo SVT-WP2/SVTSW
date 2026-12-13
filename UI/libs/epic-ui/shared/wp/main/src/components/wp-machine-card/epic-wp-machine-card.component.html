@@ -69,9 +69,13 @@
                             <mat-hint>Choose an orientation to load Wafer # {{ pendingWaferId }}</mat-hint>
                         }
                     </mat-form-field>
-<!--                    <button mat-icon-button matTooltip="Details">-->
-<!--                        <epic-icon class="epic-color-neutral-300" [name]="'epic-arrow-chevron-right'"/>-->
-<!--                    </button>-->
+                    <a mat-icon-button
+                       matTooltip="Details"
+                       data-test="details"
+                       [routerLink]="detailsLink"
+                       (click)="$event.stopPropagation()">
+                        <epic-icon class="epic-color-neutral-300" [name]="'epic-arrow-chevron-right'"/>
+                    </a>
                 </div>
             </div>
         </div>

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { EpicWpProject } from 'svt-ts-types'
+import { EPIC_WP_DIE_RULE_TEXT, EpicWpProject, formatEpicWpDie, parseEpicWpDie } from 'svt-ts-types'
 import { SvtDbAgentKafka, SvtDbAgentKafkaWpProjects } from 'svt-ts-types/kafka'
 
 import {
@@ -15,6 +15,7 @@ import {
     jsonTextOrBadRequest,
     optionalRecord,
     requireAllowedFilterKeys,
+    requireInteger,
     requireRecord,
     SvtDbAgentNextHandlerDefinition,
     SvtDbAgentNextHandlers,
@@ -23,16 +24,18 @@ import {
     validateRequestData,
 } from '../../dispatch'
 
-import { SvtDbAgentNextWpProjectCreateDto } from './svt-db-agent-next-wp-projects.dtos'
+import { SvtDbAgentNextWpProjectCreateDto, SvtDbAgentNextWpProjectUpdateDto } from './svt-db-agent-next-wp-projects.dtos'
 
 
 import MessageType = SvtDbAgentKafkaWpProjects.MessageType
 
 
 /**
- * `GetAllWaferProbeProjects` and `CreateWaferProbeProject` (`docs/messages.md` §3.8).
+ * `GetAllWaferProbeProjects`, `CreateWaferProbeProject` and `UpdateWaferProbeProject` (`docs/messages.md` §3.8).
  * `local2GlobalMap` travels as a JSON string (R-7): the request must carry a string holding valid JSON (an
  * object is a `BadRequest`, where the C++ silently stored NULL), the reply re-serialises the stored JSON.
+ * `alignmentDie` must be a die `col,row` (`EPIC_WP_DIE_PATTERN` of `svt-ts-types`, #461), stored in its written form; a
+ * row written before the rule is returned as it is stored.
  */
 @Injectable()
 @SvtDbAgentNextHandlers()
@@ -50,6 +53,7 @@ export class SvtDbAgentNextWpProjectsHandlers implements SvtDbAgentNextMessageHa
         return [
             { type: MessageType.GetAllWpProjects, replyType: MessageType.GetAllWpProjectsReply, handle: (data) => this.getAll(data) },
             { type: MessageType.CreateWpProject, replyType: MessageType.CreateWpProjectReply, handle: (data) => this.create(data) },
+            { type: MessageType.UpdateWpProject, replyType: MessageType.UpdateWpProjectReply, handle: (data) => this.update(data) },
         ]
     }
 
@@ -64,14 +68,8 @@ export class SvtDbAgentNextWpProjectsHandlers implements SvtDbAgentNextMessageHa
 
     private async create(data: unknown): Promise<SvtDbAgentKafka.OneEntityReplyMessageData<EpicWpProject>> {
         const create = validateRequestData(SvtDbAgentNextWpProjectCreateDto, requireRecord(data, 'data')['create'], 'data.create')
-
-        const enums = await this.enums.getAll(['asicFamilyType', 'waferMapOrientation'])
-        if (!enums['asicFamilyType']?.includes(create.asicFamilyType)) {
-            throw SvtDbAgentNextRequestError.badRequest(`${create.asicFamilyType} is not a value of the asicFamilyType enum`)
-        }
-        if (!enums['waferMapOrientation']?.includes(create.orientation)) {
-            throw SvtDbAgentNextRequestError.badRequest(`${create.orientation} is not a value of the waferMapOrientation enum`)
-        }
+        const alignmentDie = writtenDieOrBadRequest(create.alignmentDie, 'data.create.alignmentDie')
+        await this.assertEnumValues(create)
         if (!(await this.machines.findById(create.wpMachineId))) {
             throw SvtDbAgentNextRequestError.badRequest(`Wafer probe machine ${create.wpMachineId} does not exist`)
         }
@@ -85,13 +83,65 @@ export class SvtDbAgentNextWpProjectsHandlers implements SvtDbAgentNextMessageHa
             name: create.name,
             asicFamilyType: create.asicFamilyType,
             orientation: create.orientation,
-            alignmentDie: create.alignmentDie,
+            alignmentDie,
             homeDie: create.homeDie,
+            alignmentProjectName: create.alignmentProjectName ?? null,
             local2GlobalMap: jsonTextOrBadRequest(create.local2GlobalMap, 'data.create.local2GlobalMap'),
         })
         return { entity: toWire(project) }
     }
 
+    /**
+     * `data.id` + `data.update`, as `UpdateWaferProbeMachine`: every key of the update is required, and no other key is
+     * allowed, so `wpMachineId` and `waferTypeId` cannot change. The reply is the project as it is stored now. Nothing but
+     * the row changes: an alignment record of the WP agent keeps its own copy of the names and the die.
+     */
+    private async update(data: unknown): Promise<SvtDbAgentKafka.OneEntityReplyMessageData<EpicWpProject>> {
+        const body = requireRecord(data, 'data')
+        const id = requireInteger(body['id'], 'data.id')
+        const update = validateRequestData(SvtDbAgentNextWpProjectUpdateDto, body['update'], 'data.update')
+        const alignmentDie = writtenDieOrBadRequest(update.alignmentDie, 'data.update.alignmentDie')
+        await this.assertEnumValues(update)
+        const local2GlobalMap = jsonTextOrBadRequest(update.local2GlobalMap, 'data.update.local2GlobalMap')
+
+        const project = await this.projects.update(id, {
+            name: update.name,
+            asicFamilyType: update.asicFamilyType,
+            orientation: update.orientation,
+            alignmentDie,
+            homeDie: update.homeDie,
+            alignmentProjectName: update.alignmentProjectName,
+            local2GlobalMap,
+        })
+        if (!project) {
+            throw SvtDbAgentNextRequestError.notFound(`Wafer probe project ${id} not found`)
+        }
+        return { entity: toWire(project) }
+    }
+
+    /** `asicFamilyType` and `orientation` against the live catalogue. */
+    private async assertEnumValues(values: { asicFamilyType: string; orientation: string }): Promise<void> {
+        const enums = await this.enums.getAll(['asicFamilyType', 'waferMapOrientation'])
+        if (!enums['asicFamilyType']?.includes(values.asicFamilyType)) {
+            throw SvtDbAgentNextRequestError.badRequest(`${values.asicFamilyType} is not a value of the asicFamilyType enum`)
+        }
+        if (!enums['waferMapOrientation']?.includes(values.orientation)) {
+            throw SvtDbAgentNextRequestError.badRequest(`${values.orientation} is not a value of the waferMapOrientation enum`)
+        }
+    }
+
+}
+
+/**
+ * A die as the agent stores it: the written form `col,row` of the text (`12, -3` → `12,-3`). A text that is not a die
+ * is a `BadRequest`: `<path> must be two integers "col,row", for example "-1,1"`.
+ */
+function writtenDieOrBadRequest(text: string, path: string): string {
+    const die = parseEpicWpDie(text)
+    if (!die) {
+        throw SvtDbAgentNextRequestError.badRequest(`${path} ${EPIC_WP_DIE_RULE_TEXT}`)
+    }
+    return formatEpicWpDie(die)
 }
 
 function toWire(project: SvtDbWpProjectEntity): EpicWpProject {
@@ -104,6 +154,7 @@ function toWire(project: SvtDbWpProjectEntity): EpicWpProject {
         orientation: project.orientation,
         alignmentDie: project.alignmentDie,
         homeDie: project.homeDie,
+        alignmentProjectName: project.alignmentProjectName,
         local2GlobalMap: project.local2GlobalMap,
     }
 }

@@ -583,3 +583,113 @@ def test_on_windows_the_users_may_change_a_folder_that_the_tool_made(tmp_path, m
     # The lock file inherits it.
     listing = subprocess.run(["icacls", str(folder / "wptool-192.0.2.10-35555.lock")], capture_output=True).stdout
     assert b"(I)(M)" in listing, listing
+
+
+# One folder for the tools of a computer that do not see one by themselves (WPTOOL_LOCK_DIR)
+
+
+def test_the_variable_names_the_folder(tmp_path, monkeypatch):
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    monkeypatch.delenv("WPTOOL_TEST_LOCK_DIR")
+    monkeypatch.setenv("WPTOOL_LOCK_DIR", str(folder))
+    assert lock_dir() == folder
+    held = MachineLock.acquire("192.0.2.10", 35555)
+    try:
+        assert held.path == folder / "wptool-192.0.2.10-35555.lock"
+        with pytest.raises(ToolError) as e:
+            MachineLock.acquire("192.0.2.10", 35555)
+        assert e.value.code == 409
+    finally:
+        held.release()
+
+
+def test_a_tool_with_the_variable_meets_the_lock_of_a_tool_without_it(serve_tool, tmp_path, log_file, listener, lock_dir):
+    """A server whose agents run in containers: the tool of an agent finds the shared folder as the one of its system
+    (a mount in its container; the folder of the tests stands for it here), and a tool started on the host itself
+    names the same folder with the variable. They are two processes with one lock file."""
+    agent = start_serve(serve_tool, tmp_path, log_file, "agent")
+    assert initialize(agent, "1", listener.port)["status"] == "Success"
+    agent.read()  # status
+    # The tool on the host: no folder of the tests (an empty value is not set), and the variable.
+    config = write_config(tmp_path / "host.json", log_file.with_name("host.log"))
+    host = serve_tool(config=config, env={**SEAM, "WPTOOL_TEST_LOCK_DIR": "", "WPTOOL_LOCK_DIR": str(lock_dir)})
+    assert host.read()["event"] == "ready"
+    host.read()
+    reply = initialize(host, "2", listener.port)
+    pid = agent.request({"id": "p", "command": "_Pid"})["data"]["pid"]
+    assert reply["error"] == {
+        "code": 409,
+        "message": f"The machine at 127.0.0.1:{listener.port} is used by another wptool (process {pid})",
+    }
+    # Nothing reached the machine for the tool on the host.
+    assert listener.connections(at_least=1) == 1
+    # And the other way round, once the agent has disconnected.
+    assert agent.request({"id": "3", "command": "Disconnect"})["status"] == "Success"
+    agent.read()
+    assert initialize_until_free(host, listener.port)["status"] == "Success"
+    host.read()
+    assert initialize(agent, "4", listener.port)["error"]["code"] == 409
+
+
+def test_the_folder_of_the_tests_takes_the_place_of_the_variable(tmp_path, monkeypatch, lock_dir):
+    monkeypatch.setenv("WPTOOL_LOCK_DIR", str(tmp_path / "named"))
+    assert lock_module.named_lock_dir() is None
+    assert lock_module.lock_dir() == lock_dir
+
+
+def test_an_empty_variable_is_not_set(monkeypatch):
+    monkeypatch.delenv("WPTOOL_TEST_LOCK_DIR")
+    monkeypatch.setenv("WPTOOL_LOCK_DIR", "")
+    assert lock_module.named_lock_dir() is None
+    assert lock_dir().name == "wptool"
+
+
+def test_a_named_folder_is_never_made(tmp_path, monkeypatch):
+    # A wrong value must not give a new, empty folder where the tool locks alone.
+    folder = tmp_path / "typo" / "wptool-lock"
+    monkeypatch.delenv("WPTOOL_TEST_LOCK_DIR")
+    monkeypatch.setenv("WPTOOL_LOCK_DIR", str(folder))
+    with pytest.raises(ToolError) as e:
+        MachineLock.acquire("192.0.2.10", 35555)
+    assert (e.value.code, e.value.message) == (500, lock_module.NAMED_FOLDER_MISSING_TEXT.format(folder=folder))
+    assert not folder.parent.exists()
+
+
+def test_a_named_folder_needs_its_full_path(tmp_path, monkeypatch):
+    # A path from the working directory would be another folder for every tool that is started elsewhere.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "locks-here").mkdir()
+    monkeypatch.delenv("WPTOOL_TEST_LOCK_DIR")
+    monkeypatch.setenv("WPTOOL_LOCK_DIR", "locks-here")
+    with pytest.raises(ToolError) as e:
+        MachineLock.acquire("192.0.2.10", 35555)
+    assert (e.value.code, e.value.message) == (500, lock_module.NAMED_FOLDER_NOT_FULL_TEXT.format(folder="locks-here"))
+    assert list((tmp_path / "locks-here").iterdir()) == []
+
+
+def test_a_named_folder_that_is_a_symbolic_link_is_refused(tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    folder = tmp_path / "linked"
+    symlink_or_skip(elsewhere, folder, directory=True)
+    monkeypatch.delenv("WPTOOL_TEST_LOCK_DIR")
+    monkeypatch.setenv("WPTOOL_LOCK_DIR", str(folder))
+    with pytest.raises(ToolError) as e:
+        MachineLock.acquire("192.0.2.10", 35555)
+    assert (e.value.code, e.value.message) == (500, lock_module.NAMED_FOLDER_LINKED_TEXT.format(folder=folder))
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_named_folder_is_left_as_it_is(tmp_path, monkeypatch):
+    # An administrator made it and gave it its rights: no icacls, no chmod.
+    runner = Runner()
+    monkeypatch.setattr(lock_module, "_run", runner)
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    mode = folder.stat().st_mode
+    monkeypatch.delenv("WPTOOL_TEST_LOCK_DIR")
+    monkeypatch.setenv("WPTOOL_LOCK_DIR", str(folder))
+    MachineLock.acquire("192.0.2.10", 35555).release()
+    assert runner.calls == []
+    assert folder.stat().st_mode == mode

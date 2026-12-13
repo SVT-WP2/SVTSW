@@ -1,0 +1,89 @@
+<div class="d-flex flex-column gap-3 pt-2" [formGroup]="form()">
+    @for (field of fields(); track field.name) {
+        <div [attr.data-test]="'param-' + field.name">
+            @switch (field.kind) {
+                @case ('checkbox') {
+                    <mat-checkbox [formControl]="control(field)">{{ field.name }} *</mat-checkbox>
+                    @if (field.description) {
+                        <div class="epic-font-body-sm epic-color-neutral-300 ms-2">{{ field.description }}</div>
+                    }
+                }
+                @case ('choice') {
+                    <div class="epic-font-body-sm mb-1">{{ field.name }}</div>
+                    <mat-button-toggle-group [formControl]="control(field)" [hideSingleSelectionIndicator]="true">
+                        <mat-button-toggle value="default" data-test="choice-default">
+                            {{ TEXT.choiceDefault }}{{ field.defaultNote ? ' (' + choiceText(field.default) + ')' : '' }}
+                        </mat-button-toggle>
+                        <mat-button-toggle value="yes" data-test="choice-yes">{{ TEXT.choiceYes }}</mat-button-toggle>
+                        <mat-button-toggle value="no" data-test="choice-no">{{ TEXT.choiceNo }}</mat-button-toggle>
+                    </mat-button-toggle-group>
+                    @if (field.description) {
+                        <div class="epic-font-body-sm epic-color-neutral-300 mt-1">{{ field.description }}</div>
+                    }
+                }
+                @default {
+                    <mat-form-field class="w-100">
+                        <mat-label>{{ field.name }}{{ field.required ? ' *' : '' }}</mat-label>
+                        @switch (field.kind) {
+                            @case ('select') {
+                                <mat-select [formControl]="control(field)" [placeholder]="placeholderOf(field)">
+                                    @if (!field.required) {
+                                        <mat-option [value]="null">{{ TEXT.choiceDefault }}</mat-option>
+                                    }
+                                    @for (choice of field.choices; track $index) {
+                                        <mat-option [value]="choice">{{ choiceText(choice) }}</mat-option>
+                                    }
+                                </mat-select>
+                            }
+                            @case ('number') {
+                                <input matInput
+                                       type="number"
+                                       [formControl]="control(field)"
+                                       [placeholder]="placeholderOf(field)"
+                                       [attr.min]="field.minimum"
+                                       [attr.max]="field.maximum"
+                                       [attr.step]="field.integer ? 1 : 'any'">
+                            }
+                            @case ('object') {
+                                <textarea matInput
+                                          rows="3"
+                                          [formControl]="control(field)"
+                                          [placeholder]="placeholderOf(field) || '{}'"></textarea>
+                            }
+                            @default {
+                                <input matInput [formControl]="control(field)" [placeholder]="placeholderOf(field)">
+                            }
+                        }
+                        @if (field.description || field.defaultNote || field.kind === 'json') {
+                            <mat-hint>
+                                {{ field.description }}
+                                @if (field.defaultNote) {
+                                    <span class="epic-color-neutral-300">({{ field.defaultNote }})</span>
+                                }
+                                @if (field.kind === 'json') {
+                                    <span class="epic-color-neutral-300">(JSON, type {{ field.type }})</span>
+                                }
+                            </mat-hint>
+                        }
+                        @if (errorOf(field); as error) {
+                            <mat-error>{{ error }}</mat-error>
+                        }
+                    </mat-form-field>
+                }
+            }
+        </div>
+    }
+
+    <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
+        <button mat-stroked-button type="button" data-test="form-close" (click)="closed.emit()">Close</button>
+        <button color="primary"
+                mat-flat-button
+                type="button"
+                data-test="form-run"
+                [disabled]="!!disabledReason() || busy()"
+                (click)="onRun()">
+            <epic-icon name="play_arrow" matButtonIcon/>
+            {{ busy() ? 'Sending …' : 'Run ' + command() }}
+        </button>
+    </div>
+</div>
