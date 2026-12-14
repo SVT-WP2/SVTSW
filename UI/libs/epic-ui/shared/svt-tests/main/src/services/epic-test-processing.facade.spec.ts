@@ -1,10 +1,16 @@
 import { HttpErrorResponse } from '@angular/common/http'
 import { TestBed } from '@angular/core/testing'
-import { EpicTestProcessingApiClient, EpicTestProcessingEvents, EpicTestProcessingEventsClient } from 'epic-ui/api'
-import { EpicTestProcessingMock } from 'epic-ui/api/__mock__'
+import { EpicSupervisorApiClient, EpicTestProcessingApiClient, EpicTestProcessingEvents, EpicTestProcessingEventsClient } from 'epic-ui/api'
+import { EpicSupervisorMock, EpicTestProcessingMock } from 'epic-ui/api/__mock__'
 import { EpicNotificationService } from 'epic-ui/common/components'
 import { Observable, of, Subject, throwError } from 'rxjs'
-import { EpicTestProcessingPhase, EpicTestProcessingSetupState, EpicTestProcessingState } from 'svt-ts-types'
+import {
+    EpicSupervisorStateReceived,
+    EpicTestProcessingAbortResult,
+    EpicTestProcessingPhase,
+    EpicTestProcessingSetupState,
+    EpicTestProcessingState,
+} from 'svt-ts-types'
 
 import { EpicTestProcessingFacade } from './epic-test-processing.facade'
 
@@ -18,6 +24,12 @@ function setupState(testSetupId: number, seq: number, change: Partial<EpicTestPr
     return { testSetupId, online: true, receivedAt: sentAt, state: Mock.newState(testSetupId, { seq, sentAt, ...change }, RUN) }
 }
 
+/** What the BFF knows of the Supervisor: a state of the pretend Supervisor with `seq`. */
+function supervisorState(seq: number, online = true): EpicSupervisorStateReceived {
+    const sentAt = new Date(Date.parse(RUN) + seq * 5000).toISOString()
+    return { online, receivedAt: sentAt, state: EpicSupervisorMock.newState({ seq, sentAt }, RUN) }
+}
+
 function httpError(status: number, message: string): HttpErrorResponse {
     return new HttpErrorResponse({ status, error: { statusCode: status, message } })
 }
@@ -29,11 +41,13 @@ describe('EpicTestProcessingFacade', () => {
     let facade: EpicTestProcessingFacade
     let changed: number[]
 
-    const api = { fetchSetups: vi.fn(), fetchSetupState: vi.fn(), startTest: vi.fn(), abortTest: vi.fn() }
+    const api = { fetchSetups: vi.fn(), fetchSetupState: vi.fn(), abortTest: vi.fn() }
+    const supervisorApi = { fetchState: vi.fn() }
     const eventsClient = { connect: vi.fn() }
     const notifications = { error: vi.fn(), success: vi.fn() }
 
     const send = (value: EpicTestProcessingSetupState) => events$.next({ kind: 'state', setupState: value })
+    const sendSupervisor = (received: EpicSupervisorStateReceived) => events$.next({ kind: 'supervisor', received })
     const status = (value: EpicTestProcessingEvents.StreamStatus) => events$.next({ kind: 'status', status: value })
 
     beforeEach(() => {
@@ -43,6 +57,7 @@ describe('EpicTestProcessingFacade', () => {
         streamClosed = false
         changed = []
         api.fetchSetups.mockReturnValue(of([]))
+        supervisorApi.fetchState.mockReturnValue(of({ online: false, receivedAt: null, state: null }))
         eventsClient.connect.mockImplementation(() => new Observable<EpicTestProcessingEvents.Event>((subscriber) => {
             const subscription = events$.subscribe(subscriber)
             return () => {
@@ -54,6 +69,7 @@ describe('EpicTestProcessingFacade', () => {
             providers: [
                 EpicTestProcessingFacade,
                 { provide: EpicTestProcessingApiClient, useValue: api },
+                { provide: EpicSupervisorApiClient, useValue: supervisorApi },
                 { provide: EpicTestProcessingEventsClient, useValue: eventsClient },
                 { provide: EpicNotificationService, useValue: notifications },
             ],
@@ -246,34 +262,115 @@ describe('EpicTestProcessingFacade', () => {
 
     })
 
-    describe('start and abort', () => {
+    describe('the state of the Supervisor (#490)', () => {
 
-        it('starts a test: the answer and a notice "Test <n> started on test setup <m>"', async () => {
-            api.startTest.mockReturnValue(of({ testId: 12, testSetupId: 2, acceptedAt: RUN }))
+        let supervisorValues: (EpicSupervisorStateReceived | null)[]
 
-            const result = await facade.start(12)
-
-            expect(api.startTest).toHaveBeenCalledWith(12)
-            expect(result).toEqual({ ok: true, value: { testId: 12, testSetupId: 2, acceptedAt: RUN } })
-            expect(notifications.success).toHaveBeenCalledWith('Test 12 started on test setup 2', 'Run test 12', false)
+        beforeEach(() => {
+            supervisorValues = []
+            facade.supervisor$.subscribe((value) => supervisorValues.push(value))
         })
 
-        it('gives back the refusal of the agent as it is, and shows it as an error notice', async () => {
-            const message = 'Test setup 2 runs test 11: wait until it has ended, or abort it'
-            api.startTest.mockReturnValue(throwError(() => httpError(423, message)))
+        it('keeps the last event supervisor of the one stream, and opens no second stream', () => {
+            facade.connect()
+            status('open')
+            expect(facade.supervisorKnown()).toBe(true)
 
-            const result = await facade.start(12)
+            sendSupervisor(supervisorState(3))
+            sendSupervisor(supervisorState(4))
 
-            expect(result).toEqual({ ok: false, message })
-            expect(notifications.error).toHaveBeenCalledWith(message, 'Run test 12', false)
+            expect(eventsClient.connect).toHaveBeenCalledTimes(1)
+            expect(facade.supervisor()).toEqual(supervisorState(4))
+            expect(facade.supervisorKnown()).toBe(true)
+            expect(supervisorValues.map((value) => value?.state?.seq ?? null)).toEqual([null, null, 3, 4])
         })
+
+        it('reads the state of the Supervisor once when the stream opens, next to the setups: a BFF that never saw one', () => {
+            facade.connect()
+            expect(facade.supervisorKnown()).toBe(false)
+
+            status('open')
+
+            expect(supervisorApi.fetchState).toHaveBeenCalledTimes(1)
+            expect(facade.supervisor()).toEqual({ online: false, receivedAt: null, state: null })
+            expect(facade.supervisorKnown()).toBe(true)
+            vi.advanceTimersByTime(60_000)
+            expect(supervisorApi.fetchState).toHaveBeenCalledTimes(1)
+        })
+
+        it('reads it every 5 s while the stream is down, with the setups, and stops when the stream is open again', () => {
+            facade.connect()
+            status('open')
+            supervisorApi.fetchState.mockClear()
+
+            status('down')
+            supervisorApi.fetchState.mockReturnValue(of(supervisorState(9, false)))
+            vi.advanceTimersByTime(4999)
+            expect(supervisorApi.fetchState).not.toHaveBeenCalled()
+            vi.advanceTimersByTime(1)
+            expect(supervisorApi.fetchState).toHaveBeenCalledTimes(1)
+            expect(facade.supervisor()).toEqual(supervisorState(9, false))
+            vi.advanceTimersByTime(5000)
+            expect(supervisorApi.fetchState).toHaveBeenCalledTimes(2)
+
+            status('open')
+            vi.advanceTimersByTime(60_000)
+            expect(supervisorApi.fetchState).toHaveBeenCalledTimes(3)
+        })
+
+        it('knows the Supervisor when the first read failed: the page cannot ask it', () => {
+            supervisorApi.fetchState.mockReturnValue(throwError(() => httpError(502, 'Bad Gateway')))
+            facade.connect()
+
+            vi.advanceTimersByTime(5000)
+
+            expect(facade.supervisorKnown()).toBe(true)
+            expect(facade.supervisor()).toBeNull()
+        })
+
+        it('keeps an event of the stream that came while a read was on its way: the stream is newer', () => {
+            const answer$ = new Subject<EpicSupervisorStateReceived>()
+            supervisorApi.fetchState.mockReturnValue(answer$)
+            facade.connect()
+
+            status('open')
+            sendSupervisor(supervisorState(5))
+            answer$.next(supervisorState(4))
+
+            expect(facade.supervisor()).toEqual(supervisorState(5))
+        })
+
+        it('gives the setups when their read answers, also while the read of the Supervisor still waits (GetState: 3 s)', () => {
+            supervisorApi.fetchState.mockReturnValue(new Subject<EpicSupervisorStateReceived>())
+            api.fetchSetups.mockReturnValue(of([setupState(1, 5, { current: Mock.newCurrent(11) })]))
+            facade.connect()
+
+            status('open')
+
+            expect(facade.runningByTestId().has(11)).toBe(true)
+            expect(facade.statesKnown()).toBe(true)
+            expect(facade.supervisorKnown()).toBe(false)
+        })
+
+        it('ends its Observable with the page', () => {
+            let completed = false
+            facade.supervisor$.subscribe({ complete: () => completed = true })
+
+            facade.ngOnDestroy()
+
+            expect(completed).toBe(true)
+        })
+
+    })
+
+    describe('abort (directly to the agent, D17 of #471)', () => {
 
         it('says that the BFF did not answer when the error has no text', async () => {
-            api.startTest.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })))
+            api.abortTest.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })))
 
-            const result = await facade.start(12)
+            const result = await facade.abort(12)
 
-            expect(result).toEqual({ ok: false, message: 'Test 12 could not be started: the BFF did not answer' })
+            expect(result).toEqual({ ok: false, message: 'Test 12 could not be aborted: the BFF did not answer' })
         })
 
         it('aborts a test: "aborting", "cancelled" for a test shown in starting, else "has ended"; a refusal as it is', async () => {
@@ -306,29 +403,33 @@ describe('EpicTestProcessingFacade', () => {
         })
 
         it('holds the test in `sending` while its call runs, and does not send it twice', async () => {
-            const answer$ = new Subject<{ testId: number; testSetupId: number; acceptedAt: string }>()
-            api.startTest.mockReturnValue(answer$)
+            const answer$ = new Subject<EpicTestProcessingAbortResult>()
+            api.abortTest.mockReturnValue(answer$)
 
-            const first = facade.start(12)
+            const first = facade.abort(12)
             expect(facade.sending().has(12)).toBe(true)
-            const second = await facade.start(12)
+            const second = await facade.abort(12)
             expect(second).toEqual({ ok: false, message: 'The request of test 12 is on its way: wait for its answer' })
-            expect(api.startTest).toHaveBeenCalledTimes(1)
+            expect(api.abortTest).toHaveBeenCalledTimes(1)
 
-            answer$.next({ testId: 12, testSetupId: 2, acceptedAt: RUN })
+            answer$.next({ testId: 12, testSetupId: 2, phase: EpicTestProcessingPhase.Aborting })
             await first
             expect(facade.sending().size).toBe(0)
         })
 
         it('shows no notice for an answer that comes after the page was left', async () => {
             const answer$ = new Subject<never>()
-            api.startTest.mockReturnValue(answer$)
+            api.abortTest.mockReturnValue(answer$)
 
-            const pending = facade.start(12)
+            const pending = facade.abort(12)
             facade.ngOnDestroy()
 
             expect(await pending).toEqual({ ok: false, message: 'The page was left before the answer came' })
             expect(notifications.error).not.toHaveBeenCalled()
+        })
+
+        it('has no start: the UI runs a test through the Supervisor (#490)', () => {
+            expect('start' in facade).toBe(false)
         })
 
     })

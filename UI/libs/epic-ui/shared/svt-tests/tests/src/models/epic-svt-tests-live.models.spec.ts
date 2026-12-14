@@ -1,9 +1,10 @@
 import { ColDef, GridApi, IRowNode } from 'ag-grid-community'
 import { AgIconActionsCell, AgLabelCell, EpicAgGridCell } from 'epic-ui/common/ag-grid'
-import { EpicTestProcessingLive } from 'epic-ui/shared/svt-tests'
+import { EpicSupervisorLive, EpicTestProcessingLive } from 'epic-ui/shared/svt-tests'
 import { DEFAULT_SYSTEM_COLORS } from 'epic-ui/utils/colors'
 import { Observable, of, Subject, throwError } from 'rxjs'
 import {
+    EpicSupervisorSetupPhase,
     EpicSvtDutEntityName,
     EpicSvtTestResultStatus,
     EpicSvtTestStatus,
@@ -21,6 +22,7 @@ import Live = EpicSvtTestsLive
 const AT = '2026-12-12T08:00:00.000Z'
 
 function row(id: number, status: EpicSvtTestStatus, resultMessage: string | null = null): Grid.RowEntity {
+    const isQueued = status === EpicSvtTestStatus.Queued
     return {
         id,
         dutEntityName: EpicSvtDutEntityName.Asic,
@@ -28,7 +30,7 @@ function row(id: number, status: EpicSvtTestStatus, resultMessage: string | null
         testTypeConfigId: 1,
         testSetupConfigId: 1,
         createdAt: AT,
-        startedAt: status === EpicSvtTestStatus.Pending ? null : AT,
+        startedAt: status === EpicSvtTestStatus.Pending || isQueued ? null : AT,
         finishedAt: null,
         pathToResult: null,
         testResultStatus: null,
@@ -36,6 +38,9 @@ function row(id: number, status: EpicSvtTestStatus, resultMessage: string | null
         status,
         createdByUserId: 2,
         createdByUserName: 'Operator',
+        queuedAt: isQueued ? AT : null,
+        queuedByUserId: isQueued ? 2 : null,
+        queuedByUserName: isQueued ? 'Operator' : null,
         testType: null,
         testTypeConfig: null,
         testSetup: null,
@@ -49,6 +54,11 @@ function progress(step: number, percent: number | null, message: string | null =
 
 function running(testId: number, phase: EpicTestProcessingPhase, testProgress: EpicTestProcessingProgress | null = null) {
     return { testId, testSetupId: 2, phase, progress: testProgress, userId: 2, acceptedAt: AT } satisfies EpicTestProcessingLive.RunningTest
+}
+
+/** What the Supervisor does with a setup, as `setupById` of its facade gives it. */
+function supervisorSetup(testSetupId: number, change: Partial<EpicSupervisorLive.SetupView> = {}): EpicSupervisorLive.SetupView {
+    return { testSetupId, phase: EpicSupervisorSetupPhase.Idle, testId: null, waiting: 0, hold: null, agentOnline: true, ...change }
 }
 
 function view(change: Partial<Live.View> = {}): Live.View {
@@ -168,7 +178,131 @@ describe('EpicSvtTestsLive', () => {
 
     })
 
-    describe('Run and Abort', () => {
+    describe('a queued row (#489)', () => {
+
+        const last = {
+            testId: 7,
+            testSetupId: 2,
+            resultStatus: EpicSvtTestResultStatus.Success,
+            message: 'VoltageSweep SUCCESS: 19 of 19 points',
+            finishedAt: AT,
+        }
+
+        it('is open, as a pending one: it has no result yet', () => {
+            expect(Live.isOpen(row(7, EpicSvtTestStatus.Queued))).toBe(true)
+            expect(Live.isOpen(row(7, EpicSvtTestStatus.Pending))).toBe(true)
+            expect(Live.isOpen(row(7, EpicSvtTestStatus.Running))).toBe(true)
+            expect(Live.isOpen(row(7, EpicSvtTestStatus.Completed))).toBe(false)
+        })
+
+        it('shows "Queued" in its own colours while no agent shows it', () => {
+            const status = column(Grid.getColDefs({ canRun: true }), Grid.ColId.status)
+            const config = (status.cellRendererParams as AgLabelCell.CellExtraParams<Grid.RowEntity>).config as
+                (args: EpicAgGridCell.CellParamValueGetterArgs<Grid.RowEntity>) => AgLabelCell.Config
+
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Queued), view()))
+                .toEqual({ status: EpicSvtTestStatus.Queued, aborting: false, text: 'Queued', tooltip: null })
+            expect(config(cellArgs(row(7, EpicSvtTestStatus.Queued), view())))
+                .toEqual({ color: DEFAULT_SYSTEM_COLORS.QUALITATIVE_4, bgColor: DEFAULT_SYSTEM_COLORS.QUALITATIVE_PAIRED_7 })
+        })
+
+        it('says "Running" with its percent when an online agent shows it, and can be aborted, not run', () => {
+            const live = view({ running: new Map([[7, running(7, EpicTestProcessingPhase.Running, progress(7, 36.8, '40 V'))]]) })
+
+            expect(Live.statusOf(row(7, EpicSvtTestStatus.Queued), live)).toBe(EpicSvtTestStatus.Running)
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Queued), live)).toEqual({
+                status: EpicSvtTestStatus.Running,
+                aborting: false,
+                text: 'Running 37 %',
+                tooltip: 'step 7 of 19: 40 V · phase running · test setup 2',
+            })
+            expect(Live.canAbort(row(7, EpicSvtTestStatus.Queued), live)).toBe(true)
+            expect(Live.canRun(row(7, EpicSvtTestStatus.Queued), live)).toBe(false)
+        })
+
+        it('takes the result of the last of an agent, with its message, until the row is read again', () => {
+            const live = view({ last: new Map([[7, last]]) })
+
+            expect(Live.statusOf(row(7, EpicSvtTestStatus.Queued), live)).toBe(EpicSvtTestStatus.Completed)
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Queued), live).text).toBe('Completed')
+            expect(Live.resultMessageOf(row(7, EpicSvtTestStatus.Queued), live)).toBe('VoltageSweep SUCCESS: 19 of 19 points')
+            expect(Live.canRun(row(7, EpicSvtTestStatus.Queued), live)).toBe(false)
+            expect(Live.canAbort(row(7, EpicSvtTestStatus.Queued), live)).toBe(false)
+        })
+
+    })
+
+    describe('a waiting row with the state of the Supervisor (#490)', () => {
+
+        const hold = { reason: 'The agent of test setup 2 sent no state since 2026-12-13T18:13:24.104Z', since: AT }
+
+        it('shows "Queued (3)" with its place as the tooltip, in the colours of Queued', () => {
+            const live = view({ places: new Map([[7, { place: 3, testSetupId: 2 }]]), setups: new Map([[2, supervisorSetup(2)]]) })
+
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Queued), live)).toEqual({
+                status: EpicSvtTestStatus.Queued,
+                aborting: false,
+                text: 'Queued (3)',
+                tooltip: 'Place 3 in the queue of test setup 2',
+            })
+        })
+
+        it('adds the reason of the hold of its setup to the tooltip', () => {
+            const live = view({
+                places: new Map([[7, { place: 1, testSetupId: 2 }]]),
+                setups: new Map([[2, supervisorSetup(2, { phase: EpicSupervisorSetupPhase.Waiting, waiting: 1, hold })]]),
+            })
+
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Queued), live)).toMatchObject({
+                text: 'Queued (1)',
+                tooltip: 'Place 1 in the queue of test setup 2 · The queue waits: The agent of test setup 2 sent no state since '
+                    + '2026-12-13T18:13:24.104Z',
+            })
+        })
+
+        it('shows the plain "Queued" without a place (not in the first 20, or no state of the Supervisor)', () => {
+            const live = view({ setups: new Map([[2, supervisorSetup(2, { hold })]]) })
+
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Queued), live)).toMatchObject({ text: 'Queued', tooltip: null })
+        })
+
+        it('keeps the rule of #489 for a queued test that an online agent shows: "Running", whatever its place', () => {
+            const live = view({
+                running: new Map([[7, running(7, EpicTestProcessingPhase.Starting)]]),
+                places: new Map([[7, { place: 1, testSetupId: 2 }]]),
+            })
+
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Queued), live))
+                .toMatchObject({ status: EpicSvtTestStatus.Running, text: 'Running' })
+            expect(Live.stopKindOf(row(7, EpicSvtTestStatus.Queued), live)).toBe('abort')
+        })
+
+        it('ignores a place of a row that is not Queued (the row was read after the state)', () => {
+            const live = view({ places: new Map([[7, { place: 2, testSetupId: 2 }]]) })
+
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Pending), live).text).toBe('Pending')
+            expect(Live.statusCellOf(row(7, EpicSvtTestStatus.Completed), live).text).toBe('Completed')
+        })
+
+        it('draws the cell of a test again when its place, its setup or the hold of that setup changes', () => {
+            const before = view({
+                places: new Map([[7, { place: 2, testSetupId: 2 }], [8, { place: 1, testSetupId: 1 }], [9, { place: 1, testSetupId: 2 }]]),
+                setups: new Map([[1, supervisorSetup(1)], [2, supervisorSetup(2)]]),
+            })
+            const after = view({
+                places: new Map([[7, { place: 1, testSetupId: 2 }], [8, { place: 1, testSetupId: 1 }], [10, { place: 1, testSetupId: 3 }]]),
+                setups: new Map([[1, supervisorSetup(1, { hold })], [2, supervisorSetup(2)]]),
+            })
+
+            expect(Live.changedRowIds(before, after).sort()).toEqual([10, 7, 8, 9])
+            expect(Live.changedRowIds(after, after)).toEqual([])
+            // a place changes no button
+            expect(Live.changedActionRowIds(before, after)).toEqual([])
+        })
+
+    })
+
+    describe('Run, Cancel and Abort', () => {
 
         const actionsOf = (rowData: Grid.RowEntity, live: Live.View) => {
             const actions = column(Grid.getColDefs({ canRun: true }), Grid.ColId.actions)
@@ -177,20 +311,34 @@ describe('EpicSvtTestsLive', () => {
             return getter(cellArgs(rowData, live))
         }
 
-        it('has a play icon "Run" that sends Run, and a stop icon "Abort" that sends Abort', () => {
+        it('has a play icon "Run" that sends Run (into the queue), and a stop icon "Abort" that sends Abort', () => {
             const [run, abort] = actionsOf(row(7, EpicSvtTestStatus.Pending), view())
 
-            expect(run).toMatchObject({ tooltip: 'Run', disabled: false })
+            expect(run).toMatchObject({ tooltip: 'Run: put the test into the queue of its test setup', disabled: false })
             expect(run.onClick?.()).toEqual({ eventName: Grid.CellEventEvent.Run })
             expect(abort).toMatchObject({ tooltip: 'Abort', disabled: true })
             expect(abort.onClick?.()).toEqual({ eventName: Grid.CellEventEvent.Abort })
         })
 
-        it('enables Run for a waiting test only, and Abort for a running one only, by the status of the DB', () => {
-            const enabled = (status: EpicSvtTestStatus) => actionsOf(row(7, status), view()).map((action) => !action.disabled)
+        it('makes the stop icon of a waiting test "Cancel", which sends Cancel', () => {
+            const [run, cancel] = actionsOf(row(7, EpicSvtTestStatus.Queued), view())
 
-            expect(enabled(EpicSvtTestStatus.Pending)).toEqual([true, false])
-            expect(enabled(EpicSvtTestStatus.Running)).toEqual([false, true])
+            expect(run.disabled).toBe(true)
+            expect(cancel).toMatchObject({ tooltip: 'Cancel', disabled: false })
+            expect(cancel.onClick?.()).toEqual({ eventName: Grid.CellEventEvent.Cancel })
+            expect(Live.stopKindOf(row(7, EpicSvtTestStatus.Queued), view())).toBe('cancel')
+            expect(Live.canCancel(row(7, EpicSvtTestStatus.Queued), view())).toBe(true)
+        })
+
+        it('enables Run for a pending test, Cancel for a queued one and Abort for a running one, by the status of the DB', () => {
+            const buttons = (status: EpicSvtTestStatus) => actionsOf(row(7, status), view())
+                .map((action) => [action.tooltip, !action.disabled])
+            const run = 'Run: put the test into the queue of its test setup'
+
+            expect(buttons(EpicSvtTestStatus.Pending)).toEqual([[run, true], ['Abort', false]])
+            expect(buttons(EpicSvtTestStatus.Queued)).toEqual([[run, false], ['Cancel', true]])
+            expect(buttons(EpicSvtTestStatus.Running)).toEqual([[run, false], ['Abort', true]])
+            const enabled = (status: EpicSvtTestStatus) => actionsOf(row(7, status), view()).map((action) => !action.disabled)
             expect(enabled(EpicSvtTestStatus.Completed)).toEqual([false, false])
             expect(enabled(EpicSvtTestStatus.Failed)).toEqual([false, false])
             expect(enabled(EpicSvtTestStatus.Cancelled)).toEqual([false, false])
@@ -207,6 +355,7 @@ describe('EpicSvtTestsLive', () => {
             const live = view({ sending: new Set([7]) })
 
             expect(actionsOf(row(7, EpicSvtTestStatus.Pending), live).map((action) => action.disabled)).toEqual([true, true])
+            expect(actionsOf(row(7, EpicSvtTestStatus.Queued), live).map((action) => action.disabled)).toEqual([true, true])
             expect(actionsOf(row(7, EpicSvtTestStatus.Running), live).map((action) => action.disabled)).toEqual([true, true])
             expect(actionsOf(row(8, EpicSvtTestStatus.Pending), live)[0].disabled).toBe(false)
         })

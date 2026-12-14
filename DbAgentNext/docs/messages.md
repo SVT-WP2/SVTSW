@@ -102,8 +102,8 @@ The agent checks a request in this order:
    | No row of `SvtUser` has this id. | `BadRequest` | `Unknown user: <id>` |
 
 3. The handler. It gets the user id, or no user when the record has no header. The handlers that write a history
-   row, a test, a session of the WP agent or an alignment store it on that row (§1.6); the others do not use it.
-   `OpenWpAgentSession` refuses a request without it (§3.19).
+   row, a test, the queue of a test, a session of the WP agent or an alignment store it on that row (§1.6); the others
+   do not use it. `OpenWpAgentSession` (§3.19) and `QueueSvtTests` (§3.16) refuse a request without it.
 
 - **A header that is there must hold a valid value.** Only a record without the header is a request without a
   user. A null value is refused like an empty one: a client library that sends a null value for "no user" (as
@@ -137,22 +137,25 @@ user there (`NULL`), and so do the rows that were written before migration 6.
 | `UpdateWpMachineLoadedWafer` | the new `WaferLoadedInMachine` row (`Loaded` or `Unloaded`) | `userId` |
 | `UpdateWpMachineInstalledProbeCard` | the new `ProbeCardInstalledInMachine` row of an install | `userId` |
 | `CreateSvtTest` | the `SvtTestList` row | `createdByUserId` |
+| `QueueSvtTests` | each `SvtTestList` row that it queues (the header is required) | `queuedByUserId` |
 | `OpenWpAgentSession` | the new `WpAgentSession` row (the owner; the header is required) | `userId` |
 | `OpenWpAgentSession` with `takeOver` | the `WpAgentSession` row that it closes | `closedByUserId` |
 | `CloseWpAgentSession` | the `WpAgentSession` row that it closes | `closedByUserId` |
 | `AddWpAgentWaferAlignment` | the new `WpAgentWaferAlignment` row | `alignedByUserId` |
 
-- The user comes from the header only. No message has a `userId` in its `data`: in the nine messages whose `data` is
+- The user comes from the header only. No message has a `userId` in its `data`: in the eleven messages whose `data` is
   validated as a whole (§2.1), the key is refused as an unknown key.
 - The three `Update<Entity>Location` messages have no free text `username` either: the agent refuses it as an
   unknown key. The column `username` keeps the names of older rows, and a history record still gives it.
 - A reply names the user of a row with its id and its `name` (`SvtUser.name`): `userId` and `userName` in a history
-  record (§2.8), `createdByUserId` and `createdByUserName` in a test (§3.16). Both are `null` for a row without a user.
+  record (§2.8), `createdByUserId` and `createdByUserName`, and `queuedByUserId` and `queuedByUserName`, in a test
+  (§3.16). Both are `null` for a row without a user.
   A user who is switched off later still gives its name. The exceptions are the session and the alignment of the WP
   agent (§3.19): their replies give the ids only (`userId`, `closedByUserId`, `alignedByUserId`).
 - The agent reads the names with the list: at most one more query for a history or a page of tests, never one query
   for each row.
 - `UpdateSvtTestStart` and `UpdateSvtTestFinish` record no user: no service sends them with the header yet (#391).
+  `FinishQueuedSvtTests` records no user either: its `resultMessage` says who or what ended the test.
 
 ## 2. Rules for all messages
 
@@ -162,10 +165,11 @@ The agent reads `data` by key name. It validates in two ways.
 
 **Objects validated as a whole.** The agent validates `data.create`, `data.update` and `data.pager` against a class
 with one rule per field. The classes are in the `*.dtos.ts` file beside each handlers class. The function is
-`validateRequestData`. In nine messages the agent validates `data` itself this way: `UpdateWaferLocation`,
+`validateRequestData`. In eleven messages the agent validates `data` itself this way: `UpdateWaferLocation`,
 `UpdateChipLocation`, `UpdateEquipmentLocation`, `UpdateWpMachineLoadedWafer`,
-`UpdateWpMachineInstalledProbeCard`, and the four messages of the WP agent (§3.19): `GetWpMachineOperatingData`,
-`OpenWpAgentSession`, `CloseWpAgentSession` and `AddWpAgentWaferAlignment`.
+`UpdateWpMachineInstalledProbeCard`, the four messages of the WP agent (§3.19): `GetWpMachineOperatingData`,
+`OpenWpAgentSession`, `CloseWpAgentSession` and `AddWpAgentWaferAlignment`, and the two writes of the queue of the tests
+(§3.16): `QueueSvtTests` and `FinishQueuedSvtTests`.
 
 - A required field must be present and must have the declared type.
 - For an optional field, `null` means the same as an absent key. The exception: `family` and `familyTestType` of
@@ -175,8 +179,10 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
   `data.create`. Each violation names its field. The violation texts come from the validation library, except the
   length checks of the user messages (§3.18), of the WP agent messages (§3.19), of `alignmentProjectName` of the
   WP projects (§3.8), of `family` and `familyTestType` of the test types (§3.13: `<key> must be 1 to 100 characters
-  long`) and of `resultMessage` of `UpdateSvtTestFinish` (§3.16: `resultMessage must be at most 2000 characters
-  long`, and `resultMessage must not contain the character NUL (U+0000)`).
+  long`), of `resultMessage` of `UpdateSvtTestFinish` (§3.16: `resultMessage must be at most 2000 characters
+  long`, and `resultMessage must not contain the character NUL (U+0000)`), and the checks of the two writes of the
+  queue (§3.16): `ids must be a list of 1 to 100 different test ids`, `testResultStatus must be CANCELLED or ERROR: a
+  test that waits did not run`, `resultMessage must be 1 to 2000 characters long`.
 - When the value is not a JSON object, the text is `<path> must be an object`. A missing `data.create` gives
   `data.create must be an object`.
 
@@ -202,7 +208,7 @@ with one rule per field. The classes are in the `*.dtos.ts` file beside each han
 | `optionalPager` | `data.pager` (§2.3), validated as a whole | `data.pager: <violation>` |
 
 A handler ignores the keys of `data` that it does not read. Example: a key beside `data.create`. The exception is
-the nine messages above, where the agent validates `data` as a whole.
+the eleven messages above, where the agent validates `data` as a whole.
 
 ### 2.2 Filters
 
@@ -228,7 +234,8 @@ A list message takes its filter in `data.filter`. The filter is optional.
 
 ### 2.3 Paging
 
-The 17 list messages `GetAll…` (all but `GetAllEnums`) take an optional `data.pager = { limit, offset }`.
+The 17 list messages `GetAll…` (all but `GetAllEnums`) and `GetSvtTestQueue` take an optional
+`data.pager = { limit, offset }`.
 
 - `limit` and `offset` are optional integers of 0 or more. The agent has no upper limit. It rejects another key
   in the pager.
@@ -243,7 +250,8 @@ The 17 list messages `GetAll…` (all but `GetAllEnums`) take an optional `data.
 
 | Reply | `data` |
 |---|---|
-| A list (`GetAll…`, `Get<Entity>LocationHistory`, `CreateManyChips`) | `{ "items": [ … ], "totalCount": <number> }` |
+| A list (`GetAll…`, `Get<Entity>LocationHistory`, `CreateManyChips`, `GetSvtTestQueue`) | `{ "items": [ … ], "totalCount": <number> }` |
+| The two writes of the queue (`QueueSvtTests`, `FinishQueuedSvtTests`) | `{ "items": [ … ] }`: one item for each id of the request |
 | One entity (create, update, `GetWaferTypeMap`, `Get…ConfigBody`, `GetWpMachineOperatingData`, `GetSvtTestProcessingData`, the session and alignment messages) | `{ "entity": { … } }` |
 | `GetAllEnums` | The map of §3.17, with no wrapper. |
 
@@ -253,6 +261,8 @@ order of `id`. The exceptions:
 | Reply | Order |
 |---|---|
 | `GetAllSvtTests` | Descending `id`: the newest test is first. |
+| `GetSvtTestQueue` | Ascending `queuedAt`, then ascending `id`: the order in which the tests run. |
+| `QueueSvtTests`, `FinishQueuedSvtTests` | The order of `data.ids`. |
 | `Get<Entity>LocationHistory` | Ascending `id` of the history rows: the oldest row is first. |
 | `CreateManyChips` | The order of `data.create.items`. |
 | `asicFamilyTypes` of a probe card, `dutTypes` of a test type | The order in which the database enum declares its values. |
@@ -266,7 +276,9 @@ order of `id`. The exceptions:
   `CreateWafer` with a duplicate ASIC serial number writes no wafer.
 - The checks that read the enum values and the referred rows run before this transaction, as separate queries. The
   exceptions are the writes of a WP machine's session, setup and alignment (§3.19): what they decide on (the open
-  session, the current load) they read inside the transaction, after the lock of the machine.
+  session, the current load) they read inside the transaction, after the lock of the machine; and the writes of the
+  queue and of a start of a test (`QueueSvtTests`, `FinishQueuedSvtTests`, `UpdateSvtTestStart`, §3.16): they lock the
+  rows of their tests and read the state of each after the lock.
 - A read message opens no transaction, except `GetWpMachineOperatingData` and `GetSvtTestProcessingData`: the reads of
   each belong together, so they run in one read-only transaction at `REPEATABLE READ`. At the default level,
   `READ COMMITTED`, each statement of a transaction sees its own snapshot.
@@ -276,7 +288,7 @@ order of `id`. The exceptions:
 | Kind | Fields | On the wire |
 |---|---|---|
 | Calendar date (`date` column) | `thinningDate`, `dicingDate`, `productionDate`, `date` of a history row, `createdAt` of a configuration, `arriveDate` | A string `YYYY-MM-DD`. |
-| Timestamp | `createdAt`, `startedAt`, `finishedAt` of a test; `createdAt` of a user; `openedAt`, `closedAt` of a session; `alignedAt` of an alignment | An ISO 8601 string in UTC with milliseconds: `2026-03-01T10:15:30.000Z`. |
+| Timestamp | `createdAt`, `startedAt`, `finishedAt`, `queuedAt` of a test; `createdAt` of a user; `openedAt`, `closedAt` of a session; `alignedAt` of an alignment | An ISO 8601 string in UTC with milliseconds: `2026-03-01T10:15:30.000Z`. |
 | JSON document | `waferMap`, `local2GlobalMap`, `specification` | A string that holds the JSON text. |
 | Configuration body | `configBody` | A string that holds JSON or JSON5 text (comments, trailing commas, unquoted keys, single-quoted strings). |
 | Enum value | all enum-typed fields | A string. |
@@ -730,9 +742,12 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
 |---|---|---|---|
 | `GetAllSvtTests` | Lists the tests. The newest test is first. | Standard list, in descending order of `id`. Filter keys: the table below. | Nothing. |
 | `CreateSvtTest` | Creates a test. | 1. Validation of `data.create`: `dutEntityName` (string), `dutId`, `testTypeConfigId` and `testSetupConfigId` (numbers) are required.<br>2. Enum check of `dutEntityName`.<br>3. The DUT exists: a row with the id `dutId` in `Asic`, `Chip` or `ChipBlock`. If not: `BadRequest`, `<dutEntityName> <dutId> does not exist` (`Chip 7 does not exist`).<br>4. The test type configuration exists. If not: `BadRequest`, `Test type config <id> does not exist`.<br>5. The test setup configuration exists. If not: `BadRequest`, `Test setup config <id> does not exist`. | One `SvtTestList` row (with the user of the request in `createdByUserId`, §1.6), one `SvtTestListToEntityName` row, one `SvtTestListToEntityId` row. |
-| `UpdateSvtTestStart` | Records the start of a test. | 1. Id check.<br>2. Validation of `data.update`: `startedAt` is a required ISO 8601 string. No other key is allowed.<br>3. The test exists. If not: `NotFound`, `Test <id> not found`. | `startedAt` of the `SvtTestList` row. |
+| `UpdateSvtTestStart` | Records the start of a test. | 1. Id check.<br>2. Validation of `data.update`: `startedAt` is a required ISO 8601 string. No other key is allowed.<br>3. In the transaction, with the row of the test locked: the test exists. If not: `NotFound`, `Test <id> not found`.<br>4. The test has no result (`testResultStatus` is `NULL`). If it has one: `BadRequest`, `Test <id> has a result already (<status>): it cannot be started`. | `startedAt` of the `SvtTestList` row. |
 | `UpdateSvtTestFinish` | Records the end of a test and its result. | 1. Id check.<br>2. Validation of `data.update`: `finishedAt` (ISO 8601 string), `pathToResult` (string) and `testResultStatus` are required. `testResultStatus` is `SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR` or `CANCELLED`. `resultMessage` is optional: a string of at most 2000 characters without the character NUL, or `null`; a longer one: `data.update: resultMessage must be at most 2000 characters long`; one with NUL (which PostgreSQL cannot store): `data.update: resultMessage must not contain the character NUL (U+0000)`. No other key is allowed.<br>3. Enum check of `testResultStatus` against the database enum.<br>4. The test exists. If not: `NotFound`, `Test <id> not found`. | `finishedAt`, `pathToResult`, `testResultStatus` and `resultMessage` of the `SvtTestList` row. |
 | `GetSvtTestProcessingData` | Reads everything about one test that the agent of a test setup needs to run it. `data` is `{ id }`. | 1. Id check.<br>2. The test exists. If not: `NotFound`, `Test <id> not found`. | Nothing. |
+| `QueueSvtTests` | Asks to run tests: each test that waits for nothing yet gets its place in the queue of its setup. `data` is `{ ids }`. | 1. The request has the header `svt_userId`. If not: `BadRequest`, `QueueSvtTests needs the header svt_userId`.<br>2. Validation of `data` (below). | `queuedAt` and `queuedByUserId` of each `SvtTestList` row that was `PENDING`. |
+| `FinishQueuedSvtTests` | Ends tests that wait in the queue and never ran. `data` is `{ ids, testResultStatus, resultMessage }`. | 1. Validation of `data` (below). | `finishedAt`, `testResultStatus` and `resultMessage` of each `SvtTestList` row that was `QUEUED`. |
+| `GetSvtTestQueue` | Lists the waiting tests in the order in which they run, each with its test setup. `data` is `{ filter?, pager? }`. | Standard list, in ascending order of `queuedAt`, then of `id`. Filter key: `testSetupIds` (list of integers), the tests of these test setups. | Nothing. |
 
 | Filter key | Type | Matches |
 |---|---|---|
@@ -740,24 +755,32 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
 | `dutEntityNames` | list of strings | The tests whose DUT is in one of these tables. |
 | `dutId` | integer | The tests whose DUT has this id. An id is unique only within one table, so use it with `dutEntityNames`. |
 | `testResultStatuses` | list of strings or `null` | The tests with one of these result statuses. `null` in the list selects the tests with no result. |
-| `testStates` | list of strings | The tests whose state is one of these (below). A value that is not one of the seven states: `BadRequest`, `Error: "<value>" is not a test state: PENDING, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED`. |
+| `testStates` | list of strings | The tests whose state is one of these (below). A value that is not one of the eight states: `BadRequest`, `Error: "<value>" is not a test state: PENDING, QUEUED, RUNNING, SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR, CANCELLED`. |
 | `testTypeConfigIds` | list of integers | The tests of these test type configurations. |
 | `testSetupConfigIds` | list of integers | The tests of these test setup configurations. |
 | `createdAtFrom`, `startedAtFrom`, `finishedAtFrom` | ISO 8601 date-time | The tests whose timestamp is at this time or later. |
 | `createdAtTo`, `startedAtTo`, `finishedAtTo` | ISO 8601 date-time | The tests whose timestamp is before this time. |
 
 - A test with no value in a timestamp never matches a bound on that timestamp.
-- **The state of a test** is its `testResultStatus` when it has one (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`,
-  `ERROR`, `CANCELLED`); else `RUNNING` when it has a `startedAt`; else `PENDING`. It is not stored: the filter
-  `testStates` reads the two columns. A finish time without a result status (a row written by hand) changes nothing.
-  The seven values are the enum `EpicSvtTestState` of the contract types. `testStates` and `testResultStatuses`
-  combine by AND, as all filters do: `testStates: ["PENDING", "SUCCESS"]` gives the waiting and the completed tests,
-  which `testResultStatuses` and a start filter cannot say.
+- **The state of a test** is:
+  1. its `testResultStatus` when it has one (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR`, `CANCELLED`);
+  2. else `RUNNING` when it has a `startedAt`;
+  3. else `QUEUED` when it has a `queuedAt`: a run was requested, and the test waits in the queue of its setup;
+  4. else `PENDING`: nobody asked to run it.
+
+  It is not stored: the agent reads the three columns. A finish time without a result status (a row written by hand)
+  changes nothing. The eight values are the enum `EpicSvtTestState` of the contract types. `testStates` and
+  `testResultStatuses` combine by AND, as all filters do: `testStates: ["PENDING", "SUCCESS"]` gives the tests that
+  nobody asked to run and the completed tests, which `testResultStatuses` and a start filter cannot say. The tests that
+  wait to run are `["PENDING", "QUEUED"]`.
 - Item: the fields `id`, `dutEntityName`, `dutId`, `testTypeConfigId`, `testSetupConfigId`, `createdAt`,
-  `startedAt`, `finishedAt`, `pathToResult`, `testResultStatus`, `resultMessage`, `createdByUserId` and
-  `createdByUserName`.
+  `startedAt`, `finishedAt`, `pathToResult`, `testResultStatus`, `resultMessage`, `createdByUserId`,
+  `createdByUserName`, `queuedAt`, `queuedByUserId` and `queuedByUserName`.
 - `createdByUserId` is the user of the `CreateSvtTest` request and `createdByUserName` its name (§1.6). Both are `null`
   for a test without one. The two update messages do not change them.
+- `queuedAt` is the time when a run of the test was requested (`QueueSvtTests`), `queuedByUserId` the user of that
+  request and `queuedByUserName` its name. All three are `null` for a test that was never queued. No message clears
+  them: a test that was queued keeps them after it started and after it ended.
 - `dutEntityName` and `dutId` are not columns of `SvtTestList`. They come from the rows of
   `SvtTestListToEntityName` and `SvtTestListToEntityId`. Each is `null` when its row is missing.
 - The database sets `createdAt` to the current time. `startedAt`, `finishedAt`, `pathToResult`,
@@ -765,9 +788,16 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
 - `resultMessage` is one line that says how the test ended. `UpdateSvtTestFinish` stores it as it is sent (not
   trimmed; an empty text stays empty). A finish writes its four columns: a finish without `resultMessage`, or with
   `null`, leaves the test with no result message, also when an earlier finish had one.
-- The agent does not check the order of the two update messages. `UpdateSvtTestStart` on a test with a start time
-  replaces it. `UpdateSvtTestFinish` on a test with no start time, or with an end time, still writes the values.
-  In these cases the agent logs a warning.
+- **A start cannot undo a result.** `UpdateSvtTestStart` refuses a test that has a result (D13 of #471). It reads the
+  test with its row locked, so a start and an end in the queue (`FinishQueuedSvtTests`) of one test run one after the
+  other, and the second sees what the first wrote: a test that was ended in the queue cannot get a start from an agent
+  whose `StartTest` was on its way, and a start that was recorded first makes `FinishQueuedSvtTests` leave the test
+  alone. The agent of a test setup answers a refused start with `Unavailable`, and nothing runs.
+- Otherwise the agent does not check the order of the two update messages. `UpdateSvtTestStart` on a test with a start
+  time and no result replaces the start. `UpdateSvtTestFinish` on a test with no start time, or with an end time, still
+  writes the values. In these cases the agent logs a warning.
+- A test that waits in the queue can still be started directly (a `StartTest` to the agent of its setup): it goes from
+  `QUEUED` to `RUNNING`, and it leaves the queue by that.
 - No message changes the DUT or the configurations of a test.
 
 **`GetSvtTestProcessingData`.** The agent of a test setup reads a test with it before it runs the test. The reply is
@@ -792,6 +822,61 @@ configuration on a test setup configuration, for one DUT. `dutEntityName` says i
   `null`s. The reply is still a `Success`.
 - The reads are one read-only transaction at `REPEATABLE READ`, so the parts belong together (§2.5).
 - The message needs no header `svt_userId` and writes nothing. A key of `data` other than `id` is ignored (§2.1).
+
+**The queue of the tests** (#484, decisions D2 to D4, D8 and D13 of #471). The queue is in the database: a test waits
+in the queue of its test setup when its state is `QUEUED`. The test setup of a test is the setup of its setup
+configuration. The SVT Supervisor writes and reads the queue with the three messages below; it starts the waiting tests
+one by one through the agents of the test setups. In the TypeScript contract the types are in `SvtDbAgentKafkaSvtTests`.
+
+- **`QueueSvtTests`.** `data` is `{ ids }`: a list of 1 to 100 test ids, each an integer from 1 to 2147483647, each
+  once. Anything else, or another key of `data`: `BadRequest`, `data: ids must be a list of 1 to 100 different test
+  ids` (another key: `data: property <key> should not exist`). The request needs the header `svt_userId`, and that
+  check comes first. For each id, in one transaction:
+  - no test has the id: the outcome `notFound`;
+  - the state of the test is not `PENDING` (it is queued already, it runs, or it ended): `notPending`, and nothing is
+    written;
+  - else `queuedAt` becomes the time of the database (`now() AT TIME ZONE 'utc'`) and `queuedByUserId` the user of
+    the header: `queued`.
+
+  All the tests of one request get the same `queuedAt` (one `UPDATE`), so they run in the order of their ids. A request
+  that queues nothing is still a `Success`: the items say why.
+- **`FinishQueuedSvtTests`.** `data` is `{ ids, testResultStatus, resultMessage }`. `ids` as for `QueueSvtTests`, with
+  the same refusal. `testResultStatus` is `CANCELLED` or `ERROR`; any other value: `BadRequest`, `data: testResultStatus
+  must be CANCELLED or ERROR: a test that waits did not run`. `resultMessage` is required: a text of 1 to 2000
+  characters without the character NUL, stored as it is (`data: resultMessage must be 1 to 2000 characters long`,
+  `data: resultMessage must not contain the character NUL (U+0000)`). It needs no header and records no user: the text
+  says who or what ended the test. The Supervisor sends it for a waiting test that a person cancels (`CANCELLED`), and
+  for a test that the agent of its setup refuses (`ERROR`, with the reason). For each id, in one transaction:
+  - no test has the id: `notFound`;
+  - the state of the test is not `QUEUED`: `notQueued`, and nothing is written. This is the guard of the Supervisor: a
+    test that an agent started in the meantime, or that ended, is left alone;
+  - else `finishedAt` becomes the time of the database, and `testResultStatus` and `resultMessage` are written:
+    `finished`. `startedAt` and `pathToResult` stay `NULL`: the test did not run.
+- **The reply of the two writes** is `{ items }`, one item for each id, in the order of `data.ids`:
+  `{ id, outcome, state, testSetupId }`. `outcome` is a value of `EpicSvtTestQueueOutcome` (`queued`, `finished`,
+  `notPending`, `notQueued`, `notFound`); `state` is the state of the test after the request, and `testSetupId` the
+  setup of its setup configuration; both are `null` for `notFound`.
+
+  ```json
+  { "items": [
+    { "id": 12, "outcome": "queued", "state": "QUEUED", "testSetupId": 7 },
+    { "id": 13, "outcome": "notPending", "state": "SUCCESS", "testSetupId": 7 },
+    { "id": 99, "outcome": "notFound", "state": null, "testSetupId": null }
+  ] }
+  ```
+- **The lock.** Each of the two writes, and `UpdateSvtTestStart`, locks the rows of its tests in its transaction
+  (`SELECT … FOR UPDATE`, in ascending order of the ids) and decides on the state that it reads after the lock. Two of
+  them on one test run one after the other; they cannot deadlock.
+- **`GetSvtTestQueue`.** The tests whose state is `QUEUED`, by ascending `queuedAt`, then ascending `id`. `data.filter`
+  takes one key, `testSetupIds`: only the tests of these test setups; another key: `Error: <key> is not an allowed
+  filter.` The pager is that of every list (§2.3); without it, every waiting test. The reply is `{ items, totalCount }`;
+  an item is `{ testSetupId, test }`, where `test` is an item of `GetAllSvtTests`. One read, no transaction; it needs no
+  header and writes nothing.
+- **Known limit: a finish can replace the result of the queue.** `UpdateSvtTestFinish` does not look at the state of a
+  test: a finish needs no start, and a second finish replaces the first. So in one rare case the result of the queue is
+  replaced: the agent of a setup whose start was refused, and that did not get that answer in time, records `ERROR` for
+  the test ("the start could not be confirmed", #475), over the `CANCELLED` or `ERROR` of `FinishQueuedSvtTests`. The
+  test stays ended, with the result of the agent.
 
 ### 3.17 Enums
 
@@ -942,7 +1027,7 @@ session. The lock is the only one these writes take before they write, so they c
 
 ## 4. Index
 
-The agent registers 61 message types. Every other type answers `Unknown request type` (§1.3). There is no message
+The agent registers 64 message types. Every other type answers `Unknown request type` (§1.3). There is no message
 for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEquipmentListForTestSetup`.
 
 | Message type (wire name) | Reply type | Handlers file | Section |
@@ -998,6 +1083,9 @@ for modules, and no `UpdateChip`, `UpdateEquipment`, `CreateProbeCard` or `GetEq
 | `UpdateSvtTestStart` | `UpdateSvtTestStartReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `UpdateSvtTestFinish` | `UpdateSvtTestFinishReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `GetSvtTestProcessingData` | `GetSvtTestProcessingDataReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
+| `QueueSvtTests` | `QueueSvtTestsReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
+| `FinishQueuedSvtTests` | `FinishQueuedSvtTestsReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
+| `GetSvtTestQueue` | `GetSvtTestQueueReply` | `src/modules/handlers/svt-tests/svt-db-agent-next-svt-tests.handlers.ts` | [3.16](#316-svt-tests) |
 | `GetAllEnums` | `GetAllEnumsReply` | `src/modules/handlers/enums/svt-db-agent-next-enums.handlers.ts` | [3.17](#317-enums) |
 | `GetAllUsers` | `GetAllUsersReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |
 | `GetUserCredentials` | `GetUserCredentialsReply` | `src/modules/handlers/users/svt-db-agent-next-users.handlers.ts` | [3.18](#318-users) |

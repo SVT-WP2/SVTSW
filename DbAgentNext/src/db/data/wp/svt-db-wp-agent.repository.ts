@@ -2,9 +2,9 @@ import { IsolationLevel, raw } from '@mikro-orm/core'
 import { EntityManager } from '@mikro-orm/postgresql'
 import { Injectable } from '@nestjs/common'
 
-import { escapeLike } from '../common'
+import { escapeLike, SVT_DB_UTC_NOW_SQL } from '../common'
 
-import { SVT_DB_UTC_NOW_SQL, SVT_DB_WP_AGENT_SESSION_TAKEN_OVER, SvtDbWpAgentSessionEntity } from './svt-db-wp-agent-session.entity'
+import { SVT_DB_WP_AGENT_SESSION_TAKEN_OVER, SvtDbWpAgentSessionEntity } from './svt-db-wp-agent-session.entity'
 import { SvtDbWpAgentWaferAlignmentEntity } from './svt-db-wp-agent-wafer-alignment.entity'
 import { SvtDbWpMachineEntity } from './svt-db-wp-machine.entity'
 import { SVT_DB_WP_WAFER_LOADED, SvtDbWpWaferLoadedInMachineEntity } from './svt-db-wp-wafer-loaded-in-machine.entity'

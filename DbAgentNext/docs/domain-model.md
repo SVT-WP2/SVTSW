@@ -99,7 +99,7 @@ not change after creation. No message deletes an entity.
 | Test type | `SvtTestType`, `SvtTestTypeDUTTypeList` | `name` | `CreateSvtTestType` | `UpdateSvtTestType` (the DUT types, the family) |
 | Test type configuration | `SvtTestTypeConfig` | `name`, in its test type | `CreateSvtTestType` (the first), `CreateSvtTestTypeConfig` | |
 | Test template | `SvtTestTemplate` | DUT type + test type configuration | `CreateSvtTestTemplate` | `UpdateSvtTestTemplate` (`isEnabled`) |
-| Test | `SvtTestList`, `SvtTestListToEntityName`, `SvtTestListToEntityId` | none | `CreateSvtTest` | `UpdateSvtTestStart`, `UpdateSvtTestFinish` |
+| Test | `SvtTestList`, `SvtTestListToEntityName`, `SvtTestListToEntityId` | none | `CreateSvtTest` | `QueueSvtTests`, `UpdateSvtTestStart`, `UpdateSvtTestFinish`, `FinishQueuedSvtTests` |
 | User | `SvtUser` | `login`, in lower case | `CreateUser`; the first Admin is entered in the database | `UpdateUser` (`name`, `role`, `isActive`), `UpdateUserPassword` |
 | WP agent session | `WpAgentSession` | none; at most one open session per machine | `OpenWpAgentSession` | `CloseWpAgentSession`, `OpenWpAgentSession` with `takeOver` (both close it) |
 | Wafer alignment | `WpAgentWaferAlignment` | none | `AddWpAgentWaferAlignment` | |
@@ -262,23 +262,43 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> Created : CreateSvtTest
+    Created --> Queued : QueueSvtTests
     Created --> Started : UpdateSvtTestStart
+    Queued --> Started : UpdateSvtTestStart
+    Queued --> Finished : FinishQueuedSvtTests
     Started --> Finished : UpdateSvtTestFinish
     Finished --> [*]
 ```
 
-- **The agent does not enforce this order.** It records a start or a finish as it comes, and it writes a line in
-  its log when one is out of order. **Open.**
+- **A run of a test can be requested: the queue.** `QueueSvtTests` gives a test that waits for nothing yet a place in
+  the queue of its test setup: `queuedAt` (the time of the database) and `queuedByUserId` (the user of the request).
+  The test setup of a test is the setup of its setup configuration. The queue of a setup is its tests in the state
+  `QUEUED`, by `queuedAt`, then `id` (`GetSvtTestQueue`); the tests of one request have one `queuedAt`. The two columns
+  are set together or not at all (`SvtTestList_queue_check`), and no message clears them: a test keeps them after it
+  started and after it ended. The SVT Supervisor starts the waiting tests through the agents of the test setups, in
+  the name of the user who queued each.
+- **A waiting test can end without a run.** `FinishQueuedSvtTests` ends a `QUEUED` test with `CANCELLED` (a person
+  cancelled it in the queue) or `ERROR` (the agent of its setup refused it), and a message; it has a finish time and no
+  start.
+- **A start cannot undo a result.** The agent refuses `UpdateSvtTestStart` for a test that has a result, and the queue
+  writes only a test in the state that they expect: `QueueSvtTests` a `PENDING` one, `FinishQueuedSvtTests` a `QUEUED`
+  one. Each decides with the rows of its tests locked, so a start and an end in the queue of one test run one after the
+  other. **Not enforced:** a second start of a test without a result replaces the first, and a finish is written in
+  any state; the agent writes a line in its log for both. **Open:** whether the agent should enforce the rest of the
+  order.
 - **The result status** is a value of the enum `testResultStatus`, or `null` for a test without a result.
 - **A test has a result message**: one line that says how the test ended (`resultMessage`). The finish records it,
   or none. A test without a recorded finish has none.
 - **The state of a test** is its result status when it has one (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR`,
-  `CANCELLED`); else `RUNNING` when it has a start time; else `PENDING`. It is not stored: the filter `testStates` of
-  `GetAllSvtTests` computes it from the two columns. A test with a finish time and no result status, which only a row
-  written by hand can be, is `RUNNING` or `PENDING` by this rule.
+  `CANCELLED`); else `RUNNING` when it has a start time; else `QUEUED` when a run of it was requested (`queuedAt`);
+  else `PENDING`: nobody asked to run it. It is not stored: the agent computes it from the three columns. A test with
+  a finish time and no result status, which only a row written by hand can be, is `RUNNING`, `QUEUED` or `PENDING` by
+  this rule. A test that was queued and is started directly by the agent of its setup is `RUNNING`: it leaves the
+  queue by that.
 - **The times are UTC.** `createdAt` comes from the database.
-- **A test records the user who created it** (§4.5): the user of `CreateSvtTest`. The start and the finish record no
-  user yet: the test agents that send them do not send the header (#391).
+- **A test records the user who created it** (§4.5): the user of `CreateSvtTest`; and the user who requested its run:
+  the user of `QueueSvtTests`. The start and the finish record no user yet: the test agents that send them do not send
+  the header (#391). An end in the queue records none either: its message says who or what ended the test.
 
 ### 4.5 Users
 
@@ -364,7 +384,7 @@ A decision on one of these points changes the model, and then it changes this pa
 | The free text `username` of a history row | A move cannot send it any more (#392), so the agent writes no value there. The column stays for the names of older rows. Its removal from the schema is not decided. |
 | `UpdateSvtTestType` | It replaces the list of DUT types. The owners of the clients did not confirm this meaning. |
 | Several devices for one test | The link tables permit it. The agent writes one. |
-| The order of start and finish of a test | Not enforced. Who enforces it is not decided. |
+| The order of start and finish of a test | A test with a result is not started, and the queue writes only a test in the state that it expects (#484). A second start and a finish in any state are still written. Who enforces the rest is not decided. |
 | The result status of a test | The five values are in use. The test teams did not confirm the vocabulary. |
 | The family of a test type | A free text: the name that the tool gives. Nothing checks it against the tools that the agents of the test setups have. |
 | The path to the result | Free text. What it points to is not defined. |

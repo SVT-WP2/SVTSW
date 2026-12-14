@@ -1,14 +1,24 @@
 import { ColDef, GridApi, IRowNode, ValueFormatterParams, ValueGetterParams } from 'ag-grid-community'
-import { EpicTestProcessingMock } from 'epic-ui/api/__mock__'
+import { EpicSupervisorMock, EpicTestProcessingMock } from 'epic-ui/api/__mock__'
 import { AgLabelCell, EpicAgGridCell } from 'epic-ui/common/ag-grid'
 import { DEFAULT_SYSTEM_COLORS } from 'epic-ui/utils/colors'
-import { EpicSvtTestSetup, EpicTestProcessingSetupState, EpicTestProcessingState } from 'svt-ts-types'
+import moment from 'moment'
+import {
+    EpicSupervisorSetup,
+    EpicSupervisorSetupPhase,
+    EpicSupervisorStateReceived,
+    EpicSvtTestSetup,
+    EpicTestProcessingSetupState,
+    EpicTestProcessingState,
+} from 'svt-ts-types'
 
+import { EpicSupervisorLive } from './epic-supervisor-live.models'
 import { EpicSvtTestSetupsGrid } from './epic-svt-test-setups-grid.models'
 import { EpicTestProcessingLive } from './epic-test-processing-live.models'
 
 import Grid = EpicSvtTestSetupsGrid
 import Mock = EpicTestProcessingMock
+import SupervisorMock = EpicSupervisorMock
 
 
 const SETUPS: EpicSvtTestSetup[] = [
@@ -165,6 +175,142 @@ describe('EpicSvtTestSetupsGrid: the column "Agent" (#479)', () => {
 
             expect(holder.current).toBe(next)
             expect(EpicTestProcessingLive.agentSummaryOf(holder.current.states.get(1)).kind).toBe('ready')
+        })
+
+    })
+
+})
+
+describe('EpicSvtTestSetupsGrid: the column "Queue" (#491)', () => {
+
+    const HOLD = { reason: 'The agent of test setup 2 sent no state since 2026-12-13T08:00:00.000Z', since: '2026-12-13T08:00:05.000Z' }
+
+    function queues(setups: EpicSupervisorSetup[], known = true, online = true): Grid.QueuesView {
+        const received: EpicSupervisorStateReceived = { online, receivedAt: AT, state: SupervisorMock.newState({ setups }, AT) }
+        return { setups: EpicSupervisorLive.setupById(received), known, online }
+    }
+
+    /** The text and the label config of the cell "Queue" of a row, with a view of the queues in the context of the grid. */
+    function queueCellOf(rowData: Grid.RowEntity, view: Grid.QueuesView): { text: string | null; config: AgLabelCell.Config } {
+        const colDef = column(Grid.ColId.queue)
+        const context = { queues: { current: view } }
+        const text = (colDef.valueGetter as (params: ValueGetterParams<Grid.RowEntity>) => string | null)(
+            { data: rowData, context } as ValueGetterParams<Grid.RowEntity>,
+        )
+        const config = ((colDef.cellRendererParams as AgLabelCell.CellExtraParams<Grid.RowEntity>).config as
+            (args: EpicAgGridCell.CellParamValueGetterArgs<Grid.RowEntity>) => AgLabelCell.Config)(
+            { rowData, params: { context } } as EpicAgGridCell.CellParamValueGetterArgs<Grid.RowEntity>,
+        )
+        return { text, config }
+    }
+
+    const running = queues([
+        SupervisorMock.newSetup(1, { phase: EpicSupervisorSetupPhase.Running, testId: 11, waiting: 3, next: [12, 13, 14] }),
+        SupervisorMock.newSetup(2, { phase: EpicSupervisorSetupPhase.Waiting, waiting: 2, next: [21, 22], hold: HOLD }),
+        SupervisorMock.newSetup(3),
+    ])
+
+    it('stands next to the column "Agent"', () => {
+        const colIds = Grid.getColDefs().map((colDef) => colDef.colId ?? colDef.field)
+        expect(colIds.indexOf(Grid.ColId.queue)).toBe(colIds.indexOf(Grid.ColId.agent) + 1)
+    })
+
+    it('says "<n> waiting", nothing when none waits, and "<n> waiting" as a warning with the hold as its tooltip', () => {
+        expect(SETUPS.map((setup) => queueCellOf(setup, running).text)).toEqual(['3 waiting', '2 waiting', null, null])
+        expect(queueCellOf(SETUPS[0], running).config).toEqual({
+            color: DEFAULT_SYSTEM_COLORS.QUALITATIVE_4,
+            bgColor: DEFAULT_SYSTEM_COLORS.QUALITATIVE_PAIRED_7,
+        })
+        expect(queueCellOf(SETUPS[1], running).config).toEqual({
+            color: DEFAULT_SYSTEM_COLORS.WARNING_400,
+            bgColor: DEFAULT_SYSTEM_COLORS.WARNING_50,
+            tooltip: `The queue waits since ${moment(HOLD.since).format('DD.MM.YY - HH:mm:ss')}: ${HOLD.reason}`,
+        })
+    })
+
+    it('says "…" while the state is being read, and "no Supervisor" as a warning when none runs', () => {
+        expect(queueCellOf(SETUPS[0], Grid.EMPTY_QUEUES))
+            .toEqual({ text: '…', config: expect.objectContaining({ color: DEFAULT_SYSTEM_COLORS.NEUTRAL_300 }) as unknown })
+        const down = queues([SupervisorMock.newSetup(1, { waiting: 3, next: [12, 13, 14] })], true, false)
+        expect(SETUPS.map((setup) => queueCellOf(setup, down).text)).toEqual(Array(4).fill('no Supervisor'))
+        expect(queueCellOf(SETUPS[3], down).config).toMatchObject({ color: DEFAULT_SYSTEM_COLORS.WARNING_400 })
+    })
+
+    describe('a state of the Supervisor draws again only the cells "Queue" that change, never a row', () => {
+
+        function fakeApi() {
+            const rowNodes = new Map(SETUPS.map((setup) => [String(setup.id), { data: setup } as IRowNode<Grid.RowEntity>]))
+            const api = { isDestroyed: () => false, getRowNode: (id: string) => rowNodes.get(id), refreshCells: vi.fn() }
+            return { api, rowNodes, grid: api as unknown as GridApi<Grid.RowEntity> }
+        }
+
+        it('gives the setups whose cell changes; a state with the same queues (a new place, the same count) changes nothing', () => {
+            const sameCells = queues([
+                SupervisorMock.newSetup(1, { phase: EpicSupervisorSetupPhase.Running, testId: 12, waiting: 3, next: [13, 14, 15] }),
+                SupervisorMock.newSetup(2, { phase: EpicSupervisorSetupPhase.Waiting, waiting: 2, next: [21, 22], hold: HOLD }),
+            ])
+            const next = queues([
+                SupervisorMock.newSetup(1, { phase: EpicSupervisorSetupPhase.Running, testId: 12, waiting: 2, next: [13, 14] }),
+                SupervisorMock.newSetup(2, { phase: EpicSupervisorSetupPhase.Waiting, waiting: 2, next: [21, 22], hold: HOLD }),
+                SupervisorMock.newSetup(4, { phase: EpicSupervisorSetupPhase.Waiting, waiting: 1, next: [41], hold: HOLD }),
+            ])
+
+            expect(Grid.changedQueueIds(running, sameCells)).toEqual([])
+            expect(Grid.changedQueueIds(running, next)).toEqual([1, 4])
+            expect(Grid.changedQueueIds(next, queues([]))).toEqual([1, 2, 4])
+            expect(Grid.changedQueueIds(Grid.EMPTY_QUEUES, running)).toBe('all')
+            expect(Grid.changedQueueIds(running, queues([], true, false))).toBe('all')
+        })
+
+        it('puts the view into the context, and refreshes the column "Queue" of the rows that changed only', () => {
+            const { api, rowNodes, grid } = fakeApi()
+            const holder: Grid.QueuesHolder = { current: running }
+            const next = queues([
+                SupervisorMock.newSetup(1, { phase: EpicSupervisorSetupPhase.Running, testId: 12, waiting: 2, next: [13, 14] }),
+                SupervisorMock.newSetup(2, { phase: EpicSupervisorSetupPhase.Waiting, waiting: 2, next: [21, 22], hold: HOLD }),
+            ])
+
+            Grid.applyQueues(grid, holder, next)
+
+            expect(holder.current).toBe(next)
+            expect(api.refreshCells.mock.calls).toEqual([[{ rowNodes: [rowNodes.get('1')], columns: [Grid.ColId.queue], force: true }]])
+
+            api.refreshCells.mockClear()
+            Grid.applyQueues(grid, holder, queues([
+                SupervisorMock.newSetup(1, { phase: EpicSupervisorSetupPhase.Running, testId: 12, waiting: 2, next: [13, 14] }),
+                SupervisorMock.newSetup(2, { phase: EpicSupervisorSetupPhase.Waiting, waiting: 2, next: [21, 22], hold: HOLD }),
+            ]))
+            expect(api.refreshCells).not.toHaveBeenCalled()
+        })
+
+        it('refreshes the whole column "Queue" once the page knows the state, and when a Supervisor starts or stops running', () => {
+            const { api, grid } = fakeApi()
+            const holder: Grid.QueuesHolder = { current: Grid.EMPTY_QUEUES }
+
+            Grid.applyQueues(grid, holder, running)
+            Grid.applyQueues(grid, holder, { ...running, online: false })
+
+            expect(api.refreshCells.mock.calls).toEqual([
+                [{ columns: [Grid.ColId.queue], force: true }],
+                [{ columns: [Grid.ColId.queue], force: true }],
+            ])
+        })
+
+        it('draws the cells "Agent" and "Queue" again once when the grid is ready (a view that came before it is not lost)', () => {
+            const { api, grid } = fakeApi()
+
+            Grid.refreshLiveCells(grid)
+            Grid.refreshLiveCells(undefined)
+
+            expect(api.refreshCells.mock.calls).toEqual([[{ columns: [Grid.ColId.agent, Grid.ColId.queue], force: true }]])
+        })
+
+        it('keeps the views of the agents and of the queues side by side in the context of the grid', () => {
+            const agents: Grid.AgentsHolder = { current: Grid.EMPTY_AGENTS }
+            const queuesHolder: Grid.QueuesHolder = { current: running }
+
+            expect(Grid.getGridOptions(agents, queuesHolder).context).toMatchObject({ agents, queues: queuesHolder })
+            expect(Grid.queuesOf(Grid.getGridOptions(agents).context)).toBe(Grid.EMPTY_QUEUES)
         })
 
     })

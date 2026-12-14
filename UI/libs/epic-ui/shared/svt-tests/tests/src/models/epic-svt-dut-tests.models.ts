@@ -20,7 +20,7 @@ export type EpicSvtDutTestsStats = {
     totalCount: number
     /** Every status of the enum is a key, the ones nothing fell into with a zero. */
     countByStatus: Record<EpicSvtTestStatus, number>
-    /** Tests that have already run, i.e. everything that is neither pending nor running. */
+    /** Tests that have already run, i.e. everything that is neither pending, queued nor running. */
     finishedCount: number
     /** Share of the finished tests that completed, between 0 and 1. `null` while nothing has finished. */
     successRate: number | null
@@ -76,7 +76,7 @@ export function getEpicSvtDutTestsStats(tests: EpicSvtTestsGrid.RowEntity[]): Ep
     const finishedCount = countByStatus[EpicSvtTestStatus.Completed]
         + countByStatus[EpicSvtTestStatus.Failed]
         + countByStatus[EpicSvtTestStatus.Cancelled]
-    // a test can only be timed once it has both ends, so a pending or running one does not weigh in
+    // a test can only be timed once it has both ends, so a pending, queued or running one does not weigh in
     const durations = tests
         .filter(item => item.startedAt && item.finishedAt)
         .map(item => moment(item.finishedAt).diff(moment(item.startedAt)))
@@ -114,6 +114,7 @@ export function toEpicSvtDutTestsStatTiles(
     stats: EpicSvtDutTestsStats, totalStats: EpicSvtDutTestsStats | null = null): EpicSvtDutTestsStatTile[] {
 
     const pendingCount = stats.countByStatus[EpicSvtTestStatus.Pending]
+    const queuedCount = stats.countByStatus[EpicSvtTestStatus.Queued]
     const runningCount = stats.countByStatus[EpicSvtTestStatus.Running]
 
     return [
@@ -150,9 +151,9 @@ export function toEpicSvtDutTestsStatTiles(
         {
             id: 'notFinished',
             label: 'Not Finished',
-            value: (pendingCount + runningCount).toString(),
+            value: toNotFinishedCount(stats).toString(),
             totalValue: totalStats ? toNotFinishedCount(totalStats).toString() : null,
-            hint: `${pendingCount} pending, ${runningCount} running`,
+            hint: `${pendingCount} pending, ${queuedCount} queued, ${runningCount} running`,
             icon: toEpicMatOutlinedIcon('pending'),
             ...EpicSvtTestsGrid.getStatusLabelConfig(EpicSvtTestStatus.Running),
         },
@@ -211,8 +212,11 @@ function toEmptyCountByStatus(): Record<EpicSvtTestStatus, number> {
         )
 }
 
+/** The tests without a result: pending, queued and running. */
 function toNotFinishedCount(stats: EpicSvtDutTestsStats): number {
-    return stats.countByStatus[EpicSvtTestStatus.Pending] + stats.countByStatus[EpicSvtTestStatus.Running]
+    return stats.countByStatus[EpicSvtTestStatus.Pending]
+        + stats.countByStatus[EpicSvtTestStatus.Queued]
+        + stats.countByStatus[EpicSvtTestStatus.Running]
 }
 
 type StatusTileParams = {

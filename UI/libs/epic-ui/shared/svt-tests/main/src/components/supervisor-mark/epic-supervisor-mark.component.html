@@ -1,0 +1,8 @@
+@if (down()) {
+    <epic-label class="epic-color-warning-300 epic-bg-color-warning-50 text-nowrap"
+                [iconName]="'pause_circle' | epicIconMatOutlined"
+                [matTooltip]="Texts.notRunningTooltip"
+                data-test="supervisor-not-running">
+        {{ Texts.notRunning }}
+    </epic-label>
+}

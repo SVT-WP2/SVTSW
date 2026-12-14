@@ -13,6 +13,7 @@
                                             [filterData]="filterData()"
                                             [showDutEntityNameFilter]="false"/>
             </div>
+            <epic-supervisor-mark [down]="supervisorDown()"/>
             <epic-test-processing-stream-mark [down]="streamDown()"/>
         </div>
         <!-- ./FILTER -->
@@ -33,8 +34,12 @@
                                      [entitiesList]="filteredEntitiesList()"
                                      [live]="live()"
                                      [canRun]="'User' | epicHasRole"
+                                     [selectionContext]="selectionContext()"
                                      (run$)="onRun($event)"
-                                     (abort$)="onAbort($event)"/>
+                                     (cancel$)="onCancel($event)"
+                                     (abort$)="onAbort($event)"
+                                     (runSelected$)="onRunSelected($event)"
+                                     (cancelSelected$)="onCancelSelected($event)"/>
         </div>
         <!-- ./LIST -->
     }

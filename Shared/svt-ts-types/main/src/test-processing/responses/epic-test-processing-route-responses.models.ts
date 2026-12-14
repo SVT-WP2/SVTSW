@@ -20,15 +20,6 @@ export type EpicTestProcessingSetupState = {
     state: EpicTestProcessingState | null
 }
 
-/** The answer of `POST /api/test-processing/tests/:testId/start`: the agent accepted the test and recorded its start. */
-export type EpicTestProcessingStartResult = {
-    testId: number
-    /** The setup whose agent runs the test. */
-    testSetupId: number
-    /** When the agent accepted the test: `current.acceptedAt` of the state. */
-    acceptedAt: EpicDateTimeString
-}
-
 /** The answer of `POST /api/test-processing/tests/:testId/abort`: the abort is under way; its end is in the state. */
 export type EpicTestProcessingAbortResult = {
     testId: number

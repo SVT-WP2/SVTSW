@@ -3,12 +3,13 @@ import {
     EpicDateTimeString,
     EpicSvtTestCreateRequest,
     EpicSvtTestProcessingData,
+    EpicSvtTestQueueResult,
     EpicSvtTestResultStatus,
     EpicSvtTestState,
 } from 'svt-ts-types'
 
 import { EpicKafkaMessageClass, EpicKafkaReplyMessageClass } from '../../common'
-import { EpicSvtTestEntity, EpicSvtTestFinishUpdate, EpicSvtTestStartUpdate } from '../models'
+import { EpicSvtTestEntity, EpicSvtTestFinishUpdate, EpicSvtTestQueueItemEntity, EpicSvtTestStartUpdate } from '../models'
 
 import { SvtDbAgentKafka } from './svt-db-agent-kafka'
 
@@ -26,6 +27,12 @@ export namespace SvtDbAgentKafkaSvtTests {
         UpdateSvtTestFinishReply = 'UpdateSvtTestFinishReply',
         GetSvtTestProcessingData = 'GetSvtTestProcessingData',
         GetSvtTestProcessingDataReply = 'GetSvtTestProcessingDataReply',
+        QueueSvtTests = 'QueueSvtTests',
+        QueueSvtTestsReply = 'QueueSvtTestsReply',
+        FinishQueuedSvtTests = 'FinishQueuedSvtTests',
+        FinishQueuedSvtTestsReply = 'FinishQueuedSvtTestsReply',
+        GetSvtTestQueue = 'GetSvtTestQueue',
+        GetSvtTestQueueReply = 'GetSvtTestQueueReply',
     }
 
     // GET ALL
@@ -101,7 +108,7 @@ export namespace SvtDbAgentKafkaSvtTests {
 
     }
 
-    // UPDATE START (sent by the test agent when a test starts running)
+    // UPDATE START (sent by the agent of a test setup when a test starts running; refused for a test that has a result)
 
     export type UpdateSvtTestStartMessageData = {
         id: number
@@ -164,12 +171,96 @@ export namespace SvtDbAgentKafkaSvtTests {
 
     }
 
+    // QUEUE (sent by the Supervisor: a run of the tests is requested; needs the header `svt_userId`)
+
+    export type QueueSvtTestsMessageData = {
+        /** 1 to 100 different test ids. */
+        ids: number[]
+    }
+
+    export class QueueSvtTestsMessage extends EpicKafkaMessageClass<QueueSvtTestsMessageData> {
+
+        readonly type = MessageType.QueueSvtTests
+
+    }
+
+    /** One item for each id of the request, in the order of the request: `queued`, `notPending` or `notFound`. */
+    export type QueueSvtTestsReplyMessageData = {
+        items: EpicSvtTestQueueResult[]
+    }
+
+    export class QueueSvtTestsReplyMessage extends EpicKafkaReplyMessageClass<QueueSvtTestsReplyMessageData> {
+
+        readonly type = MessageType.QueueSvtTestsReply
+
+    }
+
+    // FINISH QUEUED (sent by the Supervisor: a waiting test that never ran is cancelled, or its agent refused it)
+
+    /** The result statuses of a test that waited and did not run. */
+    export type FinishQueuedSvtTestsStatus = EpicSvtTestResultStatus.Cancelled | EpicSvtTestResultStatus.Error
+
+    export type FinishQueuedSvtTestsMessageData = {
+        /** 1 to 100 different test ids. */
+        ids: number[]
+        testResultStatus: FinishQueuedSvtTestsStatus
+        /** One line that says why the test ended: 1 to 2000 characters, stored as it is. */
+        resultMessage: string
+    }
+
+    export class FinishQueuedSvtTestsMessage extends EpicKafkaMessageClass<FinishQueuedSvtTestsMessageData> {
+
+        readonly type = MessageType.FinishQueuedSvtTests
+
+    }
+
+    /** One item for each id of the request, in the order of the request: `finished`, `notQueued` or `notFound`. */
+    export type FinishQueuedSvtTestsReplyMessageData = {
+        items: EpicSvtTestQueueResult[]
+    }
+
+    export class FinishQueuedSvtTestsReplyMessage extends EpicKafkaReplyMessageClass<FinishQueuedSvtTestsReplyMessageData> {
+
+        readonly type = MessageType.FinishQueuedSvtTestsReply
+
+    }
+
+    // GET QUEUE (the waiting tests, in the order in which they run)
+
+    export type GetSvtTestQueueFilter = {
+        /** Only the tests of these test setups. */
+        testSetupIds?: number[]
+    }
+
+    export type GetSvtTestQueueData = {
+        filter?: GetSvtTestQueueFilter
+        pager?: EpicApiPager
+    }
+
+    export class GetSvtTestQueueMessage extends EpicKafkaMessageClass<GetSvtTestQueueData> {
+
+        readonly type = MessageType.GetSvtTestQueue
+
+    }
+
+    /** The tests whose state is `QUEUED`, by `queuedAt`, then `id`. */
+    export type GetSvtTestQueueReplyMessageData = SvtDbAgentKafka.PageReplyMessageData<EpicSvtTestQueueItemEntity>
+
+    export class GetSvtTestQueueReplyMessage extends EpicKafkaReplyMessageClass<GetSvtTestQueueReplyMessageData> {
+
+        readonly type = MessageType.GetSvtTestQueueReply
+
+    }
+
     export type RequestMessage =
         | GetAllSvtTestsMessage
         | CreateSvtTestMessage
         | UpdateSvtTestStartMessage
         | UpdateSvtTestFinishMessage
         | GetSvtTestProcessingDataMessage
+        | QueueSvtTestsMessage
+        | FinishQueuedSvtTestsMessage
+        | GetSvtTestQueueMessage
 
     export type ReplyMessage =
         | GetAllSvtTestsReplyMessage
@@ -177,6 +268,9 @@ export namespace SvtDbAgentKafkaSvtTests {
         | UpdateSvtTestStartReplyMessage
         | UpdateSvtTestFinishReplyMessage
         | GetSvtTestProcessingDataReplyMessage
+        | QueueSvtTestsReplyMessage
+        | FinishQueuedSvtTestsReplyMessage
+        | GetSvtTestQueueReplyMessage
 
     export type Message =
         | RequestMessage

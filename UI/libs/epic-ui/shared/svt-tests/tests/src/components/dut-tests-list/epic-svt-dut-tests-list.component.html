@@ -1,9 +1,21 @@
-<ag-grid-angular
-        class="ag-theme-alpine h-100"
-        [columnDefs]="colDefs()"
-        [gridOptions]="gridOptions"
-        [rowData]="entitiesList"
-        epicAgGridCellEvent
-        (cellEvent$)="onCellEvent($event)"
-        (gridReady)="onGridReady($event)"
-        (rowClicked)="onRowClicked($event)"/>
+<div class="d-flex flex-column h-100 w-100 gap-2">
+    <!-- Several tests at once (#491): only for a user who may run tests, as the check boxes of the rows -->
+    @if (canRun()) {
+        <epic-svt-tests-selection-bar [view]="selection()"
+                                      (run$)="onRunSelected($event)"
+                                      (cancel$)="onCancelSelected($event)"/>
+    }
+    <ag-grid-angular
+            class="ag-theme-alpine flex-1"
+            style="min-height: 0"
+            [columnDefs]="colDefs()"
+            [gridOptions]="gridOptions"
+            [rowSelection]="rowSelection()"
+            [rowData]="entitiesList"
+            epicAgGridCellEvent
+            (cellEvent$)="onCellEvent($event)"
+            (gridReady)="onGridReady($event)"
+            (selectionChanged)="onSelectionChanged()"
+            (rowDataUpdated)="onSelectionChanged()"
+            (rowClicked)="onRowClicked($event)"/>
+</div>

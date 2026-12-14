@@ -1,6 +1,6 @@
 import { NgZone, provideZoneChangeDetection } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { EpicTestProcessingSetupState } from 'svt-ts-types'
+import { EpicSupervisorStateReceived, EpicTestProcessingSetupState } from 'svt-ts-types'
 
 import { EpicTestProcessingEvents } from '../models'
 
@@ -47,6 +47,11 @@ class FakeEventSource implements EpicTestProcessingEvents.Source {
         this.listeners.get('ping')?.forEach((listener) => listener({ data: JSON.stringify({ at: '2026-12-01T10:00:15.000Z' }) }))
     }
 
+    /** The state of the Supervisor: an event of the type `supervisor` (#488) with the given data. */
+    supervisor(data: unknown): void {
+        this.listeners.get('supervisor')?.forEach((listener) => listener({ data }))
+    }
+
     /** A break: the browser tries again (`CONNECTING`), or gives up (`CLOSED`). */
     fail(readyState: 0 | 2): void {
         this.readyState = readyState
@@ -83,6 +88,13 @@ class FakePageVisibility implements EpicTestProcessingEvents.PageVisibility {
 }
 
 const SETUP_STATE: EpicTestProcessingSetupState = { testSetupId: 1, online: true, receivedAt: '2026-12-01T10:00:00.000Z', state: null }
+
+/** What the BFF knows of the Supervisor, in short: the rest of the state is the Supervisor's, passed on as it came. */
+const SUPERVISOR: EpicSupervisorStateReceived = {
+    online: true,
+    receivedAt: '2026-12-01T10:00:01.000Z',
+    state: { seq: 7, sentAt: '2026-12-01T10:00:01.000Z', setups: [] } as unknown as EpicSupervisorStateReceived['state'],
+}
 
 describe('EpicTestProcessingEventsClient', () => {
 
@@ -303,6 +315,99 @@ describe('EpicTestProcessingEventsClient', () => {
         vi.advanceTimersByTime(60_000)
 
         expect(sources).toHaveLength(1)
+    })
+
+    describe('the state of the Supervisor (the named event supervisor, #490)', () => {
+
+        it('gives each event supervisor of the one stream, inside the Angular zone, and opens no second stream', () => {
+            const events: { event: EpicTestProcessingEvents.Event; inZone: boolean }[] = []
+            const subscription = zone.runOutsideAngular(() => client.connect()
+                .subscribe((event) => events.push({ event, inZone: NgZone.isInAngularZone() })))
+            const offline: EpicSupervisorStateReceived = { online: false, receivedAt: null, state: null }
+
+            zone.runOutsideAngular(() => {
+                sources[0].open()
+                sources[0].message(JSON.stringify(SETUP_STATE))
+                sources[0].supervisor(JSON.stringify(SUPERVISOR))
+                sources[0].supervisor(JSON.stringify(offline))
+            })
+
+            expect(sources).toHaveLength(1)
+            expect(events).toEqual([
+                { event: { kind: 'status', status: 'open' }, inZone: true },
+                { event: { kind: 'state', setupState: SETUP_STATE }, inZone: true },
+                { event: { kind: 'supervisor', received: SUPERVISOR }, inZone: true },
+                { event: { kind: 'supervisor', received: offline }, inZone: true },
+            ])
+            subscription.unsubscribe()
+        })
+
+        it('drops data that is not what the BFF knows of the Supervisor', () => {
+            const events: EpicTestProcessingEvents.Event[] = []
+            const subscription = client.connect().subscribe((event) => events.push(event))
+
+            sources[0].supervisor('not json')
+            sources[0].supervisor('')
+            sources[0].supervisor(JSON.stringify(null))
+            sources[0].supervisor(JSON.stringify({ receivedAt: null, state: null }))
+            sources[0].supervisor(JSON.stringify({ online: 'yes', receivedAt: null, state: null }))
+            sources[0].supervisor(JSON.stringify({ online: true, receivedAt: 5, state: null }))
+            sources[0].supervisor(JSON.stringify({ online: true, receivedAt: null }))
+            sources[0].supervisor(JSON.stringify({ online: true, receivedAt: null, state: 'text' }))
+
+            expect(events).toEqual([])
+            subscription.unsubscribe()
+        })
+
+        it('counts an event supervisor as a sign of life: the stream lives on it for longer than 30 s', () => {
+            vi.useFakeTimers()
+            const events: EpicTestProcessingEvents.Event[] = []
+            const subscription = client.connect().subscribe((event) => events.push(event))
+            sources[0].open()
+
+            for (let tick = 0; tick < 12; tick++) {
+                vi.advanceTimersByTime(5_000)
+                sources[0].supervisor(JSON.stringify(SUPERVISOR))
+            }
+            expect(sources).toHaveLength(1)
+            expect(sources[0].closed).toBe(false)
+
+            vi.advanceTimersByTime(30_000)
+            expect(sources).toHaveLength(2)
+            expect(events.at(-1)).toEqual({ kind: 'status', status: 'down' })
+            subscription.unsubscribe()
+        })
+
+        it('listens to the events supervisor of the open EventSource only: a dropped one keeps no listener', () => {
+            vi.useFakeTimers()
+            const events: EpicTestProcessingEvents.Event[] = []
+            const subscription = client.connect().subscribe((event) => events.push(event))
+            sources[0].open()
+            expect(sources[0].listeners.get('supervisor')?.size).toBe(1)
+
+            sources[0].fail(2)
+            vi.advanceTimersByTime(5_000)
+            expect(sources[0].listeners.get('supervisor')?.size).toBe(0)
+            expect(sources[1].listeners.get('supervisor')?.size).toBe(1)
+            sources[0].supervisor(JSON.stringify(SUPERVISOR))
+            expect(events.filter((event) => event.kind === 'supervisor')).toEqual([])
+
+            subscription.unsubscribe()
+            expect(sources[1].listeners.get('supervisor')?.size).toBe(0)
+        })
+
+        it('gives nothing of the Supervisor while the tab is hidden: the stream is closed', () => {
+            const events: EpicTestProcessingEvents.Event[] = []
+            const subscription = client.connect().subscribe((event) => events.push(event))
+            sources[0].open()
+
+            visibility.set(true)
+            sources[0].supervisor(JSON.stringify(SUPERVISOR))
+
+            expect(events.filter((event) => event.kind === 'supervisor')).toEqual([])
+            subscription.unsubscribe()
+        })
+
     })
 
     describe('a hidden tab (a browser has 6 connections per host over HTTP/1.1)', () => {

@@ -6,9 +6,9 @@ import {
     EpicSvtTest,
     EpicSvtTestType,
     EpicTestProcessingAbortResult,
+    EpicTestProcessingCurrentTest,
     EpicTestProcessingSetupState,
-    EpicTestProcessingStartResult,
-    SvtAuthUser,
+    EpicTestProcessingState,
 } from 'svt-ts-types'
 
 import { EpicSvtTestsMockDb } from '../../svt-tests'
@@ -19,12 +19,13 @@ import Mock = EpicTestProcessingMock
 
 /**
  * The pretend agents of the test setups in the mock mode, shared by the mock of the routes
- * (`EpicTestProcessingApiClientMock`) and the mock of the stream (`EpicTestProcessingEventsClientMock`), and what the
- * BFF does in front of them: a pretend agent for each of the setups 1 and 2 of the mock data, with the Dummy family; the
- * setup 3 seen once and offline since (no agent); the setup 4 never seen. A test is found in the mock tests
- * (`EpicSvtTestsMockDb`), its setup and its test type through the mock clients of the configurations and of the test
- * types (so that a test, a test type or a family made on the pages counts at once). The agents record the start and the
- * finish of a test there.
+ * (`EpicTestProcessingApiClientMock`), the mock of the stream (`EpicTestProcessingEventsClientMock`) and the pretend
+ * Supervisor (`EpicSupervisorMockSupervisor`, #490), and what the BFF does in front of them for an abort: a pretend agent
+ * for each of the setups 1 and 2 of the mock data, with the Dummy family; the setup 3 seen once and offline since (no
+ * agent); the setup 4 never seen. A test is found in the mock tests (`EpicSvtTestsMockDb`), its setup and its test type
+ * through the mock clients of the configurations and of the test types (so that a test, a test type or a family made on
+ * the pages counts at once). The agents record the start and the finish of a test there. Only the pretend Supervisor
+ * starts a test (`start`): the UI has no route that does (#490).
  */
 @Injectable({ providedIn: 'root' })
 export class EpicTestProcessingMockAgents implements OnDestroy {
@@ -58,21 +59,51 @@ export class EpicTestProcessingMockAgents implements OnDestroy {
     }
 
     /**
-     * `POST .../tests/:testId/start`: the BFF finds the test (404) and its setup, refuses a setup with no agent (503),
-     * then the agent of the setup checks the rest and runs the test. Every user of the mock log-in has the role `User` or
-     * above, which `StartTest` needs.
+     * `StartTest { testSetupId, testId }` of the pretend Supervisor, with the user who queued the test: the agent of the
+     * setup reads the test (404 when the DB does not have it) and its test type, checks the rest and runs the test. A
+     * setup with no agent answers nothing in the real chain; here it is the 503 of the BFF (the pretend Supervisor sends
+     * nothing to such a setup). The pretend agents do not check the user: every user of the mock log-in has the role
+     * `User` or above, which `StartTest` needs.
      */
-    start(user: SvtAuthUser | null, testId: number): Observable<EpicTestProcessingStartResult> {
+    start(testSetupId: number, testId: number, userId: number): Observable<Mock.StartResult> {
         return defer(() => {
             const test = this.db.find(testId)
             if (!test) {
-                return throwError(() => Mock.httpError(HttpStatusCode.NotFound, Mock.TEXT.testNotFound(testId)))
+                return throwError(() => Mock.httpError(HttpStatusCode.NotFound, Mock.TEXT.testNotInDb(testId)))
             }
             return this.setupAndTestTypeOf(test)
                 .pipe(
-                    switchMap(({ testSetupId, testType }) => this.agentOf(testSetupId).start({ test, testType }, user?.id ?? 0)),
+                    switchMap(({ testType }) => this.agentOf(testSetupId).start({ test, testType }, userId)),
                 )
         })
+    }
+
+    /** A pretend agent serves the setup (1 and 2): it is online, and the pretend Supervisor has seen it. */
+    hasAgent(testSetupId: number): boolean {
+        return this.agents.has(testSetupId)
+    }
+
+    /** The state document of the pretend agent of a setup now; `null` for a setup without one. */
+    stateOf(testSetupId: number): EpicTestProcessingState | null {
+        return this.agents.get(testSetupId)?.state ?? null
+    }
+
+    /** The test that the pretend agent of a setup runs (`current`); `null` when it is free or there is no agent. */
+    currentOf(testSetupId: number): EpicTestProcessingCurrentTest | null {
+        return this.stateOf(testSetupId)?.current ?? null
+    }
+
+    /** Every new state document of every pretend agent, as the pretend Supervisor reads their state events. */
+    agentStates(): Observable<EpicTestProcessingState> {
+        return merge(...[...this.agents.values()].map((agent) => agent.states$.pipe(skip(1))))
+    }
+
+    /**
+     * `AbortTest { testSetupId, testId }` of the pretend Supervisor (a `CancelTests` of a running test) to the agent of the
+     * setup of the test; `null` for a setup without a pretend agent (the Supervisor sends nothing then).
+     */
+    abortOn(testSetupId: number, testId: number): Observable<EpicTestProcessingAbortResult> | null {
+        return this.agents.get(testSetupId)?.abort(testId) ?? null
     }
 
     /**

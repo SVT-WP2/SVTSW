@@ -1,15 +1,17 @@
-import { EpicTestProcessingLive } from 'epic-ui/shared/svt-tests'
+import { EpicSupervisorLive, EpicTestProcessingLive } from 'epic-ui/shared/svt-tests'
 import { asyncScheduler, catchError, debounceTime, EMPTY, filter, groupBy, mergeMap, Observable, switchMap, throttleTime } from 'rxjs'
 import { EpicSvtTest, EpicSvtTestResultStatus, EpicSvtTestStatus, EpicTestProcessingPhase } from 'svt-ts-types'
 
 import Live = EpicTestProcessingLive
+import SupervisorLive = EpicSupervisorLive
 
 
 /**
- * What the lists of tests show of the live state of the agents (#479): the status cell with the progress, Run and Abort,
- * and the read of one row when its test changed. Pure functions of a row of the list (what the DB has) and of the live
- * view that the page gives the list (from `EpicTestProcessingFacade`). "Running" comes from the DB (D3 of #470); the live
- * part is shown when an agent shows the test.
+ * What the lists of tests show of the live state of the agents (#479) and of the Supervisor (#490): the status cell with
+ * the progress or the place in the queue, Run, Cancel and Abort, and the read of one row when its test changed. Pure
+ * functions of a row of the list (what the DB has) and of the live view that the page gives the list (from
+ * `EpicTestProcessingFacade` and `EpicSupervisorFacade`). "Running" and "Queued" come from the DB (D3 of #470, #489); the
+ * live part is shown when an agent shows the test, or when the Supervisor shows its place.
  */
 export namespace EpicSvtTestsLive {
 
@@ -19,11 +21,18 @@ export namespace EpicSvtTestsLive {
         running: ReadonlyMap<number, Live.RunningTest>
         /** The test of each `last`: its finish is in the DB (`lastByTestId`). */
         last: ReadonlyMap<number, Live.LastTest>
-        /** The tests whose start or abort is on its way. */
+        /** The tests whose run, cancel or abort is on its way (`sending` of both facades). */
         sending: ReadonlySet<number>
+        /** The place of each waiting test in the queue of its setup (`placeByTestId` of `EpicSupervisorFacade`). */
+        places: ReadonlyMap<number, SupervisorLive.Place>
+        /** What the Supervisor does with each setup (`setupById`): the hold of a queue. */
+        setups: ReadonlyMap<number, SupervisorLive.SetupView>
     }
 
-    export const EMPTY_VIEW: View = { running: new Map(), last: new Map(), sending: new Set() }
+    export const EMPTY_VIEW: View = { running: new Map(), last: new Map(), sending: new Set(), places: new Map(), setups: new Map() }
+
+    /** The stop icon of a row: Cancel of a waiting test (`CancelTests` of the Supervisor), or Abort of a running one. */
+    export type StopKind = 'cancel' | 'abort'
 
     /** The live view in the context of a grid, as the list puts it there and its cells read it. */
     export type Holder = { current: View }
@@ -40,7 +49,8 @@ export namespace EpicSvtTestsLive {
     export const ROW_READ_IDLE_MS = 30_000
 
     export const TEXT = {
-        run: 'Run',
+        run: 'Run: put the test into the queue of its test setup',
+        cancel: 'Cancel',
         abort: 'Abort',
         aborting: 'Aborting',
         onSetup: (testSetupId: number) => `test setup ${testSetupId}`,
@@ -63,9 +73,14 @@ export namespace EpicSvtTestsLive {
         }
     }
 
-    /** The row has no result yet: Pending or Running in the DB. */
+    /**
+     * The row has no result yet: Pending, Queued or Running in the DB. An agent can show a queued test (the Supervisor
+     * started it, or a person did), as a pending one.
+     */
     export function isOpen(row: Row): boolean {
-        return row.status === EpicSvtTestStatus.Pending || row.status === EpicSvtTestStatus.Running
+        return row.status === EpicSvtTestStatus.Pending
+            || row.status === EpicSvtTestStatus.Queued
+            || row.status === EpicSvtTestStatus.Running
     }
 
     /** The test that an agent shows in `current`, while the row has no result yet; a finish in the DB wins (D3). */
@@ -114,7 +129,9 @@ export namespace EpicSvtTestsLive {
     /**
      * The status cell: `Running 37 %` (the percent when the tool gives one), `Aborting` in the phase `aborting`, with the
      * step, the message, the phase and the setup as its tooltip (`step 7 of 19: 40 V · phase running · test setup 2`); a
-     * test that is Running in the DB and that no agent shows keeps the plain `Running`.
+     * test that is Running in the DB and that no agent shows keeps the plain `Running`. A waiting test (Queued, and no
+     * online agent shows it) is `Queued`, or `Queued (3)` when the Supervisor shows its place, with the place and the
+     * reason of a hold of its setup as its tooltip (`Place 3 in the queue of test setup 2`, `The queue waits: <reason>`).
      */
     export function statusCellOf(row: Row | undefined, view: View): StatusCell {
         if (!row) {
@@ -123,6 +140,9 @@ export namespace EpicSvtTestsLive {
         const running = runningOf(row, view)
         if (!running) {
             const status = statusOf(row, view)
+            if (status === EpicSvtTestStatus.Queued) {
+                return queuedCellOf(row, view)
+            }
             return { status, aborting: false, text: status, tooltip: null }
         }
         const aborting = running.phase === EpicTestProcessingPhase.Aborting
@@ -134,19 +154,69 @@ export namespace EpicSvtTestsLive {
         return { status: EpicSvtTestStatus.Running, aborting, text, tooltip }
     }
 
-    /** Run: a test that waits (Pending, and no agent shows it) and whose request is not on its way. The agent decides the rest (D4). */
+    /** The cell of a waiting test: `Queued (3)` with its place and the hold of its setup, or `Queued`. */
+    function queuedCellOf(row: Row, view: View): StatusCell {
+        const place = view.places.get(row.id) ?? null
+        if (!place) {
+            return { status: EpicSvtTestStatus.Queued, aborting: false, text: SupervisorLive.TEXT.queued(null), tooltip: null }
+        }
+        const reason = view.setups.get(place.testSetupId)?.hold?.reason
+        const parts = [
+            SupervisorLive.TEXT.place(place.place, place.testSetupId),
+            ...(reason ? [SupervisorLive.TEXT.queueWaits(reason)] : []),
+        ]
+        // one line, as the tooltip of a running test: the tooltip of a cell shows no line break
+        const tooltip = parts.join(' · ')
+        return { status: EpicSvtTestStatus.Queued, aborting: false, text: SupervisorLive.TEXT.queued(place.place), tooltip }
+    }
+
+    /**
+     * Run: a test that nobody asked to run (Pending, and no agent shows it) and whose request is not on its way: it goes
+     * into the queue of its setup (`RunTests` of the Supervisor). A queued test is not queued again. The Supervisor and
+     * the agent decide the rest (D4).
+     */
     export function canRun(row: Row | undefined, view: View): boolean {
         return !!row && statusOf(row, view) === EpicSvtTestStatus.Pending && !view.sending.has(row.id)
     }
 
-    /** Abort: a test that is Running in the DB or that an agent shows, and whose request is not on its way. */
+    /**
+     * The meaning of the stop icon of a row: `cancel` for a waiting test (Queued, and no online agent shows it), else
+     * `abort` (a test that runs; for any other test the icon is off).
+     */
+    export function stopKindOf(row: Row | undefined, view: View): StopKind {
+        return !!row && statusOf(row, view) === EpicSvtTestStatus.Queued ? 'cancel' : 'abort'
+    }
+
+    /** Cancel: a waiting test (Queued, and no online agent shows it) whose request is not on its way. */
+    export function canCancel(row: Row | undefined, view: View): boolean {
+        return !!row && statusOf(row, view) === EpicSvtTestStatus.Queued && !view.sending.has(row.id)
+    }
+
+    /**
+     * Abort: a test that is Running in the DB or that an agent shows, and whose request is not on its way. It goes to the
+     * agent directly (#479, D17 of #471): it works also when the Supervisor does not run.
+     */
     export function canAbort(row: Row | undefined, view: View): boolean {
         return !!row && statusOf(row, view) === EpicSvtTestStatus.Running && !view.sending.has(row.id)
     }
 
-    /** The tests whose cells change between two views: their running entry, their last, or their request on its way. */
+    /**
+     * The tests whose cells change between two views: their running entry, their last, their request on its way, their
+     * place in a queue, or the hold of the setup of that queue.
+     */
     export function changedRowIds(previous: View, next: View): number[] {
         const result = new Set<number>()
+        for (const testId of new Set([...previous.places.keys(), ...next.places.keys()])) {
+            const before = previous.places.get(testId)
+            const after = next.places.get(testId)
+            const holdOf = (view: View, place: SupervisorLive.Place | undefined) => place
+                ? view.setups.get(place.testSetupId)?.hold?.reason ?? null
+                : null
+            const moved = before?.place !== after?.place || before?.testSetupId !== after?.testSetupId
+            if (moved || holdOf(previous, before) !== holdOf(next, after)) {
+                result.add(testId)
+            }
+        }
         for (const testId of new Set([...previous.running.keys(), ...next.running.keys()])) {
             if (!isSameRunning(previous.running.get(testId), next.running.get(testId))) {
                 result.add(testId)
@@ -167,8 +237,8 @@ export namespace EpicSvtTestsLive {
 
     /**
      * The tests whose buttons may change between two views: an agent shows the test or stops showing it, a `last` names
-     * it or stops naming it, or its request starts or ends. A new progress or phase changes no button: the actions cell
-     * is not drawn again for it, so that a click on it is not lost while the test runs.
+     * it or stops naming it, or its request starts or ends. A new progress or phase, or a new place in a queue, changes no
+     * button: the actions cell is not drawn again for it, so that a click on it is not lost while the test runs or waits.
      */
     export function changedActionRowIds(previous: View, next: View): number[] {
         const result = new Set<number>()

@@ -24,6 +24,9 @@ function test(id: number, change: Partial<EpicSvtTest> = {}): EpicSvtTest {
         status: EpicSvtTestStatus.Pending,
         createdByUserId: null,
         createdByUserName: null,
+        queuedAt: null,
+        queuedByUserId: null,
+        queuedByUserName: null,
         ...change,
     }
 }

@@ -265,6 +265,38 @@ services:
         max-size: "50m"
         max-file: "5"
 
+  # SVTSupervisor: the one service that decides when each test runs (SVTSupervisor/, the plan #471). It keeps
+  # one queue per test setup in the DB, through the DB agent (it needs svt-db-agent-next with migration 10), and
+  # sends StartTest to the agent of a setup when that agent is free; it never talks to a tool. ONE service per
+  # environment: a second instance on the same broker waits as standby and takes over when the first one stops.
+  # It needs only the broker: no id, no volume (it keeps nothing on a disk), no published port (the health check
+  # of the image runs inside), and it starts in any order with the DB agent and the agents. OPTIONAL, in the
+  # profile test-processing with the agents of the test setups: it runs only when .env has
+  # COMPOSE_PROFILES=test-processing (Environment/README.md, "SVTSupervisor"). The deploy jobs of supervisor.yml
+  # and supervisor-manual.yml deploy it only then. 30 s to stop: it waits for the fetch of each of its consumers
+  # and sends a last state event (SVTSupervisor/docs/runtime-and-deployment.md).
+  svt-supervisor:
+    image: ghcr.io/svt-wp2/svt-supervisor:${SVT_SUPERVISOR_VERSION:?missing - set it in versions.env}
+    container_name: svt.supervisor--dev
+    profiles:
+      - test-processing
+    restart: unless-stopped
+    stop_grace_period: 30s
+    networks:
+      - svt-network--dev
+    environment:
+      SVT_SUPERVISOR_KAFKA_BROKER: "${SVT_KAFKA_HOST:-kafka}:${SVT_KAFKA_PORT:-9094}"
+      # PRODUCTION | STANDARD | VERBOSE | DEBUG, mapped onto Nest log levels.
+      SVT_SUPERVISOR_LOGGER_TERM_VERBOSITY: "${SVT_SUPERVISOR_LOG_VERBOSITY:-STANDARD}"
+      # The Supervisor reports its own version; keep it in lockstep with the image tag.
+      APP_VERSION: "${SVT_SUPERVISOR_VERSION}"
+      NODE_ENV: production
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
 # The results folders of the agents of the test setups, one per setup: they outlive a deploy.
 volumes:
   test-results-dummy:

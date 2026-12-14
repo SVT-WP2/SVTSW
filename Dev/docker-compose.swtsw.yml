@@ -185,6 +185,37 @@ services:
     networks:
       - svt-network--local
 
+  # SVTSupervisor, the one service that decides when each test runs (SVTSupervisor/docs/runtime-and-deployment.md):
+  # it keeps one queue per test setup in the DB (through the DB agent) and sends StartTest to the agent of a setup
+  # when that agent is free. One instance: a second one on the same broker waits as standby. It needs only the
+  # broker: no id, no volume (it keeps nothing on a disk), and it starts in any order with the DB agent and the
+  # agents (it waits for them and says so in its state). In the profile test-processing, with the agents: a plain
+  # `up` leaves it out. Its health port is on this computer only (127.0.0.1), and it has 30 s to stop.
+  svt-supervisor:
+    container_name: svt.supervisor
+    image: svt-supervisor:local
+    build:
+      # The repository root: the image also compiles Shared/ (see SVTSupervisor/Dockerfile).
+      context: ..
+      dockerfile: SVTSupervisor/Dockerfile
+      args:
+        APP_VERSION: local
+    profiles:
+      - test-processing
+    restart: unless-stopped
+    # The stop: 5 to 10 s (more with requests in flight): each of its Kafka consumers waits for its fetch in flight,
+    # and it sends a last state event.
+    stop_grace_period: 30s
+    ports:
+      # GET /health of the Supervisor: http://127.0.0.1:7703/health (this computer only, not its network)
+      - "127.0.0.1:7703:7698"
+    environment:
+      - "SVT_SUPERVISOR_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
+      - "SVT_SUPERVISOR_LOGGER_TERM_VERBOSITY=${SUPERVISOR_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
+    networks:
+      - svt-network--local
+
   svt-ui:
     container_name: svt.ui
     build:

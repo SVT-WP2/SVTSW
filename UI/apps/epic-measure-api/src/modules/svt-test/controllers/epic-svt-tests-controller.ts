@@ -16,6 +16,8 @@ import {
     EpicPageDataDto,
     EpicSvtTestCreateDto,
     EpicSvtTestDto,
+    EpicSvtTestQueueDto,
+    EpicSvtTestQueueGetAllParamsDto,
     EpicSvtTestsGetAllParamsDto,
     EpicSvtTestsListDto,
     processKafkaReplyError,
@@ -51,6 +53,28 @@ export class EpicSvtTestsController {
                     startedAtTo: params.startedAtTo || undefined,
                     finishedAtFrom: params.finishedAtFrom || undefined,
                     finishedAtTo: params.finishedAtTo || undefined,
+                },
+                {
+                    limit: params.limit,
+                    offset: params.offset,
+                },
+            ))
+        ))
+    }
+
+    /**
+     * The waiting tests, in the order in which they run, of every setup or of `testSetupIds`, with a pager as the list.
+     * Declared before `/:id`, which would take the path `queue` (and answer 400: it is no number).
+     */
+    @Get('/queue')
+    @ApiResponse({ type: EpicSvtTestQueueDto })
+    @UseInterceptors(ClassSerializerInterceptor)
+    @SerializeOptions({ type: EpicSvtTestQueueDto })
+    async getQueue(@Query() params: EpicSvtTestQueueGetAllParamsDto): Promise<EpicSvtTestQueueDto> {
+        return processKafkaReplyError(() => (
+            firstValueFrom(this.epicSvtTestsService.getQueue(
+                {
+                    testSetupIds: params.testSetupIds?.length ? params.testSetupIds : undefined,
                 },
                 {
                     limit: params.limit,

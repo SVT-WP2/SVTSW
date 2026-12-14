@@ -16,7 +16,7 @@ all on a shared Docker network.
 | --- | --- | --- |
 | `docker-compose.kafka-local.yml` | Kafka broker + Kafka UI. **Creates the shared `svt-network--local` network** that everything else attaches to. | **Yes - start it first.** |
 | `docker-compose.postgres.yml` | A Postgres 17 database in a container. | Optional - only if you do **not** have Postgres installed natively. |
-| `docker-compose.swtsw.yml` | The application services (`svt-db-agent-next`, `svt-ui`, the WP agents, the agents of the test setups, ...), built from each team's folder. Reads its DB connection from `.env`. | Yes |
+| `docker-compose.swtsw.yml` | The application services (`svt-db-agent-next`, `svt-ui`, the WP agents, the agents of the test setups, the Supervisor, ...), built from each team's folder. Reads its DB connection from `.env`. | Yes |
 | `.env.example` | Template for the variables (DB host/password, ports). Copy to `.env`. | Yes (copy once) |
 | `docker-compose.e2e.yml` | The Kafka broker of the epic-measure-api e2e suite (localhost:9185, own compose project `svt-e2e`, no network of its own to share). See `UI/apps/epic-measure-api/test-e2e/README.md`. | Only for that suite |
 
@@ -122,6 +122,7 @@ Postgres on `localhost:5500`.
 | DB agent (`svt-db-agent-next`) | `GET /health` on `svt-db-agent-next:7676` | - |
 | WP agents (`svt-wp-agent-next-*`) | `GET /health` on port 7686 of each | - |
 | Agents of the test setups (`svt-test-processing-agent-dummy-1`, `-2`) | `GET /health` on port 7696 of each | http://127.0.0.1:7701/health, http://127.0.0.1:7702/health (this computer only) |
+| Supervisor (`svt-supervisor`) | `GET /health` on `svt-supervisor:7698` | http://127.0.0.1:7703/health (this computer only) |
 
 Containerised Postgres defaults: database `svt_sw_db`, user `postgres`, password
 `postgres` (all driven by `.env`).
@@ -374,8 +375,8 @@ tool simulates the measurements: nothing is connected): `svt-test-processing-age
 with the agent and the Dummy tool. They are in the profile `test-processing`: a plain `up` leaves them out, and the
 stack starts without them. **The whole way, with the scripts that make the setups and start a test without the UI, is
 in [TestProcessingAgent/docs/runtime-and-deployment.md](../TestProcessingAgent/docs/runtime-and-deployment.md#two-dummy-setups-on-a-developer-computer).**
-In short, after steps 1 to 4 of "The WP agent on the simulator" (the DB agent built from your working copy: it needs
-migration 9):
+In short, after steps 1 to 4 of "The WP agent on the simulator" (the DB agent built from your working copy: the agents
+need migration 9, the Supervisor below migration 10):
 
 ```powershell
 cd ..\TestProcessingAgent
@@ -395,6 +396,30 @@ health port on 127.0.0.1 (7701, 7702), and 90 s to stop: on a stop it aborts the
 `node scripts/run-test.mjs start --setup <id> --test <id> --user <id>` (from `TestProcessingAgent/`) and follow it with
 `node scripts/run-test.mjs watch --setup <id>`, or on the topic `svt.test-processing-agent.state` of the Kafka UI.
 
+**The Supervisor** ([`../SVTSupervisor/`](../SVTSupervisor/README.md)) decides when each test runs: it keeps one queue
+per test setup in the database and starts the next test of a setup when its agent is free. The service
+`svt-supervisor` is in the profile `test-processing` too, needs no id, and starts in any order with the DB agent and
+the agents. **The whole way, with the script that queues and cancels tests without the UI, is in
+[SVTSupervisor/docs/runtime-and-deployment.md](../SVTSupervisor/docs/runtime-and-deployment.md#two-dummy-setups-and-the-supervisor-on-a-developer-computer).**
+In short:
+
+```powershell
+docker compose -f docker-compose.swtsw.yml up -d --build svt-supervisor
+cd ..\TestProcessingAgent
+node scripts/seed-dummy.mjs --setups 2 --create-test Asic:1 --user <id>
+cd ..\SVTSupervisor
+npm ci
+node scripts/supervisor.mjs run --tests <id,id,...> --user <id>
+cd ..\Dev
+```
+
+`seed-dummy.mjs --create-test` makes new tests and lists their ids; queue those of `Sweep 10 to 100 V` and `Self check`
+(not `Sweep that hangs`: it holds its setup for an hour). Follow the queues with `node scripts/supervisor.mjs watch`
+(from `SVTSupervisor/`), cancel with `node scripts/supervisor.mjs cancel --tests <id,id,...> --user <id>`. Its health
+port is 127.0.0.1:7703, and it has 30 s to stop. Run one Supervisor on the broker: a second one (`npm start` in
+`SVTSupervisor/` next to the service) waits as standby. The UI uses the Supervisor (#490): its **Run** and **Cancel**
+of a test go to it through the BFF, and only **Abort** of a running test goes to the agent directly.
+
 ## Stopping & cleanup
 
 Tear down in reverse order (apps and DB first, Kafka last, since Kafka owns the
@@ -409,8 +434,8 @@ docker compose -f docker-compose.kafka-local.yml down
 docker compose -f docker-compose.kafka-local.yml down -v
 ```
 
-The `--profile` options make `down` remove the containers of the mock, of the real-machine agent and of the agents of
-the test setups too: a plain `down` leaves the container of a service that is behind a profile. `down` stops each WP
+The `--profile` options make `down` remove the containers of the mock, of the real-machine agent, of the agents of
+the test setups and of the Supervisor too: a plain `down` leaves the container of a service that is behind a profile. `down` stops each WP
 agent with its 45 s, so the tool gives the machine back, and each agent of a test setup with its 90 s. The volumes of
 the results stay; `docker volume rm svt-test-results-dummy-1--local svt-test-results-dummy-2--local` deletes them.
 
@@ -419,5 +444,5 @@ the results stay; `docker volume rm svt-test-results-dummy-1--local svt-test-res
 Each team adds its service to `docker-compose.swtsw.yml` following the existing
 pattern: a `build.context` pointing at your folder (e.g. `../WPAgent`), attachment
 to `svt-network--local`, and the env vars your service needs. `svt-db-agent-next`,
-`svt-ui`, `wp-agent` (the old WPAgent), the services of WPAgentNext and the two agents
-of the test setups are wired up today. The C++ DB agent (`DbAgent/`, frozen) is not started here any more.
+`svt-ui`, `wp-agent` (the old WPAgent), the services of WPAgentNext, the two agents
+of the test setups and the Supervisor are wired up today. The C++ DB agent (`DbAgent/`, frozen) is not started here any more.

@@ -2,7 +2,15 @@ import { HttpClient } from '@angular/common/http'
 import { inject, Injectable } from '@angular/core'
 import { QueryHelpers } from 'epic-ui/utils'
 import { EMPTY, expand, map, Observable, toArray } from 'rxjs'
-import { EpicApiPager, EpicApiPageResponse, EpicSvtTest, EpicSvtTestCreateRequest, EpicSvtTestsListQuery } from 'svt-ts-types'
+import {
+    EpicApiPager,
+    EpicApiPageResponse,
+    EpicSvtTest,
+    EpicSvtTestCreateRequest,
+    EpicSvtTestQueueListQuery,
+    EpicSvtTestQueuePage,
+    EpicSvtTestsListQuery,
+} from 'svt-ts-types'
 
 import { EpicApi, getDefaultEpicApiPager } from '../../common'
 
@@ -66,6 +74,21 @@ export class EpicSvtTestsApiClient {
     fetchOne(entityId: number): Observable<EpicSvtTest> {
         const url = `${this.baseUrl}/${entityId}`
         return this.httpClient.get<EpicSvtTest>(url)
+    }
+
+    /**
+     * `GET /api/svt-tests/queue`: the waiting tests of one test setup, in the order in which they run (`queuedAt`, then the
+     * id), the page of `pager`, and `totalCount`, the number of all waiting tests of the setup.
+     */
+    fetchQueue(testSetupId: number, pager?: Partial<EpicApiPager>): Observable<EpicSvtTestQueuePage> {
+        const queryFilter: EpicSvtTestQueueListQuery = { testSetupIds: [testSetupId] }
+        const params = QueryHelpers.applyQueryParams({
+            ...queryFilter,
+            ...getDefaultEpicApiPager(),
+            ...(pager || {}),
+        })
+
+        return this.httpClient.get<EpicSvtTestQueuePage>(`${this.baseUrl}/queue`, { params })
     }
 
     create(payload: EpicSvtTestCreateRequest): Observable<EpicSvtTest> {

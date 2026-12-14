@@ -1,0 +1,734 @@
+openapi: "3.0.1"
+info:
+  title: SVT Supervisor
+  description: |
+    The Kafka interface of `svt-supervisor` (`SVTSupervisor/`): the one service that decides when each test runs. A
+    person picks tests in the UI and asks to run them; the Supervisor puts them into the queue of their test setup,
+    starts the next test of a setup when the agent of that setup is free, and shows what waits, what runs and what ended.
+    This file is the authority for the interface: the Supervisor and its clients (the BFF of the UI, a script) follow it,
+    and a change of the behaviour changes this file in the same pull request. The plan is #471 (its decisions D1 to
+    D18); what the Supervisor does for each message, in detail, is in `SVTSupervisor/docs/messages.md`. The TypeScript
+    mirror is `SvtSupervisorKafka` of `svt-ts-types/kafka` (the topics, the messages) and `svt-ts-types` (`supervisor/`:
+    the state document, the phase of a setup, the outcome of a test, the nine statuses).
+
+    The whole interface was written here from the start (#485), so that #486 and the UI build on one text. The
+    Supervisor answers `GetState` since #485, and `RunTests` and `CancelTests` since #486.
+
+    ### Naming
+    - A path is `/<topic>/<message type>`. The reply goes to the topic that the request names (`kafka_replyTopic`); a
+      NestJS client names `svt.supervisor.request.reply` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)).
+    - A request body describes the value of the Kafka record; the response describes the value of the reply record.
+
+    ### Topics
+    The Supervisor creates them at its start when the broker has not got them, each with one partition. The names have
+    no environment suffix: dev and prod are different brokers.
+
+    | Topic | From | What | Key | Settings |
+    |---|---|---|---|---|
+    | `svt.supervisor.request` | the clients (the BFF, a script) | the requests to the Supervisor | none | `message.timestamp.type=LogAppendTime`: the age of a request is measured with the broker's clock |
+    | `svt.supervisor.request.reply` | the Supervisor | the reply topic that a NestJS client names | none | |
+    | `svt.supervisor.state` | the Supervisor | the state events of the Supervisor | `supervisor` | `retention.ms=3600000`, `segment.ms=600000` |
+
+    The Supervisor also creates, when they are missing, `svt.db-agent.request.reply` (its own client of the DB agent reads
+    it) and the three topics of the agents of the test setups with their settings
+    ([svt.test-processing-agent.kafka.yaml](svt.test-processing-agent.kafka.yaml)), as the BFF does: it reads
+    `svt.test-processing-agent.state`, and a consumer that subscribes to a topic that is not there makes the broker create
+    it with its defaults. A request topic with more than one partition, or without `LogAppendTime`, is a warning in the
+    log of the Supervisor, and the Supervisor works on.
+
+    ### One Supervisor
+    One instance of the Supervisor serves an installation (D1). The consumer group of the request topic is the fixed
+    `svt-supervisor`. The topic has one partition and the broker gives it to one member of the group: that instance is
+    the Supervisor (active). A second instance on the same broker gets no request: it waits (standby), says so in its log
+    once a minute, sends no state event, and takes over when the first one stops. A clean stop hands the partition over at
+    once; after a crash it takes about 10 s. Every instance, active or standby, watches the agents of the test setups,
+    so that an instance that takes over knows them at once.
+
+    An instance whose consumer of requests is no member of its group for a moment, without another instance taking the
+    partition (a crash of the consumer that kafkajs starts again, for example after a restart of the broker), is not
+    active meanwhile: it sends no state event, but keeps its work for 30 s. When it is active again within that time it
+    goes on where it was; else it gives its work up, as it does at once when it becomes standby and when it stops (the
+    rule of WPAgentNext and of the agent of a test setup).
+
+    ### A request
+    A request names no setup: every record of the request topic whose value is JSON with a text `type` is a request for
+    the Supervisor. A record that is not JSON, or has no text `type`, cannot be read: it gets one log line and no reply.
+    No Supervisor may run: **a sender always uses a timeout.**
+
+    ### At most once
+    A request runs at most once: never twice, never after a restart of the Supervisor, never late.
+    - The consumer group never commits an offset. At every join of the group the Supervisor starts at the end of the
+      topic: a request that was sent while no Supervisor ran is never run, and a request sent in the moment of a restart
+      or of a change of the group can be lost (its sender times out). A record is never read twice.
+    - **A sender never uses a correlation id twice.** The producer of a sender sends a record again when the answer of
+      the broker was lost, so one request can be in the topic twice: the Supervisor keeps the correlation ids of the
+      requests that it took for 10 minutes (at most 1000), and drops a record with a known id without a run and without
+      a reply. The ids live in the memory of one run of one instance.
+    - A request older than 30 s by the broker's time stamp is answered `Unavailable` (503), `The request is too old
+      (<n> s): send it again`, and not run. One more than 30 s in the future is answered `Unavailable`, `The clocks of
+      the broker and the Supervisor differ by <n> s`.
+
+    ### Headers
+    | Header | From | Meaning |
+    |---|---|---|
+    | `kafka_correlationId` | sender | copied into the reply; never used twice |
+    | `kafka_replyTopic` | sender | where the reply goes; a request without it is run and gets no reply |
+    | `kafka_replyPartition` | sender | the partition of the reply; a NestJS client sends the partition that it reads |
+    | `svt_userId` | sender | the user, as a decimal text: `42` ([conventions](https://github.com/SVT-WP2/SVTSW/blob/master/Documentation/Kafka/SvtKafkaConventions.md)). `RunTests` and `CancelTests` need it, and it must name a user with the role `User` or above (D11; see "Users"). `GetState` ignores it, also a wrong one |
+    | `kafka_nest-is-disposed` | Supervisor, on every reply | one zero byte: a NestJS `ClientKafka` ends its wait after this one reply |
+
+    A header value is read as the UTF-8 text of its value. A header that a record has twice, or that has an empty value,
+    is a header without text.
+
+    ### Envelope
+    Request: `{ "type": "<MessageType>", "data": { ... } }`. `data` must be an object (`{}` for `GetState`): a request
+    without `data`, or whose `data` is not an object, is answered `BadRequest`, `data must be an object`.
+
+    Reply: `{ "type": "<MessageType>Reply", "status": "<status>", "data": <object or null>, "error": { "code": <number>, "message": "<text>" } }`:
+    the four keys always present, in this order. A `Success` has `error: { "code": 0, "message": "" }`; any other status
+    has `data: null`. Every refusal says what is wrong and what to do next.
+
+    | Status | `error.code` | When |
+    |---|---|---|
+    | `Success` | 0 | also a `RunTests` or a `CancelTests` that changed nothing: its items say why for each test |
+    | `BadRequest` | 400 | an unknown `type` (`Unknown request type: <type>`), `data` that is not an object (`data must be an object`), a wrong or an unknown key of `data` |
+    | `Unauthorized` | 401 | no `svt_userId`, a header that is not a user id, an unknown user |
+    | `Forbidden` | 403 | the user is switched off, or the role is below `User` |
+    | `NotFound` | 404 | not answered by a message of the Supervisor: a test that is not in the DB is an item `refused` (D12) |
+    | `Conflict` | 409 | not answered by a message of the Supervisor: a test that cannot be queued or cancelled is an item `refused` (D12) |
+    | `Locked` | 423 | not answered by a message of the Supervisor |
+    | `UnexpectedError` | 500 | an error that the Supervisor did not expect: `Unexpected error while processing <type>`; the error itself goes to its log only |
+    | `Unavailable` | 503 | the DB agent does not answer, the request is too old |
+
+    The statuses and their codes are those of the agent of a test setup, in an enum of this service
+    (`EpicSupervisorReplyStatus`, `EPIC_SUPERVISOR_REPLY_CODE`). (The DB agent writes `-1` as the code of every failure;
+    the Supervisor writes the code of the status.)
+
+    ### Users
+    `RunTests` and `CancelTests` need a user with the role `User` or above (D11); in the proof of concept every
+    `User` may cancel or abort any test. The Supervisor reads the user by its id from the DB agent (`GetAllUsers {
+    filter: { ids: [id] } }`, without a header) and keeps the answer 30 s; while the DB agent does not answer, a user read
+    before counts as it was. The roles are `User` < `Expert` < `Developer` < `Admin`. The refusals, word for word those of
+    the WP agent and of the agent of a test setup (`<type>` is the type of the request):
+
+    | Status | `error.message` |
+    |---|---|
+    | 401 | `<type> needs a user: send the header svt_userId` |
+    | 401 | `The header svt_userId must be a positive integer` |
+    | 401 | `Unknown user: <id>` |
+    | 503 | `The DB agent does not answer: the user <id> cannot be checked` |
+    | 403 | `User <id> is switched off` |
+    | 403 | `<type> needs the role User; user <id> has the role <role>: ask a user with the role User or higher` |
+
+    ### The agents of the test setups
+    Every instance reads the state events of the agents (`svt.test-processing-agent.state`, the event `TestSetupState`),
+    in a consumer group that is new at every start (`svt-supervisor.agents-state.<instance id>`, where the instance id
+    names this run of the instance and is in its log at the start), from the end of the topic. It
+    keeps the last state of each setup. A state of the same run of an agent (`agent.startedAt`) with a lower `seq` than
+    the kept one is dropped; a record that is no `TestSetupState` event is logged and dropped. A setup is online while a
+    state of its agent came within the last 15 s. `setups` of the state shows every setup whose agent was seen since the
+    start of the Supervisor, and every setup with a waiting test.
+
+    The active instance is a client of the agents ([svt.test-processing-agent.kafka.yaml](svt.test-processing-agent.kafka.yaml)):
+    it sends `StartTest { testSetupId, testId }` with the header `svt_userId` of the user who queued the test (D6; a
+    waiting test always has one), and
+    `AbortTest { testSetupId, testId }` with the user of a `CancelTests`, through one NestJS client
+    (`svt-supervisor-agents`, group `svt-supervisor.agents.<instance id>-client`, one consumer of
+    `svt.test-processing-agent.request.reply` for all requests). It never sends `AbortTest` by itself, never writes the
+    start or the finish of a test that an agent accepted, and never talks to a tool.
+
+    ### The queues
+    The queue is in the DB (D2, #484): a test waits in the queue of its setup (the setup of its setup configuration) when it
+    has `queuedAt`, no start and no result (the state `QUEUED`); the order is `queuedAt`, then `id`. The active instance
+    reads it with `GetSvtTestQueue` of the DB agent (`pager: { limit: 1000, offset: 0 }`): when it becomes active and the
+    DB agent can be reached, after every `RunTests` and `CancelTests`, as a `CancelTests` notes its ids (so that the other
+    setups do not wait for its end), after every answer of a `StartTest`, when the agent
+    of a setup changes what runs or ran there, when an agent comes online, and every `SVT_SUPERVISOR_QUEUE_READ_MS` (30 s).
+    One read runs at a time. A setup whose waiting tests are all behind the first 1000 of the whole queue waits until the
+    queue is shorter (a known limit).
+
+    The Supervisor starts the first waiting test of a setup when the agent of the setup is online and its last state has no
+    `current`, no `StartTest` of the Supervisor for that setup waits for its answer or was just accepted, the last read of
+    the queue worked and began after the last thing that the Supervisor learned of the setup, and no `CancelTests` that is
+    being served names the test. What the answer of `StartTest` means (D14):
+
+    | Answer of the agent | What the Supervisor does |
+    |---|---|
+    | `Success` | the setup runs the test; the Supervisor starts nothing more there until a state of the agent shows the test (in `current` or `last`), a state that came after the `Success` comes from a new run of the agent, or 15 s pass. From then on the state of the agent decides |
+    | `Unauthorized`, `Forbidden`, `NotFound`, `Conflict` | this test will not start as it is: the Supervisor ends it with `FinishQueuedSvtTests { ids: [testId], testResultStatus: 'ERROR', resultMessage: 'The agent of test setup <m> refused the test: <message of the agent>' }` (without NUL, at most 2000 characters), then takes the next test. It writes once a read of the queue that began after the answer still has the test (while the queue cannot be read, it writes anyway: the DB decides); a test that left the queue gets no write. The DB leaves alone a test that has a start or a result by then. Not for a test that a `CancelTests` names: that ends it |
+    | `Locked` | the setup is busy: nothing is recorded; the setup waits for the next state of its agent |
+    | `BadRequest`, `UnexpectedError`, `Unavailable`, no answer within 30 s, the client of the agents not ready | later: nothing is recorded; after 10 s the queue is read again and the start is tried again |
+
+    A write of `ERROR` that fails is tried again every 10 s before any other start of that setup. A start that reached the
+    agent after the Supervisor stopped waiting for it does no harm: the test leaves the queue when the agent records its
+    start, and a second `StartTest` of it is refused (`Locked`, then `Conflict`). The Supervisor keeps nothing that it
+    cannot read again: after a restart, or when a standby instance takes over, it reads the queue and learns the agents
+    from their state events.
+
+    ### State events
+    The active instance publishes its whole state document (`SupervisorStateDocument`) on `svt.supervisor.state` after
+    every change, when it becomes active, and every `SVT_SUPERVISOR_STATE_INTERVAL_MS` (5 s), changed or not. All the
+    changes of one turn of its event loop are one event. A change of `db.checkedAt`, `queue.readAt` or the
+    `agent.lastSeenAt` of a setup alone makes no event (the agents send a state every 5 s each): the next event carries
+    it. `seq` is 1 in the first event of a run of the Supervisor and grows by one with every event (a new run starts again
+    at 1); `GetState` gives the `seq` of the last event, 0 before the first one. An event that cannot be sent is dropped,
+    not queued, so a receiver can see a gap. The key of the record is `supervisor`; the record has no headers. A standby
+    instance publishes nothing.
+
+    **The last event of a stop.** A stopping instance sends one last event after its consumer of requests has left the
+    group, so when it is not the active one any more. That event can reach a client after the first events of the
+    instance that took over: it has another `supervisor.startedAt`, and its `seq` can be higher (each run counts from 1).
+    So a client never compares `seq` across runs, and keeps the newest state by this rule:
+    - an event of the run that it keeps (the same `supervisor.startedAt`) is newer when its `seq` is higher;
+    - an event of another run whose `supervisor.startedAt` is later is newer;
+    - an event of another run whose `supervisor.startedAt` is earlier is older, and dropped, unless the kept run has sent
+      nothing for 15 s. Then the instance that started earlier is the active one again (it can take the work back after
+      a crash of the consumer of the other one), and its events are taken. In that rare case a client shows the last
+      state of the stopped instance for up to 15 s.
+
+    The rule compares the clocks of two instances: they must be in step within a few seconds.
+
+    ### Health
+    `GET /health` (HTTP, port `SVT_SUPERVISOR_HTTP_PORT`, 7698 by default), Terminus format, one indicator `kafka`: the
+    Supervisor is healthy while it can talk to its broker, whatever else is down, also when it is standby.
+  version: 0.1.0
+tags:
+  - name: State
+    description: The state of the Supervisor and of the setups.
+  - name: Tests
+    description: The queues of the setups.
+  - name: Events
+    description: The records that the Supervisor publishes without a request.
+#
+paths:
+  /svt.supervisor.request/GetState:
+    post:
+      tags:
+        - State
+      summary: The state document of this moment
+      description: >-
+        The state document of this moment, with the `seq` of the last event (0 before the first) and `sentAt` now. It
+        reads nothing and makes no event. No user needed: the header `svt_userId` is ignored, and so are the keys of
+        `data`. No refusal of its own. Answered since #485.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/GetStateMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/GetStateReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.supervisor.request/RunTests:
+    post:
+      tags:
+        - Tests
+      summary: Queue tests
+      description: |
+        Puts the tests `testIds` into the queues of their setups (D3, D4): the setup of a test is the setup of its setup
+        configuration. A test waits when it has `queuedAt` (the DB agent writes it, with `queuedByUserId`), no start and no
+        result; the order in a setup is `queuedAt`, then `id`. The Supervisor starts the first waiting test of a setup when
+        the agent of that setup is free, with the user who queued it (the header `svt_userId` of `StartTest`, D6). A test
+        runs once (D7): a test that ended is not queued again. The header `svt_userId` must name a user with the role
+        `User` or above (D11).
+
+        The Supervisor does not look at the test type, the family or the tools: the agent of the setup refuses a test that
+        it cannot run when its turn comes, and the test then ends with `ERROR` and the reason (see "The queues").
+
+        The refusals of the whole request, in this order:
+
+        | Status | `error.message` |
+        |---|---|
+        | `BadRequest` 400 | `data.testIds must be a list of 1 to 100 different test ids` (not a list of 1 to 100 different integers from 1 to 2147483647); `data has a key that RunTests does not take: <key>. Send only testIds` |
+        | `Unauthorized` 401, `Forbidden` 403, `Unavailable` 503 | the user (see "Users"; the role `User` at least); 503 when the DB agent does not answer, so the user cannot be checked |
+        | `Unavailable` 503 | `QueueSvtTests` (with the user in the header) got no answer: `The DB agent did not answer: the tests may be in the queue or not. Look at the list of the tests, and send the request again for those that are still pending`; another status: `The DB agent answered <status> (<message>): the tests were not queued. Send the request again`; an answer that cannot be read: `The DB agent sent an answer that the Supervisor cannot read: the tests may be in the queue or not. ...` |
+
+        **The answer is per test (D12)**: a `Success` with one item for each id, in the order of the request. One test that
+        cannot be queued does not stop the others. Then the queue is read again.
+
+        | The DB agent | Item |
+        |---|---|
+        | `queued` | `queued`, `message: null` |
+        | `notFound` | `refused`, `Test <n> is not in the database: check the id of the test` (`testSetupId: null`) |
+        | `notPending`, state `QUEUED` | `refused`, `Test <n> is in the queue already` |
+        | `notPending`, state `RUNNING` | `refused`, `Test <n> runs already` |
+        | `notPending`, an ended state | `refused`, `Test <n> has ended (<state>): a test runs once; create a new test to run it again` |
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/RunTestsMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/RunTestsReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.supervisor.request/CancelTests:
+    post:
+      tags:
+        - Tests
+      summary: Cancel waiting tests, abort running ones
+      description: |
+        For each test of `testIds` (D8): a waiting test is ended in the queue with the result `CANCELLED`, through the DB
+        agent; a running test gets `AbortTest` from the Supervisor to the agent of its setup, which records the outcome.
+        The Supervisor never records a result for a test that an agent started (D9). The header `svt_userId` must name a
+        user with the role `User` or above (D11); in the proof of concept every `User` may cancel or abort any test. The
+        Abort button of the UI for a running test keeps its direct way to the agent (D17); `CancelTests` aborts a running
+        test too, for several tests at once.
+
+        The steps:
+
+        1. and 2. The checks of `data` and of the user, as `RunTests` (the texts with `CancelTests`).
+        3. The Supervisor notes the ids: from now on it sends no `StartTest` for them, and the last read of the queue of
+           every setup counts as old; the queue is read again (so that the other setups do not wait for the end of the
+           cancel). The note ends when the reply is sent.
+        4. A test whose `StartTest` waits for its answer: the Supervisor waits for that answer, at most 10 s. Accepted: the
+           test runs (step 6). Refused, or no answer in that time: step 5, and the DB decides.
+        5. `FinishQueuedSvtTests { ids, testResultStatus: 'CANCELLED', resultMessage: 'Cancelled in the queue by user <id>' }`
+           for the other ids, in one request (none when no id is left). No answer: 503 `The DB agent did not answer: the
+           tests may be cancelled or not. Look at the list of the tests, and cancel again those that still wait`; another
+           status: 503 `The DB agent answered <status> (<message>): the tests may be cancelled or not. ...`. This is safe
+           against a start on its way: the DB agent refuses the start of a test that has a result (so a test ended here
+           never runs), and leaves alone a test whose start was recorded first (it comes back as `notQueued`, `RUNNING`).
+           A known limit of the result (of the DB agent: `UpdateSvtTestFinish` writes in any state): a `cancelled` test
+           can still end `ERROR` when its agent's start could not be confirmed (the agent lost the answer of its
+           `UpdateSvtTestStart` and records `ERROR`, `The start of test <n> could not be confirmed: the test does not
+           run`). Nothing ran.
+        6. The items, in the order of the request. The aborts of several setups are sent at the same time, each waits at
+           most 10 s for its answer; so a `CancelTests` is answered within about 25 s.
+        7. The queue is read again, and the reply is sent.
+
+        | The DB agent | Item |
+        |---|---|
+        | `finished` | `cancelled`, `message: null` |
+        | `notFound` | `refused`, `Test <n> is not in the database: check the id of the test` (`testSetupId: null`) |
+        | `notQueued`, state `PENDING` | `refused`, `Test <n> is not in the queue: nothing to cancel` |
+        | `notQueued`, an ended state | `refused`, `Test <n> has ended already (<state>)` |
+        | `notQueued`, state `RUNNING`, and a test that step 4 found accepted | `AbortTest { testSetupId, testId }` to the agent of its setup, with the user of this request. `Success`: `aborting`. A refusal: `refused` with the message of the agent (between the recorded start and the answer of its `StartTest`, the agent says that the test does not run there: send the request again). The agent is not online: `refused`, `No agent serves test setup <m> now: test <n> cannot be aborted`. No answer: `refused`, `The agent of test setup <m> does not answer: test <n> may be aborting or not; see the state of the setup`. The client of the agents is not ready: `refused`, `The Supervisor is not connected to the agents yet: test <n> cannot be aborted now. Send the request again` |
+
+        A cancelled test has ended: it has the result `CANCELLED` (or, in the case of the known limit of step 5, `ERROR`)
+        and cannot be queued again (D7).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: "#/components/schemas/RequestMessage"
+                - $ref: "#/components/schemas/CancelTestsMessage"
+        required: true
+      responses:
+        "200":
+          description: Reply Message
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: "#/components/schemas/ReplyMessage"
+                  - $ref: "#/components/schemas/CancelTestsReplyMessage"
+        default:
+          description: A refusal (`data` null)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyMessage"
+  /svt.supervisor.state:
+    post:
+      tags:
+        - Events
+      summary: The state event of the Supervisor
+      description: >-
+        Published by the active instance after every change, when it becomes active, and every 5 s; nothing is expected
+        back. The key of the record is `supervisor`; the record has no headers. See "State events" above. Published since
+        #485.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupervisorStateEvent"
+        required: true
+      responses:
+        "204":
+          description: No reply
+
+components:
+  schemas:
+    # ENVELOPE
+    RequestMessage:
+      type: object
+      required:
+        - type
+        - data
+      properties:
+        type:
+          type: string
+        data:
+          type: object
+          description: An object; `{}` when the message takes nothing.
+    ReplyMessage:
+      type: object
+      required:
+        - type
+        - status
+        - data
+        - error
+      description: The four keys always present, in this order.
+      properties:
+        type:
+          type: string
+          description: "`<request type>Reply`."
+        status:
+          $ref: "#/components/schemas/ReplyStatus"
+        data:
+          type: object
+          nullable: true
+          description: The reply payload on `Success`, `null` on every other status.
+        error:
+          $ref: "#/components/schemas/ReplyError"
+    ReplyStatus:
+      type: string
+      description: The status of a reply; each has one `error.code` (see "Envelope").
+      enum:
+        - Success
+        - BadRequest
+        - Unauthorized
+        - Forbidden
+        - NotFound
+        - Conflict
+        - Locked
+        - UnexpectedError
+        - Unavailable
+    ReplyError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: integer
+          description: "`0` on `Success`; else the code of the status: 400, 401, 403, 404, 409, 423, 500 or 503."
+          enum: [0, 400, 401, 403, 404, 409, 423, 500, 503]
+        message:
+          type: string
+          description: Empty on `Success`; else the reason, and what to do next.
+
+    # MESSAGES
+    GetStateMessage:
+      properties:
+        type:
+          type: string
+          default: "GetState"
+        data:
+          type: object
+          description: "`{}`. Its keys are ignored."
+    GetStateReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "GetStateReply"
+        data:
+          type: object
+          required:
+            - state
+          properties:
+            state:
+              $ref: "#/components/schemas/SupervisorStateDocument"
+    TestIds:
+      type: array
+      minItems: 1
+      maxItems: 100
+      uniqueItems: true
+      description: 1 to 100 different test ids (`SvtTestList.id`).
+      items:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+    RunTestsMessage:
+      properties:
+        type:
+          type: string
+          default: "RunTests"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - testIds
+          properties:
+            testIds:
+              $ref: "#/components/schemas/TestIds"
+    RunTestsReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "RunTestsReply"
+        data:
+          type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              description: One item per test id of the request, in its order; `outcome` is `queued` or `refused`.
+              items:
+                $ref: "#/components/schemas/TestResult"
+    CancelTestsMessage:
+      properties:
+        type:
+          type: string
+          default: "CancelTests"
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - testIds
+          properties:
+            testIds:
+              $ref: "#/components/schemas/TestIds"
+    CancelTestsReplyMessage:
+      properties:
+        type:
+          type: string
+          default: "CancelTestsReply"
+        data:
+          type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              description: One item per test id of the request, in its order; `outcome` is `cancelled`, `aborting` or `refused`.
+              items:
+                $ref: "#/components/schemas/TestResult"
+    TestResult:
+      type: object
+      required: [testId, outcome, testSetupId, message]
+      description: What `RunTests` or `CancelTests` did with one test (`EpicSupervisorTestResult`), its keys in this order.
+      properties:
+        testId:
+          type: integer
+        outcome:
+          $ref: "#/components/schemas/TestOutcome"
+        testSetupId:
+          type: integer
+          nullable: true
+          description: The setup of the test (of its setup configuration); `null` when the test is not in the DB.
+        message:
+          type: string
+          nullable: true
+          description: For `refused`, what is wrong and what to do; else `null`.
+    TestOutcome:
+      type: string
+      description: >-
+        `queued` (`RunTests`: the test is in the queue of its setup), `cancelled` (`CancelTests`: the test waited, and has
+        the result `CANCELLED` now), `aborting` (`CancelTests`: the test runs, and its agent accepted the abort), `refused`
+        (nothing changed for this test: `message` says why).
+      enum:
+        - queued
+        - cancelled
+        - aborting
+        - refused
+    SupervisorStateEvent:
+      type: object
+      required:
+        - type
+        - data
+      description: The value of a record on `svt.supervisor.state`, its two keys in this order.
+      properties:
+        type:
+          type: string
+          enum:
+            - SupervisorState
+        data:
+          type: object
+          required:
+            - state
+          properties:
+            state:
+              $ref: "#/components/schemas/SupervisorStateDocument"
+
+    # THE STATE DOCUMENT
+    SupervisorStateDocument:
+      type: object
+      description: >-
+        The state of the Supervisor and of the test setups (`EpicSupervisorState`): the answer to `GetState` and the body
+        of every state event. Every key is always present, in this order; a part that the Supervisor does not know yet is
+        `null` or its empty value. Times are ISO 8601 date-times in UTC. The state is small (D15): the list of a queue is
+        read from the DB agent (`GetSvtTestQueue`).
+      required:
+        - seq
+        - sentAt
+        - supervisor
+        - db
+        - queue
+        - setups
+      properties:
+        seq:
+          type: integer
+          description: >-
+            1 in the first event of a run of the Supervisor, plus 1 with each event; `GetState` gives the value of the last
+            event (0 before the first one).
+        sentAt:
+          type: string
+          format: date-time
+          description: When this document left the Supervisor (the event, or the reply of `GetState`).
+        supervisor:
+          type: object
+          required: [version, startedAt]
+          properties:
+            version:
+              type: string
+              description: "`APP_VERSION`, else the version of the package, else `local`."
+            startedAt:
+              type: string
+              format: date-time
+        db:
+          type: object
+          required: [reachable, checkedAt, lastError]
+          description: >-
+            The last read of the queue (`GetSvtTestQueue`) by the active instance; the read of a user for a request does
+            not change it. `reachable: false, checkedAt: null, lastError: null` before the first read.
+          properties:
+            reachable:
+              type: boolean
+              description: The last read got a `Success` whose data the Supervisor could read. False before the first read.
+            checkedAt:
+              type: string
+              format: date-time
+              nullable: true
+              description: The time of the last read, answered or not. A change of it alone makes no event.
+            lastError:
+              type: string
+              nullable: true
+              description: >-
+                Why the last read failed; `null` after a read that succeeded: `The DB client is not ready`, `The DB agent did
+                not answer within <n> ms`, `The DB agent answered <status>: <message>`, `The DB agent sent data that the
+                Supervisor cannot read`.
+        queue:
+          type: object
+          required: [readAt, waiting]
+          description: >-
+            The queue at the last read of it that the DB agent answered (`null` and 0 before it). A read that failed keeps
+            it.
+          properties:
+            readAt:
+              type: string
+              format: date-time
+              nullable: true
+              description: The time of the last read of the queue that the DB agent answered. A change of it alone makes no event.
+            waiting:
+              type: integer
+              description: The number of all waiting tests, at that read.
+        setups:
+          type: array
+          description: >-
+            Sorted by `testSetupId`: every setup whose agent was seen since the start of the Supervisor, and every setup
+            with a waiting test (at the last read of the queue). A setup whose agent was never seen and that has no
+            waiting test is not in the list.
+          items:
+            $ref: "#/components/schemas/SupervisorSetup"
+    SupervisorSetup:
+      type: object
+      required: [testSetupId, agent, phase, testId, waiting, next, hold]
+      description: One test setup (`EpicSupervisorSetup`), its keys in this order.
+      properties:
+        testSetupId:
+          type: integer
+        agent:
+          type: object
+          required: [seen, online, lastSeenAt]
+          description: The agent of the setup, as its state events show it.
+          properties:
+            seen:
+              type: boolean
+              description: A state event of the agent came since the start of the Supervisor.
+            online:
+              type: boolean
+              description: A state event of the agent came within the last 15 s.
+            lastSeenAt:
+              type: string
+              format: date-time
+              nullable: true
+              description: When the last state event of the agent came; `null` while none came. A change of it alone makes no event.
+        phase:
+          $ref: "#/components/schemas/SupervisorSetupPhase"
+        testId:
+          type: integer
+          nullable: true
+          description: >-
+            The test of `starting` (the test of the `StartTest` that waits for its answer) and of `running` (the test of
+            `current` of the online agent, also one that somebody started directly; or the test of a `StartTest` that was
+            just accepted); else `null`.
+        waiting:
+          type: integer
+          description: The number of waiting tests of the setup, at the last read of the queue.
+        next:
+          type: array
+          description: The ids of the first waiting tests of the setup, in their order, at most 20, at the last read of the queue.
+          maxItems: 20
+          items:
+            type: integer
+        hold:
+          type: object
+          nullable: true
+          required: [reason, since]
+          description: |
+            Why the first waiting test is not started, and since when (`since` stays while the reason stays); `null` when
+            nothing waits, when the setup is `starting` or `running`, and when the first waiting test is about to start.
+            The reasons:
+            - `The agent refused test <n>, and its end with ERROR could not be recorded (<why>): the Supervisor tries again before it starts another test of this setup`;
+            - `The DB agent does not answer: the queue cannot be read` (the last read failed, or the client of the DB agent cannot send);
+            - `No agent of test setup <m> was seen since the Supervisor started`;
+            - `The agent of test setup <m> sent no state since <time>` (D9: the queue stays; ISO 8601, UTC);
+            - `The Supervisor is not connected to the agents yet`;
+            - the message of the last refusal of `StartTest` that means "busy" or "later" (for example `Test setup <m> runs test <n>: wait until it has ended, or abort it`), or `The agent of test setup <m> did not answer the start of test <n>`, until what runs on the setup changes or a start is accepted. When the queue no longer has that test, a "later" ends with its wait (the next test is tried with the next read), and a `Locked` keeps its reason until the next state of the agent.
+          properties:
+            reason:
+              type: string
+            since:
+              type: string
+              format: date-time
+    SupervisorSetupPhase:
+      type: string
+      description: >-
+        `starting` (the Supervisor sent `StartTest` for `testId` and waits for the answer), `running` (the online agent of
+        the setup shows a test in `current`, `testId`: one of the queue, or one that somebody started directly; or a
+        `StartTest` of the Supervisor was just accepted and the agent does not show it yet), `waiting` (tests wait and the
+        first one cannot start now: `hold` says why), `idle` (nothing runs, and nothing waits or the next test is about to
+        start). An offline agent runs nothing in the state.
+      enum:
+        - idle
+        - starting
+        - running
+        - waiting

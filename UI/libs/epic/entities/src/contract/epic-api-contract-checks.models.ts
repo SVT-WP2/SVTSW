@@ -7,6 +7,7 @@ import type {
     EpicEnumsCollectionQuery,
     EpicEquipmentListQuery,
     EpicEquipmentTypesListQuery,
+    EpicSvtTestQueueListQuery,
     EpicSvtTestsListQuery,
     EpicSvtTestTemplatesListQuery,
     EpicSvtTestTypeConfigsListQuery,
@@ -32,6 +33,7 @@ import type { EpicEnumsCollectionQueryFilterDto } from '../enums'
 import type { EpicEquipmentGetAllParamsDto } from '../equipment'
 import type { EpicEquipmentTypesGetAllParamsDto } from '../equipment-types'
 import type {
+    EpicSvtTestQueueGetAllParamsDto,
     EpicSvtTestsGetAllParamsDto,
     EpicSvtTestTemplatesGetAllParamsDto,
     EpicSvtTestTypeConfigsGetAllParamsDto,
@@ -85,6 +87,7 @@ export type EpicApiContractChecks = EpicAllTrue<[
     EpicSameKeys<EpicEquipmentGetAllParamsDto, EpicEquipmentListQuery>,
     EpicSameKeys<EpicEquipmentTypesGetAllParamsDto, EpicEquipmentTypesListQuery>,
     EpicSameKeys<EpicSvtTestsGetAllParamsDto, EpicSvtTestsListQuery & EpicApiPager>,
+    EpicSameKeys<EpicSvtTestQueueGetAllParamsDto, EpicSvtTestQueueListQuery & EpicApiPager>,
     EpicSameKeys<EpicSvtTestTemplatesGetAllParamsDto, EpicSvtTestTemplatesListQuery>,
     EpicSameKeys<EpicSvtTestTypeConfigsGetAllParamsDto, EpicSvtTestTypeConfigsListQuery>,
     EpicSameKeys<EpicSvtTestTypesGetAllParamsDto, EpicSvtTestTypesListQuery>,

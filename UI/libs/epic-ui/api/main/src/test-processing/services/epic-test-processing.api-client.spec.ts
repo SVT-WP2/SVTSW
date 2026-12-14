@@ -38,7 +38,6 @@ describe('EpicTestProcessingApiClient', () => {
             url: '/api/test-processing/setups/7/state',
             body: null,
         },
-        { name: 'startTest', call: (api) => api.startTest(12), method: 'POST', url: '/api/test-processing/tests/12/start', body: {} },
         { name: 'abortTest', call: (api) => api.abortTest(12), method: 'POST', url: '/api/test-processing/tests/12/abort', body: {} },
     ]
 
@@ -57,16 +56,13 @@ describe('EpicTestProcessingApiClient', () => {
 
     it('passes the refusal of the agent on as the HTTP error, with its text', () => {
         let error: { status?: number; error?: { message?: string } } | null = null
-        client.startTest(12).subscribe({ error: (value: unknown) => error = value as typeof error })
+        client.abortTest(12).subscribe({ error: (value: unknown) => error = value as typeof error })
 
-        http.expectOne('/api/test-processing/tests/12/start')
-            .flush(
-                { statusCode: 423, message: 'Test setup 2 runs test 11: wait until it has ended, or abort it' },
-                { status: 423, statusText: 'Locked' },
-            )
+        http.expectOne('/api/test-processing/tests/12/abort')
+            .flush({ statusCode: 503, message: 'No agent serves test setup 2' }, { status: 503, statusText: 'Service Unavailable' })
 
-        expect(error?.status).toBe(423)
-        expect(error?.error?.message).toBe('Test setup 2 runs test 11: wait until it has ended, or abort it')
+        expect(error?.status).toBe(503)
+        expect(error?.error?.message).toBe('No agent serves test setup 2')
     })
 
 })

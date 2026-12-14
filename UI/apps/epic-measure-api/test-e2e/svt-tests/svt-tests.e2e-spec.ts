@@ -1,5 +1,17 @@
-import { EpicApiPageResponse, EpicSvtDutEntityName, EpicSvtTest, EpicSvtTestCreateRequest, SvtUserRole } from 'svt-ts-types'
+import { ClientKafka } from '@nestjs/microservices'
+import { firstValueFrom } from 'rxjs'
+import {
+    EpicApiPageResponse,
+    EpicSvtDutEntityName,
+    EpicSvtTest,
+    EpicSvtTestCreateRequest,
+    EpicSvtTestQueuePage,
+    SvtUserRole,
+} from 'svt-ts-types'
+import { SvtDbAgentKafkaSvtTests } from 'svt-ts-types/kafka'
 
+import { EpicRequestContext, sendEpicDbAgentRequest } from '../../src/common'
+import { EpicSvtTestSvc } from '../../src/modules/svt-test/models'
 import {
     createWafer,
     createWaferType,
@@ -28,8 +40,13 @@ const CHIP_TEST: EpicSvtTestCreateRequest = {
     testSetupConfigId: 1,
 }
 
-/** A fresh test: nothing started or finished, no result, so the synthetic status is Pending. */
-const FRESH = { startedAt: null, finishedAt: null, pathToResult: null, testResultStatus: null, resultMessage: null, status: 'Pending' }
+/** A test for which no run was requested (#484). */
+const NOT_QUEUED = { queuedAt: null, queuedByUserId: null, queuedByUserName: null }
+
+/** A fresh test: nothing started or finished, no result, never queued, so the synthetic status is Pending. */
+const FRESH = {
+    startedAt: null, finishedAt: null, pathToResult: null, testResultStatus: null, resultMessage: null, status: 'Pending', ...NOT_QUEUED,
+}
 
 /** A test created over HTTP by the Admin that the suite runs as. */
 const BY_ADMIN = { createdByUserId: E2E_ADMIN.id, createdByUserName: E2E_ADMIN.name }
@@ -118,7 +135,8 @@ describe('SVT tests (e2e)', () => {
                 })
             expect(Object.keys(response.body)).toEqual([
                 'id', 'dutEntityName', 'dutId', 'testTypeConfigId', 'testSetupConfigId', 'createdAt', 'startedAt', 'finishedAt',
-                'pathToResult', 'testResultStatus', 'resultMessage', 'status', 'createdByUserId', 'createdByUserName',
+                'pathToResult', 'testResultStatus', 'resultMessage', 'status', 'createdByUserId', 'createdByUserName', 'queuedAt',
+                'queuedByUserId', 'queuedByUserName',
             ])
             expect(await setup.query('select "createdByUserId" from main."SvtTestList"')).toEqual([{ createdByUserId: E2E_ADMIN.id }])
             expect(await setup.query('select "testId", "dutEntityName" from main."SvtTestListToEntityName"'))
@@ -380,6 +398,212 @@ describe('SVT tests (e2e)', () => {
 
     })
 
+    /**
+     * Requests the run of tests as the Supervisor does (`QueueSvtTests`, with the header `svt_userId`): through the BFF's
+     * own client of the DB agent, in a request context with that user. The BFF has no route that queues (the Supervisor
+     * does, #486); every test must be queued.
+     */
+    async function queue(ids: number[], userId: number = E2E_ADMIN.id): Promise<void> {
+        const client = setup.provider<ClientKafka>(EpicSvtTestSvc.SERVICE_NAME)
+        const reply = await EpicRequestContext.run(() => {
+            EpicRequestContext.setUserId(userId)
+            return firstValueFrom(sendEpicDbAgentRequest<SvtDbAgentKafkaSvtTests.QueueSvtTestsReplyMessage>(
+                client, new SvtDbAgentKafkaSvtTests.QueueSvtTestsMessage({ ids }),
+            ))
+        })
+        expect(reply.data?.items.map(({ id, outcome }) => ({ id, outcome })), JSON.stringify(reply))
+            .toEqual(ids.map((id) => ({ id, outcome: 'queued' })))
+    }
+
+    describe('The status Queued (#489)', () => {
+
+        /** The tests of `seedResults`, and 7 on ASIC 1 for which Anna Rossi requested a run: it waits. */
+        async function seedQueued(): Promise<{ id: number; name: string }> {
+            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: SvtUserRole.User })
+            await seedResults()
+            await createTest(ASIC_TEST)
+            await queue([7], anna.id)
+            return anna
+        }
+
+        it('resolves a test that waits in the queue to Queued, in the list and alone, with queuedAt and its user', async () => {
+            const anna = await seedQueued()
+
+            const test = expectStatus(await setup.get<EpicSvtTest>('/api/svt-tests/7'), 200)
+
+            expect(test).toMatchObject({
+                status: 'Queued', startedAt: null, testResultStatus: null, queuedByUserId: anna.id, queuedByUserName: 'Anna Rossi',
+                ...BY_ADMIN,
+            })
+            expect(test.queuedAt).toMatch(ISO_DATE_TIME)
+            expect(Object.keys(test).slice(-4)).toEqual(['createdByUserName', 'queuedAt', 'queuedByUserId', 'queuedByUserName'])
+            expect(expectStatus(await setup.get<SvtTestPage>('/api/svt-tests?ids=7'), 200).items).toEqual([test])
+            expect(expectStatus(await setup.get<SvtTestPage>('/api/svt-tests'), 200).items[0]).toEqual(test)
+        })
+
+        it('is found by the filter Queued, and only it; Pending does not find it; both find both', async () => {
+            await seedQueued()
+
+            expect(await ids('?statuses=Queued')).toEqual([7])
+            expect(await ids('?statuses=Pending')).toEqual([1])
+            expect(await ids('?statuses=Pending&statuses=Queued')).toEqual([7, 1])
+            expect(await ids('?statuses=Queued,Running')).toEqual([7])
+            expect(await ids('?statuses=Running')).toEqual([])
+            expect(await ids('?statuses=Completed,Failed,Cancelled')).toEqual([6, 5, 4, 3, 2])
+            expect(await ids('?statuses=Pending,Queued,Running,Completed,Failed,Cancelled')).toEqual([7, 6, 5, 4, 3, 2, 1])
+        })
+
+        it('becomes Running with a start, and keeps queuedAt; a result wins over both', async () => {
+            await seedQueued()
+            await setRun(7, { startedAt: '2026-03-02T09:00:00Z' })
+
+            expect(expectStatus(await setup.get<EpicSvtTest>('/api/svt-tests/7'), 200))
+                .toMatchObject({ status: 'Running', queuedAt: expect.stringMatching(ISO_DATE_TIME), queuedByUserName: 'Anna Rossi' })
+            expect(await ids('?statuses=Queued')).toEqual([])
+            expect(await ids('?statuses=Running')).toEqual([7])
+
+            await setRun(7, { finishedAt: '2026-03-02T09:05:00Z', testResultStatus: 'SUCCESS' })
+            expect(await ids('?statuses=Completed')).toEqual([7, 3, 2])
+        })
+
+    })
+
+    describe('GET /api/svt-tests/queue (#489)', () => {
+
+        /** A second test setup (2) with its default configuration (2). */
+        const SECOND_SETUP = {
+            ...SVT_TEST_SETUP_CREATE,
+            name: 'ts_second',
+            defaultConfig: { ...SVT_TEST_SETUP_CREATE.defaultConfig, name: 'ts_second_config_v0' },
+        }
+
+        /**
+         * Tests 1 to 6 on ASIC 1: 1, 3, 5 on setup 1 (configuration 1), 2, 4, 6 on setup 2 (configuration 2). Anna Rossi
+         * queues 5 and 6 first; the Admin queues 4, 1 and 2 later (one request: one `queuedAt`, the order inside is the id);
+         * 3 is never queued.
+         */
+        async function seedQueue(): Promise<void> {
+            const anna = await setup.createUser({ login: 'anna', name: 'Anna Rossi', role: SvtUserRole.User })
+            expectStatus(await setup.post('/api/svt-test-setups', SECOND_SETUP), 201)
+            for (let index = 0; index < 6; index++) {
+                await createTest({ ...ASIC_TEST, testSetupConfigId: (index % 2) + 1 })
+            }
+            await queue([5, 6], anna.id)
+            await queue([4, 1, 2])
+        }
+
+        async function queueOf(query = ''): Promise<{ order: [number, number][]; page: EpicSvtTestQueuePage }> {
+            const page = expectStatus(await setup.get<EpicSvtTestQueuePage>(`/api/svt-tests/queue${query}`), 200)
+            return { order: page.items.map(({ testSetupId, test }) => [testSetupId, test.id]), page }
+        }
+
+        it('answers an empty queue: no item, totalCount 0', async () => {
+            await createTest(ASIC_TEST)
+
+            expect(await setup.get('/api/svt-tests/queue')).toEqual({ status: 200, body: { items: [], totalCount: 0 } })
+        })
+
+        it('gives the waiting tests of every setup by queuedAt, then the id, each with its setup', async () => {
+            await seedQueue()
+
+            const { order, page } = await queueOf()
+
+            expect(order).toEqual([[1, 5], [2, 6], [1, 1], [2, 2], [2, 4]])
+            expect(page.totalCount).toBe(5)
+        })
+
+        it('builds each test as a test of the list: its status Queued, its user, the same keys', async () => {
+            await seedQueue()
+
+            const { page } = await queueOf()
+            const [first] = page.items
+
+            const alone = expectStatus(await setup.get<EpicSvtTest>('/api/svt-tests/5'), 200)
+
+            expect(Object.keys(first)).toEqual(['testSetupId', 'test'])
+            expect(first.test).toEqual(alone)
+            // the key order of a test of the list: the creator and the queue after the synthetic status
+            expect(Object.keys(first.test)).toEqual(Object.keys(alone))
+            expect(Object.keys(first.test)).toEqual([
+                'id', 'dutEntityName', 'dutId', 'testTypeConfigId', 'testSetupConfigId', 'createdAt', 'startedAt', 'finishedAt',
+                'pathToResult', 'testResultStatus', 'resultMessage', 'status', 'createdByUserId', 'createdByUserName', 'queuedAt',
+                'queuedByUserId', 'queuedByUserName',
+            ])
+            expect(first.test).toMatchObject({ status: 'Queued', queuedByUserName: 'Anna Rossi', startedAt: null })
+            expect(page.items.map((item) => item.test.status)).toEqual(Array(5).fill('Queued'))
+            expect(page.items[2].test).toMatchObject({ id: 1, ...BY_ADMIN, queuedByUserId: E2E_ADMIN.id, queuedByUserName: E2E_ADMIN.name })
+        })
+
+        it('filters by testSetupIds: one, several (repeated, comma-separated), a setup without a waiting test', async () => {
+            await seedQueue()
+
+            expect((await queueOf('?testSetupIds=1')).order).toEqual([[1, 5], [1, 1]])
+            expect((await queueOf('?testSetupIds=2')).order).toEqual([[2, 6], [2, 2], [2, 4]])
+            expect((await queueOf('?testSetupIds=2')).page.totalCount).toBe(3)
+            expect((await queueOf('?testSetupIds=1&testSetupIds=2')).order).toHaveLength(5)
+            expect((await queueOf('?testSetupIds=1,2')).order).toHaveLength(5)
+            expect((await queueOf('?testSetupIds=99')).page).toEqual({ items: [], totalCount: 0 })
+        })
+
+        it('pages: limit and offset, totalCount the whole queue of the filter; 40 without a limit', async () => {
+            await seedQueue()
+            const all = (await queueOf()).page.items
+
+            expect((await queueOf('?limit=2')).order).toEqual([[1, 5], [2, 6]])
+            expect((await queueOf('?testSetupIds=2&limit=1&offset=1')).page).toEqual({ items: [all[3]], totalCount: 3 })
+            await expectPageQueryParams(setup, '/api/svt-tests/queue', all)
+
+            for (let index = 0; index < 41; index++) {
+                await createTest(ASIC_TEST)
+            }
+            await queue(Array.from({ length: 41 }, (_, index) => index + 7))
+            const page = (await queueOf()).page
+            expect(page.totalCount).toBe(46)
+            expect(page.items).toHaveLength(40)
+        })
+
+        it('leaves out a test that has a start, and a test that has a result', async () => {
+            await seedQueue()
+            await setRun(6, { startedAt: '2026-03-02T09:00:00Z' })
+            await setRun(1, { finishedAt: '2026-03-02T09:05:00Z', testResultStatus: 'CANCELLED' })
+
+            const { order, page } = await queueOf()
+
+            expect(order).toEqual([[1, 5], [2, 2], [2, 4]])
+            expect(page.totalCount).toBe(3)
+        })
+
+        it('answers 400 for a wrong value of the query', async () => {
+            const notInteger = 'each value in testSetupIds must be an integer number'
+            expectError(await setup.get('/api/svt-tests/queue?testSetupIds=one'), 400, notInteger)
+            expectError(await setup.get('/api/svt-tests/queue?testSetupIds=1.5'), 400, notInteger)
+            expectError(await setup.get('/api/svt-tests/queue?testSetupIds=0'), 400, 'each value in testSetupIds must not be less than 1')
+            expectError(
+                await setup.get('/api/svt-tests/queue?testSetupIds=2147483648'), 400,
+                'each value in testSetupIds must not be greater than 2147483647',
+            )
+            expectError(await setup.get('/api/svt-tests/queue?limit=1.5'), 400, 'limit')
+            expectError(await setup.get('/api/svt-tests/queue?offset=-1'), 400, 'offset')
+        })
+
+        it('is its own route: /:id does not take the path queue', async () => {
+            await seedQueue()
+
+            const response = await setup.get<EpicSvtTestQueuePage>('/api/svt-tests/queue')
+
+            expect(response.status).toBe(200)
+            expect(response.body.totalCount).toBe(5)
+            expectError(await setup.get('/api/svt-tests/queues'), 400, 'numeric string is expected')
+        })
+
+        it('needs a session, as every route of the module, and no role beyond it', async () => {
+            expectStatus(await setup.as(null).get('/api/svt-tests/queue'), 401)
+            const session = await setup.loginAs(SvtUserRole.User)
+            expect(expectStatus(await setup.as(session).get('/api/svt-tests/queue'), 200)).toEqual({ items: [], totalCount: 0 })
+        })
+
+    })
+
     describe('GET /api/svt-tests/:id', () => {
 
         it('returns the one test with its status; 404 for an unknown one, 400 for an id that is no number', async () => {
@@ -390,7 +614,7 @@ describe('SVT tests (e2e)', () => {
                 body: {
                     id: 5, ...ASIC_TEST, createdAt: expect.stringMatching(ISO_DATE_TIME), startedAt: null,
                     finishedAt: '2026-03-01T12:00:00.000Z', pathToResult: '/results/5', testResultStatus: 'ERROR', resultMessage: null,
-                    status: 'Failed', ...BY_ADMIN,
+                    status: 'Failed', ...BY_ADMIN, ...NOT_QUEUED,
                 },
             })
             expectError(await setup.get('/api/svt-tests/999'), 404, 'SvtTest does not exist: 999')

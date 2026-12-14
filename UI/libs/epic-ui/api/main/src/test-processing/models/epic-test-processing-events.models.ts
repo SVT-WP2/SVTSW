@@ -1,9 +1,10 @@
-import { EpicTestProcessingSetupState } from 'svt-ts-types'
+import { EpicSupervisorStateReceived, EpicTestProcessingSetupState } from 'svt-ts-types'
 
 
 /**
  * What the one stream of the agents of all test setups (`GET /api/test-processing/events`, Server-Sent Events of the
- * BFF, #477) gives a page, through `EpicTestProcessingEventsClient.connect`.
+ * BFF, #477) gives a page, through `EpicTestProcessingEventsClient.connect`: also the state of the Supervisor (the named
+ * event `supervisor`, #488), so that a page holds one stream (D18 of #471).
  */
 export namespace EpicTestProcessingEvents {
 
@@ -14,17 +15,22 @@ export namespace EpicTestProcessingEvents {
      */
     export type StreamStatus = 'open' | 'down' | 'paused'
 
-    /** A change of the stream, or the state of the agent of one test setup (the data of an event without a type). */
+    /**
+     * A change of the stream, the state of the agent of one test setup (the data of an event without a type), or what the
+     * BFF knows of the Supervisor (the data of an event `supervisor`, `EPIC_SUPERVISOR_EVENT`).
+     */
     export type Event =
         | { kind: 'status'; status: StreamStatus }
         | { kind: 'state'; setupState: EpicTestProcessingSetupState }
+        | { kind: 'supervisor'; received: EpicSupervisorStateReceived }
 
     /** After the `EventSource` gave up (its state is closed: an answer that is not a stream), a new one after this long. */
     export const REOPEN_DELAY_MS = 5000
 
     /**
      * A stream that gave no event for this long counts as dead, and is opened again: twice the keep-alive of the BFF
-     * (a `ping` every 15 s, also while no agent runs), six times the period of the states of an agent (5 s).
+     * (a `ping` every 15 s, also while no agent runs), six times the period of the states of an agent and of the
+     * Supervisor (5 s). Every event counts: a state, a `ping`, an event `supervisor`.
      */
     export const SILENCE_MS = 30_000
 
@@ -37,7 +43,7 @@ export namespace EpicTestProcessingEvents {
         onopen: ((event: unknown) => void) | null
         onmessage: ((event: { data: unknown }) => void) | null
         onerror: ((event: unknown) => void) | null
-        /** For the events with a type: the keep-alive of the BFF (`ping`). */
+        /** For the events with a type: the keep-alive of the BFF (`ping`) and the state of the Supervisor (`supervisor`). */
         addEventListener(type: string, listener: (event: { data: unknown }) => void): void
         removeEventListener(type: string, listener: (event: { data: unknown }) => void): void
         close(): void
@@ -80,6 +86,40 @@ export namespace EpicTestProcessingEvents {
             return null
         }
         return value as EpicTestProcessingSetupState
+    }
+
+    /**
+     * The data of an event `supervisor` as the BFF writes it: the JSON of an `EpicSupervisorStateReceived`. `null` for data
+     * that is not one (no JSON, no object, `online` not a boolean, `receivedAt` not a text or `null`, `state` not an object
+     * or `null`): such an event is dropped. The rest of the state is the Supervisor's, passed on as it came.
+     */
+    export function parseSupervisorState(data: unknown): EpicSupervisorStateReceived | null {
+        const value = parseObject(data)
+        if (!value) {
+            return null
+        }
+        const { online, receivedAt, state } = value as { online?: unknown; receivedAt?: unknown; state?: unknown }
+        if (typeof online !== 'boolean' || (receivedAt !== null && typeof receivedAt !== 'string')) {
+            return null
+        }
+        if (state === undefined || (state !== null && typeof state !== 'object')) {
+            return null
+        }
+        return value as EpicSupervisorStateReceived
+    }
+
+    /** The object of a JSON text; `null` for anything else. */
+    function parseObject(data: unknown): object | null {
+        if (typeof data !== 'string' || !data) {
+            return null
+        }
+        try {
+            const value: unknown = JSON.parse(data)
+            return value && typeof value === 'object' ? value : null
+        }
+        catch {
+            return null
+        }
     }
 
 }

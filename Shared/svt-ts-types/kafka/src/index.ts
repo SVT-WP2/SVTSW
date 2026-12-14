@@ -1,4 +1,5 @@
 export * from './common'
 export * from './db-agent'
+export * from './supervisor'
 export * from './test-processing-agent'
 export * from './wp-agent-next'

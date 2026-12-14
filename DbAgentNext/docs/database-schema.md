@@ -14,9 +14,9 @@ proposal for a schema change is a change of this page ([§8](#8-how-to-change-th
 | [wafer-map.md](wafer-map.md) | The JSON document in `WaferTypeMap.waferMap`, and how the `Asic` rows come from it. |
 | [02-database-migration.md](02-database-migration.md) | How a migration is made and run, and how a table maps onto a MikroORM entity. |
 
-**State.** This page describes the schema after the migration `Migration20261212000009_svt_test_processing`, the
-latest of 10 migrations. It was checked on 2026-12-12 against a database that the migrations built from an empty
-database (PostgreSQL 17.7): 36 tables of the domain, 23 enum types, 46 foreign keys and 3 check constraints
+**State.** This page describes the schema after the migration `Migration20261213000010_svt_test_queue`, the
+latest of 11 migrations. It was checked on 2026-12-13 against a database that the migrations built from an empty
+database (PostgreSQL 17.7): 36 tables of the domain, 23 enum types, 47 foreign keys and 4 check constraints
 ([§9](#9-how-to-check-this-page)).
 
 ## 1. Conventions
@@ -29,31 +29,34 @@ database (PostgreSQL 17.7): 36 tables of the domain, 23 enum types, 46 foreign k
   are the tables whose key is a foreign key (`WaferTypeMap`, `WaferTypeImage`, `SvtTestSetupDefaultConfig`) and
   the link tables with a key of two columns. In the tables below, "identity" in the column **Default** means this
   clause.
-- **Foreign keys.** Each of the 46 foreign keys is `DEFERRABLE` (initially immediate) and has no `ON DELETE` or
+- **Foreign keys.** Each of the 47 foreign keys is `DEFERRABLE` (initially immediate) and has no `ON DELETE` or
   `ON UPDATE` action. The database thus refuses to delete a row that another row refers to.
 - **Constraint names.** The names are the PostgreSQL defaults: `<Table>_pkey`, `<Table>_<column>_key`,
   `<Table>_<column>_fkey`, `<Table>_<column>_check`. These have their own names: the unique indexes
   `SvtTestTypeConfig_testTypeId_name_idx` and `SvtTestTemplate_dutType_testTypeConfigId_idx`, the unique index
-  `WpAgentSession_machineId_open_idx` on some rows only, the checks of two columns `WpAgentSession_closed_check` and
-  `SvtTestType_family_check`,
+  `WpAgentSession_machineId_open_idx` on some rows only, the checks of two columns `WpAgentSession_closed_check`,
+  `SvtTestType_family_check` and `SvtTestList_queue_check`,
   and the index `WpAgentWaferAlignment_waferLoadId_id_idx`.
 - **Enum types.** A column with a fixed list of values has a native PostgreSQL enum type ([§6](#6-enum-types)).
   In the tables below, the type is written `enum <name>`.
-- **Dates and times.** A `date` column has day resolution. The seven `timestamp` columns (three of `SvtTestList`,
+- **Dates and times.** A `date` column has day resolution. The eight `timestamp` columns (four of `SvtTestList`,
   `createdAt` of `SvtUser`, `openedAt` and `closedAt` of `WpAgentSession`, `alignedAt` of `WpAgentWaferAlignment`)
-  are `timestamp without time zone` and hold UTC. The database stamps four of them. The three of the WP agent take
-  `now() AT TIME ZONE 'utc'`, the time in UTC whatever the `TimeZone` of the server or of the connection.
+  are `timestamp without time zone` and hold UTC. The database stamps six of them, and `SvtTestList.finishedAt` of
+  a test that was ended in the queue. The three of the WP agent and the two of the queue (`queuedAt`, and that
+  `finishedAt`) take `now() AT TIME ZONE 'utc'`, the time in UTC whatever the `TimeZone` of the server or of the
+  connection.
   `SvtTestList.createdAt` and `SvtUser.createdAt` take `CURRENT_TIMESTAMP`, which a `timestamp` column stores as the
   wall time of the session's `TimeZone`: they hold UTC only while that zone is UTC.
 - **JSON documents.** `WaferTypeMap.waferMap`, `Equipment.specification` and `WaferProbeProject.local2GlobalMap`
   are `json` (not `jsonb`). The two `configBody` columns are `text`, so they can hold JSON5 too. In all five, the agent stores the text that
   the client sent and returns the same text.
-- **Nothing else.** The schema has no view, no function and no trigger. It has three check constraints,
-  `SvtUser_login_check` ([§5a.1](#5a1-svtuser)), `WpAgentSession_closed_check` ([§4.7](#47-wpagentsession)) and
-  `SvtTestType_family_check` ([§5.8](#58-svttesttype)). The
+- **Nothing else.** The schema has no view, no function and no trigger. It has four check constraints,
+  `SvtUser_login_check` ([§5a.1](#5a1-svtuser)), `WpAgentSession_closed_check` ([§4.7](#47-wpagentsession)),
+  `SvtTestType_family_check` ([§5.8](#58-svttesttype)) and `SvtTestList_queue_check` ([§5.12](#512-svttestlist)). The
   only indexes are those of the keys and of the unique constraints, the unique index on the open sessions
   `WpAgentSession_machineId_open_idx` ([§4.7](#47-wpagentsession)), and `WpAgentWaferAlignment_waferLoadId_id_idx`
-  ([§4.8](#48-wpagentwaferalignment)).
+  ([§4.8](#48-wpagentwaferalignment)). The queue of the tests has no index: it is read with a filter on three columns
+  of `SvtTestList` (`queuedAt`, `startedAt`, `testResultStatus`), a small table.
 - **No delete.** No message deletes a row of an entity. `UpdateSvtTestType` replaces the rows of
   `SvtTestTypeDUTTypeList` of one test type; that is the only delete that the agent makes.
 
@@ -137,6 +140,7 @@ erDiagram
     SvtTestSetupConfig ||--o{ SvtTestList : "testSetupConfigId"
     SvtTestTypeConfig ||--o{ SvtTestList : "testTypeConfigId"
     SvtUser |o--o{ SvtTestList : "createdByUserId"
+    SvtUser |o--o{ SvtTestList : "queuedByUserId"
     SvtTestList ||--o{ SvtTestListToEntityName : "testId"
     SvtTestList ||--o{ SvtTestListToEntityId : "testId"
 ```
@@ -687,7 +691,7 @@ Unique: (`dutType`, `testTypeConfigId`), index `SvtTestTemplate_dutType_testType
 A test: one execution of one test type configuration on one test setup configuration.
 
 - **Entity:** `SvtDbSvtTestEntity` ([`src/db/data/svt-tests/svt-db-svt-test.entity.ts`](../src/db/data/svt-tests/svt-db-svt-test.entity.ts)).
-- **Written by:** `CreateSvtTest`; `UpdateSvtTestStart` (`startedAt`); `UpdateSvtTestFinish` (`finishedAt`, `pathToResult`, `testResultStatus`, `resultMessage`).
+- **Written by:** `CreateSvtTest`; `UpdateSvtTestStart` (`startedAt`); `UpdateSvtTestFinish` (`finishedAt`, `pathToResult`, `testResultStatus`, `resultMessage`); `QueueSvtTests` (`queuedAt`, `queuedByUserId`); `FinishQueuedSvtTests` (`finishedAt`, `testResultStatus`, `resultMessage`).
 
 | Column | Type | Null | Default | Key | Meaning |
 |---|---|---|---|---|---|
@@ -696,11 +700,17 @@ A test: one execution of one test type configuration on one test setup configura
 | `testSetupConfigId` | `integer` | no |  | FK → `SvtTestSetupConfig.id` | The test setup configuration. |
 | `createdAt` | `timestamp` | yes | `CURRENT_TIMESTAMP` |  | When the test was created, UTC. The database sets it. |
 | `startedAt` | `timestamp` | yes |  |  | When the test started, UTC. `NULL` until the start is recorded. |
-| `finishedAt` | `timestamp` | yes |  |  | When the test finished, UTC. `NULL` until the finish is recorded. |
-| `pathToResult` | `text` | yes |  |  | Where the result data is. `NULL` until the finish is recorded. |
-| `testResultStatus` | enum `testResultStatus` | yes |  |  | The result. `NULL` when the test has no result. |
+| `finishedAt` | `timestamp` | yes |  |  | When the test finished, UTC. `NULL` until the finish is recorded. For a test that was ended in the queue (`FinishQueuedSvtTests`), the database sets it with `now() AT TIME ZONE 'utc'`. |
+| `pathToResult` | `text` | yes |  |  | Where the result data is. `NULL` until the finish is recorded, and for a test that was ended in the queue: it did not run. |
+| `testResultStatus` | enum `testResultStatus` | yes |  |  | The result. `NULL` when the test has no result. A test with a result is not started again (`UpdateSvtTestStart` refuses it). |
 | `createdByUserId` | `integer` | yes |  | FK → `SvtUser.id` | The user of the `CreateSvtTest` request (the header `svt_userId`). `NULL` for a request without the header, and on the tests created before migration 6. |
 | `resultMessage` | `text` | yes |  |  | One line that says how the test ended. `NULL` until the finish is recorded, and for a finish without one. Stored as it is. Added by migration 9, which filled in no value. |
+| `queuedAt` | `timestamp` | yes |  | check | When a run of the test was requested, UTC, set by the database with `now() AT TIME ZONE 'utc'` (§1). `NULL`: no run was requested. Never cleared: a test that was queued keeps it after it started and after it ended. Added by migration 10, which filled in no value. |
+| `queuedByUserId` | `integer` | yes |  | FK → `SvtUser.id`, check | The user who requested the run (the header `svt_userId` of `QueueSvtTests`). The Supervisor starts the test in the name of this user. Set together with `queuedAt`, or both `NULL`; never cleared. Added by migration 10. |
+
+Check: `SvtTestList_queue_check`, `CHECK (("queuedAt" IS NULL) = ("queuedByUserId" IS NULL))`: a test has both or
+neither, also in a row written by hand. No index: the queue is read with a filter on three columns of a small table
+(§1, "Nothing else").
 
 ### 5.13 `SvtTestListToEntityName`
 
@@ -737,10 +747,10 @@ The area has the number 5a so that the sections after it keep the numbers that o
 ### 5a.1 `SvtUser`
 
 A user of the installation. The table is not `User`: `user` is a reserved word of PostgreSQL, and an unquoted `user`
-in hand-written SQL means the current database user. Nine foreign keys point to the table: `userId` of the five
+in hand-written SQL means the current database user. Ten foreign keys point to the table: `userId` of the five
 history tables (`WaferLocation`, `ChipLocation`, `EquipmentLocation`, `WaferLoadedInMachine`,
-`ProbeCardInstalledInMachine`), `SvtTestList.createdByUserId`, `userId` and `closedByUserId` of `WpAgentSession`, and
-`WpAgentWaferAlignment.alignedByUserId`. A user is never deleted, so they always find it.
+`ProbeCardInstalledInMachine`), `createdByUserId` and `queuedByUserId` of `SvtTestList`, `userId` and
+`closedByUserId` of `WpAgentSession`, and `WpAgentWaferAlignment.alignedByUserId`. A user is never deleted, so they always find it.
 
 - **Entity:** `SvtDbUserEntity` ([`src/db/data/users/svt-db-user.entity.ts`](../src/db/data/users/svt-db-user.entity.ts)).
 - **Written by:** `CreateUser`; `UpdateUser` (`name`, `role`, `isActive`); `UpdateUserPassword` (`passwordHash`). No

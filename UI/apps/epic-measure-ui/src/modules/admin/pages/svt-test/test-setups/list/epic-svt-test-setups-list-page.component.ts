@@ -11,6 +11,7 @@ import {
 } from 'epic-ui/common/components'
 import { EpicLayoutLightModule } from 'epic-ui/common/layout'
 import {
+    EpicSupervisorFacade,
     EpicSvtTestSetupCreateDialogService,
     EpicSvtTestSetupsActions,
     EpicSvtTestSetupsGrid,
@@ -26,12 +27,16 @@ import StoreSelectors = EpicSvtTestSetupsSelectors
 import StoreActions = EpicSvtTestSetupsActions
 
 
-/** The test setups, each with what its agent says (the column "Agent", #479: its own `EpicTestProcessingFacade`). */
+/**
+ * The test setups, each with what its agent says (the column "Agent", #479: its own `EpicTestProcessingFacade`) and how many
+ * tests wait for it (the column "Queue", #491: its own `EpicSupervisorFacade`, which opens no stream).
+ */
 @Component({
     selector: 'epic-svt-test-setups-list-page',
     templateUrl: 'epic-svt-test-setups-list-page.component.html',
     providers: [
         EpicTestProcessingFacade,
+        EpicSupervisorFacade,
     ],
     imports: [
         EpicTestProcessingStreamMarkComponent,
@@ -52,6 +57,7 @@ export class EpicSvtTestSetupsListPageComponent extends BaseComponent implements
 
     // DI
     protected readonly facade = inject(EpicTestProcessingFacade)
+    protected readonly supervisor = inject(EpicSupervisorFacade)
     protected readonly router = inject(Router)
     protected readonly store = inject(Store)
     protected readonly activatedRoute = inject(ActivatedRoute)

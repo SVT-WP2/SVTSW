@@ -1,5 +1,5 @@
 import { DeferMode, OptionalProps, Ref } from '@mikro-orm/core'
-import { Entity, Enum, ManyToOne, PrimaryKey, Property } from '@mikro-orm/decorators/legacy'
+import { Check, Entity, Enum, ManyToOne, PrimaryKey, Property } from '@mikro-orm/decorators/legacy'
 
 import { SVT_DB_ENUM_VALUES } from '../enums'
 import { SvtDbSvtTestSetupConfigEntity } from '../svt-test-setups'
@@ -13,9 +13,12 @@ import { SvtDbUserEntity } from '../users'
  * no foreign key). Timestamps are `timestamp without time zone`, read and written as UTC; `createdAt` is
  * stamped by the database. `testResultStatus` is the database enum (`SUCCESS`, `PARTIAL_SUCCESS`, …), set by
  * `UpdateSvtTestFinish`, with `resultMessage` (migration 9), one line that says how the test ended. `createdByUserId`
- * is the user of the `CreateSvtTest` request (migration 6), `NULL` without one.
+ * is the user of the `CreateSvtTest` request (migration 6), `NULL` without one. `queuedAt` and `queuedByUserId`
+ * (migration 10) say that a run of the test was requested, when and by whom (`QueueSvtTests`); the check
+ * `SvtTestList_queue_check` keeps them both `NULL` or both set, and no message clears them.
  */
 @Entity({ tableName: 'SvtTestList' })
+@Check({ name: 'SvtTestList_queue_check', expression: '("queuedAt" IS NULL) = ("queuedByUserId" IS NULL)' })
 export class SvtDbSvtTestEntity {
 
     @PrimaryKey({ type: 'integer', autoincrement: true, generated: 'by default as identity' })
@@ -70,9 +73,25 @@ export class SvtDbSvtTestEntity {
 
     /** One line that says how the test ended; `NULL` until the finish is recorded, and for a finish without one. */
     @Property({ type: 'text', nullable: true })
-    resultMessage!: string | null;
+    resultMessage!: string | null
+
+    /** When a run of the test was requested, stamped by the database in UTC (`SVT_DB_UTC_NOW_SQL`); `NULL`: none was. */
+    @Property({ type: 'datetime', columnType: 'timestamp', nullable: true })
+    queuedAt!: Date | null
+
+    /** The user who requested the run (header `svt_userId` of `QueueSvtTests`); `NULL` together with `queuedAt`. */
+    @ManyToOne({
+        entity: () => SvtDbUserEntity,
+        fieldName: 'queuedByUserId',
+        ref: true,
+        nullable: true,
+        deferMode: DeferMode.INITIALLY_IMMEDIATE,
+        updateRule: 'no action',
+        deleteRule: 'no action',
+    })
+    queuedByUser!: Ref<SvtDbUserEntity> | null;
 
     [OptionalProps]?: 'id' | 'createdAt' | 'startedAt' | 'finishedAt' | 'pathToResult' | 'testResultStatus' | 'createdByUser'
-        | 'resultMessage'
+        | 'resultMessage' | 'queuedAt' | 'queuedByUser'
 
 }

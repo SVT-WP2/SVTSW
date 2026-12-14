@@ -1,0 +1,373 @@
+name: Supervisor
+
+# Automatic CI/build/deploy for svt-supervisor, the NestJS service that decides
+# when each test runs (SVTSupervisor/, a standalone app with its own
+# package.json and lockfile), modelled on test-processing-agent.yml. Manual ops
+# (one-off build, deploy to dev) live in supervisor-manual.yml, releases in
+# supervisor-release.yml.
+#
+# The app also compiles the contract types of Shared/svt-ts-types (path
+# aliases of SVTSupervisor/tsconfig.json), so the path filter covers them. The
+# image builds with the repository root as context (SVTSupervisor/Dockerfile);
+# it holds no tool and no Python.
+#
+# One image, one compose service per environment: svt-supervisor (a second
+# instance on the same broker would only wait as standby). A deploy deploys it
+# when compose starts it on the server: when its block in the environment's
+# compose file (Environment/<Env>/docker-compose-svtsw-<env>.yml) is not
+# commented out and its profile (test-processing) is switched on by
+# COMPOSE_PROFILES of the server's .env (Environment/README.md,
+# "SVTSupervisor"). Otherwise a deploy job says so and deploys nothing. Dev has
+# the service; prod has a commented block (its deploy is in
+# supervisor-manual.yml, off).
+#
+# Release commits (svt-supervisor@<version>, pushed to master by
+# Supervisor :: Release) are a no-op here: every master-push job skips them,
+# because the release image is built straight from the svt-supervisor-* tag
+# (docker-registry-create--release), not from the commit.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'SVTSupervisor/**'
+      - 'Shared/svt-ts-types/**'
+      - '.github/workflows/supervisor.yml'
+    tags:
+      - 'svt-supervisor-*'
+  pull_request:
+    paths:
+      - 'SVTSupervisor/**'
+      - 'Shared/svt-ts-types/**'
+      - '.github/workflows/supervisor.yml'
+
+concurrency:
+  group: supervisor-${{ github.ref }}
+  # Cancel old PR runs only. On master a new run waits, so it never stops a deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: svt-wp2/svt-supervisor
+  # package.json `engines`: ^22.17.0 || >=24; '22' resolves to the latest 22.x.
+  NODE_VERSION: '22'
+
+defaults:
+  run:
+    working-directory: SVTSupervisor
+
+jobs:
+  # Lint, type-check, unit-test and build the app natively (fast, npm-cached),
+  # then run the specs against a real broker: SVTSupervisor/.env.test points at
+  # localhost:9185, which the service below provides (the broker of
+  # Dev/docker-compose.e2e.yml and of test-processing-agent.yml). The specs play
+  # the agents of the test setups and use a fake client of the DB agent: no
+  # Python, no tool, no database. Runs on PRs and on normal master pushes;
+  # skipped on release commits and on tags (the release image builds straight
+  # from the tag in docker-registry-create--release).
+  ci:
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master'
+          && !startsWith(github.event.head_commit.message, 'svt-supervisor@'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      kafka:
+        image: confluentinc/cp-kafka:7.4.0
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9183
+          KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9185,CONTROLLER://0.0.0.0:9183
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9185
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_MESSAGE_MAX_BYTES: 52428800
+          KAFKA_REPLICA_FETCH_MAX_BYTES: 52428800
+          KAFKA_HEAP_OPTS: '-Xmx512m -Xms256m'
+          CLUSTER_ID: RTJFRTJFRTJFRTJFRTJFRQ
+        ports:
+          - 9185:9185
+        options: >-
+          --health-cmd "kafka-topics --bootstrap-server localhost:9185 --list"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: SVTSupervisor/package-lock.json
+      - run: npm ci --prefer-offline
+      # The Supervisor's own config; Shared/ is linted by ui.yml (npm run lint:shared).
+      - run: npm run lint
+      - run: npm run typecheck
+      # The unit specs of the app and of the script (scripts/**/*.spec.mjs).
+      - run: npm test
+      - run: npm run build
+      # The specs that need a broker (the Kafka layer, the state and the agents,
+      # the queues), against the broker of the service above.
+      - run: npm run e2e
+        env:
+          SVT_SUPERVISOR_E2E_KAFKA: '1'
+
+  # Pull requests only: build the image the way master will, without pushing,
+  # and check it: a container of it, on the broker of the service below, answers
+  # GET /health with the broker up, its own HEALTHCHECK makes it healthy, it
+  # runs as a user that is not root, and it stops cleanly within its 30 s (exit
+  # code 0; a container killed after them would end with 137). Shares the build
+  # cache with the push jobs.
+  docker-build:
+    if: github.event_name == 'pull_request'
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      kafka:
+        image: confluentinc/cp-kafka:7.4.0
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9183
+          KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9185,CONTROLLER://0.0.0.0:9183
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9185
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_HEAP_OPTS: '-Xmx512m -Xms256m'
+          CLUSTER_ID: RTJFRTJFRTJFRTJFRTJFRQ
+        ports:
+          - 9185:9185
+        options: >-
+          --health-cmd "kafka-topics --bootstrap-server localhost:9185 --list"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: SVTSupervisor/Dockerfile
+          push: false
+          # Into the local image store, for the checks below.
+          load: true
+          tags: svt-supervisor:ci
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+          cache-from: type=gha,scope=supervisor
+          cache-to: type=gha,mode=max,scope=supervisor
+      - name: A container of the image answers /health
+        # The container shares the network of the runner, so it reaches the broker of the service as localhost:9185.
+        run: |
+          set -euo pipefail
+          docker run -d --name svt-supervisor-ci --network host \
+            -e SVT_SUPERVISOR_KAFKA_BROKER=localhost:9185 svt-supervisor:ci
+          # The Supervisor answers /health once it has made its topics (a few seconds); the HEALTHCHECK of the
+          # image runs every 10 s.
+          for _ in $(seq 1 90); do
+            if [ "$(docker inspect -f '{{.State.Running}}' svt-supervisor-ci)" != "true" ]; then
+              echo "The container ended:" >&2
+              exit 1
+            fi
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' svt-supervisor-ci)" = "healthy" ]; then
+              break
+            fi
+            sleep 1
+          done
+          docker inspect -f 'Health: {{.State.Health.Status}}' svt-supervisor-ci
+          curl -fsS http://127.0.0.1:7698/health | tee "${RUNNER_TEMP}/health.json"
+          echo
+          jq -e '.status == "ok" and .info.kafka.status == "up"' "${RUNNER_TEMP}/health.json" > /dev/null
+          [ "$(docker inspect -f '{{.State.Health.Status}}' svt-supervisor-ci)" = "healthy" ]
+          echo "The user of the container: $(docker exec svt-supervisor-ci id -un)"
+          [ "$(docker exec svt-supervisor-ci id -u)" != "0" ]
+          # A clean stop sends the last state event and hands the work over to a standby instance: node must end
+          # by itself on SIGTERM (exit code 0), not be killed after the 30 s (137).
+          STOP_BEGAN="$(date +%s%N)"
+          docker stop -t 30 svt-supervisor-ci
+          STOP_MS=$(( ($(date +%s%N) - STOP_BEGAN) / 1000000 ))
+          EXIT_CODE="$(docker inspect -f '{{.State.ExitCode}}' svt-supervisor-ci)"
+          echo "Exit code after docker stop: ${EXIT_CODE} (the stop took ${STOP_MS} ms)"
+          [ "${EXIT_CODE}" = "0" ]
+      - name: The log of the container
+        if: always()
+        run: |
+          docker logs svt-supervisor-ci 2>&1 || true
+          docker rm -f svt-supervisor-ci > /dev/null 2>&1 || true
+
+  # Runtime image build + push for dev. Master push only; skipped on release
+  # commits (that image is built from the tag below).
+  docker-registry-create:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master'
+      && !startsWith(github.event.head_commit.message, 'svt-supervisor@')
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.vars.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        run: echo "short_sha=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: SVTSupervisor/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.short_sha }}
+          cache-from: type=gha,scope=supervisor
+          cache-to: type=gha,mode=max,scope=supervisor
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:dev
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.short_sha }}
+
+  # Runtime image build + push for release. Tag pushes only. Builds straight
+  # from the tag (no CI gate, mirroring test-processing-agent.yml). Publishes
+  # :<version>, plus :latest only for stable (non-SNAPSHOT) releases.
+  docker-registry-create--release:
+    if: startsWith(github.ref, 'refs/tags/svt-supervisor-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        # Strip the `svt-supervisor-` prefix so the image tag matches the
+        # semver (svt-supervisor-1.2.3 -> 1.2.3). Stable releases also publish
+        # :latest; SNAPSHOT releases do not.
+        run: |
+          TAG="${GITHUB_REF#refs/tags/svt-supervisor-}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAG}"
+          if ! echo "$TAG" | grep -qi "SNAPSHOT"; then
+            TAGS="${TAGS}"$'\n'"${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+          fi
+          {
+            echo "tags<<EOF"
+            echo "$TAGS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: SVTSupervisor/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha,scope=supervisor
+          cache-to: type=gha,mode=max,scope=supervisor
+          tags: ${{ steps.vars.outputs.tags }}
+
+  # Deploys pin the image version in /opt/docker/svtsw/dev/versions.env and
+  # recreate ONLY svt-supervisor inside the svt-svtsw--dev compose project (see
+  # Environment/README.md). A deploy stops the Supervisor for some seconds: the
+  # tests that run go on (their agents own them), and the new one goes on with
+  # the queues (SVTSupervisor/docs/runtime-and-deployment.md).
+  deploy-dev:
+    # Same guard as docker-registry-create: don't deploy version-bump commits.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master'
+      && !startsWith(github.event.head_commit.message, 'svt-supervisor@')
+    needs: docker-registry-create
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy svt-supervisor to dev
+        # Override the workflow-level `defaults.run.working-directory: SVTSupervisor`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          IMAGE_TAG: ${{ needs.docker-registry-create.outputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The service is on when compose starts it with the server's .env (not commented out, and its profile
+          # switched on by COMPOSE_PROFILES of .env). The template comes first, so that a version line that no
+          # deploy has added yet does not stop the list.
+          ENV_DIR=/opt/docker/svtsw/dev
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--dev --env-file Environment/Dev/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Dev/docker-compose-svtsw-dev.yml config --services)"
+          if ! printf '%s\n' "${ACTIVE}" | grep -qx 'svt-supervisor'; then
+            echo "svt-supervisor is not on in dev (docker-compose-svtsw-dev.yml, COMPOSE_PROFILES of its .env): nothing to deploy."
+            exit 0
+          fi
+          bash Environment/deploy-service.sh dev svt-supervisor "${IMAGE_TAG}"
+
+  # Auto-deploy a release image to dev as soon as it's built. Runs on every
+  # svt-supervisor-* tag (any release type), after
+  # docker-registry-create--release has pushed the image. Deploys the
+  # release-versioned image (svt-supervisor:<version>), replacing whatever the
+  # master-push deploy-dev last pinned.
+  deploy-dev--release:
+    if: startsWith(github.ref, 'refs/tags/svt-supervisor-')
+    needs: docker-registry-create--release
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy svt-supervisor to dev
+        # Override the workflow-level `defaults.run.working-directory: SVTSupervisor`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF#refs/tags/svt-supervisor-}"
+          # The service is on when compose starts it with the server's .env, as in deploy-dev above.
+          ENV_DIR=/opt/docker/svtsw/dev
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--dev --env-file Environment/Dev/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Dev/docker-compose-svtsw-dev.yml config --services)"
+          if ! printf '%s\n' "${ACTIVE}" | grep -qx 'svt-supervisor'; then
+            echo "svt-supervisor is not on in dev (docker-compose-svtsw-dev.yml, COMPOSE_PROFILES of its .env): nothing to deploy."
+            exit 0
+          fi
+          bash Environment/deploy-service.sh dev svt-supervisor "${VERSION}"

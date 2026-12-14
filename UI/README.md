@@ -44,6 +44,7 @@ folder's own ESLint config and `node_modules`:
 | `*.ts` under `DbAgentNext/` | `DbAgentNext/` |
 | `*.ts` under `WPAgentNext/` | `WPAgentNext/` |
 | `*.ts` under `TestProcessingAgent/` | `TestProcessingAgent/` |
+| `*.ts` under `SVTSupervisor/` | `SVTSupervisor/` |
 
 A lint error blocks the commit. So do staged files of a folder that has no `node_modules`: run `npm ci` in that
 folder first. The patterns are in the hook; keep them in step with the folders' `.lintstagedrc`.
@@ -60,8 +61,8 @@ with its own version of the hook.
 - **A worktree with its own `core.hooksPath`** in `.git/worktrees/<name>/config.worktree`. Every Claude Code
   worktree has one: the main checkout's absolute `UI\.husky\_`. `git worktree add` copies it from the worktree it
   runs in. Git runs the main checkout's copy of the hook, which hands over to the worktree's own copy.
-  - The worktree needs `npm ci` in each of `UI/`, `DbAgentNext/`, `WPAgentNext/` and `TestProcessingAgent/` whose
-    files it commits.
+  - The worktree needs `npm ci` in each of `UI/`, `DbAgentNext/`, `WPAgentNext/`, `TestProcessingAgent/` and
+    `SVTSupervisor/` whose files it commits.
   - The main checkout needs `npm ci` in `UI/` (for `UI/.husky/_`) and a branch with this version of the hook.
     An older copy `cd`s into the main checkout and runs lint-staged there: it fails with "lint-staged failed due
     to a git error", or it lints and changes files of the main checkout.

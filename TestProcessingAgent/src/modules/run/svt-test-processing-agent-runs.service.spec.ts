@@ -680,10 +680,11 @@ describe('SvtTestProcessingAgentRuns', () => {
             slotIsFree()
         })
 
-        it('9: 409 when the instance has no tool of the family, or the tool does not work, with its error', async () => {
+        it('9: 503 (later: a person corrects it at the setup) when the instance has no tool of the family, or the tool does not '
+            + 'work, with its error', async () => {
             await make({ tools: { Other: fake('--family=Other') } })
             expect(await start()).toEqual({
-                status: 'Conflict',
+                status: 'Unavailable',
                 message: `Test setup ${SETUP} has no tool of the family "Fake": add it to SVT_TEST_PROCESSING_AGENT_TOOLS of its agent`,
             })
             slotIsFree()
@@ -691,7 +692,7 @@ describe('SvtTestProcessingAgentRuns', () => {
 
             await make({ tools: { Fake: fake('--family=Fake2') } })
             expect(await start()).toEqual({
-                status: 'Conflict',
+                status: 'Unavailable',
                 message: 'The tool of the family "Fake" cannot run tests: The tool reports the family "Fake2", the configuration says '
                     + '"Fake". Correct the tool or SVT_TEST_PROCESSING_AGENT_TOOLS, then start the test again',
             })
@@ -708,8 +709,8 @@ describe('SvtTestProcessingAgentRuns', () => {
                 error: expect.stringMatching(/describe ended with exit code 1: fake-test-tool: describe failed on purpose$/) as string,
             })
 
-            expect(await start()).toMatchObject({ status: 'Conflict', message: expect.stringContaining('describe ended with exit code '
-                + '1') as string })
+            expect(await start()).toMatchObject({ status: 'Unavailable', message: expect.stringContaining('describe ended with exit '
+                + 'code 1') as string })
             writeFileSync(answer, '')
             expect(await start()).toMatchObject({ data: { testId: TEST } })
             expect(state.current.tools[0]).toMatchObject({ family: 'Fake', ok: true, error: null })
@@ -751,12 +752,13 @@ describe('SvtTestProcessingAgentRuns', () => {
             },
         )
 
-        it('11: 409 when the output folder of the test exists and is not empty, or is a file; an empty one is taken', async () => {
+        it('11: 503 (later: a person moves it away) when the output folder of the test exists and is not empty, or is a file; an '
+            + 'empty one is taken', async () => {
             await make()
             mkdirSync(outputDir())
             writeFileSync(join(outputDir(), 'sweep.csv'), 'step\n')
             const exists = {
-                status: 'Conflict',
+                status: 'Unavailable',
                 message: `The folder of test ${TEST} exists already: ${outputDir()}. Move it away, then start the test again`,
             }
             expect(await start()).toEqual(exists)

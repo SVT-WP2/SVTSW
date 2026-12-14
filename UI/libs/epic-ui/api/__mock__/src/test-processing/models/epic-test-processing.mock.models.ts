@@ -13,7 +13,9 @@ import {
  * The data, the times and the texts of the pretend agents of the test setups in the mock mode (`EpicTestProcessingMockAgents`),
  * and a whole state document for the specs (`newState`). The texts are those of the BFF (#477) and of the agent
  * (`TestProcessingAgent/src/modules/run/svt-test-processing-agent-run-texts.ts`), so that the pages show what they show
- * with the real chain.
+ * with the real chain. The status of a refusal is the agent's (#486, D14 of #471): 409 for a test that will not start as
+ * it is, 423 for a busy setup, 503 for what a person corrects at the setup (no tool of the family, a tool that cannot
+ * run tests).
  */
 export namespace EpicTestProcessingMock {
 
@@ -58,10 +60,11 @@ export namespace EpicTestProcessingMock {
     }
 
     export const TEXT = {
-        // The BFF (#477).
+        // The BFF (#477): the route of an abort.
         testNotFound: (testId: number) => `Test ${testId} not found`,
         noAgent: (setupId: number) => `No agent serves test setup ${setupId}`,
-        // The agent, StartTest.
+        // The agent, StartTest (only the pretend Supervisor sends it, #490).
+        testNotInDb: (testId: number) => `Test ${testId} is not in the database: check the id of the test`,
         busy: (setupId: number, testId: number) => `Test setup ${setupId} runs test ${testId}: wait until it has ended, or abort it`,
         started: (testId: number) => `Test ${testId} was started already: a test runs once; create a new test to run it again`,
         hasResult: (testId: number) => `Test ${testId} has a result already: a test runs once; create a new test to run it again`,
@@ -70,6 +73,9 @@ export namespace EpicTestProcessingMock {
         noTool: (setupId: number, family: string) =>
             `Test setup ${setupId} has no tool of the family ${JSON.stringify(family)}: `
             + 'add it to SVT_TEST_PROCESSING_AGENT_TOOLS of its agent',
+        toolNotOk: (family: string, error: string) =>
+            `The tool of the family ${JSON.stringify(family)} cannot run tests: ${error}. Correct the tool or `
+            + 'SVT_TEST_PROCESSING_AGENT_TOOLS, then start the test again',
         noTestType: (family: string, familyTestType: string, testTypeName: string, testTypes: string[]) =>
             `The tool of the family ${JSON.stringify(family)} has no test type ${JSON.stringify(familyTestType)} (it has `
             + `${testTypes.length ? testTypes.join(', ') : 'none'}): `
@@ -135,6 +141,16 @@ export namespace EpicTestProcessingMock {
             finishedAt: '2026-12-12T08:00:12.000Z',
             ...change,
         }
+    }
+
+    /**
+     * What a pretend agent answers to `StartTest`: it accepted the test and recorded its start. (The BFF has no route that
+     * starts a test since #490: only the pretend Supervisor sends `StartTest`, so the type is the mock's own.)
+     */
+    export type StartResult = {
+        testId: number
+        testSetupId: number
+        acceptedAt: string
     }
 
     /** The error body of the BFF with the text of the agent, as `toEpicApiErrorMessage` reads it. */

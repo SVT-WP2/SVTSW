@@ -206,6 +206,36 @@ services:
   #       max-size: "50m"
   #       max-file: "5"
 
+  # SVTSupervisor: the one service that decides when each test runs, as in docker-compose-svtsw-dev.yml
+  # (the comment there says how it works). Prod serves no test setup yet, so it has no Supervisor: the block
+  # below is the form of the service; it stays commented out. One service per environment (a second instance
+  # waits as standby). The deploy jobs of supervisor.yml deploy to dev only; the prod option of
+  # supervisor-manual.yml is off while the block is.
+  # To enable it: prod has a test setup with its agent; svt-db-agent-next of prod has migration 10; uncomment
+  # the block and the SVT_SUPERVISOR_VERSION line in versions.env.example; set COMPOSE_PROFILES=test-processing
+  # in .env; after the first release of the Supervisor (`Supervisor :: Release`), switch on the
+  # deploy-prod--manual option of supervisor-manual.yml.
+  # svt-supervisor:
+  #   image: ghcr.io/svt-wp2/svt-supervisor:${SVT_SUPERVISOR_VERSION:?missing - set it in versions.env}
+  #   container_name: svt.supervisor--prod
+  #   profiles:
+  #     - test-processing
+  #   restart: unless-stopped
+  #   # The stop: each Kafka consumer waits for its fetch in flight, and a last state event goes out.
+  #   stop_grace_period: 30s
+  #   networks:
+  #     - svt-network--prod
+  #   environment:
+  #     SVT_SUPERVISOR_KAFKA_BROKER: "${SVT_KAFKA_HOST:-kafka}:${SVT_KAFKA_PORT:-9094}"
+  #     SVT_SUPERVISOR_LOGGER_TERM_VERBOSITY: "${SVT_SUPERVISOR_LOG_VERBOSITY:-STANDARD}"
+  #     APP_VERSION: "${SVT_SUPERVISOR_VERSION}"
+  #     NODE_ENV: production
+  #   logging:
+  #     driver: "json-file"
+  #     options:
+  #       max-size: "50m"
+  #       max-file: "5"
+
 # The network is created and owned by the Kafka stack
 # (docker-compose-kafka-prod.yml) - start that stack first.
 networks:

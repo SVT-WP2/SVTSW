@@ -89,4 +89,27 @@ export class EpicSvtTestDto implements EpicSvtTest {
     })
     createdByUserName: string | null
 
+    @IsOptional()
+    @IsString()
+    @ApiProperty({
+        type: 'string',
+        nullable: true,
+        description: 'ISO 8601 date-time (UTC) when a run of the test was requested; null when none was. It stays after the start',
+    })
+    queuedAt: string | null
+
+    @IsOptional()
+    @IsNumber()
+    @ApiProperty({ type: 'number', nullable: true, description: 'The id of the user who requested the run; null when it was not queued' })
+    queuedByUserId: number | null
+
+    @IsOptional()
+    @IsString()
+    @ApiProperty({
+        type: 'string',
+        nullable: true,
+        description: 'The name of that user, also of a user who was switched off later; null when the test was not queued',
+    })
+    queuedByUserName: string | null
+
 }

@@ -2,11 +2,6 @@
 export type EpicTestProcessingSettings = {
     /** How long `GET .../setups/:testSetupId/state` waits for the reply of `GetState`. */
     readWaitMs: number
-    /**
-     * How long `POST .../tests/:testId/start` waits for the reply of `StartTest`: the agent reads the DB, and may ask its
-     * tool for `describe`, before it answers.
-     */
-    startWaitMs: number
     /** How long `POST .../tests/:testId/abort` waits for the reply of `AbortTest`. */
     abortWaitMs: number
     /** How long each read of the DB agent (the test, its setup configuration) waits for its reply. */
@@ -25,7 +20,6 @@ export type EpicTestProcessingSettings = {
  */
 export const EPIC_TEST_PROCESSING_SETTINGS: Readonly<EpicTestProcessingSettings> = {
     readWaitMs: 3_000,
-    startWaitMs: 30_000,
     abortWaitMs: 10_000,
     dbReadWaitMs: 10_000,
     onlineMs: 15_000,
@@ -53,12 +47,12 @@ export namespace EpicTestProcessingSvc {
     /** The `clientId` of the consumer of the state events. */
     export const STATE_CLIENT_ID = 'epic-ui.test-processing-state'
 
-    /** The `503` of `start` and `abort` while no state of the setup arrived in the last `onlineMs`: nothing was sent. */
+    /** The `503` of `abort` while no state of the setup arrived in the last `onlineMs`: nothing was sent. */
     export function noAgentMessage(testSetupId: number): string {
         return `No agent serves test setup ${testSetupId}`
     }
 
-    /** The `503` of `start` and `abort` when the agent did not reply within the wait. */
+    /** The `503` of `abort` when the agent did not reply within the wait. */
     export function noReplyMessage(testSetupId: number): string {
         return `The agent of test setup ${testSetupId} does not answer`
     }
@@ -67,12 +61,12 @@ export namespace EpicTestProcessingSvc {
         return `The agent of test setup ${testSetupId} sent a reply that the BFF cannot read`
     }
 
-    /** The `404` of `start` and `abort` for a test that the DB does not have. */
+    /** The `404` of `abort` for a test that the DB does not have and that no setup runs. */
     export function testNotFoundMessage(testId: number): string {
         return `Test ${testId} not found`
     }
 
-    /** The `503` of `start` and `abort` when the DB agent does not answer the read of the test or of its setup. */
+    /** The `503` of `abort` when the DB agent does not answer the read of the test or of its setup. */
     export function dbNoReplyMessage(testId: number): string {
         return `The DB agent does not answer: the test setup of test ${testId} cannot be found. Try again later`
     }

@@ -29,6 +29,9 @@
                     [entitiesList]="entitiesList()"
                     [agentStates]="facade.states()"
                     [agentsKnown]="facade.statesKnown()"
+                    [supervisorSetups]="supervisor.setupById()"
+                    [supervisorKnown]="supervisor.known()"
+                    [supervisorOnline]="supervisor.online()"
                     (details$)="onRowDetailsAction($event)"/>
         }
     </div>

@@ -6,7 +6,6 @@ import {
     EpicTestProcessingPhase,
     EpicTestProcessingProgress,
     EpicTestProcessingSetupState,
-    EpicTestProcessingStartResult,
     EpicTestProcessingState,
     EpicTestProcessingTool,
 } from 'svt-ts-types'
@@ -49,7 +48,7 @@ export namespace EpicTestProcessingLive {
         testSetupId: number
     }
 
-    /** The answer of a call of the facade: its value, or the text of the refusal (the BFF's or the agent's, as it is). */
+    /** The answer of a call of the facade (an abort): its value, or the text of the refusal (the BFF's or the agent's, as it is). */
     export type CallResult<TValue> = { ok: true; value: TValue } | { ok: false; message: string }
 
     /**
@@ -72,20 +71,17 @@ export namespace EpicTestProcessingLive {
         phase: (phase: EpicTestProcessingPhase) => `phase ${phase}`,
         step: (step: number, totalSteps: number | null) => totalSteps !== null ? `step ${step} of ${totalSteps}` : `step ${step}`,
         percent: (percent: number) => `${Math.round(percent)} %`,
-        started: (result: EpicTestProcessingStartResult) => `Test ${result.testId} started on test setup ${result.testSetupId}`,
         aborting: (result: EpicTestProcessingAbortResult) => `Test ${result.testId} is aborting on test setup ${result.testSetupId}`,
         cancelled: (result: EpicTestProcessingAbortResult) => `Test ${result.testId} is cancelled on test setup ${result.testSetupId}`,
         ending: (result: EpicTestProcessingAbortResult) =>
             `Test ${result.testId} has ended on test setup ${result.testSetupId}: its outcome is being recorded`,
-        runTitle: (testId: number) => `Run test ${testId}`,
         abortTitle: (testId: number) => `Abort test ${testId}`,
-        startFailed: (testId: number) => `Test ${testId} could not be started: the BFF did not answer`,
         abortFailed: (testId: number) => `Test ${testId} could not be aborted: the BFF did not answer`,
         alreadySending: (testId: number) => `The request of test ${testId} is on its way: wait for its answer`,
         pageLeft: 'The page was left before the answer came',
         noLiveUpdates: 'No live updates',
         noLiveUpdatesTooltip: 'The live state of the test setups cannot be read now: the list shows what the database has, '
-            + 'and Run and Abort still work. The page tries again by itself.',
+            + 'and Run, Cancel and Abort still work. The page tries again by itself.',
         dbNotRead: 'The agent has not read the DB agent yet',
         setupNotFound: (testSetupId: number) => `The DB has no test setup ${testSetupId}: the agent refuses every test`,
     } as const

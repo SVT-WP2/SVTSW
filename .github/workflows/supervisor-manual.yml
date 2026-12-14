@@ -1,0 +1,157 @@
+name: 'Supervisor :: Manual'
+
+# Manual-only operations for svt-supervisor, run from the Actions UI (Run
+# workflow → pick a job), the twin of test-processing-agent-manual.yml.
+# Extracted from supervisor.yml so that workflow stays automatic-only (push /
+# PR / tag).
+#
+# A deploy deploys svt-supervisor when compose starts it on the server: when
+# its block in the environment's compose file
+# (Environment/<Env>/docker-compose-svtsw-<env>.yml) is not commented out and
+# its profile (test-processing) is switched on by COMPOSE_PROFILES of the
+# server's .env (Environment/README.md, "SVTSupervisor"). A deploy stops the
+# Supervisor for some seconds: the tests that run go on (their agents own
+# them), and the new one goes on with the queues
+# (SVTSupervisor/docs/runtime-and-deployment.md).
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Manual job to run'
+        required: true
+        default: 'deploy-dev--manual'
+        type: choice
+        options:
+          - docker-registry-create--manual
+          - deploy-dev--manual
+          # TEMPORARY: hidden while prod has no svt-supervisor service (the
+          # block in docker-compose-svtsw-prod.yml is commented out) and before
+          # the first release of the Supervisor (Supervisor :: Release).
+          # - deploy-prod--manual
+      image_tag:
+        description: 'Image tag. Required for deploy-prod--manual (the release version, e.g. 1.2.3). Optional for deploy-dev--manual (defaults to short SHA). Ignored by docker-registry-create--manual (always builds short SHA).'
+        required: false
+        type: string
+
+concurrency:
+  # Serialize manual ops (one at a time) so concurrent deploys can't clobber
+  # each other; never cancel an in-progress deploy.
+  group: supervisor-manual
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: svt-wp2/svt-supervisor
+
+defaults:
+  run:
+    working-directory: SVTSupervisor
+
+jobs:
+  # Publish an image of the chosen ref (the branch or tag of "Use workflow
+  # from"), tagged with its short commit id.
+  docker-registry-create--manual:
+    if: inputs.job == 'docker-registry-create--manual'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - id: vars
+        run: echo "tag=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: SVTSupervisor/Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha,scope=supervisor
+          cache-to: type=gha,mode=max,scope=supervisor
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.tag }}
+
+  # Deploys pin the image version in /opt/docker/svtsw/<env>/versions.env and
+  # recreate ONLY svt-supervisor inside the svt-svtsw--<env> compose project
+  # (see Environment/README.md).
+  deploy-dev--manual:
+    if: inputs.job == 'deploy-dev--manual'
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy svt-supervisor to dev
+        # Override the workflow-level `defaults.run.working-directory: SVTSupervisor`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="${INPUT_TAG:-${GITHUB_SHA::8}}"
+          # The service is on when compose starts it with the server's .env (not commented out, and its profile
+          # switched on by COMPOSE_PROFILES of .env). The template comes first, so that a version line that no
+          # deploy has added yet does not stop the list.
+          ENV_DIR=/opt/docker/svtsw/dev
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--dev --env-file Environment/Dev/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Dev/docker-compose-svtsw-dev.yml config --services)"
+          if ! printf '%s\n' "${ACTIVE}" | grep -qx 'svt-supervisor'; then
+            echo "svt-supervisor is not on in dev (docker-compose-svtsw-dev.yml, COMPOSE_PROFILES of its .env): nothing to deploy."
+            exit 0
+          fi
+          bash Environment/deploy-service.sh dev svt-supervisor "${IMAGE_TAG}"
+
+  # Manual production deploy. Run from the Actions UI once a release image exists
+  # for a `svt-supervisor-*` tag and prod has the service. Requires `image_tag`
+  # input (the release version, e.g. 1.2.3) and the `environment: prod` approval
+  # gate (configure Required reviewers in repo Settings -> Environments -> prod).
+  # Its option is hidden above while prod has no service.
+  deploy-prod--manual:
+    if: inputs.job == 'deploy-prod--manual'
+    runs-on: self-hosted
+    environment: prod
+    steps:
+      # The deploy needs Environment/ (compose files + deploy-service.sh) from
+      # the repo; sparse-checkout keeps the checkout on the runner minimal.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Environment
+      - name: Deploy svt-supervisor to prod
+        # Override the workflow-level `defaults.run.working-directory: SVTSupervisor`
+        # — the sparse checkout only materialises Environment/ and root files.
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${INPUT_TAG}" ]]; then
+            echo "ERROR: image_tag input is required for deploy-prod--manual" >&2
+            exit 1
+          fi
+          # The service is on, as for dev above.
+          ENV_DIR=/opt/docker/svtsw/prod
+          VERSIONS=()
+          if sudo test -f "${ENV_DIR}/versions.env"; then VERSIONS=(--env-file "${ENV_DIR}/versions.env"); fi
+          ACTIVE="$(sudo docker compose -p svt-svtsw--prod --env-file Environment/Prod/versions.env.example \
+            --env-file "${ENV_DIR}/.env" ${VERSIONS[@]+"${VERSIONS[@]}"} -f Environment/Prod/docker-compose-svtsw-prod.yml config --services)"
+          if ! printf '%s\n' "${ACTIVE}" | grep -qx 'svt-supervisor'; then
+            echo "ERROR: svt-supervisor is not on in prod (docker-compose-svtsw-prod.yml, COMPOSE_PROFILES of its .env): nothing to deploy." >&2
+            exit 1
+          fi
+          bash Environment/deploy-service.sh prod svt-supervisor "${INPUT_TAG}"

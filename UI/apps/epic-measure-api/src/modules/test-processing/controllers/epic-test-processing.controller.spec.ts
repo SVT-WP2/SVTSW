@@ -18,7 +18,7 @@ describe('EpicTestProcessingController', () => {
     const handlerOf = (name: string) => Object.getOwnPropertyDescriptor(EpicTestProcessingController.prototype, name).value as object
     const handlers = names.map(handlerOf)
 
-    it('serves the routes of the ticket under /test-processing, the POSTs with 200, events as SSE', () => {
+    it('serves the routes of the ticket under /test-processing, abort with 200, events as SSE; no route starts a test (#490)', () => {
         const routes = handlers.map((handler) => [
             RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod],
             Reflect.getMetadata(PATH_METADATA, handler) as string,
@@ -31,7 +31,6 @@ describe('EpicTestProcessingController', () => {
             ['GET', 'setups', undefined, undefined],
             ['GET', 'setups/:testSetupId/state', undefined, undefined],
             ['GET', 'events', undefined, true],
-            ['POST', 'tests/:testId/start', HttpStatus.OK, undefined],
             ['POST', 'tests/:testId/abort', HttpStatus.OK, undefined],
         ])
     })
@@ -42,7 +41,6 @@ describe('EpicTestProcessingController', () => {
         const params = (name: string) => Object.values(argsOf(name)).map((param) => [param.data, param.pipes])
 
         expect(params('getState')).toEqual([['testSetupId', [EpicTestProcessingIdPipe]]])
-        expect(params('start')).toEqual([['testId', [EpicTestProcessingIdPipe]]])
         expect(params('abort')).toEqual([['testId', [EpicTestProcessingIdPipe]]])
     })
 
@@ -63,7 +61,6 @@ describe('EpicTestProcessingController', () => {
             setups: record('setups', []),
             getState: record('getState', Promise.resolve({ testSetupId: 3 })),
             events: record('events', of()),
-            start: record('start', Promise.resolve({ testId: 4 })),
             abort: record('abort', Promise.resolve({ testId: 4 })),
         }
         const controller = new EpicTestProcessingController(service as unknown as EpicTestProcessingService)
@@ -71,10 +68,9 @@ describe('EpicTestProcessingController', () => {
         expect(controller.getSetups()).toEqual([])
         expect(await controller.getState(3)).toEqual({ testSetupId: 3 })
         controller.events()
-        expect(await controller.start(4)).toEqual({ testId: 4 })
         expect(await controller.abort(4)).toEqual({ testId: 4 })
 
-        expect(calls).toEqual([['setups'], ['getState', 3], ['events'], ['start', 4], ['abort', 4]])
+        expect(calls).toEqual([['setups'], ['getState', 3], ['events'], ['abort', 4]])
     })
 
 })

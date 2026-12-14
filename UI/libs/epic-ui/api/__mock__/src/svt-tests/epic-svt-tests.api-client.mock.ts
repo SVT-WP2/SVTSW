@@ -1,13 +1,16 @@
-import { inject, Injectable } from '@angular/core'
-import { EpicSvtTestsApiClient, getDefaultEpicApiPager } from 'epic-ui/api'
+import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http'
+import { inject, Injectable, Injector } from '@angular/core'
+import { EpicSvtTestsApiClient, EpicSvtTestSetupConfigsApiClient, getDefaultEpicApiPager } from 'epic-ui/api'
 import moment from 'moment'
-import { delay, Observable, of, throwError } from 'rxjs'
+import { delay, map, Observable, of, throwError } from 'rxjs'
 import {
     EpicApiPager,
     EpicApiPageResponse,
     EpicSvtDutEntityName,
     EpicSvtTest,
     EpicSvtTestCreateRequest,
+    EpicSvtTestQueueItem,
+    EpicSvtTestQueuePage,
     EpicSvtTestResultStatus,
     EpicSvtTestsListQuery,
     EpicSvtTestStatus,
@@ -18,6 +21,16 @@ import { EpicAuthMock } from '../auth'
 
 /** The end of a message of the agent of a test setup that asks a person to look at the setup. */
 const MOCK_UNKNOWN_SETUP_STATE = 'The state of the setup is unknown: a person must look at it'
+
+/** The largest id of a row (the ids of the database are `integer`): the BFF refuses a larger setup id of the queue. */
+const MOCK_MAX_ID = 2147483647
+
+/** A test for which no run was requested. */
+const MOCK_NOT_QUEUED: Pick<EpicSvtTest, 'queuedAt' | 'queuedByUserId' | 'queuedByUserName'> = {
+    queuedAt: null,
+    queuedByUserId: null,
+    queuedByUserName: null,
+}
 
 export function getMockEpicSvtTests(): EpicSvtTest[] {
     return [
@@ -35,6 +48,7 @@ export function getMockEpicSvtTests(): EpicSvtTest[] {
             resultMessage: 'VoltageSweep SUCCESS: 19 of 19 points',
             status: EpicSvtTestStatus.Completed,
             ...EpicAuthMock.toCreatedBy(EpicAuthMock.getUsers()[0]),
+            ...MOCK_NOT_QUEUED,
         },
         {
             id: 2,
@@ -51,6 +65,7 @@ export function getMockEpicSvtTests(): EpicSvtTest[] {
                 + 'step 10 of 19; the points before it are in sweep.csv, and instruments.log has the readings of the supply',
             status: EpicSvtTestStatus.Failed,
             ...EpicAuthMock.toCreatedBy(EpicAuthMock.getUsers()[2]),
+            ...MOCK_NOT_QUEUED,
         },
         {
             id: 3,
@@ -67,6 +82,7 @@ export function getMockEpicSvtTests(): EpicSvtTest[] {
                 + MOCK_UNKNOWN_SETUP_STATE,
             status: EpicSvtTestStatus.Failed,
             ...EpicAuthMock.toCreatedBy(EpicAuthMock.getUsers()[0]),
+            ...MOCK_NOT_QUEUED,
         },
         {
             id: 4,
@@ -82,6 +98,7 @@ export function getMockEpicSvtTests(): EpicSvtTest[] {
             resultMessage: null,
             status: EpicSvtTestStatus.Running,
             ...EpicAuthMock.toCreatedBy(EpicAuthMock.getUsers()[3]),
+            ...MOCK_NOT_QUEUED,
         },
         {
             id: 5,
@@ -97,6 +114,7 @@ export function getMockEpicSvtTests(): EpicSvtTest[] {
             resultMessage: null,
             status: EpicSvtTestStatus.Pending,
             ...EpicAuthMock.toCreatedBy(EpicAuthMock.getUsers()[1]),
+            ...MOCK_NOT_QUEUED,
         },
     ]
 }
@@ -106,6 +124,20 @@ const PENDING_TESTS_COUNT = 3
 
 /** How many generated tests, just older than the pending ones, have a start and no result yet: they run. */
 const RUNNING_TESTS_COUNT = 2
+
+/**
+ * How many generated tests, just older than the running ones, wait in the queue of their setup (the state `QUEUED`): a
+ * run of them was requested, and they have no start. Two on the setup 1 and two on the setup 2 (their setup
+ * configurations 1 and 2); the pretend Supervisor of the mock mode starts them when it starts (#490).
+ */
+const QUEUED_TESTS_COUNT = 4
+
+/**
+ * How many generated tests, just older than the queued ones, were created and never run: with the newest pending ones and
+ * the test 5, the mock mode has five pending tests on the setups 1 and 2, whose pretend agents run them (#490): 2005 and
+ * 1995 on the setup 1, 2003, 1996 and 5 on the setup 2 (and 2004 on the setup 3, which has no agent).
+ */
+const OLDER_PENDING_TESTS_COUNT = 2
 
 
 /**
@@ -135,38 +167,45 @@ export function generateMockEpicSvtTests(totalCount: number, idStartsFrom = 1): 
         EpicSvtTestResultStatus.Cancelled,
     ]
     const result: EpicSvtTest[] = []
-    // the list is ordered newest first, so only the newest tests are still waiting to be run, and the ones just before
-    // them still run
+    // the list is ordered newest first, so only the newest tests are still waiting to be run, the ones just before them
+    // still run, the ones before those wait in the queue of their setup, and two before those were never run
     const firstPendingId = idStartsFrom + totalCount - PENDING_TESTS_COUNT
     const firstRunningId = firstPendingId - RUNNING_TESTS_COUNT
+    const firstQueuedId = firstRunningId - QUEUED_TESTS_COUNT
+    const firstOlderPendingId = firstQueuedId - OLDER_PENDING_TESTS_COUNT
 
     for (let i = idStartsFrom; i < idStartsFrom + totalCount; i++) {
-        // a test with no result yet has neither been started nor finished; a running one has a start only
-        const isPending = i >= firstPendingId
-        const isRunning = !isPending && i >= firstRunningId
-        const isFinished = !isPending && !isRunning
+        // a test with no result yet has neither been started nor finished; a running one has a start only; a queued one
+        // has the request of its run only
+        const isRunning = i >= firstRunningId && i < firstPendingId
+        const isQueued = i >= firstQueuedId && i < firstRunningId
+        const isPending = i >= firstPendingId || (i >= firstOlderPendingId && i < firstQueuedId)
+        const isFinished = !isPending && !isRunning && !isQueued
         // everything the DUT itself does not decide is picked with this one, see the constant above
         const spread = i % ATTRIBUTES_SPREAD
         const testResultStatus = isFinished
             ? finalResultStatuses[spread % finalResultStatuses.length]
             : null
-        const startedAt = isPending ? null : moment().subtract(i, 'hour').add(1, 'minute').toISOString()
+        const startedAt = isPending || isQueued ? null : moment().subtract(i, 'hour').add(1, 'minute').toISOString()
         const createdAt = moment().subtract(i, 'hour')
+        const queue = isQueued ? mockQueueOf(i - firstQueuedId) : null
+        const queuedAt = queue?.queuedAt ?? null
 
         result.push({
             id: i,
             dutEntityName: dutEntityNames[i % dutEntityNames.length],
             dutId: (i % DUT_IDS_COUNT) + 1,
             testTypeConfigId: (spread % 2) + 1,
-            testSetupConfigId: (spread % 3) + 1,
+            testSetupConfigId: queue?.testSetupConfigId ?? (spread % 3) + 1,
             createdAt: createdAt.toISOString(),
             startedAt,
             finishedAt: isFinished ? createdAt.clone().add(10, 'minute').toISOString() : null,
             pathToResult: isFinished ? `/results/test-${i}` : null,
             testResultStatus,
             resultMessage: mockResultMessageOf(i, testResultStatus),
-            status: resolveTestStatus(testResultStatus, startedAt),
+            status: resolveMockEpicSvtTestStatus(testResultStatus, startedAt, queuedAt),
             ...EpicAuthMock.toCreatedBy(EpicAuthMock.getUserOfRow(i)),
+            ...(queue ? { queuedAt, queuedByUserId: queue.queuedBy.id, queuedByUserName: queue.queuedBy.name } : MOCK_NOT_QUEUED),
         })
     }
 
@@ -174,9 +213,28 @@ export function generateMockEpicSvtTests(totalCount: number, idStartsFrom = 1): 
 }
 
 /**
- * The tests of the mock mode, in memory: one list for the mock of the tests client (`EpicSvtTestsApiClientMock`) and for
+ * The request of the run of the `index`-th queued test (0 to 3), as the mock DB agent makes it: the setups 1, 2, 1, 2
+ * (their setup configurations 1 and 2); two requests, the newer two tests queued first (30 minutes ago) by `Mock User`,
+ * the older two 10 minutes later by `Mock Expert`. So the queue of a setup is not the order of the ids: setup 1 runs the
+ * third test before the first.
+ */
+function mockQueueOf(index: number): { testSetupConfigId: number; queuedAt: string; queuedBy: { id: number; name: string } } {
+    const isFirstRequest = index >= QUEUED_TESTS_COUNT / 2
+    const [, , expert, user] = EpicAuthMock.getUsers()
+    return {
+        testSetupConfigId: (index % 2) + 1,
+        queuedAt: moment().subtract(isFirstRequest ? 30 : 20, 'minute').toISOString(),
+        queuedBy: isFirstRequest ? user : expert,
+    }
+}
+
+/**
+ * The tests of the mock mode, in memory: one list for the mock of the tests client (`EpicSvtTestsApiClientMock`), for
  * the pretend agents of the test setups (`EpicTestProcessingMockAgents`), which record the start and the finish of a test
- * here as the agent does in the DB. The list reads them after a reload, as it reads the DB.
+ * here as the agent does in the DB, and for the pretend Supervisor (`EpicSupervisorMockSupervisor`, #490), which queues a
+ * test and ends a waiting one here as the DB agent does for `QueueSvtTests` and `FinishQueuedSvtTests`. The list reads
+ * them after a reload, as it reads the DB. A queued test that a pretend agent starts leaves the queue (Running, with its
+ * `queuedAt`), as in the DB.
  */
 @Injectable({ providedIn: 'root' })
 export class EpicSvtTestsMockDb {
@@ -200,13 +258,37 @@ export class EpicSvtTestsMockDb {
         this.change(testId, finish)
     }
 
+    /**
+     * `QueueSvtTests` of one test (D13 of #471): only a Pending test is queued (`queuedAt`, the user); the result says
+     * whether it was. The status follows the rule of the BFF (Queued).
+     */
+    recordQueued(testId: number, queuedAt: string, user: { id: number; name: string }): boolean {
+        if (this.find(testId)?.status !== EpicSvtTestStatus.Pending) {
+            return false
+        }
+        this.change(testId, { queuedAt, queuedByUserId: user.id, queuedByUserName: user.name })
+        return true
+    }
+
+    /**
+     * `FinishQueuedSvtTests` of one test: only a Queued test (no start, no result) ends, with the result and its message,
+     * `finishedAt` now, and no start and no folder; it keeps `queuedAt`. The result says whether it ended.
+     */
+    recordFinishInQueue(testId: number, testResultStatus: EpicSvtTestResultStatus, resultMessage: string, finishedAt: string): boolean {
+        if (this.find(testId)?.status !== EpicSvtTestStatus.Queued) {
+            return false
+        }
+        this.change(testId, { testResultStatus, resultMessage, finishedAt, startedAt: null, pathToResult: null })
+        return true
+    }
+
     protected change(testId: number, change: Partial<EpicSvtTest>): void {
         this.tests = this.tests.map((item) => {
             if (item.id !== testId) {
                 return item
             }
             const changed = { ...item, ...change }
-            return { ...changed, status: resolveTestStatus(changed.testResultStatus, changed.startedAt) }
+            return { ...changed, status: resolveMockEpicSvtTestStatus(changed.testResultStatus, changed.startedAt, changed.queuedAt) }
         })
     }
 
@@ -216,6 +298,7 @@ export class EpicSvtTestsMockDb {
 export class EpicSvtTestsApiClientMock extends EpicSvtTestsApiClient {
 
     protected readonly db = inject(EpicSvtTestsMockDb)
+    protected readonly injector = inject(Injector)
 
     protected get data(): EpicSvtTest[] {
         return this.db.tests
@@ -256,6 +339,46 @@ export class EpicSvtTestsApiClientMock extends EpicSvtTestsApiClient {
         return of(entity).pipe(delay(300))
     }
 
+    /**
+     * `GET /api/svt-tests/queue?testSetupIds=<id>`, as the BFF and the DB agent answer it: the queued tests of the setup
+     * (the setup of the setup configuration of a test, through the mock client of the configurations, so that a
+     * configuration made on the pages counts), by `queuedAt`, then the id; the page of `pager`, and `totalCount`. A setup
+     * id that the BFF refuses (no integer from 1 to 2147483647) is its 400, with the texts of its validation.
+     */
+    override fetchQueue(testSetupId: number, pager?: Partial<EpicApiPager>): Observable<EpicSvtTestQueuePage> {
+        const refusals = testSetupIdRefusalsOf(testSetupId)
+        if (refusals.length) {
+            return throwError(() => new HttpErrorResponse({
+                status: HttpStatusCode.BadRequest,
+                statusText: 'Bad Request',
+                error: { statusCode: HttpStatusCode.BadRequest, message: refusals, error: 'Bad Request' },
+            }))
+        }
+        const pagerDto = { ...getDefaultEpicApiPager(), ...(pager || {}) }
+
+        return this.injector.get(EpicSvtTestSetupConfigsApiClient).fetchList()
+            .pipe(
+                map((setupConfigs) => {
+                    const setupIdOfConfig = new Map(setupConfigs.map((item) => [item.id, item.setupId]))
+                    const queue = this.data
+                        .filter((test) => test.status === EpicSvtTestStatus.Queued)
+                        .flatMap<EpicSvtTestQueueItem>((test) => {
+                            const itemSetupId = setupIdOfConfig.get(test.testSetupConfigId)
+                            return itemSetupId === testSetupId ? [{ testSetupId, test }] : []
+                        })
+                        .sort((left, right) => (
+                            new Date(left.test.queuedAt!).getTime() - new Date(right.test.queuedAt!).getTime()
+                            || left.test.id - right.test.id
+                        ))
+                    return {
+                        items: queue.slice(pagerDto.offset, pagerDto.offset + pagerDto.limit),
+                        totalCount: queue.length,
+                    }
+                }),
+                delay(300),
+            )
+    }
+
     override create(payload: EpicSvtTestCreateRequest): Observable<EpicSvtTest> {
         const id = this.data.length ? this.data[this.data.length - 1].id + 1 : 1
         const entity: EpicSvtTest = {
@@ -269,6 +392,7 @@ export class EpicSvtTestsApiClientMock extends EpicSvtTestsApiClient {
             resultMessage: null,
             status: EpicSvtTestStatus.Pending,
             ...EpicAuthMock.toCreatedBy(EpicAuthMock.getCurrentUser()),
+            ...MOCK_NOT_QUEUED,
         }
 
         this.data = [...this.data, entity]
@@ -284,9 +408,11 @@ export class EpicSvtTestsApiClientMock extends EpicSvtTestsApiClient {
 /**
  * A copy of the rule of the BFF (`resolveEpicSvtTestStatus` of `epic/entities`, which Angular code may not import) — a
  * test never reaches the UI without the synthetic status: its result when it has one, else Running with a start, else
- * Pending.
+ * Queued with a request of its run, else Pending.
  */
-function resolveTestStatus(testResultStatus: EpicSvtTestResultStatus | null, startedAt: string | null): EpicSvtTestStatus {
+export function resolveMockEpicSvtTestStatus(
+    testResultStatus: EpicSvtTestResultStatus | null, startedAt: string | null, queuedAt: string | null): EpicSvtTestStatus {
+
     switch (testResultStatus) {
         case EpicSvtTestResultStatus.Success:
         case EpicSvtTestResultStatus.PartialSuccess:
@@ -297,8 +423,23 @@ function resolveTestStatus(testResultStatus: EpicSvtTestResultStatus | null, sta
         case EpicSvtTestResultStatus.Cancelled:
             return EpicSvtTestStatus.Cancelled
         default:
-            return startedAt ? EpicSvtTestStatus.Running : EpicSvtTestStatus.Pending
+            if (startedAt) {
+                return EpicSvtTestStatus.Running
+            }
+            return queuedAt ? EpicSvtTestStatus.Queued : EpicSvtTestStatus.Pending
     }
+}
+
+/**
+ * The texts of the `ValidationPipe` of the BFF for one value of `testSetupIds` of `GET /api/svt-tests/queue`
+ * (`EpicSvtTestQueueGetAllParamsDto`), in its order; none for an id that it takes.
+ */
+function testSetupIdRefusalsOf(testSetupId: number): string[] {
+    return [
+        ...(testSetupId <= MOCK_MAX_ID ? [] : [`each value in testSetupIds must not be greater than ${MOCK_MAX_ID}`]),
+        ...(testSetupId >= 1 ? [] : ['each value in testSetupIds must not be less than 1']),
+        ...(Number.isInteger(testSetupId) ? [] : ['each value in testSetupIds must be an integer number']),
+    ]
 }
 
 /**

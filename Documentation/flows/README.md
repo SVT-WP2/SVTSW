@@ -16,7 +16,7 @@ through.
 |---|---|
 | [add-asic-family-type.md](add-asic-family-type.md) | How do I add a new chip type to the system? |
 | [register-wafer.md](register-wafer.md) | What happens, service by service, when a wafer is registered? |
-| [run-svt-test.md](run-svt-test.md) | How does an SVT test go from its setup to its result? Only the first half is built |
+| [run-svt-test.md](run-svt-test.md) | How does an SVT test go from its setup to its result, through the queue of the Supervisor or started directly? |
 | [add-kafka-message-type.md](add-kafka-message-type.md) | How do I add a message to the DB agent's contract, and who has to change? |
 
 A flow is one of two kinds. A **change** flow (add a family type, add a message type) lists what a developer
