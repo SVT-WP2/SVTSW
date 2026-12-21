@@ -1,0 +1,16 @@
+{
+  "about": "A stand-in of the test pattern_prbs31_5gbps_scope_scan of the ITS3 test programs (Configs/TestConfigs/HsChannel/pattern_prbs31_5gbps_scope_scan.json5), for the ITS3 test tool. The real file is not known here: only the block standin is read, by the stand-in of RunTest. The folder name is made up, and so is its block scope (a scan of three points on one channel, for the scope capture of the tool).",
+  "standin": {
+    "name": "HsChannelPatternPrbs31At5Gbps",
+    "steps": 3,
+    "stepSeconds": 0.5,
+    "scope": {
+      "channels": [
+        "HsChannel_HSCHA[3]"
+      ],
+      "pattern": "PRBS31",
+      "driveSeconds": 5,
+      "scanPoints": 3
+    }
+  }
+}

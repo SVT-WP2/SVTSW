@@ -1,0 +1,9 @@
+{
+  "about": "A case of the tests of the ITS3 test tool: RunSequence reports FAILURE. Not a sequence of the ITS3 test programs.",
+  "standin": {
+    "name": "StandinSequence",
+    "steps": 3,
+    "stepSeconds": 0.1,
+    "result": "FAILURE"
+  }
+}

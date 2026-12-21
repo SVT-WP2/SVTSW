@@ -1,0 +1,37 @@
+{
+  // The setup configuration "DME with scope, SMU" of the ITS3 setup (examples/catalogue.json): the DME variant of the
+  // vertical card, the chip powered by the SMU, and the scope (#497). It says what the config file of today
+  // its3_test_agent_config_scope.json says (setup_config ts_mit_vertical_DME, power_profile smu, output local,
+  // fpga_program_setup prober_mit_DME, scope_capture), but for the firmware: that file names version 2.14.0, this
+  // document 2.15.0, as every other file of today (to confirm at the bench). The address of the scope is an example:
+  // the copy of the team gives the address of its scope.
+  testSystem: "Configs/SetupConfigs/Probe/ts_mit_vertical_DME.json5",
+  // -o local in this file of today: what it chooses is question 7 of #472.
+  output: "local",
+  power: { profile: "smu", daqProfile: "smu" },
+  fpga: {
+    programSetup: "prober_mit_DME",
+    noSpi: true,
+    // Keep it true on a real setup until the ITS3 team has answered question 4 of #472.
+    alwaysProgram: true,
+    firmware: {
+      testSystem: "mosaix_test_system-v2.15.0.bit",
+      linkTest: "mosaix_link_test-v2.15.0.bit",
+    },
+  },
+  daq: { prepare: true, removeStatusFile: true },
+  // The scope of the setup: the same scope as in "DME with scope, power supply", with a shorter wait before the
+  // acquisition.
+  scope: {
+    model: "labmaster_mcm",
+    address: "TCPIP0::192.0.2.30::inst0::INSTR",
+    // The channel, the trigger and the sample rate of today's scope file (the defaults of the model).
+    settings: { channel: "C4", trigger_source: "C3", sample_rate_sps: 8.0e10 },
+    points: 1000000,
+    // pre_capture_delay_s of this file of today.
+    preCaptureDelaySeconds: 1.5,
+    timeoutSeconds: 3600,
+    joinTimeoutSeconds: 120,
+    dryRun: false,
+  },
+}

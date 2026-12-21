@@ -118,19 +118,21 @@ services:
       - svt-network--local
 
   # TestProcessingAgent, the agent of a test setup (TestProcessingAgent/docs/runtime-and-deployment.md):
-  # one service per test setup, svt-test-processing-agent-<setup>, all of one image with the agent and the
-  # Dummy tool. Two Dummy setups of your database, by their ids in Dev/.env (SVT_TEST_SETUP_ID_DUMMY_1 and
-  # _2; the script TestProcessingAgent/scripts/seed-dummy.mjs makes the setups and prints the ids). Not
-  # started by a plain `up` (the profile test-processing): name them, or add `--profile test-processing`.
-  # Each has its own volume for the files of its tests (never share one between two setups), its own
-  # health port on this computer (on 127.0.0.1 only), and 90 s to stop: the agent aborts a running test
-  # and records it first.
+  # one service per test setup, svt-test-processing-agent-<setup>, all of one image with the agent, the
+  # Dummy tool and the ITS3 tool. Two Dummy setups of your database, by their ids in Dev/.env
+  # (SVT_TEST_SETUP_ID_DUMMY_1 and _2; the script TestProcessingAgent/scripts/seed-dummy.mjs makes the setups
+  # and prints the ids), and the simulated ITS3 setup below (a profile of its own). The two Dummy agents are
+  # not started by a plain `up` (the profile test-processing): name them, or add `--profile test-processing`.
+  # Each agent has its own volume for the files of its tests (never share one between two setups), its own
+  # health port on this computer (on 127.0.0.1 only), and time to stop: 90 s with the Dummy tool, 260 s with
+  # the ITS3 tool (TestProcessingAgent/docs/runtime-and-deployment.md, "The stop"): the agent aborts a
+  # running test and records it first.
   svt-test-processing-agent-dummy-1:
     container_name: svt.test-processing-agent-dummy-1
     image: svt-test-processing-agent:local
     build:
-      # The repository root: the image also compiles Shared/ and installs the tool kit and the Dummy tool
-      # (see TestProcessingAgent/Dockerfile).
+      # The repository root: the image also compiles Shared/ and installs the tool kit, the Dummy tool and the
+      # ITS3 tool (see TestProcessingAgent/Dockerfile).
       context: ..
       dockerfile: TestProcessingAgent/Dockerfile
       args:
@@ -179,6 +181,46 @@ services:
       - "SVT_TEST_PROCESSING_AGENT_SETUP_ID=${SVT_TEST_SETUP_ID_DUMMY_2:-}"
       - "SVT_TEST_PROCESSING_AGENT_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
       - 'SVT_TEST_PROCESSING_AGENT_TOOLS={"Dummy": ["dummytool"]}'
+      - "SVT_TEST_PROCESSING_AGENT_RESULTS_DIR=/var/lib/svt-test-results"
+      - "SVT_TEST_PROCESSING_AGENT_LOGGER_TERM_VERBOSITY=${TEST_PROCESSING_AGENT_LOG_VERBOSITY:-STANDARD}"
+      - "NODE_ENV=production"
+    networks:
+      - svt-network--local
+
+  # The simulated ITS3 setup (#499): the agent with the ITS3 tool on the stand-in tree that the tool brings
+  # (its3tool --mock): no hardware, every test of the catalogue of TestTools/ITS3 runs against the stand-in.
+  # The same image as the Dummy setups. In a profile of its own, test-processing-its3-sim: a stack with the
+  # profile test-processing starts as before, without it. Its setup id is SVT_TEST_SETUP_ID_ITS3_SIM of Dev/.env:
+  # the script TestProcessingAgent/scripts/seed-its3.mjs makes the setup and the ITS3 test types and prints it.
+  # Name it (`up -d --build svt-test-processing-agent-its3-sim`), or add `--profile test-processing-its3-sim`.
+  svt-test-processing-agent-its3-sim:
+    container_name: svt.test-processing-agent-its3-sim
+    image: svt-test-processing-agent:local
+    build:
+      context: ..
+      dockerfile: TestProcessingAgent/Dockerfile
+      args:
+        APP_VERSION: local
+    profiles:
+      - test-processing-its3-sim
+    restart: unless-stopped
+    # The stop (TestProcessingAgent/docs/runtime-and-deployment.md, "The stop"): the abort of a running test, up to
+    # abortGraceSeconds of the ITS3 tool (180 s) + 5 s; the stop of a tool that does not end, up to 20 + 10 + 10 s;
+    # one try of the finish, 5 s: 180 + 5 + 40 + 5 = 230 s; and 30 s of room, as the 90 s of the Dummy services
+    # have over their 60 s: 260 s.
+    stop_grace_period: 260s
+    volumes:
+      # The files of the tests of this setup and current.json (pathToResult is a path inside the container).
+      - test-results-its3-sim:/var/lib/svt-test-results
+    ports:
+      # GET /health of this agent: http://127.0.0.1:7704/health (this computer only, not its network)
+      - "127.0.0.1:7704:7696"
+    environment:
+      # Empty without the variable: the agent then ends its start with a message that names it.
+      - "SVT_TEST_PROCESSING_AGENT_SETUP_ID=${SVT_TEST_SETUP_ID_ITS3_SIM:-}"
+      - "SVT_TEST_PROCESSING_AGENT_KAFKA_BROKER=${KAFKA_SERVER:-kafka}:${KAFKA_PORT:-9084}"
+      # The ITS3 tool on its stand-in, never with a local file: the image has no ITS3 test programs.
+      - 'SVT_TEST_PROCESSING_AGENT_TOOLS={"ITS3": ["its3tool", "--mock"]}'
       - "SVT_TEST_PROCESSING_AGENT_RESULTS_DIR=/var/lib/svt-test-results"
       - "SVT_TEST_PROCESSING_AGENT_LOGGER_TERM_VERBOSITY=${TEST_PROCESSING_AGENT_LOG_VERBOSITY:-STANDARD}"
       - "NODE_ENV=production"
@@ -239,13 +281,15 @@ volumes:
   # never drive one machine.
   wptool-lock:
     name: svt-wptool-lock--local
-  # The results folders of the two agents of a test setup (/var/lib/svt-test-results), one per setup: the
+  # The results folders of the agents of the test setups (/var/lib/svt-test-results), one per setup: the
   # files of the tests and current.json, by which a restarted agent finds the test it left. They outlive
   # the containers; `docker volume rm` deletes the files of the tests.
   test-results-dummy-1:
     name: svt-test-results-dummy-1--local
   test-results-dummy-2:
     name: svt-test-results-dummy-2--local
+  test-results-its3-sim:
+    name: svt-test-results-its3-sim--local
 
 networks:
   svt-network--local:

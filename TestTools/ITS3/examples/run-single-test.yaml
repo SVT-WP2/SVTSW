@@ -1,0 +1,35 @@
+# A script file of the mode run: one RunTest of the test type SingleTest, the impedance test float on the chip
+# CHIP-0001: the FPGA is programmed with the test system firmware, set_daq.py prepares the DAQ for the profile imp, its
+# status file is removed, then RunTest without -p, as the impedance tests of today run.
+#
+#   its3tool --mock run examples/run-single-test.yaml
+#
+# With --mock the tool runs the stand-in tree of its package: no local file is needed, and nothing is connected. On
+# the computer of a setup: its3tool --config <the local file> run <a copy of this file>.
+#
+# The documents are the files test-config-impedance-float.json5 and setup-config-impedance.json5 of the catalogue, as
+# YAML maps: the setup configuration "Vertical card, impedance" (no -p, and set_daq.py -s imp). outputDir is relative
+# to the working directory.
+# Every run needs its own folder: before a second run, remove out/single-test or change outputDir.
+- command: RunTest
+  params:
+    testType: SingleTest
+    testConfig:
+      test: Configs/TestConfigs/ImpedanceMeasurement/float.json5
+      options: []
+      firmware: testSystem
+      scopeCapture: false
+      timeoutMinutes: 240
+    setupConfig:
+      testSystem: Configs/SetupConfigs/Probe/ts_mit_vertical.json5
+      output: staging
+      power: {profile: null, daqProfile: imp}
+      fpga:
+        programSetup: prober_mit
+        noSpi: true
+        alwaysProgram: true
+        firmware: {testSystem: mosaix_test_system-v2.15.0.bit, linkTest: mosaix_link_test-v2.15.0.bit}
+      daq: {prepare: true, removeStatusFile: true}
+      scope: null
+    dut: {name: CHIP-0001}
+    outputDir: out/single-test

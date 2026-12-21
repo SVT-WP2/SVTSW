@@ -121,7 +121,7 @@ Postgres on `localhost:5500`.
 | UI | `svt-ui:7575` | http://localhost:7575 |
 | DB agent (`svt-db-agent-next`) | `GET /health` on `svt-db-agent-next:7676` | - |
 | WP agents (`svt-wp-agent-next-*`) | `GET /health` on port 7686 of each | - |
-| Agents of the test setups (`svt-test-processing-agent-dummy-1`, `-2`) | `GET /health` on port 7696 of each | http://127.0.0.1:7701/health, http://127.0.0.1:7702/health (this computer only) |
+| Agents of the test setups (`svt-test-processing-agent-dummy-1`, `-2`, `-its3-sim`) | `GET /health` on port 7696 of each | http://127.0.0.1:7701/health, http://127.0.0.1:7702/health, http://127.0.0.1:7704/health (this computer only) |
 | Supervisor (`svt-supervisor`) | `GET /health` on `svt-supervisor:7698` | http://127.0.0.1:7703/health (this computer only) |
 
 Containerised Postgres defaults: database `svt_sw_db`, user `postgres`, password
@@ -370,10 +370,11 @@ shared environment changes: the records of dev and prod stay as the old agent ne
 ## The agents of the test setups
 
 The agent of a test setup ([`../TestProcessingAgent/`](../TestProcessingAgent/README.md)) runs the tests of one setup
-through the test tool of their family. The stack has two of them, for two Dummy setups of your database (the Dummy
-tool simulates the measurements: nothing is connected): `svt-test-processing-agent-dummy-1` and `-dummy-2`, one image
-with the agent and the Dummy tool. They are in the profile `test-processing`: a plain `up` leaves them out, and the
-stack starts without them. **The whole way, with the scripts that make the setups and start a test without the UI, is
+through the test tool of their family. The stack has two of them for two Dummy setups of your database (the Dummy
+tool simulates the measurements: nothing is connected), `svt-test-processing-agent-dummy-1` and `-dummy-2`, and one for
+the simulated ITS3 setup (below): one image with the agent, the Dummy tool and the ITS3 tool. The two Dummy agents are
+in the profile `test-processing`, the ITS3 one in a profile of its own: a plain `up` leaves them out, and the stack
+starts without them. **The whole way, with the scripts that make the setups and start a test without the UI, is
 in [TestProcessingAgent/docs/runtime-and-deployment.md](../TestProcessingAgent/docs/runtime-and-deployment.md#two-dummy-setups-on-a-developer-computer).**
 In short, after steps 1 to 4 of "The WP agent on the simulator" (the DB agent built from your working copy: the agents
 need migration 9, the Supervisor below migration 10):
@@ -420,13 +421,38 @@ port is 127.0.0.1:7703, and it has 30 s to stop. Run one Supervisor on the broke
 `SVTSupervisor/` next to the service) waits as standby. The UI uses the Supervisor (#490): its **Run** and **Cancel**
 of a test go to it through the BFF, and only **Abort** of a running test goes to the agent directly.
 
+**The simulated ITS3 setup** (#499): `svt-test-processing-agent-its3-sim`, the same image with the ITS3 tool on the
+stand-in tree that the tool brings (`its3tool --mock`): every test that the ITS3 script runs today, with no hardware.
+It is in a **profile of its own, `test-processing-its3-sim`**: a stack with the profile `test-processing` starts as
+before, without it. **The whole way is in the section
+[A simulated ITS3 setup](../TestProcessingAgent/docs/runtime-and-deployment.md#a-simulated-its3-setup) of the runtime
+page of the agent.**
+In short (an ASIC of the DUT type `MOSAIX` or `BABYMOSAIX` of your database for the tests):
+
+```powershell
+cd ..\TestProcessingAgent
+node scripts/seed-its3.mjs --with-standin-cases --create-test Asic:<id> --user <id>
+cd ..\Dev
+```
+
+It prints `SVT_TEST_SETUP_ID_ITS3_SIM=<id>`: put the line into `.env`. Then:
+
+```powershell
+docker compose -f docker-compose.swtsw.yml up -d --build svt-test-processing-agent-its3-sim
+```
+
+Its health port is 127.0.0.1:7704, its volume `svt-test-results-its3-sim--local`, and it has 260 s to stop (the ITS3
+tool may take 180 s to end a test after an abort). Queue the tests that the seed made with the Supervisor, or run them
+from the UI.
+
 ## Stopping & cleanup
 
 Tear down in reverse order (apps and DB first, Kafka last, since Kafka owns the
 network):
 
 ```powershell
-docker compose -f docker-compose.swtsw.yml --profile mock --profile real-machine --profile test-processing down
+docker compose -f docker-compose.swtsw.yml --profile mock --profile real-machine --profile test-processing `
+  --profile test-processing-its3-sim down
 docker compose -f docker-compose.postgres.yml down
 docker compose -f docker-compose.kafka-local.yml down
 
@@ -435,14 +461,17 @@ docker compose -f docker-compose.kafka-local.yml down -v
 ```
 
 The `--profile` options make `down` remove the containers of the mock, of the real-machine agent, of the agents of
-the test setups and of the Supervisor too: a plain `down` leaves the container of a service that is behind a profile. `down` stops each WP
-agent with its 45 s, so the tool gives the machine back, and each agent of a test setup with its 90 s. The volumes of
-the results stay; `docker volume rm svt-test-results-dummy-1--local svt-test-results-dummy-2--local` deletes them.
+the test setups (the simulated ITS3 setup has a profile of its own) and of the Supervisor too: a plain `down` leaves the
+container of a service that is behind a profile. `down` stops each WP agent with its 45 s, so the tool gives the machine
+back, and each agent of a test setup with its 90 s (260 s for the simulated ITS3 setup). The volumes of the results
+stay; `docker volume rm svt-test-results-dummy-1--local svt-test-results-dummy-2--local
+svt-test-results-its3-sim--local` deletes them.
 
 ## Adding your service to the stack
 
 Each team adds its service to `docker-compose.swtsw.yml` following the existing
 pattern: a `build.context` pointing at your folder (e.g. `../WPAgent`), attachment
 to `svt-network--local`, and the env vars your service needs. `svt-db-agent-next`,
-`svt-ui`, `wp-agent` (the old WPAgent), the services of WPAgentNext, the two agents
-of the test setups and the Supervisor are wired up today. The C++ DB agent (`DbAgent/`, frozen) is not started here any more.
+`svt-ui`, `wp-agent` (the old WPAgent), the services of WPAgentNext, the agents of the
+test setups (two Dummy setups, the simulated ITS3 setup) and the Supervisor are wired up
+today. The C++ DB agent (`DbAgent/`, frozen) is not started here any more.

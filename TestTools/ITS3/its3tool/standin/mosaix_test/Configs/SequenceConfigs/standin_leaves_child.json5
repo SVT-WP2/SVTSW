@@ -1,0 +1,9 @@
+{
+  "about": "A case of the tests of the ITS3 test tool: RunSequence starts a child process that keeps its output open and outlives it. Not a sequence of the ITS3 test programs.",
+  "standin": {
+    "name": "StandinSequence",
+    "steps": 3,
+    "stepSeconds": 0.1,
+    "child": "withOutput"
+  }
+}

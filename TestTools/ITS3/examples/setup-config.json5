@@ -1,0 +1,33 @@
+{
+  // The setup configuration "Vertical card, SMU" of the ITS3 setup, its default (examples/catalogue.json): the vertical
+  // probe card, the chip powered by the SMU, no scope. It says what these config files of today say:
+  // its3_test_agent_config.json, _er2b, _hsch, _prim_only, _thinned, _nj and _tile_min (setup_config ts_mit_vertical,
+  // power_profile smu, output staging, fpga_program_setup prober_mit, the firmware files of version 2.15.0). Two
+  // differ in the FPGA (to confirm at the bench): _prim_only names version 2.12.0, and _nj and _tile_min have no key of
+  // the FPGA, so today's run of them never programs it.
+  //
+  // The description of the test system: a file of the tree of the test programs, by its path inside the tree.
+  testSystem: "Configs/SetupConfigs/Probe/ts_mit_vertical.json5",
+  // Where the programs put their results: their option -o.
+  output: "staging",
+  // The power source of the chip. profile: -p of the programs (null: no -p). daqProfile: -s of set_daq.py.
+  power: { profile: "smu", daqProfile: "smu" },
+  // The FPGA of the setup, or null when the tool does not program it.
+  fpga: {
+    // The setup name that program_mts.py gets, and its option --no-spi.
+    programSetup: "prober_mit",
+    noSpi: true,
+    // true: load the firmware in every test, whatever the memory of the tool says. Keep it true on a real setup until
+    // the ITS3 team has answered question 4 of #472: the memory does not know of a firmware that someone else loaded.
+    alwaysProgram: true,
+    // Files of the firmware folder of the computer (firmwareDir of its local file).
+    firmware: {
+      testSystem: "mosaix_test_system-v2.15.0.bit",
+      linkTest: "mosaix_link_test-v2.15.0.bit",
+    },
+  },
+  // prepare: run set_daq.py before a test. removeStatusFile: remove the status file of the DAQ before the program.
+  daq: { prepare: true, removeStatusFile: true },
+  // The scope, or null when the setup has none.
+  scope: null,
+}

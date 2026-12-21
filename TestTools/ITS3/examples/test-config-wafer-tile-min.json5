@@ -1,0 +1,18 @@
+{
+  // The configuration "Tile, minimal" of the test type "ITS3 wafer tile" (examples/catalogue.json): RunSequence with
+  // wafer_tile_seq_min, the minimal tile tests. It replaces this line of the list Sequence of today's config file
+  // its3_test_agent_config_tile_min.json:
+  //   ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_tile_seq_min.json5 {setup_config} -c {chip_name}
+  //       -p {power_profile} -o {output} --reset-tile-status
+  // Its tests use the setup configuration "Vertical card, SMU".
+  sequence: "Configs/SequenceConfigs/wafer_tile_seq_min.json5",
+  // --reset-tile-status, as in the line of today.
+  options: ["reset-tile-status"],
+  // The test system firmware: no trigger word of today names it. Its own file (its3_test_agent_config_tile_min.json)
+  // has no key of the FPGA, so today's run of it never programs the FPGA: to confirm at the bench.
+  firmware: "testSystem",
+  scopeCapture: false,
+  // Today's script has no time limit. No time of a run is known here (the full tile sequence took about 1 hour 50): a
+  // generous limit, until the ITS3 team sets the real one.
+  timeoutMinutes: 120,
+}

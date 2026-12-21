@@ -10,7 +10,7 @@ as systemd services on the same host:
 | Stack | Compose file | systemd unit | Contents |
 | ----- | ------------ | ------------ | -------- |
 | kafka | `docker-compose-kafka-<env>.yml` | `svt.kafka--<env>.service` | Kafka broker (KRaft) + Kafka UI; **owns** the `svt-network--<env>` network |
-| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next`, one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now), one `svt-wp-agent-next-<machine>` per WP machine of the new agent (dev: the simulator; the real machine commented out in both), one `svt-test-processing-agent-<setup>` per test setup (dev: the Dummy setup, off until an admin switches it on; prod: a commented block), and the one `svt-supervisor` (dev: off until an admin switches it on; prod: a commented block) (join the network as `external`) |
+| svtsw (apps) | `docker-compose-svtsw-<env>.yml` | `svt.svtsw--<env>.service` | `svt-ui`, the DB agent `svt-db-agent-next`, one `svt-wp-agent-<machine>` per WP machine (prepared, commented out in both environments for now), one `svt-wp-agent-next-<machine>` per WP machine of the new agent (dev: the simulator; the real machine commented out in both), one `svt-test-processing-agent-<setup>` per test setup (dev: the Dummy setup and the simulated ITS3 setup, each off until an admin switches it on; prod: a commented block), and the one `svt-supervisor` (dev: off until an admin switches it on; prod: a commented block) (join the network as `external`) |
 
 On the server each environment is one self-contained folder:
 
@@ -273,15 +273,16 @@ The agent of a test setup ([`TestProcessingAgent/`](../TestProcessingAgent/READM
 and records their start and their finish through the DB agent. How it runs, stops and is deployed, and how to add a
 setup: [`TestProcessingAgent/docs/runtime-and-deployment.md`](../TestProcessingAgent/docs/runtime-and-deployment.md).
 
-- One image, `ghcr.io/svt-wp2/svt-test-processing-agent` (the agent and the Dummy tool, Node 22 and Python 3.12), and
-  one compose service per test setup, `svt-test-processing-agent-<setup>`, with its version line
-  `SVT_TEST_PROCESSING_AGENT_<SETUP>_VERSION` in `versions.env`. `SVT_TEST_PROCESSING_AGENT_SETUP_ID` is the `id` of
-  the `SvtTestSetup` record. Each service has a named volume of its own for the files of its tests
-  (`svt-test-results-<setup>--<env>`), which a deploy keeps, and `stop_grace_period: 90s`: on a stop the agent aborts
-  the test that runs and records it.
-- **The services are optional**: they are in the compose profile `test-processing`, and their setup id comes from the
-  server's `.env`. While `.env` does not switch the profile on, a reboot, `Environment :: Apply` and the deploy jobs
-  leave them off, and the rest of the stack is not touched.
+- One image, `ghcr.io/svt-wp2/svt-test-processing-agent` (the agent, the Dummy tool and the ITS3 tool with its
+  stand-in, Node 22 and Python 3.12), and one compose service per test setup, `svt-test-processing-agent-<setup>`,
+  with its version line `SVT_TEST_PROCESSING_AGENT_<SETUP>_VERSION` in `versions.env`.
+  `SVT_TEST_PROCESSING_AGENT_SETUP_ID` is the `id` of the `SvtTestSetup` record. Each service has a named volume of its
+  own for the files of its tests (`svt-test-results-<setup>--<env>`), which a deploy keeps, and a `stop_grace_period`
+  (90 s with the Dummy tool, 260 s with the ITS3 tool): on a stop the agent aborts the test that runs and records it.
+- **The services are optional**: they are in a compose profile (`test-processing`; the simulated ITS3 setup has
+  `test-processing-its3-sim` of its own), and their setup id comes from the server's `.env`. While `.env` does not
+  switch the profile of a service on, a reboot, `Environment :: Apply` and the deploy jobs leave it off, and the rest of
+  the stack is not touched.
 - **Dev: `svt-test-processing-agent-dummy`**, the Dummy setup (the Dummy tool simulates the measurements: nothing is
   connected). It needs its setup and its test types in the dev database. **Somebody does this once**, after
   `svt-db-agent-next` of dev has migration 9 (#473; it applies it at its start):
@@ -311,6 +312,33 @@ setup: [`TestProcessingAgent/docs/runtime-and-deployment.md`](../TestProcessingA
 
   Without step 2 the service stays off; with the profile and without the id it would end its start at once with a
   message that names `SVT_TEST_PROCESSING_AGENT_SETUP_ID`.
+- **Dev: `svt-test-processing-agent-its3-sim`**, the simulated ITS3 setup (#499): the ITS3 tool on the stand-in tree
+  that it brings (`its3tool --mock`); nothing is connected, and every test that the ITS3 script runs today runs against
+  the stand-in. **It has a profile of its own, `test-processing-its3-sim`**: the deploy jobs deploy every agent service
+  whose profile is on, and a service without its setup id ends its start at once, so the deploy would fail. With its own
+  profile it stays off, also while `test-processing` is on, until an admin has done these three steps, **in this
+  order**:
+  1. **The seed**, against the dev database, as for the Dummy setup (through the TUNNEL listener, port 9095):
+
+     ```bash
+     cd TestProcessingAgent && npm ci
+     node scripts/seed-its3.mjs --broker localhost:9095 --with-standin-cases
+     ```
+
+     It makes the setup `ITS3 simulated setup` with its five configurations, the eight ITS3 test types with their
+     sixteen configurations (and with `--with-standin-cases` the test type `ITS3 stand-in cases`, for a simulated setup
+     only), a template for `MOSAIX` and `BABYMOSAIX` of each, and prints the id of the setup
+     (`SVT_TEST_SETUP_ID_ITS3_SIM=<id>`). It is safe to run twice.
+  2. **The id** into the server's `.env` (`sudoedit /opt/docker/svtsw/dev/.env`): `SVT_TEST_SETUP_ID_ITS3_SIM=<the id>`.
+  3. **The profile**: add it to `COMPOSE_PROFILES` of the same `.env`, with a comma
+     (`COMPOSE_PROFILES=test-processing,test-processing-its3-sim`: the Supervisor, which queues its tests, is in
+     `test-processing`). Then run `Environment :: Apply` for dev (or wait for the next deploy of the agent). Its log
+     says `This instance serves test setup <id> now` and `The tool of family ITS3: its3-tool 0.1.0, test types Sequence,
+     SingleTest`.
+
+  Its version line `SVT_TEST_PROCESSING_AGENT_ITS3_SIM_VERSION` comes into the server's `versions.env` with the first
+  deploy of any service after the merge into `master`, as for every new service. It stops with 260 s
+  (`stop_grace_period`): the ITS3 tool may take 180 s to end a test after an abort.
 - **Prod: none.** A commented block in `docker-compose-svtsw-prod.yml` shows the form; prod serves no test setup yet,
   and its deploy option (`deploy-prod--manual` of `test-processing-agent-manual.yml`) is hidden.
 - **Deploys**: a push to `master` that changes `TestProcessingAgent/`, `TestTools/`, `Shared/svt-tool-kit/` or
@@ -321,10 +349,11 @@ setup: [`TestProcessingAgent/docs/runtime-and-deployment.md`](../TestProcessingA
   `ERROR` when its tool does not stop).
 - `SVT_TEST_PROCESSING_AGENT_LOG_VERBOSITY` in `.env` sets the log of every agent of a test setup (optional,
   `STANDARD`).
-- **Switching a service off** again: remove `test-processing` from `COMPOSE_PROFILES`, then stop and remove its
+- **Switching a service off** again: remove its profile from `COMPOSE_PROFILES`, then stop and remove its
   container once (`--remove-orphans` does not remove the container of a service that is in the file):
   `sudo docker compose -p svt-svtsw--dev --env-file .env --env-file versions.env -f docker-compose-svtsw-dev.yml rm -sf
-  svt-test-processing-agent-dummy`. Its volume and the files of its tests stay.
+  svt-test-processing-agent-dummy` (or `svt-test-processing-agent-its3-sim`). Its volume and the files of its tests
+  stay.
 
 To add a setup: create it in the DB of the environment, copy the block of the compose file and change the service,
 the container, the version variable (twice), the variable of the setup id and the volume, add the version line to

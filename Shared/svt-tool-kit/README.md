@@ -7,14 +7,15 @@ as a child process and talks to it in JSON lines; a person runs it at the bench.
 This Python package gives a tool everything that the contract asks for: the five ways to run it, one path that every
 command goes through, the JSON lines, the events, the config file, the logs, Ctrl+C, the signals and the abort of a
 long command. You write only your commands, as plain Python functions. A tool that runs tests writes only its test
-functions: the kit gives it the command `RunTest` of the test profile ([A test tool](#a-test-tool)).
+functions: the kit gives it the command `RunTest` of the test profile ([A test tool](#a-test-tool)), and
+`run_program` for a test that runs a program ([A test that runs a program](#a-test-that-runs-a-program)).
 
 The kit is a copy of the frame of the WP tool (`WPTool/wptool/`), without the wafer prober. The WP tool does not use
 it. The test tools of `TestTools/` do. The plan: [2026-12-test-tools-poc](../../Documentation/decisions/2026-12-test-tools-poc.md).
 
-The kit implements the tool contract draft 0.2 (`svt_tool_kit.CONTRACT_VERSION`) and its test profile `test/0.1`. It
-needs Python 3.12 or newer and PyYAML; the extra `json5` adds the package `json5`, for the documents of a test tool in
-JSON5. It runs on Linux and Windows.
+The kit is version 0.2.0 (`svt_tool_kit.__version__`). It implements the tool contract draft 0.2
+(`svt_tool_kit.CONTRACT_VERSION`) and its test profile `test/0.1`. It needs Python 3.12 or newer and PyYAML; the extra
+`json5` adds the package `json5`, for the documents of a test tool in JSON5. It runs on Linux and Windows.
 
 ## A first tool
 
@@ -125,6 +126,20 @@ from it (`python -m pip install --no-index --find-links wheels -r requirements.t
 The options of every mode but `describe`: `--config FILE`, `--mock`, `--log-level LEVEL` (of the error output;
 default `INFO`), `--no-log-file`. `serve` also takes `--abort-at-end-of-input`: a host starts its tools with it
 ([Abort a long command](#abort-a-long-command)); the other modes refuse it (exit code 2).
+
+`--config FILE` and `--mock` may also stand before the mode, in every mode: `mytool --config FILE --mock serve` is the
+same as `mytool serve --config FILE --mock`. This is for a host that appends the mode to the command of a tool: the
+agent of a setup runs `<words> describe` and `<words> serve ...`, where `<words>` is the command of the tool in its own
+configuration. So the agent gives a tool its config file, or `--mock`, in these words, for example
+`["mytool", "--config", "/etc/svt/mytool.yaml"]` or `["mytool", "--mock"]`.
+
+- Given in both places, the `--config` after the mode wins, and `--mock` is on when it stands in either place.
+- `describe` takes them only before the mode: it has no options of its own. Without `--config` it reads no config, as
+  before, and `--mock` alone changes nothing. With `--config` it reads and checks the file first, as every mode does
+  (the config hook runs, and gets `--mock`): a wrong file ends `describe` with its message on the error output and
+  exit code 2, and no command list. So a host sees a tool with a wrong config file as a tool that cannot run tests.
+  `describe` opens no log file.
+- `--log-level`, `--no-log-file` and `--abort-at-end-of-input` stand only after the mode.
 
 A command line of the shell and of a script file is the command, then `key=value` pairs, or the command, then one
 JSON object:
@@ -239,7 +254,7 @@ def soak(ctx, seconds):
 
 ```python
 @tool.on_config
-def read_settings(raw: dict):
+def read_settings(raw: dict):           # or read_settings(raw: dict, mock: bool): below
     # raw: the config file without the key log; {} without --config.
     ...
     return settings                     # a command reads it as ctx.settings
@@ -259,7 +274,27 @@ def snapshot() -> dict:
   `<command>.log` in the working directory (`--no-log-file` wins). Every other key is yours: your `on_config`
   function checks it, and raises `ConfigError("config: <what is wrong>")` to refuse. A tool without the hook accepts
   no other key. A wrong config stops the tool at start, with exit code 2; so does any other error of your hook
-  (`config: the config hook of <tool> failed: ...`, with its traceback after the line).
+  (`config: the config hook of <tool> failed: ...`, with its traceback after the line). What the hook prints goes
+  to the error output, in every mode: the standard output of `describe`, `serve` and `call` carries only JSON.
+- **A local file of the computer, and `--mock`.** A hook with two arguments, `read_settings(raw, mock)`, also gets
+  whether `--mock` is on (what a command reads as `ctx.mock`). A tool whose config file says where its programs or
+  instruments are on its computer can then run with `--mock` without that file, or with a file without those keys:
+
+  ```python
+  @tool.on_config
+  def read_local_file(raw: dict, mock: bool) -> Settings:
+      root = raw.get("programRoot")
+      if root is None:
+          if not mock:
+              raise ConfigError("config: programRoot is missing: where the programs are on this computer")
+          root = STAND_IN_FOLDER                # the stand-in that comes with the tool
+      ...
+  ```
+
+  A hook with one argument works as before. A hook that takes neither form is refused when it is registered
+  (`ValueError`); one that can take both (a default, `*args`) gets `mock`. So a hook `func(raw, extra=None)` now gets
+  `mock` as its second argument: make such an argument keyword-only (`func(raw, *, extra=None)`) to keep it out. The
+  agent of a setup gives the tool its file with `--config` before the mode ([The modes](#the-modes)).
 - **The log file under a host or a service.** A host (an agent) or a service runs the tool with `--no-log-file`: the
   log then goes only to the error output, which the host or the journal of systemd keeps. WPAgentNext starts the WP
   tool that way. Without it, the tool opens `<command>.log` in its working directory, and under systemd that is `/`
@@ -334,9 +369,19 @@ least one test type: without one, every mode refuses to start.
   `testConfig` that you do not name is refused (400). A key of `setupConfig` that you do not name is kept, and your
   function gets it as it is: one setup configuration serves every test type of the setup.
 - `precheck(test_config, setup_config, dut)`: the rules that need both documents ("the stop voltage is not above the
-  limit of the power supply"). It gets the checked documents, and raises `bad_request(...)` or another `ToolError`
-  to refuse. It must not touch the hardware or the disk: it runs before anything else, also for every step of a `run`
-  file before the first step runs.
+  limit of the power supply"). It gets the checked documents (copies), and raises `bad_request(...)` or another
+  `ToolError` to refuse. It runs before anything else, in every mode, also for every step of a `run` file before the
+  first step runs.
+- `precheck(test_config, setup_config, dut, settings)`: the same, and also the settings of the tool: what the config
+  hook returned, the `ctx.settings` of the test that would run (the object itself: read it, do not change it). For a
+  rule that needs the config file of the computer: "the sequence that the test configuration names is a file of the
+  folder of the programs on this computer". A precheck that takes neither form is refused at the registration; one
+  that can take both (a default, `*args`) gets the settings: `precheck(test_config, setup_config, dut, extra=None)`
+  gets them as `extra`.
+- **The rule of a precheck**: it never touches the hardware and never writes. With `settings` it may look at the files
+  of the computer (does a file that a document names exist?). A path that a document names must stay inside the
+  folder of the local file: refuse an absolute path, a drive and `..`, and check where the path leads
+  ([the example of the guide](../../TestTools/README.md#a-local-file-of-the-computer)).
 - `abort_grace_seconds`: how long the test may take to end after an abort, its clean-up included. The host reads it
   from `describe` and kills the tool when the reply does not come in this time. The kit does not enforce it.
 
@@ -360,6 +405,7 @@ text as it was given (the JSON of an object).
 | `ctx.progress(step=, total_steps=, percent=, message=)` | A `progress` event. Call it as often as you like: the kit sends at most one per 0.5 s, and the last one before the reply |
 | `ctx.check_abort()`, `ctx.sleep(seconds)`, `ctx.aborted`, `ctx.abort` | The abort points (below) |
 | `ctx.on_cleanup(func)` | A clean-up function (below) |
+| `run_program(ctx, words, ...)` | Run a program as a part of the test ([A test that runs a program](#a-test-that-runs-a-program)) |
 | `ctx.mock`, `ctx.settings`, `ctx.log` | `--mock`, the settings of the config file, the logger `<command>.tests.<testType>` |
 
 ### How a test ends: the outcome
@@ -419,6 +465,150 @@ The kit writes `result.json` into the output folder of every test that started: 
 times, the files, the summary), the tool, the device, `meta`, and both documents as the test got them. It is there
 also after an abort, an exception, Ctrl+C and a signal. Do not write a file of that name yourself.
 
+## A test that runs a program
+
+A test of real hardware often runs a program: a sequence of the test programs of a team, a script that loads a
+firmware. It may run for hours and drive the hardware, so what happens to it when the test is aborted, when the tool
+is stopped and when the tool dies matters most. **Start it with `run_program`, never with `subprocess` yourself, and
+never through a shell.**
+
+```python
+from svt_tool_kit import ProgramError, ProgramResult, run_program
+
+
+def sequence(ctx: TestContext) -> TestResult:
+    ctx.on_cleanup(lambda: safe_state(ctx))
+    result = run_program(
+        ctx,
+        ["build/RunSequence", "wafer_tile_seq.json5", "-c", ctx.dut["name"]],   # a list of words: never a shell
+        cwd=ctx.settings.program_root,          # default: the output folder of the test
+        env=ctx.settings.environment,           # default: the environment of the tool
+        output_file="RunSequence.log",          # every line goes there too (relative: to the output folder)
+        on_line=lambda line: ctx.progress(message=line),
+        timeout_seconds=3 * 3600,               # None: no limit
+    )
+    if result.ended_by == "timeout":
+        return TestResult.error("RunSequence did not end within 3 h")
+    if result.exit_code != 0:
+        return TestResult.error(f"RunSequence ended with {result.exit_code}")
+    return TestResult.success("RunSequence ended with 0")
+
+
+def safe_state(ctx: TestContext) -> None:
+    # In the clean-up the abort is muted: this program runs to its end, also after an abort. Only its limit ends it.
+    run_program(ctx, ["python3", "utility_scripts/power_off.py"], cwd=ctx.settings.program_root, timeout_seconds=60)
+```
+
+`run_program(ctx, words, *, cwd=None, env=None, output_file=None, on_line=None, timeout_seconds=None,
+interrupt_seconds=10.0, terminate_seconds=10.0, name=None) -> ProgramResult`. One program per call, only from the
+thread of the test (a `RuntimeError` from another thread). `name` is for the log and the messages; by default the
+file name of the program.
+
+**The start.** No shell. The kit finds the program itself: a bare name on the `PATH` of `env`, a relative path
+against `cwd`, an absolute path as it is; it must be a file, and on Linux one with the mode `x` (a script needs its
+`#!` line). Otherwise `ProgramError` (the message says which program and why), and nothing is started; also when the
+working folder or the output file is wrong. The standard input of the program is the null device; its standard output
+and its error output go into one pipe that the kit reads, so it never writes into the JSON lines of `serve`. It runs in
+a session of its own (Windows: a new process group): it leads its process group, and it has no terminal, so a program
+that asks for a password fails at once. An abort that came before the call starts nothing: `Aborted`
+(`<name> was not started`).
+
+**The lines.** UTF-8, a wrong byte replaced. A line ends at `\n`; `\r\n` is one line end; a `\r` alone ends a line too
+(a progress bar). An empty piece between two `\r`, or between a `\r` and a `\n`, is no line; an empty line between two
+`\n` is a line. The ANSI escape sequences (colours, cursor moves) are removed. A line longer than 64 KiB is cut, with a
+mark at its end. Each line goes to `output_file` (appended, UTF-8, `\n`, flushed at every line), to `ctx.log` at
+`DEBUG` as `<name>: <line>`, and to `on_line(line)`. `on_line` runs in the thread of the test, so it may call
+`ctx.progress`; an exception of it ends the program (the stop plan) and goes on to the caller: an `ERROR` of the test.
+An `Aborted` from it (`ctx.check_abort()` inside it) is the abort: the stop plan, then `Aborted` with `.result`. After
+an `Aborted` from it, Ctrl+C or a signal, `on_line` is not called any more; the lines still go to the file and the log.
+
+The kit reads the output a little ahead of the test, never far: it holds at most **10,000 lines or 4 MiB** (in
+characters, each line counted with its end) that it has read and not handled yet. Then it stops reading, the pipe
+fills, and the program waits in its write until the test has handled lines. So the memory of the tool stays bounded,
+also with a program that prints without a pause, and the kit stays at most that far behind the program. After the
+end of the program the kit takes 1 MiB and 128 KiB more: the rest of the pipe (1 MiB at most for a user who is not
+root), the chunk that it has read, and a line that it has begun.
+
+**How it ends: the `ProgramResult`.**
+
+| Field | What |
+|---|---|
+| `exit_code` | the exit code of the program; `None` when a signal ended it |
+| `signal` | the number of that signal, else `None` |
+| `seconds` | how long it ran |
+| `lines` | how many lines it printed |
+| `ended_by` | `"itself"`, `"timeout"` or `"abort"` |
+| `stopped_with` | the step of the stop plan that ended it: `"interrupt"`, `"terminate"`, `"kill"`; else `None` |
+| `stop_seconds` | how long the stop took, else `None` |
+
+- **By itself**: the result. The kit does not judge the exit code and does not read the output: the test does.
+  "Ended" is the end of the program itself. On Linux the kit then sends `SIGKILL` to its process group, so that
+  nothing it started is left, and gives the pipe at most 2 s to end; it never waits for a process that the program
+  left behind. Then the lines that came are handled.
+- **The time limit**: the stop plan, then the result with `ended_by: "timeout"`. No exception: the test decides what it
+  means.
+- **An abort**: the stop plan; the lines that still come are handled; then `Aborted` with the text `<name> was
+  ended`, and `.result` is the `ProgramResult` (`ended_by: "abort"`, `stopped_with`, `stop_seconds`). Let it out (the
+  test is `CANCELLED`, `<name> was ended`), or catch it to report how the program stopped and raise it again.
+- After an abort or a time limit, up to about 10,000 lines that wait still go through `on_line`: keep `on_line` fast.
+  (After Ctrl+C or a signal `on_line` is not called any more.)
+- **Ctrl+C** (a person at a terminal, in `shell`, `run` or `call`): the terminal's interrupt does not reach the program
+  (its own session). The kit runs the whole stop plan, the interrupt first, and then lets the `KeyboardInterrupt` go
+  on: an abort at the bench stops a program as an abort from the agent does. A second Ctrl+C during the plan takes the
+  short way, a third the kill.
+- **A signal to the tool** (`SIGTERM` from the agent, `SIGHUP`, `SIGBREAK`): the short way, then the `SystemExit` goes
+  on. The agent gives a tool 10 s after its `SIGTERM`, and the clean-up of the test must still fit.
+- After Ctrl+C or a signal the tool must end soon: the lines that wait are handled only until 2 s after the end of the
+  program; the rest is dropped, with one `WARNING` that gives their number.
+
+**The stop plan.** Linux: `SIGINT` to the process group of the program; after `interrupt_seconds` `SIGTERM` to the
+group; after `terminate_seconds` `SIGKILL` to the group. Windows: `CTRL_BREAK_EVENT` to the group; after
+`interrupt_seconds` `taskkill /T /F` on its tree, then `Popen.kill()` (`terminate_seconds` is not used there). A step
+is skipped when the program has ended. **The short way**: Linux `SIGTERM` to the group, 2 s, `SIGKILL`; Windows
+`taskkill /T /F`. The log says each step at `INFO`. When the program still runs 5 s after the kill (the uninterruptible
+sleep of a driver), the kit logs an `ERROR` and leaves it: `exit_code` and `signal` are then `None`.
+
+**What a program must do so that it can be stopped.**
+
+- End on `SIGINT` (Ctrl+C), cleanly, within `interrupt_seconds`: that is the step that lets it leave the hardware in
+  order. `SIGTERM` after that, then `SIGKILL`, which no program can refuse.
+- Stay in its process group: every signal of the plan goes to the group, so its children get them too. A child that
+  makes a session of its own (`setsid`, a daemon) is not reached, and may keep the pipe open: the kit stops waiting for
+  the pipe 2 s after the program ended.
+- A shell script: let its last command run with `exec`, or pass the signal on to its children (`trap`); do not ignore
+  `SIGINT` (a script started with `&` in another script does, unless it sets it back).
+- Not change its user (`sudo`): the kit cannot signal it any more, and the kernel clears its parent-death signal.
+
+**The abort and the clean-up.** `run_program` looks at the abort only through `ctx.abort.wait()` and
+`ctx.abort.check()`, never through `ctx.abort.requested` or `ctx.aborted`. In a clean-up function the kit has muted
+the abort, so a program there runs to its end also after an abort that was asked; only its time limit ends it. Put the
+step that makes the setup safe (power off, a safe firmware) into a clean-up function, with a time limit: an abort
+must not cut it. Ctrl+C and the signals still end it.
+
+**The launcher (Linux).** When the tool dies without running its code (`SIGKILL`, a crash of the interpreter), the
+kernel must end the program: its parent-death signal is `SIGKILL` (`prctl(PR_SET_PDEATHSIG)`). It must be set in the
+child, between its start and the program, and `preexec_fn` is not allowed in a tool with threads. So the kit starts
+the program through a launcher of its own, `svt_tool_kit/launch.py`: `[sys.executable, "-I", <its path>, ...]`, one
+file of the standard library, isolated (`-I`), so that another Python in the environment of the program
+(`PYTHONPATH`, `PYTHONHOME`, a virtual environment) does not stop it. It sets `SIGPIPE`, `SIGXFSZ`, `SIGINT`,
+`SIGQUIT` and `SIGTERM` back to their defaults, and unblocks them: Python ignores some of them at its start, a tool
+started in the background ignores the interrupt, and an ignored signal stays ignored over `exec`. It sets the
+parent-death signal, ends at once when its parent is not the tool any more, and then replaces itself with the program
+(`os.execve` of the path that the kit found), which keeps its process id and its session, and its environment as given
+(Python may add `LC_CTYPE` at its start; the launcher takes it back out). A program that it cannot start (`Exec format
+error`: a script without `#!`) is a `ProgramError`: the launcher writes one line with a token that only the kit knows.
+A program that ends with 127 by itself gives a result. **What it does not cover**: a child that the program started
+(the parent-death signal is not handed down: it ends with the group in every other way out), a program that changes
+its user, and Windows, which has no such rule: there a program can outlive a tool that was killed.
+
+**Windows.** No launcher; the kit starts the program by its full path, in a new process group. A batch file (`.bat`,
+`.cmd`) is refused: it runs through `cmd.exe`, a shell. `env` needs `SYSTEMROOT`. After the end of the program the kit
+only gives the pipe 2 s (`taskkill /T` cannot reach a process whose parent has ended). `CTRL_BREAK_EVENT` reaches the
+program only when the tool and the program share a console: a tool without one (under a host) logs a warning at the
+interrupt step, and `taskkill` ends the program after `interrupt_seconds`.
+
+The public names: `run_program`, `ProgramResult`, `ProgramError` (from `svt_tool_kit`), and `Aborted` with `.result`.
+
 ## Test helpers
 
 `svt_tool_kit.harness` helps the tests of your tool. It needs no pytest.
@@ -453,11 +643,12 @@ def test_a_sweep(tmp_path):                           # a test tool
 
 - `run_request(tool, command, params, *, request_id=None, settings=None, mock=False)`: one request in this process,
   then the shutdown hooks, as `call` runs it. It returns the reply and the events. Without `settings`, the command gets
-  the settings of an empty config.
+  the settings of an empty config, made with `mock`: a config hook with two arguments gets it, and a hook that refuses
+  an empty config raises its `ConfigError` here.
 - `run_test(tool, test_type, *, test_config, setup_config, dut=None, output_dir, meta=None, mock=False,
-  progress_interval_seconds=0, settings=None, request_id=None)`: one `RunTest` of a test tool the same way. `dut`
-  defaults to `{"name": "TEST-DUT"}`. The limit of the progress events is off by default, so that a test sees every
-  event.
+  progress_interval_seconds=0, settings=None, request_id=None)`: one `RunTest` of a test tool the same way; a
+  precheck with four arguments gets the same `settings`. `dut` defaults to `{"name": "TEST-DUT"}`. The limit of the
+  progress events is off by default, so that a test sees every event.
 - `ServeSession(argv, *, cwd=None, env=None)`: your tool in `serve` mode as a child process, driven line by line as a
   host drives it. `wait_ready()`, `send(obj)`, `send_lines(objs)` (several lines in one write: a request and its
   abort), `send_raw(bytes)`, `read()`, `read_raw()`, `request(command, params)` (send, then read until the reply),
@@ -472,7 +663,10 @@ def test_a_sweep(tmp_path):                           # a test tool
   started, at once.
 
 The tests of the kit (`tests/`) show every helper at work. `tests/example_tool.py` is a small tool made with the kit,
-and `tests/example_test_tool.py` a test tool with test types made for the tests of the profile.
+`tests/example_test_tool.py` a test tool with test types made for the tests of the profile (`Program` runs a program
+with `run_program`, and another one in its clean-up), and
+`tests/local_file_tool.py` a test tool with a local file of its computer (a config hook with `mock`, a precheck with
+`settings`).
 
 ## Run the checks
 

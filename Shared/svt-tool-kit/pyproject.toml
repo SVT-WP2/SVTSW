@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "svt-tool-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "The frame of a tool of the tool contract: the modes, the engine and the JSON lines. For the test tools of TestTools/."
 readme = "README.md"
 requires-python = ">=3.12"

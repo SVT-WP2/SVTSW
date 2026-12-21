@@ -1,0 +1,14 @@
+{
+  // ONLY FOR A SIMULATED SETUP (its3tool --mock): the configuration "Ignores the interrupt" of the test type "ITS3
+  // stand-in cases" (examples/catalogue.json, the block standinCases, which only seed-its3.mjs --with-standin-cases
+  // reads). It is no test of the ITS3 team: its sequence is a case of the stand-in tree of the tool, which a real tree
+  // does not have. RunSequence of the stand-in ignores the interrupt and waits for ever at step 2: abort it. The tool
+  // sends the interrupt, then after 10 s the terminate (the stop times of the kit), the test ends CANCELLED, and the
+  // safe state of the stand-in runs. Without an abort the time limit of 5 minutes ends it the same way, ERROR.
+  // Its tests use the setup configuration "Vertical card, SMU".
+  sequence: "Configs/SequenceConfigs/standin_ignores_interrupt.json5",
+  options: [],
+  firmware: "testSystem",
+  scopeCapture: false,
+  timeoutMinutes: 5,
+}

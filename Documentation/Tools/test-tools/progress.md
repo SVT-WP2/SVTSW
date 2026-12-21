@@ -14,6 +14,8 @@ Where this page and a ticket differ, this page wins: it is newer.
 | #467 T2 | done: commit c1a9fe9 on `465-dummy-test-tool` | `467-tool-kit-test-profile` | The abort (control line, `interruptible`, `AbortFlag`), the test profile `test/0.1` (`TestTool`, `RunTest`, `result.json`), tool contract draft 0.2 |
 | #468 T3 | done, in review | `468-dummy-test-tool` | `TestTools/Dummy/` 0.1.0: the tool `dummytool` of the family Dummy (`VoltageSweep`, `SelfCheck`, the switches), `TestTools/README.md`, the CI workflow `test-tools-dummy.yml` |
 | #481 A0 of #469 | done, in review | `481-kit-abort-option` | `serve --abort-at-end-of-input`: the end of the input aborts the running command, and the requests that wait are not run. Tool contract draft 0.2 names it |
+| #493 I1 of #472 | done, in review | `493-kit-local-file` | The kit 0.2.0: `--config` and `--mock` before the mode (also for `describe`), the config hook with `mock`, the precheck of a test type with `settings`. Tool contract unchanged (0.2) |
+| #494 I2 of #472 | done, in review | `494-kit-run-program` | `run_program` (`svt_tool_kit/programs.py`) and its launcher (`svt_tool_kit/launch.py`): a test runs a program, and an abort, a time limit, Ctrl+C, a signal and (Linux) the death of the tool end it. The kit stays 0.2.0; tool contract unchanged |
 
 ## #466: what was built
 
@@ -172,6 +174,107 @@ What a Windows run must look at: every test of `tests/test_serve_abort_at_end.py
 gone, where a write to a pipe whose reading end is closed fails with `OSError` (EINVAL) and not `BrokenPipeError`, and
 must still give exit code 1; the signal with the option, `CTRL_BREAK_EVENT`, exit code 149), and the new test of
 `TestTools/Dummy/tests/test_serve.py`.
+
+## #493: what was built
+
+The first ticket of [#472](https://github.com/SVT-WP2/SVTSW/issues/472) (the ITS3 test tool), D17: a tool can have a
+local file of its computer, and the agent of a setup can give it that file. No tool uses it yet: #495 does.
+
+- `svt_tool_kit/cli.py`: `--config FILE` and `--mock` also on the main parser, before the mode, with the defaults
+  (`None`, `False`). The copies after the mode (the parent parser `common` of `shell`, `run`, `serve`, `call`) have
+  `default=argparse.SUPPRESS`: they set a value only when they are given, so the parser of the mode does not copy a
+  default over what stands before it (the trap of argparse). Given in both places, the `--config` after the mode wins;
+  `--mock` is on in either place. `describe` takes them only before the mode: without `--config` it reads no config
+  (as before; `--mock` alone changes nothing), with it `main` reads and checks the file first (`_config`, the same
+  code as every mode: the message, the traceback of a fault of the hook, exit code 2, no command list). `describe`
+  opens no log file. The docstring of the module says all of it.
+- `svt_tool_kit/tool.py`: `on_config` takes `func(raw)` or `func(raw, mock)`; any other number of arguments is a
+  `ValueError` at the registration. `Tool.config_hook_takes_mock`. `argument_count(func, counts)`: the first number
+  of `counts` with which a function can be called; a function that takes both forms (a default, `*args`) gets the
+  longer one; a function of C without a signature gets the form of before. `Tool._add_command(spec)`: the checks of
+  `command()` for a spec made elsewhere (RunTest).
+- `svt_tool_kit/config.py`: `settings_of(tool, raw, mock=False)`; `parse_config` passes its `mock`.
+- `svt_tool_kit/registry.py`: `CommandSpec.precheck_settings` and `make_spec(..., precheck_settings=False)`: the
+  precheck is called as `precheck(settings, **params)`. Only the kit sets it (RunTest); `tool.command` has no such
+  option, and the precheck of every other command is as before.
+- `svt_tool_kit/engine.py`: `validate(tool, request, settings=None)`; `Engine._run` passes `self.settings`.
+  `modes/run.py`: `load_steps(tool, path, settings=None)`; `run_file` passes `config.settings`. So the precheck of a
+  test type gets the settings in `shell`, `serve`, `call` and `run` (every step, before step 1).
+- `svt_tool_kit/testtool.py`: RunTest is registered with `make_spec(..., precheck_settings=True)`;
+  `_precheck(settings, /, ...)`; `check_request(..., meta, settings=None)`. A test type's precheck takes 3 arguments,
+  or 4 (`settings`, the object itself, not a copy); another number is a `ValueError` naming both forms.
+  `TestTypeSpec.precheck_settings`. What `_precheck` found is used by `_run_test` only when the values and the
+  settings are the same objects.
+- `svt_tool_kit/harness.py`: `run_request` (and so `run_test`) makes the settings of an empty config with its `mock`.
+- The version: 0.2.0 (`__init__.py`, `pyproject.toml`). The contract stays 0.2.
+- Tests: `tests/test_cli_options.py` (127 after the review: the matrix of each option in each place with the other
+  in each place, for `shell`, `run`, `serve`, `call` with words after its command, and `describe`; what stays
+  refused; the help; the local file tool as a child process in each mode and in five placings; `describe` with a good
+  config, a wrong one, a missing file, `--mock`, no option, a fault of the hook; a hook that prints),
+  `tests/test_local_file.py` (34 after the review: the hook with one and two arguments, with none, three or
+  keyword-only (refused), through the helpers and in each mode; the precheck with three and four arguments, with two,
+  five and none (refused), in each mode, through `run_test`, the engine, `validate` and `check_request` with the calls
+  of before; a refusal: an `Error` reply and no output folder; a path that leaves the folder), and
+  `tests/local_file_tool.py`, a test tool with a local file (a hook with `mock`, `Show`, the test type `Program` whose
+  precheck checks that the program is a path inside `programDir` and a file there).
+- Docs: the kit's README ("The modes", "The hooks", "A test tool", the helpers, the version), `TestTools/README.md`
+  (the row of `ctx.settings`, the rule of step 4, a new section "A local file of the computer", the rule of a public
+  repository), `TestProcessingAgent/README.md` (the row of `SVT_TEST_PROCESSING_AGENT_TOOLS`),
+  `TestProcessingAgent/docs/runtime-and-deployment.md` ("Another family").
+- `TestProcessingAgent/test-e2e/tool/tool.e2e-spec.ts`: one more case, an agent of a third setup whose tools are
+  `{"Dummy": [<the words>, "--mock"]}`: the tool is `ok`, and a sweep ends `SUCCESS`. The agent starts with the two
+  others in `beforeAll` and stops in `afterAll` (below, "#493", why).
+- Nothing changed under `WPTool/`, `WPAgent/`, `WPAgentNext/`, `TestAgent/`, `ITS3TestAgent/`, `DbAgentNext/`,
+  `SVTSupervisor/`, `UI/`, `TestProcessingAgent/src`, `TestTools/Dummy/`, nor in `Documentation/Tools/tool-contract.md`.
+
+How it was checked: **on Linux only**, see "#493" under "Changes to the tickets". **Windows did not run.**
+
+## #494: what was built
+
+The second ticket of [#472](https://github.com/SVT-WP2/SVTSW/issues/472), D17: a test runs a program with the kit,
+and the kit ends it on every way out. No tool uses it yet: #495 does.
+
+- `svt_tool_kit/programs.py`: `run_program(ctx, words, *, cwd, env, output_file, on_line, timeout_seconds,
+  interrupt_seconds, terminate_seconds, name) -> ProgramResult`, `ProgramResult` (a frozen dataclass of the seven
+  fields of the ticket), `ProgramError`. All three are exported from `svt_tool_kit`. How it works:
+  - two threads: a reader thread reads the one pipe of the program and cuts it into lines (`_Splitter`); the thread of
+    the test takes them from a `_Box` (a deque and one `Lock.acquire(timeout)`, as `modes.serve.LineBox`), writes them,
+    and between them looks at the abort (`ctx.abort.wait(0)`), the time limit, the steps of the stop and the program,
+    at least every 0.25 s;
+  - the end is the exit of the program, seen with `os.waitid(P_PID, pid, WEXITED | WNOHANG | WNOWAIT)`; then `SIGKILL`
+    to its group, then the reap (`Popen.wait()`); then the reader gets 2 s to reach the end of the pipe, and every line
+    that came is handled. Windows: `Popen.poll()`, then the 2 s;
+  - the ways of the stop: the plan (`SIGINT`, `interrupt_seconds`, `SIGTERM`, `terminate_seconds`, `SIGKILL`; Windows
+    `CTRL_BREAK_EVENT`, `interrupt_seconds`, `taskkill /T /F` and `Popen.kill()`), the short way (`SIGTERM`, 2 s,
+    `SIGKILL`; Windows `taskkill`) and the kill. A stronger way never goes back a step. 5 s after the kill the kit
+    gives up (ERROR in the log; `exit_code` and `signal` are `None`);
+  - `_supervise`: the start, the watch and the end in a `while True: try:` loop whose `except` block has no call (a call
+    is a check point of CPython). An exception of a round is kept; the next round chooses the way: Ctrl+C the plan,
+    `SystemExit` the short way, a second interrupt the short way, a third the kill, any other exception (of `on_line`,
+    of the output file, of the kit) the plan. After `MAX_ROUNDS` (100) exceptions it gives up. `_last_resort`, in a
+    `finally`, sends `SIGKILL` to the group (Windows `taskkill`) when an interrupt came out of the loop;
+  - `_held_signals`: during the start (`Popen` and the start of the reader thread) and the reap, the Python handlers of
+    `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGBREAK` are replaced by one that keeps the signal; after the block the first
+    one goes to its old handler (a signal to the tool before Ctrl+C). Main thread only.
+- `svt_tool_kit/launch.py`: the launcher of Linux, started as `[sys.executable, "-I", <its path>, <tool pid>, <token>,
+  <LC_CTYPE>, <path>, <argv0>, <arguments>...]`. It sets the five signals back to their defaults and unblocks them,
+  sets the parent-death signal (`prctl` through `ctypes`, inside a function), ends with its token line when its parent
+  is not the tool, and then `os.execve` of the path. `CANNOT_START` (127) and every failure as one line `<token> <what
+  failed>`. Nothing runs at its import.
+- `svt_tool_kit/testtool.py`: `TestContext._thread`, the thread that made it: the thread of the test.
+- Tests: `tests/test_programs.py` (116 cases: 115 run on Linux, 1 is for Windows only; 131 and 130 after the two reviews) and a test type `Program` in
+  `tests/example_test_tool.py` (it runs a program with `run_program`; its clean-up runs another one, the "safe state",
+  and looks whether the program still runs). The lists: `tests/test_installed.py` (`launch.py`, `programs.py`),
+  `tests/test_registry.py` (the three names), and two lists that the ticket did not name: the object of `describe` of
+  the example test tool (`tests/test_testtool_modes.py`) and the list of its test types in a message
+  (`tests/test_testtool.py::test_an_unknown_test_type_is_400_with_the_list`).
+- Docs: the kit's README (a section "A test that runs a program", and three links to it), `TestTools/README.md` (a
+  part "A test that runs a program" in "How to write a test tool", and the rule), this page.
+- Nothing changed under `WPTool/`, `WPAgent/`, `WPAgentNext/`, `TestAgent/`, `ITS3TestAgent/`, `DbAgentNext/`,
+  `SVTSupervisor/`, `UI/`, `TestProcessingAgent/`, `TestTools/Dummy/`, nor in `Documentation/Tools/tool-contract.md`.
+
+How it was checked: **on Linux only**, Python 3.12.16 in a venv: see "#494" under "Changes to the tickets". **Windows
+did not run.**
 
 ## Changes to the tickets
 
@@ -553,6 +656,235 @@ What a ticket did differently from its text, and why. Later tickets build on wha
   of a venv). The older test `tests/test_serve.py::test_a_host_that_dies_during_a_command_...` of #466 kills only the
   direct child too; it is a test of before and stays as it is.
 
+### #493
+
+- **The process.** As for #465 and #469: no pull request, nothing pushed; "the checks pass" means the checks below, on
+  Linux, on this computer. The branch is cut from `472-its3-test-tool` (the commit "#471 :: SVTSupervisor :: PoC").
+- **Two assertions of before changed, no call**:
+  `tests/test_config.py::test_the_help_names_the_command_and_the_description` (the usage line now names
+  `[--config FILE] [--mock]` before `MODE`) and `tests/test_registry.py::test_the_public_names` (the version 0.2.0).
+  Every other test of before is as it was, and passes.
+- **The settings reach the precheck of RunTest through a field of the spec** (`CommandSpec.precheck_settings`, set
+  only by `TestTool`, which registers RunTest with `make_spec` and `Tool._add_command`), not through a new option of
+  `tool.command`: the ticket keeps the precheck of every other command as it is.
+- **A function that can take both forms gets the longer one**: a hook `(raw, mock=False)` or `(*args)` gets `mock`; a
+  precheck `(t, s, d, settings=None)` or `(*args)` gets the settings. The ticket names only "two parameters" and "four";
+  this is the choice for the cases between.
+- **The settings are not copied** for the precheck: it gets the object of `ctx.settings` (the documents are copies, as
+  before). The kit cannot know whether a tool's settings can be copied.
+- **`describe --config` opens no log file**: it checks the key `log` (its type) as every mode does, but does not open
+  the file (no side effect of `describe`).
+- **The hook without `mock` in the helpers**: `run_request` and `run_test` without `settings` make the settings of an
+  empty config with their `mock`; a hook that refuses an empty config without `--mock` (as the tool of a local file
+  does) raises its `ConfigError` from the helper. That is as before for any hook that refuses `{}`.
+- **More tests than the ticket lists**: a hook with keyword-only arguments (refused), a precheck with none (refused),
+  the forms between (defaults, `*args`), `describe` with a fault of the hook and with a file without the keys under
+  `--mock`, the words `--mock` and `--config` after the command of `call` (they stay words of the command, as before),
+  the last `--config` of one place, and the cache of the precheck with other settings. Each part was broken once on
+  purpose, and tests failed: without `SUPPRESS` on `--config` after the mode 39, on `--mock` 29; `describe` that
+  ignores `--config` 9; the engine without the settings 12; `run` without them 1; a hook that never gets `mock` 27; the
+  helpers without `mock` 2; the cache that ignores the settings 1.
+- **All command lines of before are the same**: a script compared the result of the parser of before and of now for
+  111 command lines (every mode, every option after the mode, the refused ones): the same, but for `describe`, whose
+  result now has `config: None` and `mock: False`. On Python 3.12.16 and on 3.14.4.
+- **The checks**, on Linux, Python 3.12.16 in a venv: the kit `flake8` clean, `pytest` 917 passed and 1 skipped
+  (`tests/test_signals.py::test_on_windows_the_signal_ends_the_tool_after_the_command`, Windows only), three times in a
+  row; before the change 766 passed and the same 1 skipped. The Dummy tool `flake8` clean, `pytest` 117 passed, three
+  times; `dummytool describe`. By hand: `dummytool --mock describe` and `dummytool --config <a file with only log>
+  describe` print the same command list as `dummytool describe`, and open no log file; a file with a key of its own
+  or a missing file: exit code 2, no command list; `dummytool --mock serve --no-log-file` runs a `SelfCheck` to
+  `SUCCESS`. TestProcessingAgent: `npm run pre-pull-request` (lint, typecheck, 323 tests) and
+  `SVT_TEST_PROCESSING_AGENT_E2E_KAFKA=1 npm run e2e` with the Dummy tool of its venv first on the `PATH`: 3 files,
+  29 tests passed (28 of before and the new one), none skipped, twice. No process of a tool was left running.
+  After the review: the kit 927 passed and the same 1 skipped, three times; the Dummy tool 117 passed, three times;
+  TestProcessingAgent 323 and the e2e 29 passed.
+- **The e2e case starts its agent in `beforeAll`**, with the agents of setups A and B. Written first as a case that
+  starts a third agent, runs a sweep and stops the agent in a `finally`, it passed, but the next case ("two instances
+  for two setups ...") then failed every time: no reply to its `StartTest` of setup A or B, also after 80 s. With the
+  third agent not stopped, or stopped without having run a test, the next case passed. So stopping one agent that ran
+  a test, in the Node process of the spec, leaves another agent of that process without replies. The cause was not
+  found: it is in `TestProcessingAgent` (whose `src` this ticket does not change), and in production each agent is a
+  process of its own. A point for the next ticket that changes the agent or its e2e harness.
+- **Windows did not run**: there is no Windows computer here. The CI of the feature pull request is the first run
+  there. Nothing of the new code is of a system: no path separator, no signal, no process group; the tests build every
+  path with `pathlib` and compare it with `str()` of the same path. What a Windows run must look at: the child
+  processes of `tests/test_cli_options.py` and `tests/test_local_file.py` (the folder of `--mock` of the local file
+  tool is `os.path.dirname(os.path.abspath(__file__))`, and its messages carry paths with `\`). After the review: no
+  new test looks for a `\n` in the text that a tool prints through a text stream (`shell`, `run`, the error output):
+  on Windows a line ends with `\r\n` there. They compare whole lines (`splitlines()`), as `tests/test_shell.py`
+  does, and the help of argparse by its words (it wraps at the width of the terminal).
+
+### #493, after the review
+
+- **A line end in an assertion** (Windows): `tests/test_local_file.py::test_the_precheck_gets_the_settings_in_shell`
+  looked for `"... of bench\n"` in the output of the shell, which is `\r\n` on Windows. It compares whole lines now.
+  No other new test had the pattern. The two assertions on the help of the tool compare its words: argparse wraps the
+  help at the width of the terminal.
+- **The path of a document stays inside the folder of the local file** (D7, D8 of #472). The precheck of
+  `tests/local_file_tool.py` and the example `check_sequence` of `TestTools/README.md` joined the path of the document
+  to the folder: an absolute path replaced the folder, and `..` left it. Both now refuse a path with an anchor
+  (absolute, a drive) or a `..` part, resolve the path, and refuse one that is not inside the resolved folder (a
+  link). Tests: an absolute path, `../outside.sh` and `sub/../../outside.sh` (each a file that exists), a link that
+  leads out (Linux only: a link needs a privilege on Windows), and a path in a sub-folder that passes. The kit's
+  README names the rule under "The rule of a precheck".
+- **What the config hook prints goes to the error output**: `cli._config` runs `load_config` with
+  `contextlib.redirect_stdout(sys.stderr)`, in every mode. Before, a hook that printed put its text in front of the
+  command list of `describe --config` and of the `ready` line of `serve`. Test:
+  `tests/test_cli_options.py::test_what_the_config_hook_prints_goes_to_the_error_output`, for `describe`, `serve`,
+  `call`, `shell` and `run` (a small tool written into the test's folder); its five cases fail without the fix.
+- **The README of the kit**: two long lines wrapped at 120 (and one each in `TestTools/README.md` and here); it says
+  that a hook `func(raw, extra=None)` now gets `mock` as its second argument (keep such an argument out with
+  `func(raw, *, extra=None)`), and that a precheck `(test_config, setup_config, dut, extra=None)` gets the settings.
+
+### #494
+
+- **The process.** As for #493: no pull request, nothing pushed; "the checks pass" means the checks on this computer.
+  The branch is cut from `472-its3-test-tool` (the commit of #493).
+- **`\r\n` is one line end also across two reads** (a read that ends with `\r` waits for the next one). So
+  `a\r\n\r\nb` gives `a`, an empty line, `b`: an empty line between two `\r\n` is a line, as between two `\n`.
+  **"Empty" means empty after the ANSI sequences are removed**: `\x1b[2K\r` (a progress bar that clears its line) is
+  no line. A line is cut after 64 KiB of the bytes that the program wrote, before a character that the cut would
+  break, with the mark ` [the line was cut: it is longer than 64 KiB]`.
+- **A relative `cwd` is relative to the output folder of the test**, as `output_file` is (the ticket names only the
+  default). The folder of `output_file` must exist: the kit makes no folder.
+- **An abort that came before the call starts nothing**: `Aborted` with `<name> was not started`, `.result` None (the
+  ticket says nothing of it; starting a program to interrupt it at once is worse for hardware).
+- **`Aborted` carries `.result` as an attribute**, not as a subclass: the public names stay the three of the ticket.
+- **After an interrupt or a fault, `on_line` is not called any more**; the lines still go to the output file and the
+  log. During the plan of an abort or a time limit `on_line` gets them.
+- **Which exception comes out**, when there are several: an interrupt (Ctrl+C, a signal), then a fault (`on_line`, the
+  output file, the kit), then the `ProgramError` of the launcher, then `Aborted`. **A third Ctrl+C** takes the kill.
+- **More than the ticket asks, for "every way out" and "every wait bounded"**: the hold of the signals during the
+  start and the reap (an interrupt inside `Popen` would come out of it with the program running and no `Popen`
+  object; one between the reap and its record could make the kit signal a group that is no longer the program's);
+  the last resort; the give-up 5 s after the kill; a tool that ignores `SIGCHLD` is refused with a `ProgramError` (the
+  kernel would reap the program at its end, and the kit could signal a group id that is free again).
+- **The launcher** (rule 12): `os.execve` with the environment, not `os.execv`: Python adds `LC_CTYPE=C.UTF-8` to its
+  environment at its start in the C locale (PEP 538; `-I` cannot turn it off), and the program must get its own
+  environment. The kit gives the launcher the `LC_CTYPE` of the program (`-`, or `=` and its value), and the launcher
+  puts it back. It also unblocks the five signals (a blocked signal is inherited over `exec` too). The argv[0] of the
+  program is its first word, as from a shell; the path is the one the kit found. Every failure of the launcher (the
+  command line aside: exit 2) is a line with the token and 127; the kit takes that line wherever it comes, not only as
+  the first one (Python may print a warning before). The parent-death signal is tied to the thread that started the
+  launcher: the thread of the test, which waits in `run_program` until the program has ended.
+- **Windows**: a batch file (`.bat`, `.cmd`) is refused, also as an extension of `PATHEXT`: it runs through `cmd.exe`,
+  a shell. `terminate_seconds` is not used there (the ticket's plan has no terminate step on Windows).
+- **The tests read what a program got with programs of the system** (`cat /proc/self/status`, `env`, Linux): a Python
+  program changes its own signals (`SIGPIPE`, `SIGXFSZ`) and its locale at its start. A program that records each
+  signal with the process id of its sender (`signal.sigtimedwait`) shows that Ctrl+C of a terminal (to the group of the
+  tool) does not reach the program, and that the interrupt it gets comes from the tool.
+- **Each part was broken once on purpose (15 changes, one at a time), and tests of `tests/test_programs.py` failed
+  for each**: the launcher without the reset of the signals, without `LC_CTYPE` put back, without the parent-death
+  signal, without the check of its parent; no hold of the signals; `\r\n` not across two reads; no `SIGKILL` to the
+  group after the exit; the abort read through `requested`; Ctrl+C in the short way; a second Ctrl+C that does not
+  take the short way; no last resort; no line of the launcher; a stop that does not wait between two steps; no time
+  limit; a fault of `on_line` that does not end the program. (The test of the last resort let the program die of the
+  interrupt at first, during the start of its Python: it now fails its rounds only once the program ignores the
+  signals.)
+- **The checks**, on Linux, Python 3.12.16 in a venv: the kit `flake8` clean, `pytest` 1042 passed and 2 skipped
+  (the Windows-only tests of #466 and of `tests/test_programs.py`), five times in a row; before
+  the change 927 passed and 1 skipped. The Dummy tool `flake8` clean, `pytest` 117 passed, `dummytool describe`. No
+  process of a test was left running (`ps`). **Windows did not run**: there is no Windows computer here; the CI of the
+  feature pull request is the first run there. The tests that need Linux are skipped there with one of five reasons
+  (the stop plan with signals, the launcher, a script with `#!` and the mode x, sessions and `/dev/tty`, `os.kill`
+  with `SIGTERM`); 37 of the 116 cases. What runs on Windows for the first time in CI: the lines, the output file,
+  `on_line`, the exit code, `cwd`, `env`, the start and its refusals, the other thread, the time limit and the
+  exception of `on_line` (the plan of Windows: `CTRL_BREAK_EVENT`, then `taskkill`), the protocol in `serve`, the hold
+  of the signals with `_thread.interrupt_main()`, and one test for Windows only (the start by the full path in a new
+  process group). The lookup of Windows (`PATHEXT`, a batch file refused) runs on Linux too, with the branch of
+  Windows switched on: it only looks for files.
+
+### #494, after the review
+
+- **A test that failed under load** (`test_an_exception_of_on_line_ends_the_program_and_goes_on_to_the_caller`, 4 of
+  20 runs on one busy CPU): its program printed `ready` before its `try`, and the interrupt that the kit sends at
+  once could come during that `print`. Every program of `tests/test_programs.py` now installs its handlers before it
+  prints anything; the handler of `ENDS_ON_INTERRUPT` writes with `os.write` and ends with `os._exit(3)` (a handler in
+  the middle of a `print` must not print again). The program of `WITH_A_CHILD` says `ready` only once its child
+  ignores the signals. The tests that expect the handler at a time limit wait 2 s, not 0.5 s (two starts of Python
+  on a slow computer).
+- **The box is bounded** (`BOX_LINES` 10,000 lines, `BOX_CHARS` 4 MiB of text; `AFTER_END_CHARS` 1 MiB more after the
+  end of the program, for the rest of the pipe). Before, the reader read without a limit: a program that printed
+  without a pause (`yes`) filled about 80 MB/s, and the kit handled it for as long again after the time limit; a tool
+  whose program did that ended 10.17 s after `SIGTERM`. Now the reader waits in `put` (in slices of 0.25 s) while the
+  box is full, so the pipe fills and the program waits in its write; `abandon()` wakes it. After Ctrl+C or a signal
+  the lines that wait are handled only until 2 s after the end of the program, and the rest is dropped with one
+  WARNING that gives their number. The README names the values.
+- **An `Aborted` from `on_line`** (`ctx.check_abort()` inside it) is the abort: the stop plan, `ended_by: "abort"`,
+  `Aborted` with `.result`. Before, it was an error of `on_line` (an ERROR in the log, no `.result`).
+- **New tests** (126 cases after this review, 125 of them on Linux; 131 and 130 after the second review): the times of the stop plan with `interrupt_seconds=1.5` and
+  `terminate_seconds=0.8` (SIGTERM at 1.5 s or later, `stop_seconds` 2.3 s or more; no test checked them before);
+  an abort point in `on_line`; an abort seen soon while a program prints without a pause; a program that prints
+  without a pause ends at its time limit and the box stays within its bound; 200,000 lines in one write, none lost;
+  after Ctrl+C the lines that wait are handled only for a while; a third Ctrl+C takes the kill; `on_line` is not
+  called after Ctrl+C, nor after a signal; `SIGTERM` to a tool whose program prints without a pause ends it within
+  5 s. The test of the standard input gives the tool a pipe with data on its own file descriptor 0 (before it passed
+  also with an inherited input), and checks on Linux that the program's input is the null device.
+- **More tests run on Windows** (once in the CI of the pull request): a program in the clean-up after an abort, its
+  time limit, Ctrl+C during the start, a fault of the kit, and the children after an abort (both ignore
+  `CTRL_BREAK_EVENT` there, so `taskkill /T` ends the tree). They use `pid_alive` and `wait_gone` of
+  `tests/conftest.py` (on Windows they ask the process handle; never `os.kill(pid, 0)`, which ends a process there).
+  36 of the 126 cases need Linux (37 of 131 after the second review), each skipped there with its reason.
+- **Each new part was broken once on purpose**, and the new tests failed: the box without a bound, a reader that never
+  waits, no limit of the last loop after Ctrl+C, `interrupt_seconds` and `terminate_seconds` swapped, constants in the
+  plan, an `Aborted` of `on_line` as an error, an inherited standard input, a third Ctrl+C in the short way, `on_line`
+  called after an interrupt, no limit of the time that the kit spends on lines before it looks at the abort.
+- The docstring of `_last_resort` (and of the module) no longer says "without a wait": on Windows `taskkill` itself may
+  take up to `TASKKILL_WAIT_S` (10 s).
+- **The test of the drop after Ctrl+C** first failed every time on one CPU: the handler kept up with the reader, the
+  box never held 5,000 lines, and the test's Ctrl+C never came. Its handling is slow from the start now, so the box
+  fills on any computer.
+- **The fixture that measures the box counted its end mark as a line** (`box_peak` of `tests/test_programs.py`; the
+  orchestrator saw 10,001 lines once in three runs). The code holds: only the reader appends, and it appends a line
+  only after `full()` said no, so the box never holds more than its bound of lines while the bound holds. But `_END`
+  is never held back, and the reader may put it into a full box before the thread of the test has seen the end of the
+  program and lifted the bound (`after_end`). The fixture no longer counts it, and
+  `test_the_box_holds_at_most_its_bound_of_lines_and_never_holds_back_the_end_mark` pins the box without a program
+  (a fourth line waits in a box of three, the end mark does not, `after_end` lets the waiting line in).
+- **The checks after the review** (before the fixture of the box and the second review; the numbers after those are in
+  "#494, after the second review"), on Linux, Python 3.12.16 in a venv: the kit `flake8` clean, `pytest` 1052 passed and
+  2 skipped (the same two Windows-only tests), five times in a row, about 73 s each (`tests/test_programs.py` about
+  37 s). `tests/test_programs.py` under load: ten rounds of two `pytest` processes at once, both pinned to one CPU
+  (`taskset -c 0`, started from Python, not as background jobs of a shell, which would ignore `SIGINT`): 20 of 20 runs
+  passed. With two busy loops on the same CPU, as the reviewer had it: the test that failed 4 of 20 times passed 20 of
+  20, and the whole file 3 of 3. The Dummy tool `flake8` clean, 117 passed, `dummytool describe`. No process of a test
+  was left running. **Windows did not run.**
+
+### #494, after the second review
+
+- **Windows: the program of the tests sleeps in slices.** On Windows CPython wakes a sleep of the main thread only for
+  `SIGINT`: a handler of `SIGBREAK` (`CTRL_BREAK_EVENT`) ran only when `time.sleep(60)` ended, and `taskkill` ended the
+  program after `interrupt_seconds`. `ENDS_ON_INTERRUPT` now sleeps in slices of 0.05 s, and
+  `test_the_time_limit` requires `stopped_with: "interrupt"` and exit code 3 on Windows too (CI has a console). The
+  other tests stay loose there; their comments say why. (As the notes of #468 say for `hangAtStep`.)
+- **`AFTER_END_CHARS` is 1 MiB + `CHUNK` + `LINE_LIMIT`** (1 MiB and 128 KiB): after the end the box also takes the
+  chunk that the reader holds while it waits in `put`, and a line it has begun, not only a pipe of 1 MiB. Before, a
+  pipe made 1 MiB with `F_SETPIPE_SZ` and a slow `on_line` lost 3 lines, with a wrong WARNING.
+- **`_last_resort` abandons the box whenever `_supervise` did not end its work**, also after the reap: an interrupt
+  that came out after the reap, while the reader waited in a full box, left the reader waiting for ever, holding the
+  pipe.
+- **An `Aborted` from `on_line` stops `on_line`** in every case, as an interrupt does, with one INFO line. Before any
+  stop it is still the abort (the plan, `ended_by: "abort"`, `.result`); after the end of the program, or during a stop
+  for a time limit or an error, nothing else changes. Before, `on_line` was called again for every next line and raised
+  again (16,898 times in the reviewer's case), without a word.
+- **After an abort or a time limit, up to about 10,000 lines that wait still go through `on_line`** (the reviewer: a
+  `on_line` of 1 ms, `Aborted` 11.8 s after the abort). Not changed: the lines are handled, as rule 8 asks. The README
+  and the note for #495 say to keep `on_line` fast.
+- **New tests**: after a normal end every line is handled also when that takes longer than 2 s (21,000 lines, an
+  `on_line` of 0.25 ms, no WARNING); after the end the box takes a pipe of 1 MiB and the chunk of the reader (Linux,
+  `F_SETPIPE_SZ`); an interrupt after the reap does not leave the reader waiting; an abort point in `on_line` after the
+  end of the program stops `on_line`. The direct test of the box puts the end mark from a thread with a time limit, so
+  a box that held it back fails the test and does not hang it. Each was broken once on purpose, and its test failed:
+  `after_end` removed, the 2 s drop after any end (not only after Ctrl+C or a signal), `AFTER_END_CHARS` of 1 MiB, the
+  last resort without the abandon after the reap, `on_line` called after its `Aborted`, the end mark held back.
+- **The checks after the second review**, on Linux, Python 3.12.16 in a venv: `tests/test_programs.py` has 131 cases,
+  130 run on Linux and 1 is for Windows only; 37 of the 131 need Linux and are skipped on Windows with their reasons.
+  The kit `flake8` clean, `pytest` 1057 passed and 2 skipped (the Windows-only tests of #466 and of
+  `tests/test_programs.py`), five times in a row, about 85 s each. `tests/test_programs.py` five times alone (130
+  passed, 1 skipped, about 47 s each) and five rounds of two processes at once on one CPU (`taskset -c 0`): 10 of 10
+  passed. The Dummy tool `flake8` clean, 117 passed, `dummytool describe`. No process of a test was left running.
+  **Windows did not run**: the CI of the pull request is the first run there.
+
 ## The tests of the WP tool that were not ported, and why
 
 The ticket asks to go through each file case by case. Every case not named here was ported (with the commands of the
@@ -726,6 +1058,88 @@ From #468 (the Dummy tool):
   `The end of the input: request <id> (<Command>) waited; it is not run, and gets no reply` (WARNING,
   `svt_tool_kit.modes`), `The output of the tool cannot be written (...): the host has gone; the tool ends` (WARNING).
 
+### For #494 and #495, from #493
+
+- **The kit is 0.2.0 since #493.** #494 changes the kit too: it stays 0.2.0 (one release of the kit for #472) unless
+  its ticket says otherwise.
+- **The command of the ITS3 tool under the agent**: `{"ITS3": ["its3tool", "--config", "/etc/svt/its3tool.yaml"]}`,
+  and `["its3tool", "--mock"]` for the simulated setup (D18). The agent appends `describe` and `serve --no-log-file
+  --log-level <level> --abort-at-end-of-input`; no change of the agent. The e2e spec of the agent proves the path with
+  `["dummytool", "--mock"]`.
+- **The config hook of the ITS3 tool**: `@tool.on_config def read_local_file(raw, mock)`. Without `--mock` and without
+  a key it needs: `raise ConfigError("config: <key> is missing: ...")`. With `--mock`: the stand-in tree of the tool.
+  The hook runs at every `describe` with `--config` (the agent runs `describe` at its start and every
+  `describeRefreshMs`, 10 minutes): keep it quick, never touch the hardware in it, never write.
+- **The precheck of a test type with the settings**: `def check(test_config, setup_config, dut, settings)`. It gets the
+  object that the hook returned, not a copy: make the settings a frozen dataclass, or never change them. It may look
+  at the files of the computer (is the sequence a file of the tree?), and never writes.
+- **In the tests of a tool**: `run_test(tool, ..., mock=True)` gives the hook `mock=True` (the settings of an empty
+  config); `run_test(tool, ..., settings=read_local_file({...}, False))` gives the precheck and the test the settings
+  of a local file. Without either, a hook that needs its file raises `ConfigError` from `run_test`.
+- **A wrong local file** ends every mode with exit code 2 and its message, also `describe`: the agent then shows the
+  tool with `ok: false` and the last line of its error output.
+- **`tests/local_file_tool.py`** of the kit is a small model: a hook with `mock`, a precheck that checks a file of a
+  folder of the local file.
+- **A new option that stands before and after the mode** must follow `cli.build_parser`: the default on the main
+  parser, `default=argparse.SUPPRESS` on the parser of the mode.
+
+### For #495, from #494
+
+- **Run every program of a test with `run_program`** (`from svt_tool_kit import run_program, ProgramError`), never
+  with `subprocess`, never through a shell (D7). `words` is a list that the tool builds from checked values; `cwd` the
+  tree of the local file (`mosaixRoot`); `env` a dict of texts (the environment of `setup.sh`); `output_file` a file of
+  the output folder (D16); `on_line` for the progress (the newest line) and to find `Overall result`;
+  `interrupt_seconds` and `terminate_seconds` from `stop` of the local file; `timeout_seconds` from `timeoutMinutes`.
+- **The programs of the stand-in must be files with the mode x and a `#!` line** (`git update-index --chmod=+x`): on
+  Linux the kit refuses a file without x, and a file without `#!` is `Exec format error` (a `ProgramError`). A name
+  without a folder is looked for on the `PATH` of `env`, not of the tool.
+- **The abort**: `run_program` raises `Aborted` (`<name> was ended`) after the plan; let it out, or catch it to put
+  `e.result` into `ctx.summary`, and raise it again. **The safe state** (D14) goes into a clean-up function, with
+  `run_program` and a time limit: the abort is muted there, so it runs to its end.
+- **`abort_grace_seconds` of a test type** must cover the plan (`interruptSeconds` + `terminateSeconds` + 5 s after
+  the kill) and the clean-up (the safe state, with its own limit): with 10 + 10 + 5 and a safe state of 60 s, about
+  90 s. When the reply has not come after `abortGraceSeconds` + 5 s, the agent ends the tool as in its step 4
+  (`TestProcessingAgent/docs/architecture.md`): `SIGTERM` to the group of the tool, then 10 s, then `SIGKILL`. The
+  `SIGTERM` is a signal to the tool: the clean-up still runs, but a program that runs at that moment (the safe state
+  too) is cut by the short way (`SIGTERM`, 2 s, `SIGKILL`). After the agent's `SIGKILL` nothing of the tool runs, and
+  the parent-death signal ends its program. So a safe-state step must fit in `abortGraceSeconds`, and should not
+  depend on the end of a step before it. After an abort or a time limit, up to about 10,000 lines that wait still go
+  through `on_line` before `run_program` returns or raises: keep `on_line` fast (the newest line as the progress, a
+  look for `Overall result`), or the stop takes longer than `abortGraceSeconds` allows.
+- **The agent's stop** is `SIGTERM` to the group of the tool: the short way (`SIGTERM` to the program, 2 s, `SIGKILL`,
+  at most 5 s more), then the clean-up of the test; the agent waits 10 s, then kills the tool. The program ends in any
+  case (the short way, or the parent-death signal); the safe state does not run when the tool is killed.
+- **The environment of `setup.sh`** (`source setup.sh load && env -0` in the script of today) does not fit
+  `run_program`: its output is cut into lines, the ANSI sequences are removed, a line has at most 64 KiB, and `NUL`
+  stays inside a line. The ticket leaves this to the tool; it is a fixed command of the tool, not a program of a test.
+- **The lines**: a `\r` ends a line, so a `LIVE` progress line that redraws itself with `\r` gives one line per
+  update; `on_line` sees each. The output file gets every line, also those, unlike the log of today's script
+  (D16 says "without its live progress lines"): filter them in `on_line` and write your own file if they must go.
+- **A model**: the test type `Program` of `tests/example_test_tool.py`, and the tests of `tests/test_programs.py` (an
+  abort at a line, a program that records its signals with the sender, a tool in a child process with Ctrl+C,
+  `SIGTERM` and `SIGKILL`).
+
+### What only a run at a real setup can show, from #494
+
+- How `RunSequence` and `RunTest` end on `SIGINT`: whether they leave the hardware in order, and how long they need
+  (10 s by default before `SIGTERM`). Question 1 of #472.
+- Whether a test program starts a child that leaves its process group (a daemon, `setsid`): it would outlive the
+  test, and the kit stops waiting for the pipe 2 s after the program ended. Whether one changes its user (`sudo`): the
+  kit cannot signal it then.
+- Whether a program hangs on `SIGKILL` (the uninterruptible sleep of a USB driver): the kit gives up after 5 s and
+  logs an ERROR.
+- The form of the output: lines with `\r`, ANSI colours, very long lines, and how a program buffers its output into a
+  pipe (as in the script of today, which reads a pipe too).
+- That a program does not read its standard input: it gets the null device now (the script of today passed its own),
+  and it has no terminal.
+- The parent-death signal under the agent on the computer of the setup (a `SIGKILL` of the tool ends the program).
+- A guess about the real programs: a program leads a session of its own, without a terminal. If it opens a tty device
+  (a USB-serial port) without `O_NOCTTY`, that device becomes its controlling terminal, and a hangup there sends it
+  `SIGHUP`.
+- On Windows (not the ITS3 tool, D19): `CTRL_BREAK_EVENT` works only when the tool and the program share a console.
+  Under a host without one the interrupt step may only log a warning, and `taskkill` ends the program after
+  `interrupt_seconds`.
+
 ### For CI
 
 - No other workflow has a path filter on all of `Shared/**`: the UI and the DB agent filter `Shared/svt-ts-types/**`,
@@ -733,6 +1147,13 @@ From #468 (the Dummy tool):
   #468 also `test-tools-dummy.yml`, below).
 - The suite takes about 25 s on Linux. The slow tests are the child processes (`serve`, `call`, the signals) and the
   wheel build of `tests/test_installed.py`.
+- Since #494 the suite takes about 57 s on this computer (34 s before): `tests/test_programs.py` takes about 20 s (the
+  programs, the stop plans of 0.5 s per step, the tools as child processes). It needs `cat` and `env` on the `PATH`
+  (Linux).
+- After the review of #494 the suite takes about 73 s on this computer, `tests/test_programs.py` about 37 s (the times
+  of the stop plan, the programs that print without a pause, the time limits of 2 s).
+- After the second review of #494: about 85 s, `tests/test_programs.py` about 47 s (the lines after a normal end that
+  take longer than 2 s, the pipe of 1 MiB).
 - `test-tools-dummy.yml` runs on a change of `TestTools/Dummy/**`, of the kit (`Shared/svt-tool-kit/**`) and of
   itself: a change of the kit runs both `shared-tool-kit.yml` and `test-tools-dummy.yml`. The Dummy suite takes about
   10 s on Linux; the slow tests are the child processes (`tests/test_serve.py`, the script files, the console script).

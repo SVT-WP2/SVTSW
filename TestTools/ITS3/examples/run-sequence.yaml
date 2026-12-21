@@ -1,0 +1,33 @@
+# A script file of the mode run: one RunTest, the sequence wafer_primary_seq on the chip CHIP-0001: the FPGA is
+# programmed with the test system firmware, set_daq.py prepares the DAQ, its status file is removed, then RunSequence.
+#
+#   its3tool --mock run examples/run-sequence.yaml
+#
+# With --mock the tool runs the stand-in tree of its package: no local file is needed, and nothing is connected. On
+# the computer of a setup: its3tool --config <the local file> run <a copy of this file>.
+#
+# The documents are the files test-config-wafer-primary.json5 and setup-config.json5 of the catalogue, as YAML maps.
+# outputDir is relative to the working directory. Every run needs its own folder: before a second run, remove
+# out/sequence or change outputDir.
+- command: RunTest
+  params:
+    testType: Sequence
+    testConfig:
+      sequence: Configs/SequenceConfigs/wafer_primary_seq.json5
+      options: []
+      firmware: testSystem
+      scopeCapture: false
+      timeoutMinutes: 30
+    setupConfig:
+      testSystem: Configs/SetupConfigs/Probe/ts_mit_vertical.json5
+      output: staging
+      power: {profile: smu, daqProfile: smu}
+      fpga:
+        programSetup: prober_mit
+        noSpi: true
+        alwaysProgram: true
+        firmware: {testSystem: mosaix_test_system-v2.15.0.bit, linkTest: mosaix_link_test-v2.15.0.bit}
+      daq: {prepare: true, removeStatusFile: true}
+      scope: null
+    dut: {name: CHIP-0001}
+    outputDir: out/sequence

@@ -1,0 +1,10 @@
+{
+  "about": "A case of the tests of the ITS3 test tool: RunSequence ends with exit code 1 and without a result line. Not a sequence of the ITS3 test programs.",
+  "standin": {
+    "name": "StandinSequence",
+    "steps": 3,
+    "stepSeconds": 0.1,
+    "resultLine": false,
+    "exitCode": 1
+  }
+}

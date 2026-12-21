@@ -1,0 +1,18 @@
+{
+  // The configuration "HS channels, NJ test" of the test type "ITS3 HS channels" (examples/catalogue.json): RunSequence
+  // with wafer_hsch_seq_nj_test, the NJ test of the high-speed channels. It replaces this line of the list Sequence of
+  // today's config file its3_test_agent_config_nj.json:
+  //   ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_hsch_seq_nj_test.json5 {setup_config} -c {chip_name}
+  //       -p {power_profile} -o {output}
+  // Its tests use the setup configuration "Vertical card, SMU".
+  sequence: "Configs/SequenceConfigs/wafer_hsch_seq_nj_test.json5",
+  options: [],
+  // The link test firmware: the trigger words of the other files of today name it. Its own file
+  // (its3_test_agent_config_nj.json) has no key of the FPGA, so today's run of it never programs the FPGA: to confirm
+  // at the bench.
+  firmware: "linkTest",
+  scopeCapture: false,
+  // Today's script has no time limit. No time of a run is known here: a generous limit, until the ITS3 team sets the
+  // real one.
+  timeoutMinutes: 240,
+}

@@ -1,0 +1,9 @@
+{
+  "about": "A stand-in of the sequence wafer_tile_seq_hs_ladder of the ITS3 test programs, for the ITS3 test tool. The real file is not known here: only the block standin is read, by the stand-in of RunSequence.",
+  "standin": {
+    "name": "WaferTileTestingSequenceHsLadder",
+    "steps": 4,
+    "stepSeconds": 0.5,
+    "result": "SUCCESS"
+  }
+}

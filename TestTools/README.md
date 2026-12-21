@@ -25,6 +25,7 @@ profile test/0.1". You do not need it to write a tool; the agent needs it.
 | Family | Folder | Command | Test types | What it is |
 |---|---|---|---|---|
 | Dummy | [Dummy/](Dummy/README.md) | `dummytool` | `VoltageSweep`, `SelfCheck` | Simulated measurements: nothing is connected. For trying the test chain without hardware, and **the example to copy** |
+| ITS3 | [ITS3/](ITS3/README.md) | `its3tool` | `Sequence`, `SingleTest` | Prepares the setup (the FPGA firmware, the DAQ) and runs a test program of ITS3 (`mosaix_test`) on one chip that is in contact; captures waveforms with the scope of the setup when a test asks for it; brings the setup into its safe state after a test that did not end in the normal way. Its local file says where the programs are; `--mock` runs a stand-in of them. Linux only |
 
 ## Words
 
@@ -191,7 +192,7 @@ What `ctx` has:
 | `ctx.on_cleanup(func)` | Register a clean-up function (step 5) |
 | `ctx.log` | A logger (`ctx.log.info("...")`): the lines go to the error output and the log file, not into the reply |
 | `ctx.test_config_text`, `ctx.setup_config_text` | The configurations as the texts that came in. For a program of your test that reads a config file: write the text into the output folder |
-| `ctx.test_type`, `ctx.meta`, `ctx.mock`, `ctx.settings` | The name of the test type; what the agent wants in `result.json` (do not read it); `--mock` was given; the settings of the config file (none in the Dummy tool) |
+| `ctx.test_type`, `ctx.meta`, `ctx.mock`, `ctx.settings` | The name of the test type; what the agent wants in `result.json` (do not read it); `--mock` was given; the settings of the local file of the computer (none in the Dummy tool: see [A local file of the computer](#a-local-file-of-the-computer)) |
 
 ### 4. Check what the types cannot check: the precheck
 
@@ -216,7 +217,8 @@ first, as above.)
 
 - It runs before the test, in every mode; `run` runs it for every step of a script file before the first step. A
   refused test is an `Error` reply: nothing ran and no file was written.
-- It must not touch the instruments or the disk.
+- It never touches the instruments and never writes. A precheck with a fourth argument, `settings`, may look at the
+  files of the computer: see [A local file of the computer](#a-local-file-of-the-computer).
 - Its arguments are copies: what it changes is lost. The test function reads the configurations again from `ctx`.
 - Any other exception (a bug) is a fault of the tool: the reply is an error 500, and the test does not start.
 
@@ -385,6 +387,54 @@ exampletool describe
 
 The CI workflow that you copied in step 1 runs the same on Linux and on Windows.
 
+### A test that runs a program
+
+The Dummy tool simulates its measurements in Python. A tool of real hardware often runs a program instead: a sequence
+of the test programs of your team, a script that loads a firmware. **Start it with `run_program` of the kit, never with
+`subprocess` yourself, and never through a shell.** It starts the program, reads its output line by line, ends it and
+what it started on an abort, a time limit, Ctrl+C or a signal, and tells you how it ended:
+
+```python
+from svt_tool_kit import run_program
+
+
+def sequence(ctx: TestContext) -> TestResult:
+    ctx.on_cleanup(lambda: power_off(ctx))                  # the step that makes the setup safe (below)
+    result = run_program(
+        ctx,
+        ["build/RunSequence", ctx.test_config["sequence"], "-c", ctx.dut["name"]],   # a list of words
+        cwd=ctx.settings["programRoot"],                    # where the programs are: the local file
+        output_file="RunSequence.log",                      # every line, in the output folder
+        on_line=lambda line: ctx.progress(message=line),    # the newest line is the progress message
+        timeout_seconds=3 * 3600,
+    )
+    ctx.summary["exitCode"] = result.exit_code
+    if result.ended_by == "timeout":
+        return TestResult.error("RunSequence did not end within 3 h")
+    if result.exit_code != 0:
+        return TestResult.error(f"RunSequence ended with the exit code {result.exit_code}")
+    return TestResult.success("RunSequence ended with 0")
+
+
+def power_off(ctx: TestContext) -> None:
+    run_program(ctx, ["python3", "utility_scripts/power_off.py"], cwd=ctx.settings["programRoot"], timeout_seconds=60)
+```
+
+- **The words** are built by your code, from values that the precheck checked: never a command line from a
+  configuration, never a shell. The kit finds the program: a name on the `PATH`, a path relative to `cwd`, or an
+  absolute path. One it cannot start raises `ProgramError`, and nothing runs (the test is an `ERROR`).
+- **The result**: `exit_code` (`None` when a signal ended the program; then `signal`), `seconds`, `lines`,
+  `ended_by` (`"itself"`, `"timeout"`, `"abort"`). The kit does not judge the exit code or the output: your test does.
+- **An abort** ends the program (an interrupt, a terminate after `interrupt_seconds`, then the kill), and `run_program`
+  raises `Aborted`: let it pass, as for `ctx.check_abort()`. The result is `CANCELLED`.
+- **The clean-up** runs after the program has ended. There the abort is muted: a program that you run in a clean-up
+  function (power off, a safe firmware) runs to its end also after an abort; give it a time limit.
+- **Your program** should end cleanly on Ctrl+C (`SIGINT`) within `interrupt_seconds` (10 s by default), and keep its
+  children in its process group: then nothing of it is left after the test.
+
+The kit's [README](../Shared/svt-tool-kit/README.md#a-test-that-runs-a-program) has every rule: the lines, the stop
+plan, Ctrl+C and the signals, the launcher that ends the program when the tool dies (Linux), and Windows.
+
 ## Add a test type to a tool you have
 
 1. A module for it, with its keys, its precheck and its function (steps 2 to 7).
@@ -396,17 +446,99 @@ The CI workflow that you copied in step 1 runs the same on Linux and on Windows.
    test types, their keys, the files of a run), and the row of the family in "The families in this folder" above.
 6. The checks (step 10).
 
+## A local file of the computer
+
+The Dummy tool needs nothing of its computer. A tool of real programs does: where the programs are, where the
+firmware files are. That is different on each computer, so it is not in the database: **the database says what, the
+computer says where.** A configuration of the database names a program by its name or its path inside the folder of
+the programs; a small file on the computer of the setup, the **local file**, says where that folder is. The local file
+is the config file of the tool (`--config FILE`, YAML or JSON); never in the database, never in git with real paths.
+
+**Read it with the config hook.** It gets the keys of the file, checks them, and returns the settings that your test
+reads as `ctx.settings`. With a second argument it also gets whether `--mock` is on, so that a simulated setup runs
+without the file:
+
+```python
+from svt_tool_kit import ConfigError
+
+
+@tool.on_config
+def read_local_file(raw: dict, mock: bool) -> dict:
+    root = raw.get("programRoot")
+    if root is None:
+        if not mock:
+            raise ConfigError("config: programRoot is missing: the folder of the programs on this computer")
+        root = str(STAND_IN)                       # with --mock: the stand-in folder that comes with your tool
+    if not isinstance(root, str) or not Path(root).is_dir():
+        raise ConfigError(f"config: programRoot: {root!r} is not a folder")
+    return {"programRoot": root}
+```
+
+**Check a request against it in the precheck.** A precheck with a fourth argument gets the settings, and may look at
+the files of the computer; it still never touches the instruments and never writes. A path of a document must stay
+inside the folder of the local file: anybody who can edit a configuration in the UI writes it, and it must not name
+any other file of the computer. So refuse an absolute path, a drive and `..`, and check where the path leads:
+
+```python
+from pathlib import Path, PurePath
+
+
+def check_sequence(test_config: dict, setup_config: dict, dut: dict, settings: dict) -> None:
+    name = test_config["sequence"]
+    relative = PurePath(name)
+    # An absolute path or a drive would replace the root when it is joined to it; .. would leave it.
+    if relative.anchor or ".." in relative.parts:
+        raise bad_request(f"testConfig: sequence '{name}' must be a path inside the programs (no absolute path, no ..)")
+    root = Path(settings["programRoot"]).resolve()
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root):                # a link inside the folder that leads out of it
+        raise bad_request(f"testConfig: sequence '{name}' leads out of the programs of this computer")
+    if not path.is_file():
+        raise bad_request(f"testConfig: sequence '{name}' is not a file of the programs of this computer")
+```
+
+So a test that names a file outside the programs, or one that this computer does not have, is refused before anything
+runs. Test each refusal: an absolute path, `..`, a file that is not there.
+
+**Give the tool its file.** `--config` and `--mock` stand before the mode or after it:
+
+```sh
+exampletool --config /etc/svt/exampletool.yaml shell     # at the bench; the same as: exampletool shell --config ...
+exampletool --mock run examples/run-leakage.yaml         # a simulated setup: no file needed
+exampletool --config /etc/svt/exampletool.yaml describe  # checks the file, then prints the command list
+```
+
+The agent of a setup appends the mode to the command of the tool, so its command carries the file, for example
+`{"Example": ["exampletool", "--config", "/etc/svt/exampletool.yaml"]}`, or `["exampletool", "--mock"]` for a
+simulated setup. With a wrong file `describe` ends with exit code 2, and the agent shows the tool as one that cannot
+run tests. In the tests of your tool, `run_test(..., mock=True)` gives the hook `mock`, and `settings=...` gives the
+precheck and the test the settings of a local file.
+
 ## The rules
 
 - **A tool keeps nothing between two tests that the next test relies on.** Each test gets all it needs with its
-  request. The agent may restart the tool at any time.
+  request. The agent may restart the tool at any time. **A tool may remember something to save time** (on the disk of
+  its computer, in a folder of its local file), when losing it is safe and the tool says how it can be wrong: it loses
+  it on every doubt about what it remembers, and its README names what it cannot know and how a person makes it
+  forget. The ITS3 tool remembers the firmware that it loaded, so that it does not load it again in the next test. It
+  forgets it before every load (so a load that failed or was cut leaves "not known") and before the safe state (which
+  may switch the FPGA off), and does not trust a memory whose values differ or that it cannot read. A step that failed
+  without touching the FPGA (`set_daq.py`) keeps it only when no safe state runs after it: with `safeState` set, as on
+  every real setup, the safe state runs after the failure and forgets it. The memory does not know of a firmware that
+  somebody else loaded, so a setup configuration can say `alwaysProgram`, and a person can delete the file.
 - **A tool leaves the setup safe on every way out of a test**: register a clean-up for every change you make to the
   setup, before you make it (or right after it, when the clean-up is not harmless before). When the tool is killed,
   nothing runs: so keep each step that cannot be aborted short.
+- **A test starts a program with `run_program`**, never with `subprocess` itself, and never through a shell: then an
+  abort, Ctrl+C, a signal and (on Linux) the death of the tool end it, and it never writes into the lines of the agent.
 - **The repository is public.** No real address, host name, password, token or person's name in the code, the tests,
-  the examples or the docs. Use the documentation addresses `192.0.2.x`. The real configurations live in the database.
+  the examples or the docs. Use the documentation addresses `192.0.2.x`. The real configurations live in the database,
+  and the paths of a computer in its local file, on that computer.
 - **Linux and Windows, Python 3.12.** Use `pathlib` for paths, and the file rules of step 6. The tests need no network
-  and no hardware.
+  and no hardware. **The exception**: a tool whose programs run on one system only says so and refuses the other. The
+  ITS3 tool runs on Linux only (its programs, `bash` and the signals are of Linux): on another system `describe`
+  without `--config` and `--version` work, and every other mode, and `describe --config`, ends at its start with
+  `config: its3tool runs on Linux only` and the exit code 2 (its config hook refuses). Its CI runs on Linux only.
 - **No Kafka, no database, no users** in a tool.
 
 ## More

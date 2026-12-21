@@ -1,0 +1,16 @@
+{
+  // The configuration "Impedance, float" of the test type "ITS3 impedance" (examples/catalogue.json): RunTest with
+  // ImpedanceMeasurement/float, an impedance measurement (float). It replaces this line of the list Sequence of today's
+  // config file its3_test_agent_config_thinned_impedance.json:
+  //   ./{build_dir}/RunTest Configs/TestConfigs/ImpedanceMeasurement/float.json5 {setup_config} -c {chip_name}
+  //       -o {output}
+  // Its tests use the setup configuration "Vertical card, impedance".
+  test: "Configs/TestConfigs/ImpedanceMeasurement/float.json5",
+  options: [],
+  // The trigger words of today (fpga_link_test_trigger) do not name it: the test system firmware.
+  firmware: "testSystem",
+  scopeCapture: false,
+  // Today's script has no time limit. No time of a run is known here: a generous limit, until the ITS3 team sets the
+  // real one.
+  timeoutMinutes: 240,
+}

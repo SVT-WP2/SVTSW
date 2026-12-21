@@ -1,0 +1,43 @@
+# A script file of the mode run: one RunTest, the sequence wafer_prbs_txvdd_sweep_scope on the chip CHIP-0001, with
+# the scope capture (#497): the FPGA with the test system firmware, set_daq.py, the link test firmware, the status file
+# of the DAQ, then RunSequence, while the capture of the tool captures at each drive of the program.
+#
+#   its3tool --mock run examples/run-scope-test.yaml
+#
+# With --mock the tool runs the stand-in tree of its package, and the capture is a dry run: it never opens a scope,
+# and writes one .DRYRUN.txt file per drive into out/scope-test/scope/. On the computer of a setup (with the extra
+# scope of the package): its3tool --config <the local file> run <a copy of this file, with the address of its scope>.
+#
+# The documents are the files test-config-prbs-txvdd-sweep-scope.json5 and setup-config-scope.json5 of the catalogue,
+# as YAML maps (a number with an exponent needs its sign in YAML: 8.0e+10). outputDir is relative to the working
+# directory. Every run needs its own folder: before a second run, remove out/scope-test or change outputDir.
+- command: RunTest
+  params:
+    testType: Sequence
+    testConfig:
+      sequence: Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_scope.json5
+      options: []
+      firmware: linkTest
+      scopeCapture: true
+      timeoutMinutes: 240
+    setupConfig:
+      testSystem: Configs/SetupConfigs/Probe/ts_mit_vertical_DME.json5
+      output: staging
+      power: {profile: rs_ps, daqProfile: ps}
+      fpga:
+        programSetup: prober_mit_DME
+        noSpi: true
+        alwaysProgram: true
+        firmware: {testSystem: mosaix_test_system-v2.15.0.bit, linkTest: mosaix_link_test-v2.15.0.bit}
+      daq: {prepare: true, removeStatusFile: true}
+      scope:
+        model: labmaster_mcm
+        address: TCPIP0::192.0.2.30::inst0::INSTR
+        settings: {channel: C4, trigger_source: C3, sample_rate_sps: 8.0e+10}
+        points: 1000000
+        preCaptureDelaySeconds: 3
+        timeoutSeconds: 3600
+        joinTimeoutSeconds: 120
+        dryRun: false
+    dut: {name: CHIP-0001}
+    outputDir: out/scope-test

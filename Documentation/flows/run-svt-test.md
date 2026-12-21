@@ -7,8 +7,9 @@
 setup ([TestProcessingAgent](../../TestProcessingAgent/README.md)) and the [test tool](../../TestTools/README.md) of the
 family of the test.
 
-**State of this flow: it works end to end for the Dummy family.** The UI prepares and creates a test (steps 1 to 6).
-Then a person asks the Supervisor to run it (steps 7 to 11): **Run** in the lists of tests of the UI
+**State of this flow: it works end to end for the Dummy family, and for the ITS3 family on the simulated ITS3 setup**
+(the ITS3 tool on its stand-in, [#472](https://github.com/SVT-WP2/SVTSW/issues/472)). The UI prepares and creates a test
+(steps 1 to 6). Then a person asks the Supervisor to run it (steps 7 to 11): **Run** in the lists of tests of the UI
 ([#490](https://github.com/SVT-WP2/SVTSW/issues/490), Q7), or the script `SVTSupervisor/scripts/supervisor.mjs`. The
 Supervisor starts each test of a setup when the agent of that setup is free, in the order of the queue, several setups
 at the same time ([#471](https://github.com/SVT-WP2/SVTSW/issues/471)). **The UI never sends `StartTest` itself**: the
@@ -35,7 +36,10 @@ What the entities mean: [domain model §5](../domain-model.md#5-testing).
   fields "Family" and "Test type in the tool" of a new test type, or "Edit family" on the page of a test type). For
   the Dummy family the script
   `TestProcessingAgent/scripts/seed-dummy.mjs` makes the setups, the test types with their configurations and the
-  templates ([the runtime page](../../TestProcessingAgent/docs/runtime-and-deployment.md#two-dummy-setups-on-a-developer-computer)).
+  templates
+  ([the runtime page](../../TestProcessingAgent/docs/runtime-and-deployment.md#two-dummy-setups-on-a-developer-computer));
+  for the ITS3 family `TestProcessingAgent/scripts/seed-its3.mjs` does it from the catalogue of the ITS3 tool
+  ([A simulated ITS3 setup](../../TestProcessingAgent/docs/runtime-and-deployment.md#a-simulated-its3-setup)).
 - The user who queues or starts the test has the role `User` or above.
 
 ## Steps
@@ -69,7 +73,8 @@ libraries are in `UI/libs/epic-ui/shared/svt-tests/`. Steps 7, 8 and 11: `SVTSup
 `SVTSupervisor/src/modules/queue/` (the reads of the queue); the queue of the DB agent is in
 `DbAgentNext/src/modules/handlers/svt-tests/`. Steps 8 to 10 on the side of the agent:
 `TestProcessingAgent/src/modules/run/` (the slot, the run, the outcome, the record) and
-`TestProcessingAgent/src/modules/handlers/tests/`; the tool of the Dummy family is `TestTools/Dummy/`.
+`TestProcessingAgent/src/modules/handlers/tests/`; the tool of the Dummy family is `TestTools/Dummy/`, that of the ITS3
+family `TestTools/ITS3/`.
 
 The status that the UI shows comes from the result status, the start time and the request of a run. The BFF derives
 it (`resolveEpicSvtTestStatus` in `UI/libs/epic/entities/src/svt-tests/models/epic-svt-test-status.models.ts`):
@@ -137,7 +142,10 @@ UI has no such way since [#490](https://github.com/SVT-WP2/SVTSW/issues/490): it
 - **The open points of [#471](https://github.com/SVT-WP2/SVTSW/issues/471)**: how the Supervisor knows that a person
   uses a bench setup by hand; who may cancel the tests of others (today every `User` may); what the queue shows for a
   test whose device is not at the setup yet.
-- **Agents for real setups.** Only the Dummy family has a tool, and only Dummy setups have an agent service.
+- **Agents for real setups.** Two families have a tool, Dummy and ITS3; the Dummy setups and the simulated ITS3 setup
+  (the ITS3 tool on its stand-in, no hardware) have an agent service. The agent of the real ITS3 setup is
+  [#500](https://github.com/SVT-WP2/SVTSW/issues/500), its first run at the bench
+  [#501](https://github.com/SVT-WP2/SVTSW/issues/501).
 - **TestAgent is not connected** (it is not the agent of steps 8 to 10): it speaks another dialect to the DB agent
   (`TestAgent/svt_test_agent/db_client.py`: `GetAllChip`, `ResolveChipName`, `Create<chip name>Test`, the headers
   `correlationId` and `replyTopic`), and nothing sends it a command for a test that the UI created.

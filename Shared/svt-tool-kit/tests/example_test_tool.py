@@ -6,6 +6,7 @@ Run it as any tool: `python tests/example_test_tool.py <mode> ...` (describe, sh
 - `Loop` waits at each point with `ctx.sleep`, an abort point; `NoAbort` never looks at the abort.
 - `Echo` returns what it got. `Result`, `Crash`, `WrongReturn`, `Interrupt`, `CtrlC`, `RemoveOutput`, `BadSummary`
   and `Cleanups` make each row of the outcome table. `Progress` calls `ctx.progress` many times.
+- `Program` runs a program with `run_program`, and another one in its clean-up (the step that makes a setup safe).
 - Two plain commands: `_Wait` (not interruptible) and `_Count` (interruptible, lets `Aborted` out).
 
 What the test functions and their clean-up did is logged (`Cleanup: ...`, on the error output of a child process) and
@@ -16,12 +17,15 @@ from __future__ import annotations
 
 import _thread
 import copy
+import dataclasses
 import logging
+import os
 import shutil
+import sys
 import threading
 import time
 
-from svt_tool_kit import Level, Param, bad_request, conflict
+from svt_tool_kit import Aborted, Level, Param, bad_request, conflict, run_program
 from svt_tool_kit.testtool import TestContext, TestResult, TestTool
 
 tool = TestTool(
@@ -331,6 +335,83 @@ def progress(ctx: TestContext) -> TestResult:
             pass
         ctx.progress(step=step, total_steps=count, message=f"sample {step}")
     return TestResult.success(f"{count} samples")
+
+
+# A program in a test.
+
+
+@tool.test_type(
+    name="Program",
+    summary="Test: run a program with run_program, and one in the clean-up",
+    test_config={
+        "words": Param("array", required=True, description="the program and its arguments"),
+        "cwd": Param("string", description="its working folder; default the output folder"),
+        "env": Param("object", description="variables added to the environment of the tool"),
+        "outputFile": Param("string", default="program.log"),
+        "timeoutSeconds": Param("number", minimum=0.001),
+        "interruptSeconds": Param("number", default=10, minimum=0),
+        "terminateSeconds": Param("number", default=10, minimum=0),
+        "progress": Param("boolean", default=False, description="each line is a progress message"),
+        "abortAtLine": Param("string", description="at this line on_line asks the abort, as a host does"),
+        "failAtLine": Param("string", description="at this line on_line raises an exception"),
+        "cleanupWords": Param("array", description="a program that the clean-up runs: the step that makes a setup safe"),
+        "cleanupTimeoutSeconds": Param("number", minimum=0.001),
+    },
+    abort_grace_seconds=30,
+)
+def program(ctx: TestContext) -> TestResult:
+    config = ctx.test_config
+    if config["cleanupWords"]:
+        ctx.on_cleanup(lambda: safe_state(ctx))
+    # Registered last, so it runs first: the program has ended when the clean-up starts.
+    ctx.on_cleanup(lambda: record(ctx, f"the program runs: {program_runs(ctx)}"))
+    env = {**os.environ, **config["env"]} if config["env"] is not None else None
+
+    def on_line(line: str) -> None:
+        if config["progress"]:
+            ctx.progress(message=line)
+        if line == config["abortAtLine"]:
+            ctx.abort.request()
+        if line == config["failAtLine"]:
+            raise RuntimeError(f"on_line failed at the line {line!r}")
+
+    try:
+        result = run_program(
+            ctx, config["words"], cwd=config["cwd"], env=env, output_file=config["outputFile"], on_line=on_line,
+            timeout_seconds=config["timeoutSeconds"], interrupt_seconds=config["interruptSeconds"],
+            terminate_seconds=config["terminateSeconds"], name="program",
+        )
+    except Aborted as e:
+        # A test reports how its program stopped.
+        if getattr(e, "result", None) is not None:
+            ctx.summary["program"] = dataclasses.asdict(e.result)
+        raise
+    ctx.summary["program"] = dataclasses.asdict(result)
+    if result.ended_by == "timeout":
+        return TestResult.error(f"the program did not end within {config['timeoutSeconds']:g} s")
+    if result.exit_code != 0:
+        return TestResult.failure(f"the program ended with the exit code {result.exit_code} and the signal {result.signal}")
+    return TestResult.success(f"the program printed {result.lines} lines")
+
+
+def safe_state(ctx: TestContext) -> None:
+    """The clean-up runs a program too: the abort is muted here, so it runs to its end; only its time limit ends it."""
+    result = run_program(ctx, ctx.test_config["cleanupWords"], output_file="safe-state.log",
+                         timeout_seconds=ctx.test_config["cleanupTimeoutSeconds"], name="safe-state")
+    ctx.summary["safeState"] = dataclasses.asdict(result)
+    record(ctx, f"safe state: {result.ended_by}, exit code {result.exit_code}, aborted {ctx.aborted}")
+
+
+def program_runs(ctx: TestContext) -> bool | None:
+    """Linux: whether the process of the file pid.txt in the output folder still runs (None without the file)."""
+    pid_file = ctx.output_dir / "pid.txt"
+    if sys.platform == "win32" or not pid_file.is_file():
+        return None
+    try:
+        os.kill(int(pid_file.read_text(encoding="utf-8")), 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 # Two plain commands of the test tool.

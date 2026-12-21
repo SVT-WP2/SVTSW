@@ -1,0 +1,18 @@
+{
+  // The configuration "PRBS31, 10 Gbps, scope scan" of the test type "ITS3 HS channel pattern"
+  // (examples/catalogue.json): RunTest with HsChannel/pattern_prbs31_10gbps_scope_scan, a PRBS31 pattern at 10 Gbps on
+  // a high-speed channel, a scan, while the scope captures it. It replaces this line of the list Sequence of today's
+  // config file its3_test_agent_config_scope.json:
+  //   ./{build_dir}/RunTest Configs/TestConfigs/HsChannel/pattern_prbs31_10gbps_scope_scan.json5 {setup_config}
+  //       -c {chip_name} -p {power_profile} -o {output}
+  // Its tests use the setup configuration "DME with scope, SMU".
+  test: "Configs/TestConfigs/HsChannel/pattern_prbs31_10gbps_scope_scan.json5",
+  options: [],
+  // The trigger words of today (fpga_link_test_trigger) name it: the link test firmware, loaded after set_daq.py.
+  firmware: "linkTest",
+  // The scope of the setup captures at each drive of the program (scope_capture of today).
+  scopeCapture: true,
+  // Today's script has no time limit. No time of a run is known here: a generous limit, until the ITS3 team sets the
+  // real one.
+  timeoutMinutes: 240,
+}

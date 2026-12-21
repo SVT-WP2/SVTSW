@@ -72,10 +72,10 @@ def run_request(
 
     Returns the reply and the events, as the JSON objects of the contract (`progress`, and `status` when the snapshot
     of the tool changed). `settings` is `ctx.settings`; None gives the settings of an empty config (what the tool has
-    without `--config`). `mock` is `ctx.mock`.
+    without `--config`), made with `mock`: a config hook of the form `func(raw, mock)` gets it. `mock` is `ctx.mock`.
     """
     if settings is None:
-        settings = settings_of(tool, {})
+        settings = settings_of(tool, {}, mock=mock)
     sink = MemorySink()
     engine = Engine(tool, settings=settings, mock=mock, events=sink)
     try:

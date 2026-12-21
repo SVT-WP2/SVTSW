@@ -1,0 +1,22 @@
+{
+  // The setup configuration "Vertical card, power supply" of the ITS3 setup (examples/catalogue.json): the vertical
+  // probe card, the chip powered by the power supply, no scope. It says what these config files of today say:
+  // its3_test_agent_config_er2b_sbb.json, _er2b_tile_ladder and _er2b_txvdd_sweep (setup_config ts_mit_vertical,
+  // power_profile rs_ps with set_daq.py -s ps, output staging, fpga_program_setup prober_mit, version 2.15.0).
+  testSystem: "Configs/SetupConfigs/Probe/ts_mit_vertical.json5",
+  output: "staging",
+  // -p rs_ps for the programs, and set_daq.py -s ps: the two differ in these files of today.
+  power: { profile: "rs_ps", daqProfile: "ps" },
+  fpga: {
+    programSetup: "prober_mit",
+    noSpi: true,
+    // Keep it true on a real setup until the ITS3 team has answered question 4 of #472.
+    alwaysProgram: true,
+    firmware: {
+      testSystem: "mosaix_test_system-v2.15.0.bit",
+      linkTest: "mosaix_link_test-v2.15.0.bit",
+    },
+  },
+  daq: { prepare: true, removeStatusFile: true },
+  scope: null,
+}

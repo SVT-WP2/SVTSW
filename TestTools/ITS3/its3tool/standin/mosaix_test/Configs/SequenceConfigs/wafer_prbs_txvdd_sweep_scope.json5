@@ -1,0 +1,18 @@
+{
+  "about": "A stand-in of the sequence wafer_prbs_txvdd_sweep_scope of the ITS3 test programs, for the ITS3 test tool. The real file is not known here: only the block standin is read, by the stand-in of RunSequence. Its block scope (made up: which channels, the mode and the times are not known) drives two channels one by one after the steps, for the scope capture of the tool.",
+  "standin": {
+    "name": "WaferPRBSTxvddSweepScope",
+    "steps": 5,
+    "stepSeconds": 0.5,
+    "result": "SUCCESS",
+    "scope": {
+      "mode": "one_by_one",
+      "channels": [
+        "HsChannel_HSCHA[0]",
+        "HsChannel_HSCHA[3]"
+      ],
+      "pattern": "PRBS31",
+      "driveSeconds": 5
+    }
+  }
+}

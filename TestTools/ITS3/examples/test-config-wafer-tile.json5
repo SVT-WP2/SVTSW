@@ -1,0 +1,17 @@
+{
+  // The configuration "Tile, full" of the test type "ITS3 wafer tile" (examples/catalogue.json): RunSequence with
+  // wafer_tile_seq, the full tile tests. It replaces this line of the list Sequence of today's config files
+  // its3_test_agent_config.json, _er2b and _thinned:
+  //   ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_tile_seq.json5 {setup_config} -c {chip_name}
+  //       -p {power_profile} -o {output} --reset-tile-status
+  // Its tests use the setup configuration "Vertical card, SMU".
+  sequence: "Configs/SequenceConfigs/wafer_tile_seq.json5",
+  // --reset-tile-status, as in the line of today.
+  options: ["reset-tile-status"],
+  // The trigger words of today (fpga_link_test_trigger) do not name it: the test system firmware.
+  firmware: "testSystem",
+  scopeCapture: false,
+  // Today's script has no time limit. One run of one chip of today took about 1 hour 50: a generous limit, until the
+  // ITS3 team sets the real one.
+  timeoutMinutes: 360,
+}

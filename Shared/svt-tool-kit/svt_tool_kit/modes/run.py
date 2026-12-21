@@ -29,8 +29,9 @@ class ScriptError(Exception):
     """A script file that cannot run: it cannot be read, or a step does not pass the check. Exit code 2."""
 
 
-def load_steps(tool: Tool, path: str | Path) -> list[Request]:
-    """The requests of a script file, each checked as the engine checks it (steps 1 and 2). Raises `ScriptError`."""
+def load_steps(tool: Tool, path: str | Path, settings: Any = None) -> list[Request]:
+    """The requests of a script file, each checked as the engine checks it (steps 1 and 2), with the settings of the
+    tool (`engine.validate`: the precheck of a test type may need them). Raises `ScriptError`."""
     try:
         raw = load_data_file(path)
     except DataFileError as e:
@@ -41,7 +42,7 @@ def load_steps(tool: Tool, path: str | Path) -> list[Request]:
     for number, step in enumerate(raw, start=1):
         try:
             request = step_request(step)
-            validate(tool, request)
+            validate(tool, request, settings)
         except ToolError as e:
             raise ScriptError(f"run: step {number} ({_show_step(step)}): {e.message}") from None
         requests.append(request)
@@ -87,7 +88,7 @@ def run_file(
     each step runs. The step numbers start at 1.
     """
     try:
-        requests = load_steps(tool, path)
+        requests = load_steps(tool, path, config.settings)
     except ScriptError as e:
         print_error(str(e))
         return 2

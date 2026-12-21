@@ -1,0 +1,18 @@
+{
+  // The configuration "PRBS, TXVDD sweep, scope" of the test type "ITS3 PRBS" (examples/catalogue.json): RunSequence
+  // with wafer_prbs_txvdd_sweep_scope, the PRBS tests over a sweep of TXVDD, while the scope captures the pattern that
+  // the program drives. It replaces this line of the list Sequence of today's config file
+  // its3_test_agent_config_er2b_txvdd_sweep_scope.json:
+  //   ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_scope.json5 {setup_config}
+  //       -c {chip_name} -p {power_profile} -o {output}
+  // Its tests use the setup configuration "DME with scope, power supply".
+  sequence: "Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_scope.json5",
+  options: [],
+  // The trigger words of today (fpga_link_test_trigger) name it: the link test firmware, loaded after set_daq.py.
+  firmware: "linkTest",
+  // The scope of the setup captures at each drive of the program (scope_capture of today).
+  scopeCapture: true,
+  // Today's script has no time limit. No time of a run is known here: a generous limit, until the ITS3 team sets the
+  // real one.
+  timeoutMinutes: 240,
+}

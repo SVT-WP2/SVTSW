@@ -1,0 +1,12 @@
+{
+  // ONLY FOR A SIMULATED SETUP (its3tool --mock): the configuration "Fails" of the test type "ITS3 stand-in cases"
+  // (examples/catalogue.json, the block standinCases, which only seed-its3.mjs --with-standin-cases reads). It is no
+  // test of the ITS3 team: its sequence is a case of the stand-in tree of the tool, which a real tree does not have.
+  // RunSequence of the stand-in reports FAILURE: the test ends FAILURE, in the normal way (no safe state).
+  // Its tests use the setup configuration "Vertical card, SMU".
+  sequence: "Configs/SequenceConfigs/standin_fails.json5",
+  options: [],
+  firmware: "testSystem",
+  scopeCapture: false,
+  timeoutMinutes: 30,
+}

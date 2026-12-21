@@ -12,9 +12,13 @@ its setup from the DB agent, `GET /health`, and `GetState`. And it runs tests (#
 per test), passes it the test with both configurations, shows the progress in its state, and records the start and the
 finish of the test through the DB agent. Its Kafka contract is
 [`svt.test-processing-agent.kafka.yaml`](../Documentation/Kafka/svt.test-processing-agent.kafka.yaml). It runs as a
-service (#476): one Docker image with the agent and the Dummy tool, one compose service per test setup, and two scripts
-for a person without the UI that set up the Dummy family in a database and start a test
-([docs/runtime-and-deployment.md](docs/runtime-and-deployment.md)).
+service (#476): one Docker image with the agent, the Dummy tool and the ITS3 tool (the simulated ITS3 setup, #499), one
+compose service per test setup, and scripts for a person without the UI that set up the Dummy family or the ITS3 family
+in a database and start a test ([docs/runtime-and-deployment.md](docs/runtime-and-deployment.md)). The agent of a real
+setup runs on the computer of the setup without a container (#500): a service of systemd, one instance of the template
+unit of [`deploy/`](deploy/) per setup, with an environment file made from
+[`deploy/agent.env.example`](deploy/agent.env.example) ([On the computer of a setup, without a
+container](docs/runtime-and-deployment.md#on-the-computer-of-a-setup-without-a-container)).
 
 A standalone app, as [`WPAgentNext/`](../WPAgentNext/README.md) and [`DbAgentNext/`](../DbAgentNext/README.md): its own
 `package.json`, lockfile, tsconfig and ESLint config. The only code it shares is the contract types of
@@ -49,6 +53,7 @@ All from this folder, after `npm ci`.
 | `npm run e2e` | The specs that need a broker (`vitest.e2e.config.ts`, `test-e2e/`). They run only with `SVT_TEST_PROCESSING_AGENT_E2E_KAFKA=1` |
 | `npm run pre-pull-request` | lint, typecheck, unit tests |
 | `node scripts/seed-dummy.mjs --help` | sets up the Dummy family in a database through the DB agent, and prints the ids ([runtime page](docs/runtime-and-deployment.md#the-scripts)) |
+| `node scripts/seed-its3.mjs --help` | sets up the ITS3 family from a catalogue of the ITS3 tool, through the DB agent, and prints the ids ([runtime page](docs/runtime-and-deployment.md#a-simulated-its3-setup)) |
 | `node scripts/run-test.mjs --help` | `StartTest`, `AbortTest`, `GetState` and the state events of the agent of a setup, without the UI |
 
 The image, from the repository root: `docker build -f TestProcessingAgent/Dockerfile -t svt-test-processing-agent .`
@@ -89,7 +94,7 @@ their variables here.
 | `SVT_TEST_PROCESSING_AGENT_DB_TIMEOUT_MS` | `5000` | how long the agent waits for a reply of the DB agent, 100 to 60000 |
 | `SVT_TEST_PROCESSING_AGENT_SETUP_READ_MS` | `30000` | the period of the read of the record of the setup from the DB agent, 1000 to 600000 |
 | `SVT_TEST_PROCESSING_AGENT_LOGGER_TERM_VERBOSITY` | `STANDARD` | `PRODUCTION`, `STANDARD`, `VERBOSE` or `DEBUG`, as `SVT_DB_AGENT_LOGGER_TERM_VERBOSITY` |
-| `SVT_TEST_PROCESSING_AGENT_TOOLS` | required | the tools of this instance: a JSON object from a test family to the command line of its tool, as a list of words (no shell), for example `{"Dummy": ["dummytool"]}` or `{"Dummy": ["/opt/svt/venv/bin/python", "-m", "dummytool"]}`. A family is 1 to 100 characters, without spaces at its ends; a command is one word or more, none empty. The program (the first word) is a name that the system finds on the `PATH`, an absolute path, or a relative path (a word with a `/`, or with the separator of the system: `\` on Windows), which the agent resolves at its start against its working directory: it runs `describe` in the temporary folder and `serve` in the output folder of a test. The other words are passed as they are. `{}` is allowed: the instance runs no test |
+| `SVT_TEST_PROCESSING_AGENT_TOOLS` | required | the tools of this instance: a JSON object from a test family to the command line of its tool, as a list of words (no shell), for example `{"Dummy": ["dummytool"]}` or `{"Dummy": ["/opt/svt/venv/bin/python", "-m", "dummytool"]}`. A family is 1 to 100 characters, without spaces at its ends; a command is one word or more, none empty. The program (the first word) is a name that the system finds on the `PATH`, an absolute path, or a relative path (a word with a `/`, or with the separator of the system: `\` on Windows), which the agent resolves at its start against its working directory: it runs `describe` in the temporary folder and `serve` in the output folder of a test. The other words are passed as they are: they are how a tool gets its local file, or `--mock`, since the agent appends the mode after them (`describe`, `serve ...`) and a tool of the kit takes `--config` and `--mock` before its mode, for example `{"ITS3": ["its3tool", "--config", "/etc/svt/its3tool.yaml"]}` or `{"Dummy": ["dummytool", "--mock"]}`. A tool whose local file is wrong fails its `describe`, and `tools` shows it as a tool that cannot run tests. `{}` is allowed: the instance runs no test |
 | `SVT_TEST_PROCESSING_AGENT_RESULTS_DIR` | required | the folder of the files of the tests of this setup: an absolute path. Made when it is missing; an agent that cannot write there ends its start with a message. It holds `test-<testId>/` per test (the output folder, `pathToResult`) and `current.json` while a test runs |
 | `SVT_TEST_PROCESSING_AGENT_TOOL_LOG_LEVEL` | `INFO` | the log level given to a tool (`--log-level`): `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. The log of the tool goes into the log of the agent, marked with the family |
 | `NODE_ENV` | `development` | which `.env.<NODE_ENV>` file is read |
@@ -105,7 +110,12 @@ The waits around the tools are one settings object (`SVT_TEST_PROCESSING_AGENT_T
 `endWaitMs` 2000, `stopWaitMs` 20000, `termWaitMs` 10000, `killWaitMs` 10000, `dbRetryMs` 5000, `describeRefreshMs`
 600000. **The stop of the agent can take** the longest `abortGraceSeconds` of its tools plus 5 s, plus 40 s for a tool
 that does not end, plus one try of the finish: a container or a service manager must wait that long before it kills
-the agent.
+the agent (the unit of `deploy/`: `TimeoutStopSec=260s` for the ITS3 tool).
+
+**On the computer of a setup** the variables come from the environment file of the instance of the unit,
+`/etc/svt/test-processing-agent/<instance>.env` ([`deploy/agent.env.example`](deploy/agent.env.example)). systemd reads
+that file by its own rules: the JSON of `SVT_TEST_PROCESSING_AGENT_TOOLS` stands in single quotes there, else the agent
+gets it without its first two double quotes and refuses to start.
 
 ## Layout
 
@@ -128,13 +138,15 @@ TestProcessingAgent/
 │       ├── access/                 who may send a message: require(context, minimumRole)
 │       ├── health/                 GET /health
 │       └── contract/               the types of the contract checked at run time, for the specs
-├── scripts/                        seed-dummy.mjs and run-test.mjs, for a person without the UI (plain Node, not in
-│                                   the image); lib/ with their parts and unit specs (*.spec.mjs)
+├── scripts/                        seed-dummy.mjs, seed-its3.mjs and run-test.mjs, for a person without the UI (plain
+│                                   Node, not in the image); lib/ with their parts and unit specs (*.spec.mjs)
 ├── test/fake-test-tool/            a fake test tool in Node, for the specs
 ├── test-e2e/                       the specs that need a broker (kafka/, run/: the fake tool, tool/: the Dummy tool;
 │                                   utils/: the harness of an agent and the Kafka of a spec)
 ├── docs/                           architecture.md, messages.md, runtime-and-deployment.md, poc/ (the notes of the
 │                                   proof of concept)
+├── deploy/                         the agent on the computer of a real setup, without a container (#500): the template
+│                                   unit svt-test-processing-agent@.service and agent.env.example
 ├── Dockerfile  Dockerfile.dockerignore   the image (build context: the repository root; an allow-list)
 ├── tsconfig.json  tsconfig.app.json  tsconfig.spec.json
 └── nest-cli.json  eslint.config.mjs  vitest.config.ts  vitest.e2e.config.ts  vitest.shared.ts

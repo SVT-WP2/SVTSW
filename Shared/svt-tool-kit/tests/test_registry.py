@@ -285,10 +285,11 @@ def test_the_public_names():
     import svt_tool_kit
 
     assert CONTRACT_VERSION == "0.2"
-    assert svt_tool_kit.__version__ == "0.1.0"
+    assert svt_tool_kit.__version__ == "0.2.0"
     assert set(svt_tool_kit.__all__) == {
         "Tool", "Param", "Level", "CommandContext", "Request", "Reply", "ToolError", "bad_request", "not_found",
         "conflict", "failed", "unavailable", "ConfigError", "CONTRACT_VERSION", "__version__", "Aborted", "AbortFlag",
+        "run_program", "ProgramError", "ProgramResult",
     }
     for name in svt_tool_kit.__all__:
         assert hasattr(svt_tool_kit, name), name

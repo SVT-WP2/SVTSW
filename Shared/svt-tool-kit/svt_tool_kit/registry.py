@@ -11,7 +11,9 @@ gets the reply `Error` 409, `<Name> was aborted`.
 A command may also have a `precheck`: the rules of a request that need no hardware (which parameters go together, a
 value that depends on another one). It gets only the converted parameters, as keyword arguments, and no context: it
 cannot reach the hardware. `svt_tool_kit.engine.validate` runs it after the parameter check, so `run` runs it for
-every step of a file before step 1.
+every step of a file before step 1. One precheck of the kit itself, that of `RunTest`, also gets the settings of the
+tool, as its first argument (`precheck_settings`): it hands them to the precheck of a test type that asks for them.
+`tool.command` does not offer this.
 
 The registry is a part of each `Tool`, not of the module: two tools can live in one Python process (the tests need it).
 """
@@ -118,6 +120,9 @@ class CommandSpec:
     precheck: Callable[..., None] | None = None
     # Fields that the tool adds to the entry of the command in describe, after `long`.
     extra: dict = field(default_factory=dict)
+    # True: the precheck is called as precheck(settings, **params), with the settings of the tool (`ctx.settings`).
+    # Only for a command of the kit (RunTest of a test tool); `tool.command` always leaves it False.
+    precheck_settings: bool = False
 
 
 def make_spec(
@@ -132,10 +137,14 @@ def make_spec(
     interruptible: bool = False,
     precheck: Callable[..., None] | None = None,
     extra: dict | None = None,
+    precheck_settings: bool = False,
 ) -> CommandSpec:
     """The checked spec of a command. Raises `ValueError` (at import time of the tool) for a registration that cannot
     work: a wrong name, a function or a precheck whose arguments do not match the schema, a default that does not pass
-    its own check, a key of `extra` that describe writes itself."""
+    its own check, a key of `extra` that describe writes itself.
+
+    `precheck_settings`: the precheck takes the settings of the tool as its first argument, before the parameters (a
+    command of the kit itself: RunTest)."""
     if not isinstance(name, str) or not COMMAND_NAME.fullmatch(name):
         raise ValueError(
             f"Command name {name!r}: it starts with a letter, or with _ for a test-only command, and has only letters, "
@@ -152,7 +161,7 @@ def make_spec(
     checked = check_schema(name, params, "parameter")
     _check_signature(name, func, checked)
     if precheck is not None:
-        _check_precheck(name, precheck, checked)
+        _check_precheck(name, precheck, checked, precheck_settings)
     return CommandSpec(
         name=name,
         summary=summary,
@@ -164,6 +173,7 @@ def make_spec(
         interruptible=interruptible,
         precheck=precheck,
         extra=_check_extra(name, extra),
+        precheck_settings=precheck is not None and precheck_settings,
     )
 
 
@@ -202,12 +212,17 @@ def _check_signature(name: str, func: Callable[..., dict], params: dict[str, Par
         raise ValueError(f"{name}: the function takes {sorted(names)}, the schema has {sorted(params)}")
 
 
-def _check_precheck(name: str, precheck: Callable[..., None], params: dict[str, Param]) -> None:
+def _check_precheck(name: str, precheck: Callable[..., None], params: dict[str, Param], settings: bool = False) -> None:
     """The precheck takes exactly the parameters of the schema (or **kwargs), as keywords, and nothing else: no
-    context, so it cannot reach the hardware."""
+    context, so it cannot reach the hardware. With `settings` (a precheck of the kit) it takes the settings first, by
+    position, then the same."""
     if not callable(precheck):
         raise ValueError(f"{name}: the precheck is not callable")
     args = list(inspect.signature(precheck).parameters.values())
+    if settings:
+        if not args or args[0].kind not in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            raise ValueError(f"{name}: the precheck takes the settings first, by position")
+        args = args[1:]
     if any(arg.kind is inspect.Parameter.VAR_KEYWORD for arg in args):
         if any(arg.kind is not inspect.Parameter.VAR_KEYWORD for arg in args):
             raise ValueError(f"{name}: a precheck with **kwargs takes nothing else (no context)")

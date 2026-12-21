@@ -9,7 +9,8 @@ rule 3). The one exception is its `AbortGate` (`svt_tool_kit.abort`): the reader
 The path of a request:
 1. not a command of the tool: 404;
 2. the parameters are checked and converted (`svt_tool_kit.params.check_params`): 400; then the precheck of the
-   command, when it has one (it gets no context): a `ToolError` keeps its code, any other exception is 500;
+   command, when it has one (it gets no context; the precheck of `RunTest` also gets the settings of the engine): a
+   `ToolError` keeps its code, any other exception is 500;
 3. the command runs, with a new `AbortFlag` of the gate (`ctx.abort`); a `ToolError` keeps its code, `Aborted` out
    of an interruptible command is 409 `<Name> was aborted`, any other exception (also one that is not an
    `Exception`, such as `asyncio.CancelledError`) is 500 with the traceback in the log. `KeyboardInterrupt` and
@@ -64,14 +65,22 @@ def resolve(tool: Tool, command: str) -> CommandSpec:
     return spec
 
 
-def validate(tool: Tool, request: Request) -> tuple[CommandSpec, dict]:
+def validate(tool: Tool, request: Request, settings: Any = None) -> tuple[CommandSpec, dict]:
     """Steps 1 and 2 of the engine, without running anything: the spec and the converted parameters. Step 2 ends with
-    the precheck of the command, so `run` sees its rules for every step of a file before step 1."""
+    the precheck of the command, so `run` sees its rules for every step of a file before step 1.
+
+    `settings`: the settings of the tool (what its config hook returned), for a precheck of the kit that takes them
+    (`CommandSpec.precheck_settings`: the precheck of `RunTest`, for a precheck of a test type with four arguments).
+    The engine and `run` pass the settings of the mode; without them such a precheck gets None. The precheck of every
+    other command gets only the parameters."""
     spec = resolve(tool, request.command)
     params = check_params(spec, request.params)
     if spec.precheck is not None:
         try:
-            spec.precheck(**params)
+            if spec.precheck_settings:
+                spec.precheck(settings, **params)
+            else:
+                spec.precheck(**params)
         except ToolError:
             raise
         except Exception as e:
@@ -139,7 +148,7 @@ class Engine:
         interruptible = found is not None and found.interruptible
         flag = self.gate.start(request.id, request.command, interruptible)
         try:
-            spec, params = validate(self.tool, request)
+            spec, params = validate(self.tool, request, self.settings)
             ctx = CommandContext(
                 tool=self.tool,
                 settings=self.settings,
