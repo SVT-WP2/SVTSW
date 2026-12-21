@@ -8,7 +8,8 @@ greeting: Hello     # a key of the tool: its config hook checks it
 - `log`: the path of the log file, relative to the working directory. `--no-log-file` wins over it.
 - A tool reads its own keys with a hook, `@tool.on_config`: `func(raw)` gets the map of the file without `log`,
   checks it, and returns the settings of the tool, which a command reads as `ctx.settings`. It raises
-  `ConfigError("config: <what is wrong>")` to refuse. Without `--config` the hook gets {}.
+  `ConfigError("config: <what is wrong>")` to refuse. Without `--config` the hook gets {}. A hook of the form
+  `func(raw, mock)` also gets whether `--mock` is on: a tool can then do without a key that only the hardware needs.
 - A tool without the hook accepts no other key.
 - Any other exception of the hook is a `ConfigError` too: `config: the config hook of <tool> failed: <error>`, with
   the exception as its cause (its traceback follows the line on the error output).
@@ -71,18 +72,21 @@ def parse_config(tool: Tool, raw: Any, mock: bool = False, path: str | None = No
         log = default_log(tool)
     elif not isinstance(log, str) or not log.strip():
         raise ConfigError("config: log must be the path of a file")
-    return ToolConfig(log=log, settings=settings_of(tool, own), mock=mock, path=path)
+    return ToolConfig(log=log, settings=settings_of(tool, own, mock=mock), mock=mock, path=path)
 
 
-def settings_of(tool: Tool, raw: dict) -> object:
+def settings_of(tool: Tool, raw: dict, mock: bool = False) -> object:
     """The settings of the tool from the keys of a config file without `log`: what its config hook returns, or None
-    for a tool without the hook, which accepts no key. Raises `ConfigError`."""
+    for a tool without the hook, which accepts no key. A hook of the form `func(raw, mock)` gets `mock` (`--mock`).
+    Raises `ConfigError`."""
     hook = tool.config_hook
     if hook is None:
         for key in raw:
             raise ConfigError(f"config: unknown key '{key}'")
         return None
     try:
+        if tool.config_hook_takes_mock:
+            return hook(dict(raw), mock)
         return hook(dict(raw))
     except ConfigError as e:
         text = str(e)

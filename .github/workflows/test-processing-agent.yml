@@ -8,22 +8,23 @@ name: Test Processing Agent
 #
 # The app also compiles the contract types of Shared/svt-ts-types (path
 # aliases of TestProcessingAgent/tsconfig.json), and the image holds the test
-# tools that it runs (the Dummy tool of TestTools/Dummy, made with
-# Shared/svt-tool-kit), so the path filter covers them all: a change of a tool
-# builds a new image of the agent. The image builds with the repository root as
-# context (TestProcessingAgent/Dockerfile).
+# tools that it runs (the Dummy tool of TestTools/Dummy and the ITS3 tool of
+# TestTools/ITS3, made with Shared/svt-tool-kit), so the path filter covers them
+# all: a change of a tool builds a new image of the agent. The image builds with
+# the repository root as context (TestProcessingAgent/Dockerfile).
 #
 # One image, one compose service per test setup
 # (svt-test-processing-agent-<setup>). A deploy deploys every
 # svt-test-processing-agent-* service that compose starts on the server: the
 # services of the environment's compose file (Environment/<Env>/docker-compose-
 # svtsw-<env>.yml) that are not commented out and whose profile
-# (test-processing) COMPOSE_PROFILES of the server's .env switches on. A service
-# of a test setup needs the id of its setup in that .env, so it stays off until
-# an admin sets both (Environment/README.md, "TestProcessingAgent"), and a
-# deploy never starts a service without its setup. Dev has the Dummy setup,
-# svt-test-processing-agent-dummy; prod has none (its deploy is in
-# test-processing-agent-manual.yml, off).
+# (test-processing, test-processing-its3-sim) COMPOSE_PROFILES of the server's
+# .env switches on. A service of a test setup needs the id of its setup in that
+# .env, so it stays off until an admin sets both (Environment/README.md,
+# "TestProcessingAgent"), and a deploy never starts a service without its setup.
+# Dev has the Dummy setup, svt-test-processing-agent-dummy, and the simulated
+# ITS3 setup, svt-test-processing-agent-its3-sim (a profile of its own); prod has
+# none (its deploy is in test-processing-agent-manual.yml, off).
 #
 # Release commits (svt-test-processing-agent@<version>, pushed to master by
 # TestProcessingAgent :: Release) are a no-op here: every master-push job skips
@@ -138,8 +139,10 @@ jobs:
 
   # Pull requests only: build the image the way master will, without pushing,
   # and check it: the Dummy tool answers describe with its family and the
-  # profile test/0.1, and the user of the image can write its results folder.
-  # Shares the build cache with the push jobs.
+  # profile test/0.1, and the user of the image can write its results folder;
+  # the ITS3 tool answers describe with the family ITS3, the programs of its
+  # stand-in can be executed by the user of the image, and one test with --mock
+  # runs to SUCCESS as that user. Shares the build cache with the push jobs.
   docker-build:
     if: github.event_name == 'pull_request'
     needs: ci
@@ -166,6 +169,46 @@ jobs:
           jq -e '.family == "Dummy" and (.profiles | index("test/0.1")) != null and (.testTypes | length > 0)' "${RUNNER_TEMP}/describe.json" > /dev/null
           echo "dummytool describe: $(jq -c '[.testTypes[].name]' "${RUNNER_TEMP}/describe.json")"
           docker run --rm svt-test-processing-agent:ci sh -c 'touch "${SVT_TEST_PROCESSING_AGENT_RESULTS_DIR}/probe" && id -un'
+      # The ITS3 tool of the simulated ITS3 setup (#499): its3tool --mock runs the programs of its stand-in tree, which
+      # pip installs as package data. They must keep their mode x and start with the python3 of the image, as its user.
+      - name: The ITS3 tool and its stand-in in the image
+        run: |
+          set -euo pipefail
+          docker run --rm svt-test-processing-agent:ci its3tool describe > "${RUNNER_TEMP}/its3-describe.json"
+          jq -e '.family == "ITS3" and (.profiles | index("test/0.1")) != null and ([.testTypes[].name] | sort) == ["Sequence", "SingleTest"]' "${RUNNER_TEMP}/its3-describe.json" > /dev/null
+          echo "its3tool describe: $(jq -c '[.testTypes[].name]' "${RUNNER_TEMP}/its3-describe.json")"
+          # Every program of the stand-in (each file with a #! line, whatever its mode) can be executed by the user of
+          # the image, and starts with the python3 of the image: with no arguments each prints its usage line and ends
+          # with 2, but standin_safe_state.py, which takes none, does its work and ends with 0. Nothing is written.
+          docker run --rm -i svt-test-processing-agent:ci sh -s <<'EOF'
+          set -eu
+          standin="$(python3 -c 'from its3tool.local import STANDIN; print(STANDIN)')"
+          echo "$(id -un): python3 is $(command -v python3), $(python3 --version)"
+          count=0
+          for program in $(find "$standin" -type f | sort); do
+            [ "$(head -c 2 "$program")" = '#!' ] || continue
+            count=$((count + 1))
+            name="$(basename "$program")"
+            [ -x "$program" ] || { echo "$(id -un) cannot execute $program"; exit 1; }
+            expected=2
+            [ "$name" = standin_safe_state.py ] && expected=0
+            code=0
+            output="$("$program" < /dev/null 2>&1)" || code=$?
+            first="$(printf '%s\n' "$output" | head -n 1)"
+            case "$first" in "$name: "*) ;; *) echo "$program printed '$first', not a line of $name"; exit 1 ;; esac
+            [ "$code" = "$expected" ] || { echo "$program ended with $code, not $expected"; exit 1; }
+            echo "$name: exit code $code, $first"
+          done
+          # The five programs of the stand-in of #496 at least.
+          [ "$count" -ge 5 ] || { echo "only $count programs with a #! line in $standin"; exit 1; }
+          EOF
+          # One test with --mock and the steps of the FPGA and the DAQ (examples/run-sequence.yaml: wafer_primary_seq), as
+          # the user of the image, into its results folder.
+          docker run --rm -v "${GITHUB_WORKSPACE}/TestTools/ITS3/examples/run-sequence.yaml:/tmp/run-sequence.yaml:ro" svt-test-processing-agent:ci sh -c '
+            cd "${SVT_TEST_PROCESSING_AGENT_RESULTS_DIR}" && its3tool --mock run /tmp/run-sequence.yaml --no-log-file >&2 && ls out/sequence >&2 && cat out/sequence/result.json' \
+            > "${RUNNER_TEMP}/its3-result.json"
+          jq -e '.resultStatus == "SUCCESS" and .summary.program == "RunSequence" and .summary.fpga.loaded == ["mosaix_test_system-v2.15.0.bit"] and (.outputDir | startswith("/var/lib/svt-test-results/")) and ([.files[]] | index("set_daq.log") != null and index("program_mts.log") != null and index("RunSequence.log") != null)' "${RUNNER_TEMP}/its3-result.json" > /dev/null
+          echo "its3tool --mock run: $(jq -r '.message' "${RUNNER_TEMP}/its3-result.json")"
 
   # Runtime image build + push for dev. Master push only; skipped on release
   # commits (that image is built from the tag below).

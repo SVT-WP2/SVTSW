@@ -2,15 +2,19 @@ import { describe, expect, it } from 'vitest'
 
 import {
     DEFAULT_BROKER,
+    ITS3_DEFAULT_DUT_TYPES,
     parseRunTestArgs,
     parseSeedDummyArgs,
+    parseSeedIts3Args,
     readBrokers,
     readDevice,
+    readDutTypes,
     readId,
     readTimeoutMs,
     RUN_TEST_HELP,
     ScriptArgumentsError,
     SEED_DUMMY_HELP,
+    SEED_ITS3_HELP,
 } from './arguments.mjs'
 
 
@@ -131,6 +135,87 @@ describe('seed-dummy.mjs', () => {
         expect(refusal(() => parseSeedDummyArgs(['--location', 'CERN 2']))).toContain('--location must be one word')
         expect(refusal(() => parseSeedDummyArgs(['--user', 'admin']))).toContain('--user must be an id')
         expect(refusal(() => parseSeedDummyArgs(['--create-test', 'Wafer:1']))).toContain('--create-test must name a device')
+    })
+
+})
+
+describe('seed-its3.mjs', () => {
+
+    it('has defaults for everything: the catalogue of the repository and its setup name, CERN, MOSAIX and BABYMOSAIX', () => {
+        expect(parseSeedIts3Args([])).toEqual({
+            help: false,
+            brokers: ['localhost:9085'],
+            userId: null,
+            timeoutMs: 15_000,
+            catalogue: null,
+            name: null,
+            location: 'CERN',
+            dutTypes: ['MOSAIX', 'BABYMOSAIX'],
+            noSetup: false,
+            withStandinCases: false,
+            createTestOn: null,
+            json: false,
+        })
+        expect(ITS3_DEFAULT_DUT_TYPES).toEqual(['MOSAIX', 'BABYMOSAIX'])
+    })
+
+    it('reads every option, as --name value and as --name=value', () => {
+        expect(parseSeedIts3Args([
+            '--broker', 'kafka:9084', '--user=2', '--timeout', '30', '--catalogue', '../its3-catalogue/catalogue.json',
+            '--name', ' ITS3 bench ', '--location=Prague', '--dut-types', 'BABYMOSAIX, MOSAIX', '--with-standin-cases',
+            '--create-test', 'asic:12', '--json',
+        ])).toEqual({
+            help: false,
+            brokers: ['kafka:9084'],
+            userId: 2,
+            timeoutMs: 30_000,
+            catalogue: '../its3-catalogue/catalogue.json',
+            name: 'ITS3 bench',
+            location: 'Prague',
+            dutTypes: ['BABYMOSAIX', 'MOSAIX'],
+            noSetup: false,
+            withStandinCases: true,
+            createTestOn: { dutEntityName: 'Asic', dutId: 12 },
+            json: true,
+        })
+        expect(parseSeedIts3Args(['--no-setup'])).toMatchObject({ noSetup: true, createTestOn: null })
+    })
+
+    it('gives the help for --help and -h, and says that the stand-in cases are only for a simulated setup', () => {
+        expect(parseSeedIts3Args(['--help'])).toEqual({ help: true })
+        expect(parseSeedIts3Args(['--dut-types', '', '-h'])).toEqual({ help: true })
+        for (const option of ['--catalogue <file>', '--name <text>', '--location <value>', '--dut-types <list>', '--no-setup',
+            '--with-standin-cases', '--create-test <kind>:<id>', '--user <id>', '--json', '--timeout <s>', '--broker <host:port>']) {
+            expect(SEED_ITS3_HELP).toContain(`  ${option}`)
+        }
+        expect(SEED_ITS3_HELP).toContain('--with-standin-cases      ONLY FOR A SIMULATED SETUP (its3tool --mock)')
+        expect(SEED_ITS3_HELP).toContain('never for a real setup')
+        expect(SEED_ITS3_HELP).toContain('SVT_TEST_SETUP_ID_ITS3_SIM=<id>')
+    })
+
+    it('reads the DUT types as a list with commas, each once', () => {
+        expect(readDutTypes(undefined)).toEqual(['MOSAIX', 'BABYMOSAIX'])
+        expect(readDutTypes('MOSAIX')).toEqual(['MOSAIX'])
+        for (const value of ['', 'MOSAIX,', ',MOSAIX', 'MOSAIX,,BABYMOSAIX', 'BABY MOSAIX']) {
+            expect(refusal(() => readDutTypes(value))).toContain('--dut-types must be DUT types with commas')
+        }
+        expect(refusal(() => readDutTypes('MOSAIX,BABYMOSAIX,MOSAIX'))).toBe('--dut-types names MOSAIX twice: name each DUT type once')
+    })
+
+    it('refuses a wrong command line with a message that names the option', () => {
+        expect(refusal(() => parseSeedIts3Args(['--no-setup', '--create-test', 'Asic:1']))).toBe(
+            '--create-test needs the setup configurations of the catalogue: it cannot go with --no-setup',
+        )
+        expect(refusal(() => parseSeedIts3Args(['--catalogue', ' ']))).toBe('--catalogue must name a file')
+        expect(refusal(() => parseSeedIts3Args(['--name', '  ']))).toBe('--name must not be empty')
+        expect(refusal(() => parseSeedIts3Args(['--location', 'CERN 2']))).toContain('--location must be one word')
+        expect(refusal(() => parseSeedIts3Args(['--dut-type', 'MOSAIX']))).toContain("Unknown option '--dut-type'")
+        expect(refusal(() => parseSeedIts3Args(['--setups', '2']))).toContain("Unknown option '--setups'")
+        expect(refusal(() => parseSeedIts3Args(['--name', 'a', '--name', 'b']))).toBe('The option --name is given twice: give it once')
+        expect(refusal(() => parseSeedIts3Args(['seed']))).toBe('seed-its3.mjs takes no word without an option: "seed". See --help')
+        expect(refusal(() => parseSeedIts3Args(['--user', 'operator']))).toContain('--user must be an id')
+        expect(refusal(() => parseSeedIts3Args(['--create-test', 'Wafer:1']))).toContain('--create-test must name a device')
+        expect(refusal(() => parseSeedIts3Args(['--with-standin-cases=yes']))).toContain("Option '--with-standin-cases' does not take an argument")
     })
 
 })

@@ -81,8 +81,8 @@ def refused(tmp_path, code, start, **params):
 
 def test_an_unknown_test_type_is_400_with_the_list(tmp_path):
     message = refused(tmp_path, 400, "Nope is not a test type of example-test-tool", testType="Nope")
-    assert message.endswith("(its test types: BadSummary, Cleanups, Crash, CtrlC, Echo, Interrupt, Loop, NoAbort, Progress, "
-                            "RemoveOutput, Result, Sweep, WrongReturn)")
+    assert message.endswith("(its test types: BadSummary, Cleanups, Crash, CtrlC, Echo, Interrupt, Loop, NoAbort, Program, "
+                            "Progress, RemoveOutput, Result, Sweep, WrongReturn)")
 
 
 @pytest.mark.parametrize("params, start", [

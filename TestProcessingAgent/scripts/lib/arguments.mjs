@@ -1,6 +1,6 @@
-// The command lines of the two scripts of a person without the UI (seed-dummy.mjs, run-test.mjs; #476): their options,
-// their checks and their help texts. Plain functions of the words of the command line, so that a unit spec can check
-// them (arguments.spec.mjs). parseArgs of node:util reads the words: `--name value` and `--name=value`.
+// The command lines of the scripts of a person without the UI (seed-dummy.mjs, run-test.mjs, #476; seed-its3.mjs, #499):
+// their options, their checks and their help texts. Plain functions of the words of the command line, so that a unit
+// spec can check them (arguments.spec.mjs). parseArgs of node:util reads the words: `--name value` and `--name=value`.
 
 import { parseArgs } from 'node:util'
 
@@ -177,6 +177,119 @@ export function parseSeedDummyArgs(argv) {
         name,
         location: values.location ?? 'CERN',
         dutType: values['dut-type'] ?? 'MOSAIX',
+        createTestOn: values['create-test'] === undefined ? null : readDevice(values['create-test']),
+        json: values.json ?? false,
+    }
+}
+
+/** The DUT types of the ITS3 seed when --dut-types is not given: today's script runs the same tests for both kinds of die. */
+export const ITS3_DEFAULT_DUT_TYPES = ['MOSAIX', 'BABYMOSAIX']
+
+/** A list of DUT types with commas: each one word (a value of the enum of the DB), each once. */
+export function readDutTypes(value) {
+    if (value === undefined) {
+        return [...ITS3_DEFAULT_DUT_TYPES]
+    }
+    const dutTypes = value.split(',').map((dutType) => dutType.trim())
+    if (dutTypes.some((dutType) => !/^[^\s,]+$/.test(dutType))) {
+        throw new ScriptArgumentsError(
+            '--dut-types must be DUT types with commas, each one word of its enum of the DB (for example MOSAIX,BABYMOSAIX), '
+            + `not "${value}"`,
+        )
+    }
+    const twice = dutTypes.find((dutType, index) => dutTypes.indexOf(dutType) !== index)
+    if (twice !== undefined) {
+        throw new ScriptArgumentsError(`--dut-types names ${twice} twice: name each DUT type once`)
+    }
+    return dutTypes
+}
+
+export const SEED_ITS3_HELP = `Sets up the ITS3 family in a database from a catalogue, through the DB agent, and prints the ids.
+
+  node scripts/seed-its3.mjs [options]
+
+It reads the catalogue (default: TestTools/ITS3/examples/catalogue.json, every test of today's ITS3 script on the
+simulated setup) and every file that it names, and makes what is missing, found by its name (safe to run twice):
+  - the test setup "<name>" with its default configuration (CreateSvtTestSetup) and its other configurations
+    (CreateSvtTestSetupConfig), each named "<name>: <configuration>" (configurationName of the catalogue);
+  - each test type of the catalogue, of the family ITS3 and the test type of the tool (Sequence or SingleTest), with
+    its first configuration (CreateSvtTestType), and its other configurations (CreateSvtTestTypeConfig);
+  - an enabled template of every configuration for every DUT type of --dut-types (CreateSvtTestTemplate).
+The body of each configuration is the text of its file, as it is. Nothing can change a configuration: one that is
+there with another text, or a test type that is there with another family, is left as it is, with a warning.
+A file that the catalogue names and that is missing ends the script before it sends anything.
+
+Options:
+  --broker <host:port>      the Kafka broker of the DB agent (default ${DEFAULT_BROKER}, the local stack)
+  --catalogue <file>        the catalogue (default: the one of TestTools/ITS3/examples/). A real setup is seeded from
+                            the copy of the ITS3 team, with its real values, kept outside this repository
+  --name <text>             the name of the test setup (default: setup.name of the catalogue, "ITS3 simulated setup")
+  --location <value>        generalLocation of a new setup (default CERN)
+  --dut-types <list>        the DUT types of the test types and the templates, with commas
+                            (default ${ITS3_DEFAULT_DUT_TYPES.join(',')})
+  --no-setup                only the test types, their configurations and the templates: no test setup
+  --with-standin-cases      ONLY FOR A SIMULATED SETUP (its3tool --mock): also the test type "ITS3 stand-in cases",
+                            one configuration for each case of the stand-in of the tool (fails, partly good, breaks,
+                            hangs, ignores the interrupt, crashes, no result line), from the block standinCases of the
+                            catalogue. A real tree has none of these sequences: never for a real setup
+  --create-test <kind>:<id> also create one new test of every configuration on this device (Asic:1, Chip:7,
+                            ChipBlock:3), each with the setup configuration that the catalogue names for it:
+                            CreateSvtTest. New tests every time: a test runs once. Not with --no-setup
+  --user <id>               the user of the header svt_userId (the creator of the tests of --create-test)
+  --json                    print the ids as one JSON object instead of the text
+  --timeout <s>             how long to wait for each request: the start of the consumer of the script and the
+                            reply of the DB agent (default 15)
+  -h, --help                this text
+
+With the catalogue of this repository it prints the id of the setup as the line for Dev/.env:
+SVT_TEST_SETUP_ID_ITS3_SIM=<id> (the service svt-test-processing-agent-its3-sim, which runs its3tool --mock). With
+another catalogue (a real setup) it prints the id only: never give it to the simulated setup, whose tests run on the
+stand-in; the agent of a real setup gets it in its own environment file (#500).
+Needs: the broker and the DB agent with migration 9 or later; npm ci in TestProcessingAgent/ (for kafkajs).
+See TestProcessingAgent/docs/runtime-and-deployment.md, "A simulated ITS3 setup".`
+
+/** The command line of seed-its3.mjs, as an object; `{ help: true }` for --help. `catalogue` null: the one of the repository. */
+export function parseSeedIts3Args(argv) {
+    const { values, positionals } = read(argv, {
+        ...COMMON_OPTIONS,
+        catalogue: { type: 'string' },
+        name: { type: 'string' },
+        location: { type: 'string' },
+        'dut-types': { type: 'string' },
+        'no-setup': { type: 'boolean' },
+        'with-standin-cases': { type: 'boolean' },
+        'create-test': { type: 'string' },
+        json: { type: 'boolean' },
+    }, 'scripts/seed-its3.mjs')
+    if (values.help) {
+        return { help: true }
+    }
+    if (positionals.length > 0) {
+        throw new ScriptArgumentsError(`seed-its3.mjs takes no word without an option: "${positionals[0]}". See --help`)
+    }
+    if (values.catalogue !== undefined && values.catalogue.trim() === '') {
+        throw new ScriptArgumentsError('--catalogue must name a file')
+    }
+    const name = values.name === undefined ? null : values.name.trim()
+    if (name === '') {
+        throw new ScriptArgumentsError('--name must not be empty')
+    }
+    if (values.location !== undefined && !/^\S+$/.test(values.location)) {
+        throw new ScriptArgumentsError(`--location must be one word, a value of its enum of the DB, not "${values.location}"`)
+    }
+    const noSetup = values['no-setup'] ?? false
+    if (noSetup && values['create-test'] !== undefined) {
+        throw new ScriptArgumentsError('--create-test needs the setup configurations of the catalogue: it cannot go with --no-setup')
+    }
+    return {
+        help: false,
+        ...readCommon(values),
+        catalogue: values.catalogue ?? null,
+        name,
+        location: values.location ?? 'CERN',
+        dutTypes: readDutTypes(values['dut-types']),
+        noSetup,
+        withStandinCases: values['with-standin-cases'] ?? false,
         createTestOn: values['create-test'] === undefined ? null : readDevice(values['create-test']),
         json: values.json ?? false,
     }

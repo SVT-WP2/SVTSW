@@ -1,0 +1,93 @@
+# svt-test-processing-agent@.service: the agent of one test setup (TestProcessingAgent) on the computer of the setup,
+# without a container (#500). A template unit: the instance name is a short name of the setup that a person chooses,
+# for example svt-test-processing-agent@its3-prober. The settings of an instance are in its environment file,
+# /etc/svt/test-processing-agent/<instance>.env, made from agent.env.example next to this file.
+#
+# How to install it: TestProcessingAgent/docs/runtime-and-deployment.md, "On the computer of a setup, without a
+# container". In short:
+#
+#   sudo install -m 644 svt-test-processing-agent@.service /etc/systemd/system/
+#   sudo systemctl edit svt-test-processing-agent@.service     (the drop-in with the three lines below)
+#   sudo systemctl enable --now svt-test-processing-agent@its3-prober
+#
+# Every path here is an example. Three lines differ on each computer: User=, WorkingDirectory= and the path of node in
+# ExecStart= (marked CHANGE). Set them in a drop-in (systemctl edit), not here: an update can then replace this file.
+# Keep the rest as it is: the reason of each line is in its comment.
+
+[Unit]
+Description=SVT test processing agent of the test setup %i
+Documentation=https://github.com/SVT-WP2/SVTSW/blob/master/TestProcessingAgent/docs/runtime-and-deployment.md
+# The agent needs the broker of the installation. At the boot this saves some lines of the log (the agent tries again
+# by itself while the broker does not answer). At a shutdown it matters more: systemd stops the units in the reverse
+# order, so the network stays up while the agent aborts its test and records it.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+
+# CHANGE: the user who runs the measurements today on this computer, not root. The test programs write into their own
+# tree (status files, results), and the handshake files of the scope are in /tmp, where only their owner may replace
+# them: a second user breaks one of the two ways, the old script or the agent, on the same computer. This user must
+# reach the tree of the test programs, the FPGA programmer and its device, the firmware folder, the results folder of
+# SVT_TEST_PROCESSING_AGENT_RESULTS_DIR, the state folder of the tool (stateDir of its local file) and /tmp. The
+# supplementary groups of the user (a group that may use the device of the FPGA programmer) come with it.
+User=its3-measurements
+
+# The settings of this instance (%i is the instance name). systemd reads this file by its own rules: the JSON of
+# SVT_TEST_PROCESSING_AGENT_TOOLS stands in single quotes there (agent.env.example says why).
+EnvironmentFile=/etc/svt/test-processing-agent/%i.env
+# The agent reads no .env file of its folder in production; the environment file above may set it again.
+Environment=NODE_ENV=production
+# The log goes to the journal (journalctl -u svt-test-processing-agent@<instance>): no ANSI colours in it.
+Environment=NO_COLOR=1
+
+# CHANGE: the folder of the built agent (dist/main.js, node_modules/, package.json). A relative program in
+# SVT_TEST_PROCESSING_AGENT_TOOLS is resolved against this folder: give the tool by its absolute path.
+WorkingDirectory=/opt/svt/test-processing-agent
+# CHANGE: the path of node 22 on this computer (command -v node). node is the main process of the service, with no
+# shell and no npm in between: the agent itself must get the SIGTERM of a stop.
+ExecStart=/usr/bin/node dist/main.js
+
+# A crash or a SIGKILL of the agent starts it again after 10 s; the new agent finds the test that the old one left
+# (current.json of its results folder) and records its finish. A stop by a person (systemctl stop), and a SIGTERM to
+# node (kill <pid>), are a clean stop: the agent records the test and ends, and systemd does not start it again. After
+# systemctl kill --signal=SIGKILL, run systemctl stop too, or the agent starts again and the queue goes on. A wrong
+# variable ends the start with a message that names it (journalctl -u ...), and systemd tries again every 10 s until
+# the environment file is right.
+Restart=on-failure
+RestartSec=10s
+
+# The stop: systemctl stop, a restart of the service, a shutdown of the computer.
+#
+# KillMode=mixed, not the default (control-group). With the default, a stop sends SIGTERM to every process of the
+# service at once: the test program would get it from the system, not the interrupt from its tool, and the test would
+# end as "the state of the setup is unknown". With mixed, the SIGTERM goes to the agent only: the agent takes no new
+# test, aborts the test that runs (as AbortTest), the tool stops its program in the right way (the interrupt, then
+# harder) and runs the safe state of the setup, and the agent records the test. What is still left when the agent has
+# gone, or when TimeoutStopSec has passed, is killed by the system (SIGKILL to the whole control group): also after a
+# crash or a SIGKILL of the agent, so no tool and no test program runs on without its agent (a container does the same
+# when its first process ends). The other half: a program that was killed this way left the setup as it was, without
+# its safe state. The test then gets its record at the next start of the agent ("The state of the setup is unknown: a
+# person must look at it"), and a person looks at the setup before the next test.
+KillMode=mixed
+KillSignal=SIGTERM
+# The longest stop of the agent, counted as TestProcessingAgent/docs/runtime-and-deployment.md ("The stop") counts it:
+#     180 s  the longest abortGraceSeconds of the tools of this agent: 180 s for the ITS3 tool (the stop of the program,
+#            the safe state, the wait for the scope capture; ABORT_GRACE_SECONDS of TestTools/ITS3/its3tool/steps.py,
+#            which the spec of this unit reads: the two change together)
+#   +   5 s  abortExtraMs of the agent: then it ends the tool
+#   +  40 s  the stop of a tool that does not end: 20 s, then SIGTERM and 10 s, then SIGKILL and 10 s
+#   +   5 s  one try of the finish of the test (SVT_TEST_PROCESSING_AGENT_DB_TIMEOUT_MS, 5000 by default)
+#   = 230 s, and 30 s of room (the replies of the requests in flight, at most 5 s, the last state event, the end of
+#     the clients of the broker): 260 s, as the service of the simulated ITS3 setup has (stop_grace_period).
+# A tool with a longer abortGraceSeconds, or a longer SVT_TEST_PROCESSING_AGENT_DB_TIMEOUT_MS, needs the sum again.
+TimeoutStopSec=260s
+
+# No sandbox: no PrivateTmp=, ProtectHome=, ProtectSystem=, PrivateDevices= or NoNewPrivileges=. The tool and the test
+# programs need the real /tmp (the handshake files of the scope, shared with the test programs), the tree of the test
+# programs (it may be in the home folder of the user), the device of the FPGA programmer, and whatever the programs do
+# today as this user.
+
+[Install]
+WantedBy=multi-user.target

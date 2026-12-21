@@ -11,3 +11,13 @@ Environment/**/*.example text eol=lf
 
 # Git hooks run under sh (Git Bash on Windows): a CR ends every line of an if/then block with a syntax error.
 UI/.husky/* text eol=lf
+
+# The stand-in tree of the ITS3 test tool: its programs start with a #! line, and a CR there would make the program
+# name end with \r (an image built from a Windows checkout could not start it). Its sequence files and setup.sh too.
+TestTools/ITS3/its3tool/standin/** text eol=lf
+
+# The files of the agent on the computer of a setup (#500): a systemd unit and the example of its environment file.
+# systemd 259 reads both with CR LF line ends too (tried), but the spec of the agent reads the example by lines that end
+# with LF, a shell that sources the file (set -a; . <file>) keeps the CR at the end of every value and complains about
+# each empty line, and other versions of systemd were not tried.
+TestProcessingAgent/deploy/** text eol=lf

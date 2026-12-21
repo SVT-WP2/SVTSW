@@ -1,0 +1,12 @@
+[flake8]
+max-line-length = 200
+ignore = E203, W503, E402
+exclude = .git, __pycache__, venv, .venv, build, dist
+# The two drivers of the scope (#497) are copied from ITS3TestAgent/oscilloscope/scopes/ as they are, with their style:
+# nobody here can test them on a scope, and a later change of the original must carry over as a plain diff. So they
+# keep what flake8 would change in them (spaces around an operator or after a colon, the indent of a continuation
+# line, an f-string without a field).
+per-file-ignores =
+    __init__.py:F401
+    its3tool/scope/scopes/labmaster_mcm_utils.py:E128,E226,F541
+    its3tool/scope/scopes/dsa91204a_utils.py:E226,E241

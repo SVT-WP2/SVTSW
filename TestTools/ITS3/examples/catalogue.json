@@ -1,0 +1,239 @@
+{
+  "about": "The catalogue of the ITS3 test tool (#498): every test that the ITS3 script of today runs, as documents of the database. One setup with five setup configurations, eight test types with sixteen configurations; each test configuration names the setup configuration that its tests use. The name of a setup configuration is unique in the whole database: it is built from the name of the setup with configurationName. The seed of #499 reads this file and sends the text of each file as the body of its configuration. A real setup is seeded from a copy with its real values (the address of the scope): docs/from-the-script.md.",
+  "family": "ITS3",
+  "setup": {
+    "name": "ITS3 simulated setup",
+    "configurationName": "{setup}: {name}",
+    "configurations": [
+      {
+        "name": "Vertical card, SMU",
+        "file": "setup-config.json5",
+        "default": true,
+        "note": "The vertical probe card, the chip powered by the SMU, no scope: the test system ts_mit_vertical, -p smu, set_daq.py -s smu, program_mts.py prober_mit --no-spi, the firmware of version 2.15.0, -o staging. From the config files of today its3_test_agent_config.json, _er2b, _hsch, _prim_only, _thinned, _nj and _tile_min (_prim_only names the firmware of version 2.12.0; _nj and _tile_min have no key of the FPGA). The default configuration of the setup."
+      },
+      {
+        "name": "Vertical card, power supply",
+        "file": "setup-config-power-supply.json5",
+        "default": false,
+        "note": "The vertical probe card, the chip powered by the power supply, no scope: the test system ts_mit_vertical, -p rs_ps, set_daq.py -s ps, program_mts.py prober_mit --no-spi, the firmware of version 2.15.0, -o staging. From the config files of today its3_test_agent_config_er2b_sbb.json, _er2b_tile_ladder and _er2b_txvdd_sweep."
+      },
+      {
+        "name": "DME with scope, power supply",
+        "file": "setup-config-scope.json5",
+        "default": false,
+        "note": "The DME variant of the vertical card, the chip powered by the power supply, with the scope (labmaster_mcm, 3 s before each acquisition): the test system ts_mit_vertical_DME, -p rs_ps, set_daq.py -s ps, program_mts.py prober_mit_DME --no-spi, the firmware of version 2.15.0, -o staging. From the config file of today its3_test_agent_config_er2b_txvdd_sweep_scope.json. The address of the scope is an example."
+      },
+      {
+        "name": "DME with scope, SMU",
+        "file": "setup-config-scope-smu.json5",
+        "default": false,
+        "note": "The DME variant of the vertical card, the chip powered by the SMU, with the scope (labmaster_mcm, 1.5 s before each acquisition): the test system ts_mit_vertical_DME, -p smu, set_daq.py -s smu, program_mts.py prober_mit_DME --no-spi, the firmware of version 2.15.0 (the file of today names 2.14.0), -o local. From the config file of today its3_test_agent_config_scope.json. The address of the scope is an example."
+      },
+      {
+        "name": "Vertical card, impedance",
+        "file": "setup-config-impedance.json5",
+        "default": false,
+        "note": "The vertical probe card for the impedance tests, no scope: the test system ts_mit_vertical, no -p, set_daq.py -s imp, program_mts.py prober_mit --no-spi, the firmware of version 2.15.0, -o staging. From the config file of today its3_test_agent_config_thinned_impedance.json."
+      }
+    ]
+  },
+  "testTypes": [
+    {
+      "name": "ITS3 wafer primary",
+      "familyTestType": "Sequence",
+      "configurations": [
+        {
+          "name": "Primary",
+          "file": "test-config-wafer-primary.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The primary wafer tests: RunSequence with Configs/SequenceConfigs/wafer_primary_seq.json5, on the test system firmware. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_primary_seq.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config files its3_test_agent_config.json, _er2b, _thinned, _prim_only and _tile_min."
+        }
+      ]
+    },
+    {
+      "name": "ITS3 wafer tile",
+      "familyTestType": "Sequence",
+      "configurations": [
+        {
+          "name": "Tile, full",
+          "file": "test-config-wafer-tile.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The full tile tests: RunSequence with Configs/SequenceConfigs/wafer_tile_seq.json5, on the test system firmware. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_tile_seq.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} --reset-tile-status of today's config files its3_test_agent_config.json, _er2b and _thinned."
+        },
+        {
+          "name": "Tile, minimal",
+          "file": "test-config-wafer-tile-min.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The minimal tile tests: RunSequence with Configs/SequenceConfigs/wafer_tile_seq_min.json5, on the test system firmware (its file of today has no key of the FPGA). It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_tile_seq_min.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} --reset-tile-status of today's config file its3_test_agent_config_tile_min.json."
+        },
+        {
+          "name": "Tile, HS ladder",
+          "file": "test-config-wafer-tile-hs-ladder.json5",
+          "setupConfiguration": "Vertical card, power supply",
+          "note": "The tile tests of the HS ladder: RunSequence with Configs/SequenceConfigs/wafer_tile_seq_hs_ladder.json5, on the test system firmware. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_tile_seq_hs_ladder.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_er2b_tile_ladder.json."
+        }
+      ]
+    },
+    {
+      "name": "ITS3 ADC",
+      "familyTestType": "Sequence",
+      "configurations": [
+        {
+          "name": "ADC",
+          "file": "test-config-adc.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The ADC tests: RunSequence with Configs/SequenceConfigs/ADC_seq.json5, on the test system firmware. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/ADC_seq.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config files its3_test_agent_config.json, _er2b and _thinned."
+        }
+      ]
+    },
+    {
+      "name": "ITS3 HS channels",
+      "familyTestType": "Sequence",
+      "configurations": [
+        {
+          "name": "HS channels, status reset",
+          "file": "test-config-wafer-hsch-reset.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The tests of the high-speed channels, with --reset-hs-status: RunSequence with Configs/SequenceConfigs/wafer_hsch_seq.json5, on the test system firmware. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_hsch_seq.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} --reset-hs-status of today's config files its3_test_agent_config.json, _er2b and _thinned."
+        },
+        {
+          "name": "HS channels",
+          "file": "test-config-wafer-hsch.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The tests of the high-speed channels, without --reset-hs-status: RunSequence with Configs/SequenceConfigs/wafer_hsch_seq.json5, on the test system firmware. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_hsch_seq.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_hsch.json."
+        },
+        {
+          "name": "HS channels, NJ test",
+          "file": "test-config-wafer-hsch-nj-test.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The NJ test of the high-speed channels: RunSequence with Configs/SequenceConfigs/wafer_hsch_seq_nj_test.json5, on the link test firmware (a guess: its file of today has no key of the FPGA). It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_hsch_seq_nj_test.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_nj.json."
+        }
+      ]
+    },
+    {
+      "name": "ITS3 PRBS",
+      "familyTestType": "Sequence",
+      "configurations": [
+        {
+          "name": "PRBS",
+          "file": "test-config-wafer-prbs.json5",
+          "setupConfiguration": "Vertical card, SMU",
+          "note": "The PRBS tests of the links: RunSequence with Configs/SequenceConfigs/wafer_prbs_seq.json5, on the link test firmware (loaded after set_daq.py). It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_prbs_seq.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config files its3_test_agent_config.json, _er2b and _thinned."
+        },
+        {
+          "name": "PRBS, TXVDD sweep, crosstalk",
+          "file": "test-config-prbs-txvdd-sweep-crosstalk.json5",
+          "setupConfiguration": "Vertical card, power supply",
+          "note": "The PRBS tests over a sweep of TXVDD, for the crosstalk: RunSequence with Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_crosstalk.json5, on the link test firmware (loaded after set_daq.py). It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_crosstalk.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_er2b_txvdd_sweep.json."
+        },
+        {
+          "name": "PRBS, TXVDD sweep, scope",
+          "file": "test-config-prbs-txvdd-sweep-scope.json5",
+          "setupConfiguration": "DME with scope, power supply",
+          "note": "The PRBS tests over a sweep of TXVDD, while the scope captures the pattern that the program drives: RunSequence with Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_scope.json5, on the link test firmware (loaded after set_daq.py), while the scope of the setup captures. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/wafer_prbs_txvdd_sweep_scope.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_er2b_txvdd_sweep_scope.json."
+        }
+      ]
+    },
+    {
+      "name": "ITS3 SBB crosstalk",
+      "familyTestType": "Sequence",
+      "configurations": [
+        {
+          "name": "SBB crosstalk fault search",
+          "file": "test-config-sbb-crosstalk-faultsearch.json5",
+          "setupConfiguration": "Vertical card, power supply",
+          "note": "The crosstalk fault search of the SBB: RunSequence with Configs/SequenceConfigs/sbb_crosstalk_faultsearch.json5, on the test system firmware. It replaces the line ./{build_dir}/RunSequence Configs/SequenceConfigs/sbb_crosstalk_faultsearch.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_er2b_sbb.json."
+        }
+      ]
+    },
+    {
+      "name": "ITS3 HS channel pattern",
+      "familyTestType": "SingleTest",
+      "configurations": [
+        {
+          "name": "PRBS31, 5 Gbps, scope scan",
+          "file": "test-config-hs-pattern-prbs31-5gbps.json5",
+          "setupConfiguration": "DME with scope, SMU",
+          "note": "A PRBS31 pattern at 5 Gbps on a high-speed channel, a scan, while the scope captures it: RunTest with Configs/TestConfigs/HsChannel/pattern_prbs31_5gbps_scope_scan.json5, on the link test firmware (loaded after set_daq.py), while the scope of the setup captures. It replaces the line ./{build_dir}/RunTest Configs/TestConfigs/HsChannel/pattern_prbs31_5gbps_scope_scan.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_scope.json."
+        },
+        {
+          "name": "PRBS31, 10 Gbps, scope scan",
+          "file": "test-config-hs-pattern-prbs31-10gbps.json5",
+          "setupConfiguration": "DME with scope, SMU",
+          "note": "A PRBS31 pattern at 10 Gbps on a high-speed channel, a scan, while the scope captures it: RunTest with Configs/TestConfigs/HsChannel/pattern_prbs31_10gbps_scope_scan.json5, on the link test firmware (loaded after set_daq.py), while the scope of the setup captures. It replaces the line ./{build_dir}/RunTest Configs/TestConfigs/HsChannel/pattern_prbs31_10gbps_scope_scan.json5 {setup_config} -c {chip_name} -p {power_profile} -o {output} of today's config file its3_test_agent_config_scope.json."
+        }
+      ]
+    },
+    {
+      "name": "ITS3 impedance",
+      "familyTestType": "SingleTest",
+      "configurations": [
+        {
+          "name": "Impedance, float",
+          "file": "test-config-impedance-float.json5",
+          "setupConfiguration": "Vertical card, impedance",
+          "note": "An impedance measurement (float): RunTest with Configs/TestConfigs/ImpedanceMeasurement/float.json5, on the test system firmware. It replaces the line ./{build_dir}/RunTest Configs/TestConfigs/ImpedanceMeasurement/float.json5 {setup_config} -c {chip_name} -o {output} of today's config file its3_test_agent_config_thinned_impedance.json."
+        },
+        {
+          "name": "Impedance, common",
+          "file": "test-config-impedance-common.json5",
+          "setupConfiguration": "Vertical card, impedance",
+          "note": "An impedance measurement (common): RunTest with Configs/TestConfigs/ImpedanceMeasurement/common.json5, on the test system firmware. It replaces the line ./{build_dir}/RunTest Configs/TestConfigs/ImpedanceMeasurement/common.json5 {setup_config} -c {chip_name} -o {output} of today's config file its3_test_agent_config_thinned_impedance.json."
+        }
+      ]
+    }
+  ],
+  "standinCases": {
+    "about": "ONLY FOR A SIMULATED SETUP (its3tool --mock): the cases of the stand-in tree of the tool, as one more test type, so that a person sees in the UI how each kind of end of a test looks, with no hardware. Only seed-its3.mjs --with-standin-cases reads this block (#499). A real tree has none of these sequences: never seed them for a real setup. Each case runs RunSequence with a sequence file of the stand-in (Configs/SequenceConfigs/standin_*.json5), on the test system firmware, with the default setup configuration.",
+    "testTypes": [
+      {
+        "name": "ITS3 stand-in cases",
+        "familyTestType": "Sequence",
+        "configurations": [
+          {
+            "name": "Fails",
+            "file": "standin-case-fails.json5",
+            "setupConfiguration": "Vertical card, SMU",
+            "note": "Only for a simulated setup (its3tool --mock): a case of the stand-in tree of the tool, not a test of the ITS3 team. RunSequence of the stand-in with Configs/SequenceConfigs/standin_fails.json5, on the test system firmware. RunSequence reports FAILURE: the test ends FAILURE, in the normal way."
+          },
+          {
+            "name": "Partly good",
+            "file": "standin-case-partial.json5",
+            "setupConfiguration": "Vertical card, SMU",
+            "note": "Only for a simulated setup (its3tool --mock): a case of the stand-in tree of the tool, not a test of the ITS3 team. RunSequence of the stand-in with Configs/SequenceConfigs/standin_partial.json5, on the test system firmware. RunSequence reports PARTIAL_SUCCESS: the test ends PARTIAL_SUCCESS, in the normal way."
+          },
+          {
+            "name": "Breaks",
+            "file": "standin-case-breaks.json5",
+            "setupConfiguration": "Vertical card, SMU",
+            "note": "Only for a simulated setup (its3tool --mock): a case of the stand-in tree of the tool, not a test of the ITS3 team. RunSequence of the stand-in with Configs/SequenceConfigs/standin_error.json5, on the test system firmware. RunSequence reports ERROR: the test ends ERROR, in the normal way."
+          },
+          {
+            "name": "Hangs",
+            "file": "standin-case-hangs.json5",
+            "setupConfiguration": "Vertical card, SMU",
+            "note": "Only for a simulated setup (its3tool --mock): a case of the stand-in tree of the tool, not a test of the ITS3 team. RunSequence of the stand-in with Configs/SequenceConfigs/standin_hangs.json5, on the test system firmware. RunSequence waits for ever at step 2: after the time limit of 1 minute the tool ends it, the test ends ERROR, and the safe state of the stand-in runs; an abort before that ends it CANCELLED."
+          },
+          {
+            "name": "Ignores the interrupt",
+            "file": "standin-case-ignores-interrupt.json5",
+            "setupConfiguration": "Vertical card, SMU",
+            "note": "Only for a simulated setup (its3tool --mock): a case of the stand-in tree of the tool, not a test of the ITS3 team. RunSequence of the stand-in with Configs/SequenceConfigs/standin_ignores_interrupt.json5, on the test system firmware. RunSequence ignores the interrupt and waits for ever at step 2: on an abort the tool sends the interrupt, then after 10 s the terminate; the test ends CANCELLED, and the safe state of the stand-in runs. Without an abort its time limit of 5 minutes ends it the same way, ERROR."
+          },
+          {
+            "name": "Crashes",
+            "file": "standin-case-crashes.json5",
+            "setupConfiguration": "Vertical card, SMU",
+            "note": "Only for a simulated setup (its3tool --mock): a case of the stand-in tree of the tool, not a test of the ITS3 team. RunSequence of the stand-in with Configs/SequenceConfigs/standin_crashes.json5, on the test system firmware. RunSequence ends with a signal (SIGSEGV) at step 2, without a result line: the test ends ERROR, and the safe state of the stand-in runs."
+          },
+          {
+            "name": "No result line",
+            "file": "standin-case-no-result-line.json5",
+            "setupConfiguration": "Vertical card, SMU",
+            "note": "Only for a simulated setup (its3tool --mock): a case of the stand-in tree of the tool, not a test of the ITS3 team. RunSequence of the stand-in with Configs/SequenceConfigs/standin_no_result_line.json5, on the test system firmware. RunSequence ends with exit code 1 and without a result line: the test ends ERROR, and the safe state of the stand-in runs."
+          }
+        ]
+      }
+    ]
+  }
+}

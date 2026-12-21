@@ -1,0 +1,9 @@
+{
+  "about": "A stand-in of the sequence wafer_prbs_txvdd_sweep_crosstalk of the ITS3 test programs, for the ITS3 test tool. The real file is not known here: only the block standin is read, by the stand-in of RunSequence.",
+  "standin": {
+    "name": "WaferPRBSTxvddSweepCrosstalk",
+    "steps": 5,
+    "stepSeconds": 0.5,
+    "result": "SUCCESS"
+  }
+}

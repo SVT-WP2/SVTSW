@@ -1,11 +1,23 @@
 """The command line of a tool, with `<command>` the command of the tool:
 
-    <command> describe
-    <command> shell  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
-    <command> run    FILE [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
-    <command> serve  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file] [--abort-at-end-of-input]
-    <command> call   [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file] <Command> [key=value ...]
+    <command> [--config FILE] [--mock] describe
+    <command> [--config FILE] [--mock] shell  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+    <command> [--config FILE] [--mock] run    FILE [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+    <command> [--config FILE] [--mock] serve  [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+                                              [--abort-at-end-of-input]
+    <command> [--config FILE] [--mock] call   [--config FILE] [--mock] [--log-level LEVEL] [--no-log-file]
+                                              <Command> [key=value ...]
     <command> --version
+
+`--config` and `--mock` stand before the mode, after it, or in both places: a host that appends the mode to the
+command of a tool (the agent of a setup appends `serve ...` and `describe`) gives the tool its config file and `--mock`
+in the words of that command. Given in both places, the `--config` after the mode wins, and `--mock` is on when it
+stands in either place. `describe` takes them only before the mode; with `--config` it reads and checks the file as
+every mode does (a wrong one: exit code 2, and no command list), without it it reads no config.
+
+The trap of argparse: the parser of a mode copies every value it has into the result after the main parser, also its
+defaults, so a default of `--config` after the mode would undo a `--config` before it. The options after the mode have
+no default (`argparse.SUPPRESS`): they set a value only when they are given. The main parser holds the defaults.
 
 Exit codes: 0 a normal end (call: a Success reply); 2 a wrong command line, config or script file; 1 a failed step of
 run, an Error reply of call, or any other failure; 130 Ctrl+C; 128 plus the signal number after SIGTERM (143), SIGHUP
@@ -39,12 +51,20 @@ if TYPE_CHECKING:
 log = logging.getLogger("svt_tool_kit")
 
 
+CONFIG_HELP = "the config file (YAML or JSON): the log file, and the settings of the tool"
+MOCK_HELP = "run without hardware: what that means is the tool's business"
+
+
 def build_parser(tool: Tool) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=tool.command_name, description=tool.description)
     parser.add_argument("--version", action="version", version=f"{tool.name} {tool.version} (tool contract {CONTRACT_VERSION})")
+    # Before the mode: these hold the defaults (no config, no mock).
+    parser.add_argument("--config", metavar="FILE", help=f"{CONFIG_HELP}; also after the mode, where it wins")
+    parser.add_argument("--mock", action="store_true", help=f"{MOCK_HELP}; also after the mode")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--config", metavar="FILE", help="the config file (YAML or JSON): the log file, and the settings of the tool")
-    common.add_argument("--mock", action="store_true", help="run without hardware: what that means is the tool's business")
+    # After the mode: no default (SUPPRESS), so that a mode does not undo what stands before it (the docstring above).
+    common.add_argument("--config", metavar="FILE", default=argparse.SUPPRESS, help=CONFIG_HELP)
+    common.add_argument("--mock", action="store_true", default=argparse.SUPPRESS, help=MOCK_HELP)
     common.add_argument(
         "--log-level", metavar="LEVEL", type=str.upper, choices=LEVELS, default="INFO",
         help="the level of the log on the error output (the log file always gets DEBUG); default INFO",
@@ -54,7 +74,11 @@ def build_parser(tool: Tool) -> argparse.ArgumentParser:
         help="open no log file, also when the config names one: the log goes only to the error output (a service)",
     )
     modes = parser.add_subparsers(dest="mode", required=True, metavar="MODE")
-    modes.add_parser("describe", help="print the command list as JSON and end")
+    modes.add_parser(
+        "describe",
+        help="print the command list as JSON and end; --config and --mock only before the mode: with --config the file "
+        "is read and checked first",
+    )
     modes.add_parser("shell", parents=[common], help="read a command line, print the reply, repeat")
     run = modes.add_parser("run", parents=[common], help="run the steps of a script file and stop at the first error")
     run.add_argument("file", metavar="FILE", help="the script file (YAML or JSON): a list of steps")
@@ -84,16 +108,15 @@ def main(tool: Tool, argv: list[str] | None = None) -> int:
         print(f"{tool.command_name}: {e}", file=sys.stderr, flush=True)
         return 1
     if args.mode == "describe":
+        # Without --config describe reads no config. With it, a wrong file ends describe as it ends every mode (exit
+        # code 2, no command list): a host sees a tool with a wrong config as a tool that cannot run tests. describe
+        # opens no log file.
+        if args.config is not None and _config(tool, args) is None:
+            return 2
         sys.stdout.flush()
         return write_describe(tool, sys.stdout.buffer)
-    try:
-        config = load_config(tool, args.config, args.mock)
-    except ConfigError as e:
-        print(e, file=sys.stderr, flush=True)
-        if e.__cause__ is not None:
-            # A fault of the config hook of the tool: its traceback after the line (the log is not set up yet).
-            traceback.print_exception(e.__cause__, file=sys.stderr)
-            sys.stderr.flush()
+    config = _config(tool, args)
+    if config is None:
         return 2
     # --no-log-file wins over the config key log: no file is opened, whatever the config says.
     log_file = None if args.no_log_file else config.log
@@ -125,6 +148,23 @@ def main(tool: Tool, argv: list[str] | None = None) -> int:
         return 1
     finally:
         logs.close()
+
+
+def _config(tool: Tool, args: argparse.Namespace) -> ToolConfig | None:
+    """The checked config of the command line, or None after its message on the error output (exit code 2).
+
+    While the config hook of the tool runs, the standard output is the error output: what a hook prints must not stand
+    in front of the command list of describe or the ready line of serve (their standard output carries only JSON)."""
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            return load_config(tool, args.config, args.mock)
+    except ConfigError as e:
+        print(e, file=sys.stderr, flush=True)
+        if e.__cause__ is not None:
+            # A fault of the config hook of the tool: its traceback after the line (the log is not set up yet).
+            traceback.print_exception(e.__cause__, file=sys.stderr)
+            sys.stderr.flush()
+        return None
 
 
 def _run_mode(tool: Tool, args: argparse.Namespace, config: ToolConfig) -> int:

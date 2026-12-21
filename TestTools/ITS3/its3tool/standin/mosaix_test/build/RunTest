@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""The stand-in of RunTest of the ITS3 test programs (the tree mosaix_test), for the ITS3 test tool (TestTools/ITS3,
+D3 and D18 of #472). It is NOT the real program.
+
+    RunTest <test> <test system> -c <chip> [-p <profile>] -o <output>
+
+The options of today's command lines (the impedance tests leave -p out). Another option, a missing one or one given
+twice: a usage line on the error output, and exit code 2. It refuses to run when the environment of the programs is
+not loaded (`source setup.sh load` sets ITS3_STANDIN_LOADED).
+
+It reads the test file as JSON (the files of the stand-in are strict JSON in .json5 files). Its block `standin` says
+how the run goes; every key is optional:
+
+    name              the folder name of the test; default Test
+    steps             the number of steps (default 3); stepSeconds: the time of a step (default 0.2)
+    result            SUCCESS, PARTIAL_SUCCESS, FAILURE, ERROR or another word (default SUCCESS)
+    exitCode          its exit code at the end (default 0)
+    resultLine        true: the two SUMMARY lines at the end. By default it prints neither: whether the real RunTest
+                      prints a result line is not known (question 5 of #472), and the cautious guess is that it does not
+    hangAtStep        at that step it waits for ever (it still reacts to the signals)
+    crashAtStep       at that step it ends with a signal (SIGSEGV, without a core file)
+    ignoreInterrupt   it ignores SIGINT;  ignoreTerminate: it ignores SIGTERM
+    child             withOutput or withoutOutput: it starts a child process that sleeps an hour, ignores SIGINT and
+                      SIGTERM, and keeps the output of the program open, or not
+    scope             the scope mode of a pattern test, after the steps (#497): {mode: one_by_one (the default) or
+                      broadcast, channels: [...], pattern (PRBS31), driveSeconds (10), scanPoints (0: no scan)}. It
+                      plays the side of the test program in the handshake of the scope, with the logic of
+                      its3tool/scope/scope_mode_sim.py: per drive the status file says driving (with a heartbeat), the
+                      drive ends at the stop file or after driveSeconds, and the last one says done. The two files are
+                      those of ITS3_STANDIN_SCOPE_STATUS_FILE and ITS3_STANDIN_SCOPE_STOP_FILE, which the tool gives
+                      under --mock and in the tests; without them it publishes nothing, and each drive runs its whole
+                      time
+
+On SIGINT it prints "Interrupted" and ends with 130, unless the block says ignoreInterrupt.
+
+What it prints is made up. With resultLine it prints the two lines that the helper of today's script reads for
+RunSequence (extract_run_csv.py), "... [SUMMARY] TestSequence: Overall result: <result>" and "... [SUMMARY]
+TestSequence: Output directory (chip 0): <folder>": the tool reads the same lines for both programs. Between the lines
+of the steps come lines that start with LIVE and end with a carriage return, some with ANSI colours.
+TestTools/ITS3/docs/poc/progress.md has every guess, in the list "To confirm at the bench".
+
+For the tests: when ITS3_STANDIN_CALLS names a file, it appends one JSON line there (its name, its arguments, its
+working folder, whether the environment was loaded, the first folder of its PATH, the value of ITS3_STANDIN_MULTILINE,
+whether the status file of the DAQ, .daq_status.json, is in its working folder, what the stand-in FPGA of
+ITS3_STANDIN_FPGA has, the two files of the handshake of the scope that it got, its process id). When
+ITS3_STANDIN_RESULTS_DIR names a folder, it makes its result folder there, with a test_summary.txt. Without such a
+variable it writes nothing anywhere: the tree may be read-only, and it may be the checkout of a developer.
+
+The standard library only, and Python 3.9: it runs with the python3 of the computer, which may be older than the
+Python of the tool.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+NAME = "RunTest"
+USAGE = "usage: RunTest <test> <test system> -c <chip> [-p <profile>] -o <output>"
+VALUE_OPTIONS = {"-c": "chip", "-p": "profile", "-o": "output"}
+FLAG_OPTIONS = ()
+RESULTS = ("SUCCESS", "PARTIAL_SUCCESS", "FAILURE", "ERROR")
+INTERRUPTED_EXIT_CODE = 130
+SLICE_S = 0.05
+GREEN, CYAN, RED, RESET, CLEAR_LINE = "\x1b[32m", "\x1b[36m", "\x1b[31m", "\x1b[0m", "\x1b[2K"
+CHILD = ("import signal, time\n"
+         "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+         "time.sleep(3600)\n")
+# The scope mode (its3tool/scope/scope_mode_sim.py): the two files of the handshake, given by the tool.
+SCOPE_STATUS_VARIABLE = "ITS3_STANDIN_SCOPE_STATUS_FILE"
+SCOPE_STOP_VARIABLE = "ITS3_STANDIN_SCOPE_STOP_FILE"
+SCOPE_CHANNELS = ["HsChannel_HSCHA[0]", "HsChannel_HSCHA[3]", "HsChannel_HSCHA[7]"]
+STOP_POLL_INTERVAL_S = 0.5  # as ScopeModeSignal::STOP_POLL_INTERVAL_S
+
+
+class Usage(Exception):
+    """A wrong command line."""
+
+
+def main(argv):
+    # The handlers first, before anything is printed: an interrupt may come at once.
+    signal.signal(signal.SIGINT, on_interrupt)
+    record_call(argv)
+    try:
+        args = parse(argv)
+    except Usage as e:
+        write_error("{}: {}\n{}\n".format(NAME, e, USAGE))
+        return 2
+    if os.environ.get("ITS3_STANDIN_LOADED") != "1":
+        write_error("{}: the environment of the programs is not loaded: source setup.sh load first\n".format(NAME))
+        return 1
+    try:
+        test = read_json(args["test"])
+        read_json(args["test system"])
+    except (OSError, ValueError) as e:
+        write_error("{}: {}\n".format(NAME, e))
+        return 1
+    block = test.get("standin") if isinstance(test, dict) else None
+    return run(argv, args, block if isinstance(block, dict) else {})
+
+
+def parse(argv):
+    """The arguments: the two files first, then the options, each at most once."""
+    if len(argv) < 2 or any(word.startswith("-") for word in argv[:2]):
+        raise Usage("the test and the test system come first")
+    args = {"test": argv[0], "test system": argv[1], "profile": None, "flags": []}
+    words = list(argv[2:])
+    while words:
+        word = words.pop(0)
+        if word in VALUE_OPTIONS:
+            key = VALUE_OPTIONS[word]
+            if key in args and args[key] is not None:
+                raise Usage("{} is given twice".format(word))
+            if not words or words[0].startswith("-"):
+                raise Usage("{} needs a value".format(word))
+            args[key] = words.pop(0)
+        elif word in FLAG_OPTIONS:
+            if word in args["flags"]:
+                raise Usage("{} is given twice".format(word))
+            args["flags"].append(word)
+        else:
+            raise Usage("unknown argument {!r}".format(word))
+    for option in ("-c", "-o"):
+        if args.get(VALUE_OPTIONS[option]) is None:
+            raise Usage("{} is missing".format(option))
+    return args
+
+
+def run(argv, args, block):
+    if block.get("ignoreInterrupt"):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if block.get("ignoreTerminate"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    name = str(block.get("name", "Test"))
+    steps = int(block.get("steps", 3))
+    step_seconds = float(block.get("stepSeconds", 0.2))
+    result = str(block.get("result", "SUCCESS"))
+    started = time.localtime()
+    folder = "{}_{}_{}".format(time.strftime("%Y-%m-%d_%H-%M-%S", started), args["chip"], name)
+    say("INFO", "{}: {}".format(NAME, " ".join(argv)))
+    say("INFO", "TestRun: {} on the chip {}, {} steps".format(name, args["chip"], steps))
+    results_dir = os.environ.get("ITS3_STANDIN_RESULTS_DIR")
+    if results_dir:
+        os.makedirs(os.path.join(results_dir, folder), exist_ok=True)
+    if block.get("child") in ("withOutput", "withoutOutput"):
+        output = None if block["child"] == "withOutput" else subprocess.DEVNULL
+        child = subprocess.Popen([sys.executable, "-c", CHILD], stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+        say("INFO", "TestRun: started a helper process {}".format(child.pid))
+    for step in range(1, steps + 1):
+        say("INFO", "TestRun: step {} of {}".format(step, steps))
+        if step == block.get("hangAtStep"):
+            say("WARNING", "TestRun: step {} waits for the hardware".format(step))
+            while True:
+                time.sleep(SLICE_S)
+        if step == block.get("crashAtStep"):
+            crash()
+        for part in range(4):
+            live(step, steps, part)
+            pause(step_seconds / 4)
+        say("INFO", "TestRun: step {} of {}: {}done{}".format(step, steps, GREEN, RESET))
+    if isinstance(block.get("scope"), dict):
+        drive_scope(block["scope"])
+    if block.get("resultLine", False):
+        colour = GREEN if result == "SUCCESS" else RED
+        say("SUMMARY", "TestSequence: Overall result: {}{}{}".format(colour, result, RESET))
+        say("SUMMARY", "TestSequence: Output directory (chip 0): {}".format(folder))
+    if results_dir:
+        with open(os.path.join(results_dir, folder, "test_summary.txt"), "w") as summary:
+            summary.write("Test Outcome: {}\n".format(result))
+    return int(block.get("exitCode", 0))
+
+
+def live(step, steps, part):
+    """A LIVE line, ended by a carriage return as a line that redraws itself: plain, with spaces before it, or with ANSI
+    colours and an erase of the line."""
+    text = "LIVE step {} of {}: {}%".format(step, steps, part * 25)
+    if part == 1:
+        text = "  " + text
+    elif part == 2:
+        text = "{}{}{}{}".format(CLEAR_LINE, CYAN, text, RESET)
+    write(text + "\r")
+
+
+def say(level, text):
+    write("{} [{}] {}\n".format(time.strftime("%Y-%m-%d %H:%M:%S"), level, text))
+
+
+def write(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def write_error(text):
+    sys.stderr.write(text)
+    sys.stderr.flush()
+
+
+def pause(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(min(SLICE_S, max(0.0, end - time.monotonic())))
+
+
+def on_interrupt(number, frame):
+    # A handler that may come in the middle of a print: one write of the file descriptor, then the end at once.
+    os.write(1, b"\nInterrupted\n")
+    os._exit(INTERRUPTED_EXIT_CODE)
+
+
+def crash():
+    """End with SIGSEGV, without a core file: it writes nothing anywhere."""
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ImportError, ValueError, OSError):
+        pass
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE 0: no core file, also not through a pipe
+    except (OSError, AttributeError):
+        pass
+    sys.stdout.flush()
+    signal.signal(signal.SIGSEGV, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGSEGV)
+    time.sleep(5)
+    os._exit(139)
+
+
+class ScopeModeSignal:
+    """The side of the test program in the handshake of the scope: the logic of ScopeModeSignalSim of
+    its3tool/scope/scope_mode_sim.py (copied from ITS3TestAgent/oscilloscope/), which mirrors ScopeModeSignal of
+    mosaix_test. The two files are those of ITS3_STANDIN_SCOPE_STATUS_FILE and ITS3_STANDIN_SCOPE_STOP_FILE; without
+    them nothing is written, and no stop comes. Not copied: the mode 0666 of the status file (a need of the shared /tmp
+    of the real programs)."""
+
+    def __init__(self, files, test_type, pattern, channels, scan_point=None):
+        self.status_file, self.stop_file = files if files is not None else (None, None)
+        self.test_type = test_type
+        self.pattern = pattern
+        self.channels = channels
+        self.scan_point = scan_point
+        self.start_epoch = 0
+
+    def _write_status(self, state):
+        if self.status_file is None:
+            return
+        status = {
+            "state": state,
+            "test_type": self.test_type,
+            "pattern": self.pattern,
+            "channels": self.channels,
+            "pid": os.getpid(),
+            "start_time_s": int(self.start_epoch),
+            "heartbeat_time_s": int(time.time()),
+        }
+        if self.scan_point:
+            status["scan_point"] = self.scan_point
+        # Rewritten in place, as the C++ side does: a reader may see a part of it, and tries again.
+        with open(self.status_file, "w") as file:
+            json.dump(status, file, indent=2)
+            file.write("\n")
+
+    def publish_driving(self):
+        if self.stop_file is not None:
+            try:
+                os.unlink(self.stop_file)
+            except OSError:
+                pass
+        self.start_epoch = int(time.time())
+        self._write_status("driving")
+
+    def heartbeat(self):
+        self._write_status("driving")
+
+    def publish_done(self):
+        self._write_status("done")
+
+    def stop_requested(self):
+        if self.stop_file is None:
+            return False
+        try:
+            stat = os.stat(self.stop_file)
+        except OSError:
+            return False
+        # A stop file older than this drive (its time + 1 s of slack) does not count.
+        return stat.st_mtime + 1 >= self.start_epoch
+
+    def sleep_unless_stopped(self, seconds):
+        """True when a stop came, False when the whole time went by."""
+        end = time.monotonic() + seconds
+        while True:
+            if self.stop_requested():
+                return True
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(remaining, STOP_POLL_INTERVAL_S))
+            self.heartbeat()
+
+
+def scope_files():
+    """The status file and the stop file of the handshake, from the two variables; None without both."""
+    status, stop = os.environ.get(SCOPE_STATUS_VARIABLE), os.environ.get(SCOPE_STOP_VARIABLE)
+    return [status, stop] if status and stop else None
+
+
+def drive_scope(block):
+    """The drives of a test in scope mode (the block scope), as run() of scope_mode_sim.py: one drive for all channels
+    (broadcast), one per channel (one_by_one), or one per scan point on the first channel (scanPoints). Each drive
+    publishes driving, keeps the heartbeat, and ends at a stop or after driveSeconds; the last publishes done."""
+    files = scope_files()
+    mode = str(block.get("mode", "one_by_one"))
+    channels = [str(channel) for channel in block.get("channels", SCOPE_CHANNELS)]
+    pattern = str(block.get("pattern", "PRBS31"))
+    seconds = float(block.get("driveSeconds", 10))
+    scan_points = int(block.get("scanPoints", 0))
+    test_type = "HsChannelPattern"
+    if scan_points > 0:
+        test_type = "HsChannelPatternScanTest"
+        drives = [[channels[0]] for _ in range(scan_points)]
+        strengths = ["MIN", "MED", "MAX"]
+        labels = [{"scan_point": str(i + 1), "preEmphasisStrength": strengths[i % 3], "dllChargePumpCurrent": str(i % 8)}
+                  for i in range(scan_points)]
+    elif mode == "broadcast":
+        drives = [channels]
+        labels = [None]
+    else:
+        drives = [[channel] for channel in channels]
+        labels = [None] * len(channels)
+    say("INFO", "ScopeMode: {} ({}), pattern {}, {} drive(s), each up to {} s".format(
+        test_type, "scan" if scan_points else mode, pattern, len(drives), seconds))
+    if files is None:
+        say("INFO", "ScopeMode: no handshake files ({}, {}): nothing is published, and each drive runs its whole time".format(
+            SCOPE_STATUS_VARIABLE, SCOPE_STOP_VARIABLE))
+    for index, drive_channels in enumerate(drives):
+        handshake = ScopeModeSignal(files, test_type, pattern, drive_channels, labels[index])
+        handshake.publish_driving()
+        point = "" if labels[index] is None else " at scan point {}".format(labels[index]["scan_point"])
+        say("INFO", "ScopeMode: driving {}{}".format(" ".join(drive_channels), point))
+        stopped = handshake.sleep_unless_stopped(seconds)
+        say("INFO", "ScopeMode: {}: the drive ended ({})".format(" ".join(drive_channels), "a stop" if stopped else "its time"))
+        if index == len(drives) - 1:
+            handshake.publish_done()
+            say("INFO", "ScopeMode: done")
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
+def fpga_now():
+    """What the stand-in FPGA has: the file of ITS3_STANDIN_FPGA, which program_mts.py of the stand-in writes."""
+    path = os.environ.get("ITS3_STANDIN_FPGA")
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as fpga:
+        return fpga.read() or None
+
+
+def record_call(argv):
+    """One JSON line into the file of ITS3_STANDIN_CALLS, when it names one. Never the environment: only whether it was
+    loaded, the first folder of the PATH, and the value of the variable that setup.sh made."""
+    path = os.environ.get("ITS3_STANDIN_CALLS")
+    if not path:
+        return
+    call = {
+        "program": NAME,
+        "args": list(argv),
+        "cwd": os.getcwd(),
+        "loaded": os.environ.get("ITS3_STANDIN_LOADED") == "1",
+        "pathFirst": os.environ.get("PATH", "").split(os.pathsep)[0],
+        "multiline": os.environ.get("ITS3_STANDIN_MULTILINE"),
+        "daqStatus": os.path.exists(".daq_status.json"),
+        "fpga": fpga_now(),
+        "scopeFiles": scope_files(),
+        "pid": os.getpid(),
+    }
+    handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(handle, (json.dumps(call) + "\n").encode("utf-8"))
+    finally:
+        os.close(handle)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

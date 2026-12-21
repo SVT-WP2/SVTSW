@@ -1,0 +1,56 @@
+# The local file of the ITS3 test tool on the computer of a setup: where things are on this computer (D6, D8 of #472).
+# Give it with --config:  its3tool --config /etc/svt/its3tool.yaml shell
+# Every value here is an example: the paths of a real computer live only in its own local file, never in git.
+
+# The tree of the test programs: it holds setup.sh, the build folder, Configs/ and utility_scripts/. Required: an
+# absolute path of a folder that exists and holds setup.sh.
+mosaixRoot: /opt/its3/mosaix_test
+
+# The folder of RunSequence and RunTest, inside the tree. A relative path without .. (default build).
+buildDir: build
+
+# The Python that runs the scripts of the tree (set_daq.py), found on the PATH of the environment that setup.sh load
+# leaves: a program name, or an absolute path (default python3).
+python: python3
+
+# The folder of program_mts.py, the FPGA programmer. Optional: an absolute path of a folder that exists. A setup
+# configuration with an fpga needs it.
+fpgaProgramDir: /opt/its3/fx3_tools
+
+# The folder of the firmware files that a setup configuration names (fpga.firmware). Optional: an absolute path of a
+# folder that exists. A setup configuration with an fpga needs it.
+firmwareDir: /opt/its3/firmware
+
+# What the tool remembers between two tests: the firmware it loaded (fpga.json). Optional: an absolute path; it is
+# made when it is missing. Without it the tool loads the firmware in every test. The memory does not know of a
+# firmware that another program or a person loaded: then delete fpga.json, or set fpga.alwaysProgram in the setup
+# configuration. Not used under --mock: a mocked run has no memory, and never touches this one.
+stateDir: /var/lib/svt/its3tool
+
+# The status file of the DAQ, which the tool removes before the program when the setup configuration says
+# daq.removeStatusFile: a plain file name directly in the tree (default .daq_status.json, the name of today).
+daqStatusFile: .daq_status.json
+
+# How a program is stopped after an abort or a time limit: the interrupt (SIGINT), then after interruptSeconds (1 to
+# 60, default 10) the terminate (SIGTERM), then after terminateSeconds (1 to 20, default 10) the kill. The two together
+# at most 80. Set them when you know how long the programs need to end cleanly (question 1 of #472). With
+# safeState.timeoutSeconds: the three together at most 120.
+stop: {interruptSeconds: 10, terminateSeconds: 10}
+
+# Whether a document may give a description as content (testSystemContent, sequenceContent, testContent, D9). Default
+# false: off until the ITS3 team has said how the description files name each other.
+allowContent: false
+
+# What brings the setup into its safe state after a test that did not end in the normal way (an abort, the time limit,
+# a step that failed, a program without a result). Only the ITS3 team can say what it is (question 1 of #472). command:
+# a program and its arguments, run in the tree: a name without / on the PATH of the environment of the programs, a
+# relative path in the tree, for example [python3, utility_scripts/<the script of the team>.py]. timeoutSeconds: 1 to
+# 60 (default 30). after: abnormal (the default) or always. Without it the tool warns after such a test, and the setup
+# stays as the programs left it. Before the command runs, the tool deletes its memory of the firmware (fpga.json): the
+# safe state may switch the FPGA off. Not used under --mock: a mocked run always runs the safe state of the stand-in,
+# never this command. The command here is the safe state of the stand-in of the tool: a real tree does not have it, so
+# a test is refused until the command of the team is set.
+safeState:
+  command: [utility_scripts/standin_safe_state.py]
+  timeoutSeconds: 30
+  after: abnormal

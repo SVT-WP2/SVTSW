@@ -1,0 +1,36 @@
+// The key scope of a setup configuration for a Keysight/Agilent DSA91204A (Infiniium 90000 series) (#497). Its
+// settings are the values of today's scope file of ITS3TestAgent (oscilloscope/configs/dsa91204a_config.json), which
+// are also the defaults of the model in the tool: a setup configuration names only the keys that differ. The address is
+// an example: the address of the scope of a setup goes only into the setup configuration of that setup.
+{
+  model: "dsa91204a",
+  // The VISA address of the scope on the network: a raw socket on port 5025 (the fastest), or
+  // TCPIP0::<host or address>::inst0::INSTR (VXI-11).
+  address: "TCPIP0::192.0.2.31::5025::SOCKET",
+  // The keys of the driver, as they are. visa_address and output_dir are not here: the tool sets them.
+  settings: {
+    timeout_ms: 15000,
+    // CHANnel1 .. CHANnel4.
+    channel: "CHANnel2",
+    // V/div (8 divisions). amplitude_window_v (the whole window, V, sent as :RANGe) wins when set.
+    channel_scale_v: 0.4,
+    amplitude_window_v: null,
+    channel_offset_v: 0.0,
+    // Sent as :CHANnel<N>:INPut: DC, DC50, AC, LFR1, LFR2. The front end is 50 ohm only.
+    channel_coupling: "DC",
+    // 40 GSa/s (:ACQuire:SRATe); null: AUTO.
+    sample_rate_sps: 4.0e10,
+    // The memory depth (:ACQuire:POINts); 0 or null: AUTO.
+    acquire_points: 1000000,
+    // null: the trigger source of the scope stays; POSitive, NEGative or EITHer.
+    trigger_source: null,
+    trigger_level_v: 0.0,
+    trigger_slope: "POSitive",
+    // true: :TRIGger:SWEep AUTO (it triggers without a signal); false: :DIGitize waits for a real edge.
+    force_trigger: true,
+    acquisition_timeout_s: 30.0,
+    // true: *RST first. autoscale: false is better, it fights the settings above.
+    reset: true,
+    autoscale: false,
+  },
+}

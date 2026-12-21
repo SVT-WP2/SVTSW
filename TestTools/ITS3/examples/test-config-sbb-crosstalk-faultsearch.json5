@@ -1,0 +1,16 @@
+{
+  // The configuration "SBB crosstalk fault search" of the test type "ITS3 SBB crosstalk" (examples/catalogue.json):
+  // RunSequence with sbb_crosstalk_faultsearch, the crosstalk fault search of the SBB. It replaces this line of the
+  // list Sequence of today's config file its3_test_agent_config_er2b_sbb.json:
+  //   ./{build_dir}/RunSequence Configs/SequenceConfigs/sbb_crosstalk_faultsearch.json5 {setup_config} -c {chip_name}
+  //       -p {power_profile} -o {output}
+  // Its tests use the setup configuration "Vertical card, power supply".
+  sequence: "Configs/SequenceConfigs/sbb_crosstalk_faultsearch.json5",
+  options: [],
+  // The trigger words of today (fpga_link_test_trigger) do not name it: the test system firmware.
+  firmware: "testSystem",
+  scopeCapture: false,
+  // Today's script has no time limit. No time of a run is known here: a generous limit, until the ITS3 team sets the
+  // real one.
+  timeoutMinutes: 240,
+}

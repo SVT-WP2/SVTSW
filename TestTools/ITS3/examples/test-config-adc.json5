@@ -1,0 +1,16 @@
+{
+  // The configuration "ADC" of the test type "ITS3 ADC" (examples/catalogue.json): RunSequence with ADC_seq, the ADC
+  // tests. It replaces this line of the list Sequence of today's config files its3_test_agent_config.json, _er2b and
+  // _thinned:
+  //   ./{build_dir}/RunSequence Configs/SequenceConfigs/ADC_seq.json5 {setup_config} -c {chip_name} -p {power_profile}
+  //       -o {output}
+  // Its tests use the setup configuration "Vertical card, SMU".
+  sequence: "Configs/SequenceConfigs/ADC_seq.json5",
+  options: [],
+  // The trigger words of today (fpga_link_test_trigger) do not name it: the test system firmware.
+  firmware: "testSystem",
+  scopeCapture: false,
+  // Today's script has no time limit. One run of one chip of today took about 2 minutes: a generous limit, until the
+  // ITS3 team sets the real one.
+  timeoutMinutes: 30,
+}

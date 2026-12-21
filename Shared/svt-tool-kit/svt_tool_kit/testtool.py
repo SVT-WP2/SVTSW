@@ -25,9 +25,10 @@ def voltage_sweep(ctx: TestContext) -> TestResult:
 
 The path of a `RunTest`:
 
-1. The checks (steps 1 to 8). A refusal is an `Error` reply: nothing ran and no file was written. Steps 2 to 7 need no
-   hardware and no disk: they are the precheck of `RunTest` (`engine.validate` runs it, so `run` refuses a wrong step
-   before step 1). Step 8, in the command: the output folder is made, or must be empty.
+1. The checks (steps 1 to 8). A refusal is an `Error` reply: nothing ran and no file was written. Steps 2 to 7 never
+   touch the hardware and never write: they are the precheck of `RunTest` (`engine.validate` runs it, so `run` refuses
+   a wrong step before step 1). The precheck of a test type may get the settings of the tool, and look at the files
+   of the computer with them. Step 8, in the command: the output folder is made, or must be empty.
 2. The test (steps 9 to 13). From here on the reply is always `Success`, with a `resultStatus`: how the test function
    ends decides the outcome (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILURE`, `ERROR`, `CANCELLED`); the clean-up functions
    run, the last one first; `result.json` is written. After Ctrl+C or a signal the kit still runs the clean-up and
@@ -46,6 +47,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -59,9 +61,9 @@ from svt_tool_kit.engine import Step, interruption, run_steps
 from svt_tool_kit.events import json_object
 from svt_tool_kit.modes.describe import describe_params
 from svt_tool_kit.params import check_document
-from svt_tool_kit.registry import Level, Param, check_schema
+from svt_tool_kit.registry import Level, Param, check_schema, make_spec
 from svt_tool_kit.replies import ToolError, bad_request, conflict, failed
-from svt_tool_kit.tool import Tool, _text
+from svt_tool_kit.tool import Tool, _text, argument_count
 
 if TYPE_CHECKING:
     from svt_tool_kit.events import RequestEvents
@@ -164,8 +166,11 @@ class TestTypeSpec:
     func: Callable[[TestContext], TestResult]
     test_config: dict[str, Param]
     setup_config: dict[str, Param]
-    precheck: Callable[[dict, dict, dict], None] | None = None
+    # precheck(test_config, setup_config, dut), or precheck(test_config, setup_config, dut, settings).
+    precheck: Callable[..., None] | None = None
     abort_grace_seconds: float = 30
+    # True when the precheck takes the fourth argument, the settings of the tool.
+    precheck_settings: bool = False
 
 
 @dataclass(frozen=True)
@@ -206,18 +211,24 @@ class TestTool(Tool):
         self.progress_interval_seconds = _interval(progress_interval_seconds)
         self._test_types: dict[str, TestTypeSpec] = {}
         # What the precheck of the request found, for the command that the engine runs right after it (`_run_test`):
-        # the parameter values it was given, and its `_Checked`. Used once.
-        self._prechecked: tuple[tuple, _Checked] | None = None
-        self.command(
-            name=COMMAND,
-            summary="Run one test and write its result into its output folder",
-            level=Level.USER,
-            params=RUN_TEST_PARAMS,
-            changes_hardware=True,
-            long=True,
-            interruptible=True,
-            precheck=self._precheck,
-        )(self._run_test)
+        # the parameter values and the settings it was given, and its `_Checked`. Used once.
+        self._prechecked: tuple[tuple, Any, _Checked] | None = None
+        # Not through `self.command`: the precheck of RunTest also gets the settings of the tool, for the precheck of a
+        # test type that takes them (`engine.validate`).
+        self._add_command(
+            make_spec(
+                name=COMMAND,
+                summary="Run one test and write its result into its output folder",
+                level=Level.USER,
+                func=self._run_test,
+                params=RUN_TEST_PARAMS,
+                changes_hardware=True,
+                long=True,
+                interruptible=True,
+                precheck=self._precheck,
+                precheck_settings=True,
+            )
+        )
 
     def __repr__(self) -> str:
         return f"TestTool({self.name} {self.version}, family {self.family}, {len(self._test_types)} test types)"
@@ -236,7 +247,7 @@ class TestTool(Tool):
         summary: str,
         test_config: dict[str, Param] | None = None,
         setup_config: dict[str, Param] | None = None,
-        precheck: Callable[[dict, dict, dict], None] | None = None,
+        precheck: Callable[..., None] | None = None,
         abort_grace_seconds: float = 30,
     ) -> Callable[[Callable[[TestContext], TestResult]], Callable[[TestContext], TestResult]]:
         """Register the decorated function `func(ctx: TestContext) -> TestResult` as the test type `name`.
@@ -247,7 +258,10 @@ class TestTool(Tool):
           A key of `testConfig` that the schema does not name is 400; a key of `setupConfig` that it does not name is
           kept: one setup configuration serves every test type of the setup.
         - `precheck(test_config, setup_config, dut)`: the rules that need both documents. It gets the checked
-          documents, and raises `ToolError` to refuse. It must not touch the hardware or the disk.
+          documents, and raises `ToolError` to refuse. Or `precheck(test_config, setup_config, dut, settings)`: it
+          also gets the settings of the tool (what the config hook returned, `ctx.settings` of the test that would
+          run), for a rule that needs the config file of the computer. It never touches the hardware and never
+          writes; with `settings` it may look at the files of the computer (does a file that a document names exist?).
         - `abort_grace_seconds`: how long the test may take to end after an abort, its clean-up included; a number
           above 0. The host reads it from describe; the kit does not enforce it.
         """
@@ -283,16 +297,18 @@ class TestTool(Tool):
 
     # RunTest.
 
-    def _precheck(self, testType, testConfig, setupConfig, dut, outputDir, meta) -> None:
-        """Steps 2 to 7: the checks that need no hardware and no disk. The engine runs them after the parameter check,
-        in every mode, and then the command with the same values: `_run_test` takes what they found, so the documents
-        are parsed, and the precheck of the test type runs, once per request."""
+    def _precheck(self, settings, /, testType, testConfig, setupConfig, dut, outputDir, meta) -> None:
+        """Steps 2 to 7: the checks that never touch the hardware and never write. The engine runs them after the
+        parameter check, in every mode, with the settings of the tool, and then the command with the same values:
+        `_run_test` takes what they found, so the documents are parsed, and the precheck of the test type runs, once
+        per request."""
         values = (testType, testConfig, setupConfig, dut, outputDir, meta)
         self._prechecked = None
-        self._prechecked = (values, self.check_request(*values))
+        self._prechecked = (values, settings, self.check_request(*values, settings=settings))
 
-    def check_request(self, test_type, test_config, setup_config, dut, output_dir, meta) -> _Checked:
-        """Steps 2 to 7 of `RunTest`, on the converted parameters. Raises `ToolError`; returns what the test gets."""
+    def check_request(self, test_type, test_config, setup_config, dut, output_dir, meta, settings=None) -> _Checked:
+        """Steps 2 to 7 of `RunTest`, on the converted parameters. Raises `ToolError`; returns what the test gets.
+        `settings`: the settings of the tool, for a precheck of a test type that takes them (None when not given)."""
         spec = self._test_types.get(test_type)
         if spec is None:
             names = ", ".join(sorted(self._test_types))
@@ -314,7 +330,12 @@ class TestTool(Tool):
         checked_meta = _json_value("meta", meta if meta is not None else {})
         if spec.precheck is not None:
             try:
-                spec.precheck(copy.deepcopy(checked_test), copy.deepcopy(checked_setup), copy.deepcopy(checked_dut))
+                documents = (copy.deepcopy(checked_test), copy.deepcopy(checked_setup), copy.deepcopy(checked_dut))
+                if spec.precheck_settings:
+                    # The settings as they are, not a copy: the test function gets the same object as ctx.settings.
+                    spec.precheck(*documents, settings)
+                else:
+                    spec.precheck(*documents)
             except ToolError:
                 raise
             except BaseException as e:
@@ -330,12 +351,17 @@ class TestTool(Tool):
     def _run_test(self, ctx: CommandContext, testType, testConfig, setupConfig, dut, outputDir, meta) -> dict:
         values = (testType, testConfig, setupConfig, dut, outputDir, meta)
         prechecked, self._prechecked = self._prechecked, None
-        if prechecked is not None and all(given is kept for given, kept in zip(values, prechecked[0], strict=True)):
-            # The same objects that the precheck of this request checked (the engine passes the same parameters).
-            checked = prechecked[1]
+        if (
+            prechecked is not None
+            and prechecked[1] is ctx.settings
+            and all(given is kept for given, kept in zip(values, prechecked[0], strict=True))
+        ):
+            # The same objects that the precheck of this request checked (the engine passes the same parameters and
+            # the same settings).
+            checked = prechecked[2]
         else:
             # Called without the precheck right before it (not through the engine): the checks run here.
-            checked = self.check_request(*values)
+            checked = self.check_request(*values, settings=ctx.settings)
         output_dir = prepare_output_dir(outputDir)
         return _TestRun(self, ctx, checked, output_dir).run()
 
@@ -350,6 +376,8 @@ class TestContext:
     - `summary`: a dict that the test may fill as it goes. It is the summary of the outcome when the returned
       `TestResult` gives none, so a test that is cancelled or breaks in the middle still reports what it has.
     - `abort`: the `AbortFlag` of the request. `aborted`, `check_abort()` and `sleep(seconds)` are its abort points.
+    - The thread that made it is the thread of the test: the test function and the clean-up functions run there, and
+      `svt_tool_kit.run_program` runs only there.
     """
 
     __test__ = False
@@ -386,6 +414,8 @@ class TestContext:
         self.summary: dict = {}
         self._progress = progress
         self._cleanups: list[Callable[[], None]] = []
+        # The thread of the test (`run_program` checks it).
+        self._thread = threading.current_thread()
 
     @property
     def aborted(self) -> bool:
@@ -706,16 +736,28 @@ def make_test_type(
     func: Callable[[TestContext], TestResult],
     test_config: dict[str, Param] | None = None,
     setup_config: dict[str, Param] | None = None,
-    precheck: Callable[[dict, dict, dict], None] | None = None,
+    precheck: Callable[..., None] | None = None,
     abort_grace_seconds: float = 30,
 ) -> TestTypeSpec:
-    """The checked spec of a test type. Raises `ValueError`."""
+    """The checked spec of a test type. Raises `ValueError`.
+
+    The precheck takes 3 arguments, or 4: the fourth is the settings of the tool. A function that can take both (a
+    default, `*args`) gets the settings (`tool.argument_count`)."""
     name = _text("test type name", name)
     if not isinstance(summary, str) or not summary.strip():
         raise ValueError(f"{name}: the summary is a text that is not empty")
     _check_function(name, "the test function", func, 1, "func(ctx)")
+    precheck_settings = False
     if precheck is not None:
-        _check_function(name, "the precheck", precheck, 3, "precheck(test_config, setup_config, dut)")
+        if not callable(precheck):
+            raise ValueError(f"{name}: the precheck is not a function")
+        count = argument_count(precheck, (4, 3))
+        if count is None:
+            raise ValueError(
+                f"{name}: the precheck must take 3 arguments, precheck(test_config, setup_config, dut), or 4, "
+                "precheck(test_config, setup_config, dut, settings)"
+            )
+        precheck_settings = count == 4
     grace = abort_grace_seconds
     if isinstance(grace, bool) or not isinstance(grace, (int, float)) or not math.isfinite(grace) or grace <= 0:
         raise ValueError(f"{name}: abort_grace_seconds is a number above 0, not {grace!r}")
@@ -727,6 +769,7 @@ def make_test_type(
         setup_config=check_schema(f"{name}: setup_config", setup_config, "key"),
         precheck=precheck,
         abort_grace_seconds=grace,
+        precheck_settings=precheck_settings,
     )
 
 

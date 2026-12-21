@@ -328,6 +328,10 @@ When the agent starts, the run service reads `current.json` (when the modules st
 A tool whose agent died ends by itself: its input closes with the agent, and `--abort-at-end-of-input` makes it abort
 its test, run its clean-up, write `result.json` (`CANCELLED`) and end (exit code 1: its output is closed too). A tool
 that hangs in its test does not end that way: the agent of the next start cannot know its process, and does not kill it.
+That holds for an agent that runs as a plain process. In a container, every process ends with the first one; under the
+unit of a real setup (`deploy/`, `KillMode=mixed`) systemd kills what is left of the service when the agent has gone, at
+once: the tool and its program then end without their clean-up, and the test is recorded "unknown" at the next start
+([runtime-and-deployment.md](runtime-and-deployment.md#the-stop-of-the-service)).
 
 ## Start and stop
 
@@ -359,8 +363,8 @@ The stop (`enableShutdownHooks`, `beforeApplicationShutdown`), in this order:
 The first step can take as long as the longest `abortGraceSeconds` of the tools, plus `abortExtraMs` (5 s), plus the
 stop of a tool that does not answer (`stopWaitMs` 20 s, `termWaitMs` 10 s, `killWaitMs` 10 s), plus one try of the
 finish (`SVT_TEST_PROCESSING_AGENT_DB_TIMEOUT_MS`): a container or a service manager must give the agent that long
-before it kills it (the compose services have `stop_grace_period: 90s`:
-[runtime-and-deployment.md](runtime-and-deployment.md#the-stop)).
+before it kills it (the compose services have `stop_grace_period: 90s` with the Dummy tool and `260s` with the ITS3
+tool, the unit of a real setup `TimeoutStopSec=260s`: [runtime-and-deployment.md](runtime-and-deployment.md#the-stop)).
 
 `main.ts` also logs an unhandled rejection instead of letting it end the process.
 

@@ -1,0 +1,46 @@
+// The key scope of a setup configuration for a Teledyne LeCroy LabMaster MCM Zi-A / 10-36Zi-A (#497). Its settings
+// are the values of today's scope file of ITS3TestAgent (oscilloscope/configs/labmaster_mcm_config.json), which are
+// also the defaults of the model in the tool: a setup configuration names only the keys that differ. The address is an
+// example: the address of the scope of a setup goes only into the setup configuration of that setup.
+{
+  model: "labmaster_mcm",
+  // The VISA address of the scope on the network (VXI-11): TCPIP<n>::<host or address>::inst0::INSTR.
+  address: "TCPIP0::192.0.2.30::inst0::INSTR",
+  // The keys of the driver, as they are. visa_address and output_dir are not here: the tool sets them.
+  settings: {
+    timeout_ms: 60000,
+    // C1..C4 (one module) or C1..C16 (MCM with several modules). Not used when math_enable is true.
+    channel: "C4",
+    // V/div (8 divisions: the window is 8 x the scale). amplitude_window_v (the whole window, V) wins when set.
+    channel_scale_v: 0.1,
+    amplitude_window_v: null,
+    channel_offset_v: 0.0,
+    // DC is the only coupling that this model takes.
+    channel_coupling: "DC",
+    // 80 GSa/s, set with Maximize = FixedSampleRate: at most 2 active channels.
+    sample_rate_sps: 8.0e10,
+    // The points acquired and exported; 0: all. scope.points of the setup configuration wins when it is 0 or more.
+    acquire_points: 1000000,
+    // The trigger: a real channel (a math trace is no trigger source); Positive, Negative or Either.
+    trigger_source: "C3",
+    trigger_level_v: 0.0,
+    trigger_slope: "Positive",
+    // true: a software trigger fires when no real one comes within acquisition_timeout_s.
+    force_trigger: true,
+    acquisition_timeout_s: 60.0,
+    // true: the factory default setup first.
+    default_setup: true,
+    // The math trace math_channel = math_source1 - math_source2 (Difference), in place of one raw channel. With
+    // math_save_sources the two raw channels are saved too: three files per acquisition.
+    math_enable: true,
+    math_channel: "F1",
+    math_source1: "C3",
+    math_source2: "C4",
+    math_operator: "Difference",
+    math_scale_v: null,
+    math_amplitude_window_v: null,
+    math_offset_v: 0.0,
+    math_hide_sources: true,
+    math_save_sources: true,
+  },
+}

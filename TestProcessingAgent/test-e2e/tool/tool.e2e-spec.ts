@@ -14,7 +14,9 @@ import { SvtTestProcessingAgentE2eKafka, SvtTestProcessingAgentTestAgent } from 
 /**
  * The agent with the real Dummy tool (#475): every outcome of the outcome table of D9 with the example configurations of
  * `TestTools/Dummy/examples/`, an abort, and two setups that run a sweep each at the same time, through Kafka, with the
- * fake client of the DB agent. Set `SVT_TEST_PROCESSING_AGENT_E2E_KAFKA=1`, with the broker of `.env.test`.
+ * fake client of the DB agent. And a third setup whose command of the tool carries `--mock` (#493: a tool of the kit
+ * takes `--config` and `--mock` before the mode that the agent appends). Set `SVT_TEST_PROCESSING_AGENT_E2E_KAFKA=1`,
+ * with the broker of `.env.test`.
  *
  * It needs Python 3.12 and the Dummy tool: `cd TestTools/Dummy && python -m pip install -r requirements.txt` (in a
  * virtual environment). The spec runs the program `dummytool` of the PATH (activate the environment, or put its `bin`
@@ -65,6 +67,7 @@ const example = (name: string) => readFileSync(join(EXAMPLES, name), 'utf8')
 const BASE = 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000)
 const SETUP_A = BASE
 const SETUP_B = BASE + 1
+const SETUP_MOCK = BASE + 2
 const USER = '31'
 const UNKNOWN = 'The state of the setup is unknown: a person must look at it'
 const { StartTest, AbortTest } = SvtTestProcessingAgentKafka.MessageType
@@ -97,6 +100,8 @@ describeWithTool('the agent with the real Dummy tool (e2e: dummytool serve, a re
     let kafka: SvtTestProcessingAgentE2eKafka
     let agentA: SvtTestProcessingAgentTestAgent
     let agentB: SvtTestProcessingAgentTestAgent
+    /** The agent of a third setup whose command of the tool carries `--mock`, before the mode that the agent appends. */
+    let agentMock: SvtTestProcessingAgentTestAgent
     let next = BASE + 10
 
     function fakeDb(testSetupId: number): SvtTestProcessingAgentFakeDbClient {
@@ -148,10 +153,13 @@ describeWithTool('the agent with the real Dummy tool (e2e: dummytool serve, a re
         const env = { SVT_TEST_PROCESSING_AGENT_TOOLS: JSON.stringify({ Dummy: WORDS }) }
         agentA = await SvtTestProcessingAgentTestAgent.start(SETUP_A, fakeDb(SETUP_A), env, SETTINGS)
         agentB = await SvtTestProcessingAgentTestAgent.start(SETUP_B, fakeDb(SETUP_B), env, SETTINGS)
+        const mockEnv = { SVT_TEST_PROCESSING_AGENT_TOOLS: JSON.stringify({ Dummy: [...WORDS, '--mock'] }) }
+        agentMock = await SvtTestProcessingAgentTestAgent.start(SETUP_MOCK, fakeDb(SETUP_MOCK), mockEnv, SETTINGS)
         kafka = await SvtTestProcessingAgentE2eKafka.connect(String(BASE))
         await kafka.waitUntilAnswered(SETUP_A)
         await kafka.waitUntilAnswered(SETUP_B)
-        for (const agent of [agentA, agentB]) {
+        await kafka.waitUntilAnswered(SETUP_MOCK)
+        for (const agent of [agentA, agentB, agentMock]) {
             await vi.waitFor(() => expect(agent.state.current.tools[0]?.ok).toBe(true), { timeout: 30_000, interval: 50 })
         }
     }, 120_000)
@@ -159,6 +167,7 @@ describeWithTool('the agent with the real Dummy tool (e2e: dummytool serve, a re
     afterAll(async () => {
         await agentA?.stop()
         await agentB?.stop()
+        await agentMock?.stop()
         await kafka?.close()
     })
 
@@ -299,6 +308,18 @@ describeWithTool('the agent with the real Dummy tool (e2e: dummytool serve, a re
         })
         expect(readFileSync(join(agentA.resultsDir, `test-${id}`, 'instruments.log'), 'utf8')).toMatch(/OUTPUT OFF\n$/)
         await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 5000, interval: 50 })
+    })
+
+    it('a tool whose command carries --mock (before the mode that the agent appends): ok, and a sweep SUCCESS', async () => {
+        expect(agentMock.state.current.tools).toMatchObject([{ family: 'Dummy', tool: 'dummy-tool', ok: true, error: null }])
+        const id = addTest(agentMock, example('test-config-voltage-sweep.json'))
+
+        await startTest(agentMock, id)
+
+        expect(await recorded(agentMock, id)).toMatchObject({
+            testResultStatus: EpicSvtTestResultStatus.Success,
+            resultMessage: 'VoltageSweep SUCCESS: 19 of 19 points',
+        })
     })
 
     it('two instances for two setups run a sweep each at the same time', async () => {

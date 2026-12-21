@@ -331,5 +331,5 @@ def test_the_version(capsys):
 def test_the_help_names_the_command_and_the_description(capsys):
     assert cli.main(TOOL, ["--help"]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("usage: exampletool [-h] [--version] MODE ...")
+    assert out.startswith("usage: exampletool [-h] [--version] [--config FILE] [--mock] MODE ...")
     assert "A tool made with the kit, for the tests of the kit." in out

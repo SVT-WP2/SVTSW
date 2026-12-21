@@ -1,19 +1,23 @@
 # Ignore file of TestProcessingAgent/Dockerfile (BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile).
-# The build context is the repository root: send TestProcessingAgent/ and Shared/svt-ts-types/, and of the two Python
+# The build context is the repository root: send TestProcessingAgent/ and Shared/svt-ts-types/, and of the three Python
 # packages only what `pip install` reads (pyproject.toml, README.md, the package folder), and of all of them only what
 # the build of the agent and the install of the tools read.
 *
 !TestProcessingAgent
 !Shared/svt-ts-types
-# The tool kit and the Dummy tool: an allow-list, so that what a developer keeps in these folders (a venv, a log of the
-# tool, the output folders of its runs in out/) never reaches the context, nor a layer of the image. pyproject.toml
-# names README.md: the install fails without it.
+# The tool kit, the Dummy tool and the ITS3 tool: an allow-list, so that what a developer keeps in these folders (a
+# venv, a log of the tool, the output folders of its runs in out/) never reaches the context, nor a layer of the image.
+# pyproject.toml names README.md: the install fails without it. The package of the ITS3 tool holds its stand-in tree
+# (its3tool/standin/, with its README files and the programs of mode x), which its3tool --mock runs.
 !Shared/svt-tool-kit/pyproject.toml
 !Shared/svt-tool-kit/README.md
 !Shared/svt-tool-kit/svt_tool_kit
 !TestTools/Dummy/pyproject.toml
 !TestTools/Dummy/README.md
 !TestTools/Dummy/dummytool
+!TestTools/ITS3/pyproject.toml
+!TestTools/ITS3/README.md
+!TestTools/ITS3/its3tool
 
 **/node_modules
 **/__pycache__

@@ -1,0 +1,39 @@
+[build-system]
+# 64 is the first version with editable installs from pyproject.toml.
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "svt-its3-test-tool"
+version = "0.1.0"
+description = "The ITS3 test tool: runs the test programs of ITS3 (mosaix_test) on one chip, for the test chain (#472)."
+readme = "README.md"
+requires-python = ">=3.12"
+# None. The tool kit is not listed here: requirements.txt installs it by its path, never by its name.
+dependencies = []
+
+[project.optional-dependencies]
+# pytest and flake8: the pins of Shared/svt-tool-kit/pyproject.toml. setuptools: the pin of the extra dev of the kit;
+# tests/test_installed.py builds the wheel with it (--no-build-isolation), so that it needs no network.
+dev = ["pytest==9.0.3", "flake8==7.3.0", "setuptools==80.9.0"]
+# A capture with a real scope (#497): the drivers of its3tool/scope/scopes/ import pyvisa, and pyvisa-py is its backend
+# (VXI-11 and raw sockets over the network). Imported only when a real capture starts; a dry run and --mock need
+# neither. The precheck refuses a real capture without them (409).
+scope = ["pyvisa==1.16.2", "pyvisa-py==0.8.1"]
+
+[project.scripts]
+its3tool = "its3tool.tool:main"
+
+[tool.setuptools.packages.find]
+include = ["its3tool*"]
+# The stand-in tree (its3tool/standin/) is package data, never a Python package: without this, setuptools would take
+# each of its folders as a namespace package, and a .py program of it (#496) as a module, which build_py may copy
+# without its mode. tests/test_installed.py checks the mode of each program after an install.
+namespaces = false
+
+[tool.setuptools.package-data]
+# Every file of the stand-in tree, with its mode: its programs stay executable after an install that is not editable.
+its3tool = ["standin/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

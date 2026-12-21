@@ -1,0 +1,43 @@
+{
+  // The setup configuration "DME with scope, power supply" of the ITS3 setup (examples/catalogue.json): the DME variant
+  // of the vertical card, the chip powered by the power supply, and the scope (#497). It says what the config file of
+  // today its3_test_agent_config_er2b_txvdd_sweep_scope.json says (setup_config ts_mit_vertical_DME, power_profile
+  // rs_ps with set_daq.py -s ps, output staging, fpga_program_setup prober_mit_DME, version 2.15.0, scope_capture).
+  // The address of the scope is an example: the copy of the team gives the address of its scope.
+  testSystem: "Configs/SetupConfigs/Probe/ts_mit_vertical_DME.json5",
+  output: "staging",
+  // -p rs_ps for the programs, and set_daq.py -s ps: the two differ in the files of today.
+  power: { profile: "rs_ps", daqProfile: "ps" },
+  fpga: {
+    programSetup: "prober_mit_DME",
+    noSpi: true,
+    // Keep it true on a real setup until the ITS3 team has answered question 4 of #472.
+    alwaysProgram: true,
+    firmware: {
+      testSystem: "mosaix_test_system-v2.15.0.bit",
+      linkTest: "mosaix_link_test-v2.15.0.bit",
+    },
+  },
+  daq: { prepare: true, removeStatusFile: true },
+  // The scope of the setup. A test captures with it when its test type configuration says scopeCapture: true.
+  scope: {
+    // labmaster_mcm or dsa91204a: the driver (scope_capture.model of today).
+    model: "labmaster_mcm",
+    // The VISA address of the scope on the network only: TCPIP<n>::<host or address>::... (visa_address of today's
+    // scope file oscilloscope/configs/labmaster_mcm_config.json).
+    address: "TCPIP0::192.0.2.30::inst0::INSTR",
+    // The keys of today's scope file, laid over the defaults of the model (scope-settings-labmaster-mcm.json5 has
+    // them all). Here: the channel, the trigger and the sample rate, with the values of today's file (the defaults).
+    settings: { channel: "C4", trigger_source: "C3", sample_rate_sps: 8.0e10 },
+    // -1: acquire_points of the settings; 0: all points (scope_capture.points of today).
+    points: 1000000,
+    // The wait after a drive starts, before the acquisition, in seconds: the link settles (pre_capture_delay_s).
+    preCaptureDelaySeconds: 3,
+    // The longest run of the capture (timeout_s), and the wait for it after a normal end of the program
+    // (join_timeout_s, 1 to 120).
+    timeoutSeconds: 3600,
+    joinTimeoutSeconds: 120,
+    // true: never open the scope, write one .DRYRUN.txt file per drive (dry_run). --mock is always a dry run.
+    dryRun: false,
+  },
+}

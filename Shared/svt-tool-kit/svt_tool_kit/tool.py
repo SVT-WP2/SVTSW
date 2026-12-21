@@ -17,12 +17,13 @@ def main(argv=None) -> int:
 - Every tool has the commands `ShowStatus` and `Shutdown` (`svt_tool_kit.builtin`).
 - A tool that implements a profile of the contract says so in `profiles` (`ready` and `describe`). A test tool is a
   `svt_tool_kit.testtool.TestTool`: the profile `test/0.1`, with its command `RunTest`.
-- The hooks: `@tool.on_config` (the tool's keys of the config file), `@tool.on_shutdown` (leave the hardware safe),
-  `@tool.snapshot` (the state of the tool for the `status` events and ShowStatus).
+- The hooks: `@tool.on_config` (the tool's keys of the config file, and whether `--mock` is on), `@tool.on_shutdown`
+  (leave the hardware safe), `@tool.snapshot` (the state of the tool for the `status` events and ShowStatus).
 """
 
 from __future__ import annotations
 
+import inspect
 import re
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
@@ -48,7 +49,9 @@ class Tool:
         self.command_name = command
         self.description = _text("description", description)
         self._commands: dict[str, CommandSpec] = {}
-        self._config_hook: Callable[[dict], Any] | None = None
+        self._config_hook: Callable[..., Any] | None = None
+        # True when the config hook takes the second argument, `mock`.
+        self._config_hook_mock = False
         self._snapshot_hook: Callable[[], dict] | None = None
         self._shutdown_hooks: list[Callable[[], None]] = []
         register_builtins(self)
@@ -105,44 +108,62 @@ class Tool:
         """
 
         def register(func: Callable[..., dict]) -> Callable[..., dict]:
-            if name in self._commands:
-                if name in BUILTIN_NAMES:
-                    raise ValueError(f"{name} is a command of every tool: the kit registers it")
-                raise ValueError(f"Command {name} is registered twice")
-            self._commands[name] = make_spec(
-                name=name,
-                summary=summary,
-                level=level,
-                func=func,
-                params=params,
-                changes_hardware=changes_hardware,
-                long=long,
-                interruptible=interruptible,
-                precheck=precheck,
-                extra=extra,
+            self._add_command(
+                make_spec(
+                    name=name,
+                    summary=summary,
+                    level=level,
+                    func=func,
+                    params=params,
+                    changes_hardware=changes_hardware,
+                    long=long,
+                    interruptible=interruptible,
+                    precheck=precheck,
+                    extra=extra,
+                )
             )
             return func
 
         return register
 
+    def _add_command(self, spec: CommandSpec) -> None:
+        """Add a checked spec (`registry.make_spec`): `command()` above, and a command of the kit itself (`RunTest` of
+        a test tool, whose precheck also gets the settings)."""
+        if spec.name in self._commands:
+            if spec.name in BUILTIN_NAMES:
+                raise ValueError(f"{spec.name} is a command of every tool: the kit registers it")
+            raise ValueError(f"Command {spec.name} is registered twice")
+        self._commands[spec.name] = spec
+
     # The hooks.
 
     @property
-    def config_hook(self) -> Callable[[dict], Any] | None:
+    def config_hook(self) -> Callable[..., Any] | None:
         return self._config_hook
+
+    @property
+    def config_hook_takes_mock(self) -> bool:
+        """True when the config hook has the form `func(raw, mock)`: it also gets whether `--mock` is on."""
+        return self._config_hook_mock
 
     @property
     def shutdown_hooks(self) -> tuple[Callable[[], None], ...]:
         return tuple(self._shutdown_hooks)
 
-    def on_config(self, func: Callable[[dict], Any]) -> Callable[[dict], Any]:
-        """Register the config hook: `func(raw: dict) -> settings`. It gets the map of the config file without `log`
-        (`{}` without `--config`), checks it, and returns the settings that a command reads as `ctx.settings`. It
-        raises `ConfigError("config: <what is wrong>")` to refuse. One per tool."""
+    def on_config(self, func: Callable[..., Any]) -> Callable[..., Any]:
+        """Register the config hook: `func(raw: dict) -> settings`, or `func(raw: dict, mock: bool) -> settings`. It
+        gets the map of the config file without `log` (`{}` without `--config`), checks it, and returns the settings
+        that a command reads as `ctx.settings`. The second form also gets whether `--mock` is on: a tool may then do
+        without a key that only the hardware needs. It raises `ConfigError("config: <what is wrong>")` to refuse. One
+        per tool. A function that takes neither form raises `ValueError` here."""
         _check_callable("on_config", func)
         if self._config_hook is not None:
             raise ValueError(f"{self.name} has a config hook already")
+        count = argument_count(func, (2, 1))
+        if count is None:
+            raise ValueError(f"on_config: the config hook takes 1 argument, func(raw), or 2, func(raw, mock): {func!r}")
         self._config_hook = func
+        self._config_hook_mock = count == 2
         return func
 
     def on_shutdown(self, func: Callable[[], None]) -> Callable[[], None]:
@@ -192,3 +213,22 @@ def _text(what: str, value: object) -> str:
 def _check_callable(what: str, func: object) -> None:
     if not callable(func):
         raise ValueError(f"{what}: {func!r} is not a function")
+
+
+def argument_count(func: Callable, counts: tuple[int, ...]) -> int | None:
+    """The first number of `counts` with which `func` can be called by position, or None when it takes none of them.
+
+    A hook of the kit that has two forms (the config hook: 2 or 1; the precheck of a test type: 4 or 3) gives the
+    longer form first: a function that can take both (a default, `*args`) gets the longer one. A function whose
+    signature Python cannot read (one of C) gets the last number, the form of before."""
+    try:
+        signature = inspect.signature(func)
+    except (TypeError, ValueError):
+        return counts[-1]
+    for count in counts:
+        try:
+            signature.bind(*([None] * count))
+        except TypeError:
+            continue
+        return count
+    return None

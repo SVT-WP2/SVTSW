@@ -1,0 +1,10 @@
+{
+  "about": "A case of the tests of the ITS3 test tool: RunSequence ignores the interrupt and waits for ever at step 2: the tool must terminate it. Not a sequence of the ITS3 test programs.",
+  "standin": {
+    "name": "StandinSequence",
+    "steps": 3,
+    "stepSeconds": 0.1,
+    "ignoreInterrupt": true,
+    "hangAtStep": 2
+  }
+}

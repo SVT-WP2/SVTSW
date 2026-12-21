@@ -1,32 +1,13 @@
 #!/usr/bin/env node
 // seed-dummy.mjs: sets up the Dummy family in a database through the DB agent, and prints the ids (#476). A tool for
 // a person without the UI: node scripts/seed-dummy.mjs --help. What it makes, and how to use it with the agent:
-// TestProcessingAgent/docs/runtime-and-deployment.md, "The scripts". Not in the image.
+// TestProcessingAgent/docs/runtime-and-deployment.md, "The scripts". Not in the image. The client of the DB agent and
+// the frame of the run are shared with seed-its3.mjs (scripts/lib/seed.mjs).
 
-import { parseSeedDummyArgs, ScriptArgumentsError, SEED_DUMMY_HELP } from './lib/arguments.mjs'
+import { parseSeedDummyArgs, SEED_DUMMY_HELP } from './lib/arguments.mjs'
 import { DUMMY_SETUP_CONFIG_FILE, DUMMY_TEST_TYPES, dummyConfigBody, readDummyExample } from './lib/dummy-family.mjs'
-import { DB_AGENT_REQUEST_TOPIC, ScriptKafka, ScriptKafkaError } from './lib/kafka.mjs'
+import { exitWith, made, runSeed, SeedError } from './lib/seed.mjs'
 
-
-/** A request that the DB agent refused, or a reply that the script cannot use. */
-class SeedError extends Error {}
-
-const NO_DB_AGENT = 'start the DB agent (Dev/README.md), and check --broker'
-
-/** The client of the DB agent: one request, its data on Success, else a SeedError that quotes the refusal. */
-function dbAgent(kafka, options) {
-    return async (type, data, userId = null) => {
-        const reply = await kafka.request(
-            DB_AGENT_REQUEST_TOPIC,
-            { type, data },
-            { userId, timeoutMs: options.timeoutMs, noReply: `the DB agent does not answer: ${NO_DB_AGENT}` },
-        )
-        if (reply.status !== 'Success') {
-            throw new SeedError(`The DB agent refused ${type} (${reply.status}: ${reply.error?.message})`)
-        }
-        return reply.data
-    }
-}
 
 /** The test setups "<name> 1" ... "<name> <n>": found by their name, or made with their first configuration. */
 async function seedSetups(db, options, setupBody, warnings) {
@@ -140,10 +121,6 @@ async function createTests(db, options, setups, testTypes) {
     return tests
 }
 
-function made(created) {
-    return created ? 'created' : 'found'
-}
-
 function printText(result) {
     console.log('Test setups:')
     for (const setup of result.setups) {
@@ -172,60 +149,20 @@ function printText(result) {
     }
 }
 
-async function main(argv) {
-    let options
-    try {
-        options = parseSeedDummyArgs(argv)
-    }
-    catch (error) {
-        if (error instanceof ScriptArgumentsError) {
-            console.error(error.message)
-            return 2
-        }
-        throw error
-    }
-    if (options.help) {
-        console.log(SEED_DUMMY_HELP)
-        return 0
-    }
-    const setupBody = readDummyExample(DUMMY_SETUP_CONFIG_FILE)
-    const kafka = await ScriptKafka.connect(options.brokers, [
-        { topic: DB_AGENT_REQUEST_TOPIC, missing: NO_DB_AGENT },
-        { topic: `${DB_AGENT_REQUEST_TOPIC}.reply`, missing: NO_DB_AGENT },
-    ])
-    try {
-        const db = dbAgent(kafka, options)
-        const warnings = []
-        const setups = await seedSetups(db, options, setupBody, warnings)
-        const testTypes = await seedTestTypes(db, options, warnings)
-        const tests = options.createTestOn ? await createTests(db, options, setups, testTypes) : []
-        const env = Object.fromEntries(setups.map((setup) => [`SVT_TEST_SETUP_ID_DUMMY_${setup.number}`, setup.id]))
-        const result = { setups, testTypes, dutType: options.dutType, tests, env, warnings }
-        if (options.json) {
-            console.log(JSON.stringify(result, null, 2))
-        }
-        else {
-            printText(result)
-        }
-        return 0
-    }
-    catch (error) {
-        // Said at once: the close below may take a few seconds when the broker is slow or gone.
-        if (error instanceof SeedError || error instanceof ScriptKafkaError) {
-            console.error(error.message)
-            return 1
-        }
-        throw error
-    }
-    finally {
-        await kafka.close()
-    }
+/** Everything the script makes, found or made, with the ids and the warnings. */
+async function seed(db, options, setupBody) {
+    const warnings = []
+    const setups = await seedSetups(db, options, setupBody, warnings)
+    const testTypes = await seedTestTypes(db, options, warnings)
+    const tests = options.createTestOn ? await createTests(db, options, setups, testTypes) : []
+    const env = Object.fromEntries(setups.map((setup) => [`SVT_TEST_SETUP_ID_DUMMY_${setup.number}`, setup.id]))
+    return { setups, testTypes, dutType: options.dutType, tests, env, warnings }
 }
 
-main(process.argv.slice(2)).then(
-    (code) => process.exit(code),
-    (error) => {
-        console.error(error instanceof SeedError || error instanceof ScriptKafkaError ? error.message : error)
-        process.exit(1)
-    },
-)
+exitWith(runSeed(process.argv.slice(2), {
+    parse: parseSeedDummyArgs,
+    help: SEED_DUMMY_HELP,
+    prepare: () => readDummyExample(DUMMY_SETUP_CONFIG_FILE),
+    seed,
+    print: printText,
+}))

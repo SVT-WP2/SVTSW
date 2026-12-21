@@ -1,0 +1,9 @@
+{
+  "about": "A stand-in of the sequence wafer_hsch_seq_nj_test of the ITS3 test programs, for the ITS3 test tool. The real file is not known here: only the block standin is read, by the stand-in of RunSequence.",
+  "standin": {
+    "name": "WaferHschTestingSequenceNjTest",
+    "steps": 3,
+    "stepSeconds": 0.5,
+    "result": "SUCCESS"
+  }
+}
